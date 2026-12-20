@@ -139,7 +139,7 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual("E2E-CAMT", row["end_to_end_id"])
         self.assertEqual("MANDATE-1", row["mandate_id"])
 
-def test_camt_requires_valid_credit_debit_indicator_before_any_import(self):
+    def test_camt_requires_valid_credit_debit_indicator_before_any_import(self):
         def entry(indicator):
             return (b'<Ntry><Amt Ccy="EUR">12.34</Amt>' + indicator
                     + b'<BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry>')
@@ -242,3 +242,349 @@ def test_camt_requires_valid_credit_debit_indicator_before_any_import(self):
                        b'<BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry></Stmt></Document>')
                 parsed = parse_statement_bytes(raw, "currency.xml")[0]
                 self.assertEqual(expected, parsed.transactions[0]["currency"])
+
+    def test_camt052_report_is_supported(self):
+        raw = b'''<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.052.001.08"><BkToCstmrAcctRpt><Rpt><Id>R1</Id><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct><Ntry><Amt Ccy="EUR">1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd><BookgDt><Dt>2026-09-04</Dt></BookgDt></Ntry></Rpt></BkToCstmrAcctRpt></Document>'''
+        statement = parse_statement_bytes(raw, "camt052.xml")[0]
+        self.assertEqual(100, statement.transactions[0]["amount_cents"])
+
+    def test_mt940_parses_debit_and_structured_purpose(self):
+        raw = (
+            ":20:STARTUMSE\n:25:DE89370400440532013000\n:28C:00001/001\n"
+            ":60F:C260831EUR1000,00\n"
+            ":61:2609010901D85,40NDDTNONREF//BANKREF1\n"
+            ":86:105?00LASTSCHRIFT?20STROM SEPTEMBER?32STADTWERKE\n"
+            ":62F:C260901EUR914,60\n"
+        ).encode("ascii")
+        statement = parse_statement_bytes(raw, "konto.sta")[0]
+        self.assertEqual("mt940", statement.format)
+        self.assertEqual("DE89370400440532013000", statement.account_iban)
+        row = statement.transactions[0]
+        self.assertEqual(-8540, row["amount_cents"])
+        self.assertEqual("BANKREF1", row["bank_transaction_id"])
+        self.assertIn("STROM SEPTEMBER", row["purpose"])
+        self.assertEqual("STADTWERKE", row["counterparty_name"])
+
+    @staticmethod
+    def _mt940_fixture(opening="", closing="", mark="C"):
+        return (":20:FIXTURE\n:25:DE89370400440532013000\n:28C:00001/001\n"
+                + opening + f":61:2609010901{mark}10,00NTRFNONREF\n:86:Test\n"
+                + closing).encode()
+
+    def test_mt940_bank_reference_is_limited_to_first_line(self):
+        for suffix, expected in (
+            (b"//BANKREF1", "BANKREF1"),
+            (b"//", ""),
+            (b"//\n/OCMT/EUR10,00//EXCH/1,00", ""),
+            (b"\n/OCMT/EUR10,00//EXCH/1,00", ""),
+            (b"//BANKREF1\n/OCMT/EUR10,00//EXCH/1,00", "BANKREF1"),
+            (b"", ""),
+        ):
+            with self.subTest(suffix=suffix):
+                raw = self._mt940_fixture().replace(b"NTRFNONREF\n", b"NTRFNONREF" + suffix + b"\n")
+                row = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
+                self.assertEqual(expected, row["bank_transaction_id"])
+                self.assertEqual("2609010901C10,00NTRFNONREF" + suffix.decode(), row["raw"]["mt940_61"])
+
+    def test_mt940_supplementary_details_do_not_deduplicate_distinct_payments(self):
+        raw = self._mt940_fixture().replace(
+            b"NTRFNONREF\n:86:Test\n",
+            b"NTRFNONREF\n/OCMT/EUR10,00//EXCH/1,00\n:86:Test A\n"
+            b":61:2609010901C20,00NTRFNONREF\n/OCMT/EUR10,00//EXCH/1,00\n:86:Test B\n",
+        )
+        self.assertEqual(2, self.importer.preview(raw, "konto.sta", "jens")["summary"]["new"])
+        self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+        result = self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual((2, 0), (result["created"], result["existing"]))
+        self.assertEqual(2, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
+    def test_mt940_bank_reference_replay_ignores_changed_supplementary_details(self):
+        first = self._mt940_fixture().replace(
+            b"NTRFNONREF\n", b"NTRFNONREF//BANKREF1\n/OCMT/EUR10,00\n",
+        )
+        second = first.replace(b"/OCMT/EUR10,00", b"/OCMT/EUR20,00")
+        self.assertEqual(1, self.importer.commit(first, "one.sta", "jens")["created"])
+        self.assertEqual(1, self.importer.preview(second, "two.sta", "jens")["summary"]["existing"])
+        self.assertEqual(1, self.importer.commit(second, "two.sta", "jens")["existing"])
+        self.assertEqual(1, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
+    def test_mt940_preserves_value_and_booking_dates(self):
+        for field, booking, effective in (
+            ("2609010902", "2026-09-02", "2026-09-01"),
+            ("2612310102", "2027-01-02", "2026-12-31"),
+            ("2601021231", "2025-12-31", "2026-01-02"),
+            ("260901", "2026-09-01", "2026-09-01"),
+            ("2609010901", "2026-09-01", "2026-09-01"),
+            ("2403010229", "2024-02-29", "2024-03-01"),
+        ):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(b"2609010901", field.encode())
+                statement = parse_statement_bytes(raw, "konto.sta")[0]
+                self.assertEqual((booking, booking), (statement.period_start, statement.period_end))
+                row = statement.transactions[0]
+                self.assertEqual((booking, effective), (row["booking_date"], row["value_date"]))
+                preview = self.importer.preview(raw, "konto.sta", "jens")
+                preview_row = preview["statements"][0]["transactions"][0]
+                self.assertEqual((booking, effective), (preview_row["booking_date"], preview_row["value_date"]))
+
+    def test_mt940_commits_booking_date_and_rejects_invalid_dates(self):
+        for field in (b"2609010230", b"2503010229", b"2602300301"):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(b"2609010901", field)
+                with self.assertRaises(ValueError):
+                    self.importer.preview(raw, "konto.sta", "jens")
+                with self.assertRaises(ValueError):
+                    self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+        raw = self._mt940_fixture().replace(b"2609010901", b"2612310102")
+        result = self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual(1, result["created"])
+        saved = self.store.bank_transactions(self.account["account_id"], "jens")[0]
+        self.assertEqual(("2027-01-02", "2026-12-31"), (saved["booking_date"], saved["value_date"]))
+
+    def test_mt940_legacy_dates_warn_without_rewriting_history(self):
+        account_id = self.account["account_id"]
+        for field, amount in ((b"2609010902", b"10,00"), (b"2612310102", b"11,00"),
+                              (b"2601021231", b"12,00")):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(b"2609010901", field).replace(b"10,00", amount)
+                current = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
+                booking, effective = current["booking_date"], current["value_date"]
+                legacy = {**current, "account_id": account_id, "booking_date": effective,
+                          "value_date": effective[:4] + booking[4:]}
+                _, state = self.store.import_bank_transaction(legacy, "jens")
+                self.assertEqual("created", state)
+                before = self.store.bank_transactions(account_id, "jens")
+                preview = self.importer.preview(raw, "konto.sta", "jens")
+                self.assertEqual(1, preview["summary"]["possible_duplicate"])
+                self.assertEqual(before, self.store.bank_transactions(account_id, "jens"))
+                result = self.importer.commit(raw, "konto.sta", "jens")
+                self.assertEqual((0, 0, 1),
+                                 (result["created"], result["existing"], result["possible_duplicates"]))
+                self.assertEqual("possible_duplicate", result["transactions"][0]["duplicate_state"])
+                after = self.store.bank_transactions(account_id, "jens")
+                self.assertEqual(len(before) + 1, len(after))
+                old_rows = {row["transaction_id"]: row for row in before}
+                self.assertEqual(old_rows, {row["transaction_id"]: row for row in after
+                                            if row["transaction_id"] in old_rows})
+
+    def test_mt940_legacy_warning_requires_original_dates_and_same_sender(self):
+        account_id = self.account["account_id"]
+        sender = "DE12500105170648489890"
+        raw = self._mt940_fixture().replace(b"2609010901", b"2609010902").replace(
+            b":86:Test", f":86:105?20Test?31:{sender}?32Sender".encode())
+        current = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
+        self.assertEqual(sender, current["counterparty_iban"])
+        legacy = {**current, "account_id": account_id, "booking_date": "2026-09-01",
+                  "value_date": "2026-09-02"}
+        for candidate in (
+            {**legacy, "raw": {}},
+            {**legacy, "raw": {"mt940_61": "2609020901C10,00NTRFNONREF"}},
+            {**legacy, "counterparty_iban": "DE44500105175407324931"},
+            {**legacy, "value_date": "2026-09-03"},
+        ):
+            self.store.import_bank_transaction(candidate, "jens")
+        before = self.store.bank_transactions(account_id, "jens")
+        self.assertEqual(1, self.importer.preview(raw, "konto.sta", "jens")["summary"]["new"])
+        self.assertEqual(before, self.store.bank_transactions(account_id, "jens"))
+        result = self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual((1, 0), (result["created"], result["possible_duplicates"]))
+
+    def test_mt940_uses_booked_balance_currency(self):
+        for opening, closing, expected in (
+            (":60F:C260831USD1000,00\n", ":62F:C260901USD1010,00\n", "USD"),
+            (":60M:C260831CHF1000,00\n", ":62M:C260901CHF1010,00\n", "CHF"),
+            ("", ":62F:C260901GBP1010,00\n", "GBP"),
+            ("", "", "EUR"),
+        ):
+            with self.subTest(currency=expected):
+                stmt = parse_statement_bytes(self._mt940_fixture(opening, closing), "konto.sta")[0]
+                self.assertEqual(expected, stmt.currency)
+                self.assertEqual(expected, stmt.transactions[0]["currency"])
+
+    def test_mt940_reversal_signs(self):
+        for mark, amount in (("C", 1000), ("D", -1000), ("RC", -1000), ("RD", 1000)):
+            with self.subTest(mark=mark):
+                stmt = parse_statement_bytes(self._mt940_fixture(mark=mark), "konto.sta")[0]
+                self.assertEqual(amount, stmt.transactions[0]["amount_cents"])
+
+    def test_mt940_invalid_or_conflicting_balance_currency_does_not_import(self):
+        for opening, closing, message in (
+            (":60F:C260831US1000,00\n", "", "Ungültige MT940-Saldowährung"),
+            (":60F:C260831USD1000,00\n", ":62F:C260901EUR1010,00\n",
+             "Widersprüchliche MT940-Saldowährungen"),
+        ):
+            with self.subTest(message=message):
+                raw = self._mt940_fixture(opening, closing)
+                with self.assertRaisesRegex(ValueError, message):
+                    self.importer.preview(raw, "konto.sta", "jens")
+                with self.assertRaisesRegex(ValueError, message):
+                    self.importer.commit(raw, "konto.sta", "jens")
+        self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+    def test_mt940_fingerprint_keeps_different_currencies_and_reversals_distinct(self):
+        fixtures = (
+            ("EUR", "C", 1000),
+            ("USD", "C", 1000),
+            ("USD", "RC", -1000),
+        )
+        for code, mark, amount in fixtures:
+            with self.subTest(currency=code, mark=mark):
+                raw = self._mt940_fixture(f":60F:C260831{code}1000,00\n", mark=mark)
+                self.assertEqual(1, self.importer.preview(raw, "konto.sta", "jens")["summary"]["new"])
+                result = self.importer.commit(raw, "konto.sta", "jens")
+                self.assertEqual((1, 0), (result["created"], result["possible_duplicates"]))
+                row = result["transactions"][0]
+                self.assertEqual((code, amount), (row["currency"], row["amount_cents"]))
+        self.assertEqual(3, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
+    def test_preview_marks_existing_bank_id_without_writing(self):
+        raw = (
+            "Buchungsdatum;Betrag;Verwendungszweck;Transaktions-ID\n"
+            "2026-09-01;-10,00;Test;BANK-EXISTING\n"
+        ).encode()
+        first = self.importer.commit(raw, "first.csv", "jens", account_id=self.account["account_id"])
+        self.assertEqual(1, first["created"])
+        same_rows_other_file = raw + b"\n"
+        preview = self.importer.preview(same_rows_other_file, "second.csv", "jens", account_id=self.account["account_id"])
+        self.assertEqual(1, preview["summary"]["existing"])
+        self.assertEqual(1, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
+    def test_incoming_reference_collision_is_not_a_duplicate_with_different_known_senders(self):
+        own = self.account["iban"]
+        first_sender, other_sender = "DE12500105170648489890", "DE44500105175407324931"
+        heading = ("Buchungsdatum;Betrag;Auftraggeber-IBAN;Empfänger-IBAN;"
+                   "Verwendungszweck;Transaktions-ID;EndToEndId;Mandatsreferenz\n")
+
+        def statement(sender, purpose, bank_id, end_to_end, mandate, day):
+            return (f"IBAN: {own}\n" + heading +
+                    f"{day};119,00;{sender};{own};{purpose};{bank_id};{end_to_end};{mandate}\n").encode()
+
+        for kind, day, reference in (
+            ("EndToEndId", "2026-09-10", ("REUSED", "")),
+            ("Mandatsreferenz", "2026-09-11", ("", "REUSED")),
+        ):
+            with self.subTest(reference=kind):
+                first = statement(first_sender, "RECHNUNG 48.", "FIRST-" + kind, *reference, day)
+                different = statement(other_sender, "Rechnung 48", "", *reference, day)
+                same = statement("de12 5001 0517 0648 4898 90", "RECHNUNG 48", "", *reference, day)
+                unknown = statement("", "Rechnung 48 Ergänzung", "", *reference, day)
+                self.assertEqual(1, self.importer.commit(first, "one.csv", "jens")["created"])
+                self.assertEqual(1, self.importer.preview(different, "two.csv", "jens")["summary"]["new"])
+                second = self.importer.commit(different, "two.csv", "jens")
+                self.assertEqual((1, 0), (second["created"], second["possible_duplicates"]))
+                self.assertEqual("distinct", second["transactions"][0]["duplicate_state"])
+                # Different rows already exist; do not reject all possible matches
+                # merely because one stored sender differs.
+                for raw in (same, unknown):
+                    self.assertEqual(1, self.importer.preview(raw, "review.csv", "jens")["summary"]["possible_duplicate"])
+                    result = self.importer.commit(raw, "review.csv", "jens")
+                    self.assertEqual(1, result["possible_duplicates"])
+                    self.assertEqual("likely_duplicate", result["transactions"][0]["duplicate_state"])
+                replay = statement(first_sender, "Different export", "FIRST-" + kind, *reference, day)
+                self.assertEqual(1, self.importer.preview(replay, "again.csv", "jens")["summary"]["existing"])
+                self.assertEqual(1, self.importer.commit(replay, "again.csv", "jens")["existing"])
+
+        self.assertEqual(8, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
+
+    def test_reference_duplicates_require_matching_currency(self):
+        own, sender = self.account["iban"], "DE12500105170648489890"
+        header = (f"IBAN: {own}\n"
+                  "Buchungsdatum;Betrag;Währung;Auftraggeber-IBAN;Empfänger-IBAN;"
+                  "Verwendungszweck;EndToEndId;Mandatsreferenz\n")
+
+        def statement(day, code, purpose, end_to_end, mandate):
+            return (header + f"{day};119,00;{code};{sender};{own};"
+                    f"{purpose};{end_to_end};{mandate}\n").encode()
+
+        for day, refs in (("2026-09-10", ("REF", "")), ("2026-09-11", ("", "REF"))):
+            with self.subTest(reference=refs):
+                first = statement(day, "EUR", "First export", *refs)
+                different = statement(day, "USD", "Second export", *refs)
+                same = statement(day, "eur", "Third export", *refs)
+                self.assertEqual(1, self.importer.commit(first, "one.csv", "jens")["created"])
+                self.assertEqual(1, self.importer.preview(different, "two.csv", "jens")["summary"]["new"])
+                second = self.importer.commit(different, "two.csv", "jens")
+                self.assertEqual((1, 0), (second["created"], second["possible_duplicates"]))
+                self.assertEqual("USD", second["transactions"][0]["currency"])
+                self.assertEqual(1, self.importer.preview(same, "three.csv", "jens")["summary"]["possible_duplicate"])
+                third = self.importer.commit(same, "three.csv", "jens")
+                self.assertEqual("likely_duplicate", third["transactions"][0]["duplicate_state"])
+        self.assertEqual(6, len(self.store.bank_transactions(self.account["account_id"], "jens")))
+
+    def test_preview_finds_older_matches_beyond_transaction_list_limit(self):
+        own = self.account["iban"]
+        sender, other = "DE12500105170648489890", "DE44500105175407324931"
+        heading = ("Buchungsdatum;Betrag;Auftraggeber-IBAN;Empfänger-IBAN;"
+                   "Verwendungszweck;Transaktions-ID;EndToEndId;Mandatsreferenz\n")
+        prefix = f"IBAN: {own}\n" + heading
+        original = (prefix + f"2025-01-01;119,00;{sender};{own};Original;BANK-OLD;REF;MANDATE\n").encode()
+        self.assertEqual(1, self.importer.commit(original, "old.csv", "jens")["created"])
+        account_id = self.account["account_id"]
+        # Populate the newer listing window without thousands of separate imports.
+        with self.store._db() as db:
+            db.executemany(
+                "INSERT INTO finance_bank_transaction(transaction_id,account_id,booking_date,amount_cents,"
+                "fingerprint,created_at) VALUES(?,?,?,?,?,?)",
+                [(f"fixture-{i}", account_id, "2026-01-01", 100, f"fixture-{i}", 1) for i in range(5000)],
+            )
+        raw = (prefix
+               + f"2025-01-01;119,00;{sender};{own};Changed;BANK-OLD;;\n"
+               + f"2025-01-01;119,00;{sender};{own};Changed;;REF;\n"
+               + f"2025-01-01;119,00;{other};{own};Changed;;REF;\n"
+               + f"2025-01-01;119,00;{sender};{own};Changed;;;MANDATE\n"
+               + f"2025-01-01;119,00;{sender};{own};Original;;;\n").encode()
+        preview = self.importer.preview(raw, "older.csv", "jens")
+        self.assertEqual(["existing", "possible_duplicate", "new", "possible_duplicate", "possible_duplicate"],
+                         [row["preview_state"] for row in preview["statements"][0]["transactions"]])
+        with self.store._db() as db:
+            self.assertEqual(5001, db.execute("SELECT COUNT(*) FROM finance_bank_transaction WHERE account_id=?",
+                                             (account_id,)).fetchone()[0])
+        with self.assertRaisesRegex(ValueError, "account not found"):
+            self.store.preview_bank_transaction_states(account_id, "other-user", [])
+        committed = self.importer.commit(raw, "older.csv", "jens")
+        self.assertEqual((1, 1, 3), (committed["created"], committed["existing"], committed["possible_duplicates"]))
+
+
+    def test_preview_includes_only_earlier_rows_that_would_be_inserted(self):
+        own = self.account["iban"]
+        sender, other = "DE12500105170648489890", "DE44500105175407324931"
+        heading = (f"IBAN: {own}\n"
+                   "Buchungsdatum;Betrag;Währung;Auftraggeber-IBAN;Empfänger-IBAN;"
+                   "Verwendungszweck;Transaktions-ID;EndToEndId;Mandatsreferenz\n")
+        rows = []
+
+        def add(day, party, purpose, expected, *, code="EUR", bank_id="", e2e="", mandate=""):
+            rows.append((f"{day};119,00;{code};{party};{own};{purpose};{bank_id};{e2e};{mandate}\n", expected))
+
+        add("2026-09-10", sender, "First", "new", bank_id="BANK")
+        add("2026-09-10", sender, "Replay", "existing", bank_id="BANK", e2e="SKIPPED")
+        add("2026-09-10", sender, "Distinct", "new", e2e="SKIPPED")
+        for day, field in (("2026-09-11", "e2e"), ("2026-09-12", "mandate")):
+            ref = {field: "REUSED"}
+            add(day, sender, "First", "new", **ref)
+            add(day, other, "Other sender", "new", **ref)
+            add(day, sender, "Other currency", "new", code="USD", **ref)
+            add(day, sender, "Same sender", "possible_duplicate", **ref)
+            add(day, "", "Unknown sender", "possible_duplicate", **ref)
+            add(day, "DE02120300000000202051", "Another sender", "possible_duplicate", **ref)
+        add("2026-09-13", sender, "Fingerprint", "new")
+        add("2026-09-13", sender, "Fingerprint", "possible_duplicate")
+        add("2026-09-13", sender, "Different purpose", "new")
+        raw = (heading + "".join(line for line, _ in rows)).encode()
+        expected = [state for _, state in rows]
+        account_id = self.account["account_id"]
+        preview = self.importer.preview(raw, "within-statement.csv", "jens")
+        self.assertEqual(expected, [row["preview_state"] for row in preview["statements"][0]["transactions"]])
+        self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+        result = self.importer.commit(raw, "within-statement.csv", "jens")
+        self.assertEqual(expected.count("new"), result["created"])
+        self.assertEqual(expected.count("existing"), result["existing"])
+        self.assertEqual(expected.count("possible_duplicate"), result["possible_duplicates"])
+        self.assertEqual(len(expected) - expected.count("existing"),
+                         len(self.store.bank_transactions(account_id, "jens")))
+
+
+if __name__ == "__main__":
+    unittest.main()
