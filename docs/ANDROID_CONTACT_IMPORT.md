@@ -4,7 +4,9 @@ In der installierten Android-APK unter **Gerätequellen → Aus Android-Kontakte
 
 1. Erlaube lesenden Zugriff auf die Android-Kontakte.
 2. Wähle genau ein Android-Konto. Die von SimpleOffice nach Android exportierten Kontakte stehen nicht als Quelle zur Wahl.
-3. Prüfe die Namen und die Anzahl neuer, verknüpfter und übersprungener Kontakte. Übernimm neue Kontakte bewusst mit **Neue Kontakte übernehmen**. Fahre bei Bedarf mit der nächsten Seite fort.
+3. Prüfe die Namen und die Anzahl neuer, verknüpfter und übersprungener Kontakte. Bei mehreren Seiten wähle **Importoptionen → Alle verbleibenden neuen Kontakte übernehmen**, um die restlichen Seiten des gewählten Kontos ohne weitere Einzelbestätigung zu verarbeiten. Alternativ kannst du die aktuelle Seite einzeln übernehmen oder zur nächsten Seite wechseln, wenn keine neuen Kontakte angezeigt werden. Bei einer einzigen Seite bleibt **Neue Kontakte übernehmen** verfügbar.
+
+Der Stapelmodus zeigt übernommene, bereits verknüpfte und übersprungene Kontakte sowie Geburtstagskonflikte kumuliert an. Er verarbeitet maximal 10.000 Datensätze pro Lauf im Vordergrund, mit frischer serverseitiger Prüfung jeder Seite. Er ändert keine verknüpften Kontakte und schreibt nicht nach Android. Spätere Seiten werden nicht einzeln angezeigt; die Quelle ist das ausgewählte Konto, kein unveränderlicher Gesamtsnapshot. **Schließen** beendet weitere Stapel; ein bereits abgesendeter Schreibvorgang kann noch fertig werden. Bei Fehlern den Zielbestand prüfen und den Import neu starten; bereits verknüpfte IDs werden nicht erneut angelegt. Bisherige Seiten bleiben gespeichert; kein globaler Rollback und keine dauerhafte Cursor-Speicherung.
 
 Es werden Name, Telefonnummern, E-Mail-Adressen und ein eindeutiger Geburtstag kopiert. Ein Geburtstag ohne Jahr bleibt ohne Jahr. Liefert derselbe Android-Kontakt mehrere Geburtstage, wird er auf dieser Seite als Konflikt gezählt und nicht automatisch übernommen. Fotos, Notizen und Adressen werden in diesem Schritt nicht importiert. Kontakte mit gleichem Namen werden nicht automatisch zusammengeführt.
 
