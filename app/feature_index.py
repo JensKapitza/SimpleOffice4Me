@@ -98,6 +98,7 @@ SECTIONS = (
         Link("Android Offline", "Android offline", "v3_android_offline.index", "projects", (), "v3.android_offline"),
         Link("Passwort-Vault", "Password vault", "vault.index", ""),
         Link("Kinderbereich", "Kids area", "kids_matching.dashboard", ""),
+        Link("Lernkasse", "Play shop", "kids_learning.register_game", ""),
         Link("E-Technik lernen", "Electrical learning", "electrical_learning.index", ""),
         Link("Daten-Roulette", "Data roulette", "gamification.index", ""),
     )),
