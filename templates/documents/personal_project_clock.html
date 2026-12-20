@@ -3,7 +3,7 @@
 {% block body %}
 {% set en = g.language == 'en' %}
 <main class="container py-4" id="main-content">
-  <h1 class="h2">{{ 'Private project timer' if en else 'Private Projekt-Stempeluhr' }}</h1>
+  <h1 class="h2" translate="no">{{ 'Private project timer' if en else 'Private Projekt-Stempeluhr' }}</h1>
   <p>{{ 'Only you can see these times. They do not appear in staff records, project billing or invoices.' if en else 'Nur du siehst diese Zeiten. Sie erscheinen nicht in Personalakten, Projektabrechnungen oder Rechnungen.' }}</p>
   {% if running %}
   {% if stopping_only %}
