@@ -42,6 +42,32 @@ class HttpBootLifecycleTests(unittest.TestCase):
     def action(self, name):
         return self.client.post("/api/mini-services/http-boot/" + name, json={}, headers=self.headers)
 
+    def test_menu_and_usb_download_follow_existing_permission_boundaries(self):
+        settings = {"http_base_url": "https://boot.example.test", "profiles": [
+            {"id": "live", "mode": "iso", "iso": "live.iso", "architectures": [0]},
+        ]}
+        path = "/admin/mini-services/network-boot/usb-preloader/bios"
+        menu_path = "/network-boot/menu?arch=bios"
+        save_boot_settings(settings, self.path)
+        self.assertEqual(404, self.client.get(menu_path).status_code)
+        self.user["is_admin"] = False
+        self.assertEqual(403, self.client.get(path).status_code)
+        self.user["is_admin"] = True
+        response = self.client.get(path)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("autoexec.ipxe", response.headers["Content-Disposition"])
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertIn("https://boot.example.test/network-boot/menu?arch=bios", response.text)
+        self.assertFalse(load_boot_settings(self.path)["enabled"])
+        settings["enabled"] = True
+        save_boot_settings(settings, self.path)
+        store_asset(io.BytesIO(b"ISO fixture"), "live.iso", self.path)
+        self.assertEqual(404, self.client.get("/network-boot/menu?arch=unknown").status_code)
+        response = self.client.get(menu_path)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertIn("ipxe?profile=live", response.text)
+
     def test_guided_profile_create_update_delete_preserves_settings_and_assets(self):
         save_boot_settings({"tftp_port": 1069}, self.path)
         store_asset(io.BytesIO(b"kernel"), "kernel", self.path)

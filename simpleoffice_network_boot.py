@@ -279,6 +279,75 @@ def render_ipxe(profile_id: str, config_path: str | Path | None = None, *, reque
     return "\n".join(lines) + "\n"
 
 
+BOOT_MENU_ARCHITECTURES = {
+    "bios": frozenset({0}),
+    "uefi-x64": frozenset({7, 9}),
+    "uefi-arm64": frozenset({11}),
+}
+
+
+def _menu_architectures(firmware: str) -> frozenset[int]:
+    if firmware not in BOOT_MENU_ARCHITECTURES:
+        raise ValueError("Unbekannte Netzwerkboot-Architektur")
+    return BOOT_MENU_ARCHITECTURES[firmware]
+
+
+def render_ipxe_menu(firmware: str, config_path: str | Path | None = None) -> str:
+    """List only active local profiles whose configured files currently exist."""
+    allowed_arches = _menu_architectures(firmware)
+    settings = load_boot_settings(config_path)
+    if not settings["enabled"]:
+        raise ValueError("Netzwerkboot ist deaktiviert")
+    rows = []
+    for profile in settings["profiles"]:
+        if not profile["enabled"] or allowed_arches.isdisjoint(profile["architectures"]):
+            continue
+        if profile["mode"] == "iso":
+            required = [profile["iso"]]
+        elif profile["mode"] == "kernel":
+            required = [value for value in (profile["kernel"], profile["initrd"]) if value]
+        else:
+            continue  # External chain profiles remain explicit standalone entries.
+        try:
+            for relative in required:
+                safe_asset_path(relative, config_path)
+        except (ValueError, FileNotFoundError):
+            continue
+        label = " ".join(re.sub(r"[^A-Za-z0-9 ._()+/-]", " ", profile["label"]).split())
+        rows.append((profile["id"], label or profile["id"]))
+
+    lines = ["#!ipxe", ":boot_menu", "menu SimpleOffice - Netzwerkstart",
+             "item local Netzwerkstart verlassen"]
+    lines += [f"item profile{index} {label}" for index, (_, label) in enumerate(rows, 1)]
+    lines += ['choose --default local selected || goto local', 'goto ${selected} || goto local']
+    for index, (profile_id, _) in enumerate(rows, 1):
+        # Relative URI stays at the same origin. IDs have already passed PROFILE_ID.
+        lines += [f":profile{index}", f"chain --autofree ipxe?profile={profile_id} || goto boot_menu",
+                  "goto boot_menu"]
+    lines += [":local", "exit"]
+    return "\n".join(lines) + "\n"
+
+
+def render_ipxe_usb_script(firmware: str, config_path: str | Path | None = None) -> str:
+    """Build only autoexec.ipxe, for an official iPXE USB boot image."""
+    _menu_architectures(firmware)
+    base = load_boot_settings(config_path)["http_base_url"]
+    if not re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._/-]*)?", base):
+        raise ValueError("Bitte eine feste HTTP(S)-Boot-Adresse ohne Sonderzeichen konfigurieren")
+    parsed = urlsplit(base)
+    if parsed.port == 0 or ".." in parsed.path.split("/"):
+        raise ValueError("Ungültige HTTP(S)-Boot-Adresse")
+    return (
+        "#!ipxe\n"
+        "dhcp || goto failed\n"
+        f"chain --autofree --replace {base}/network-boot/menu?arch={firmware} || goto failed\n"
+        ":failed\n"
+        "echo SimpleOffice: Netzwerk oder Boot-Menue nicht erreichbar.\n"
+        "sleep 4\n"
+        "exit\n"
+    )
+
+
 def federation_manifest(config_path: str | Path | None = None) -> dict[str, Any]:
     return {"schema": "simpleoffice-network-boot/v1", "settings": load_boot_settings(config_path), "assets": list_assets(config_path), "generated_at": int(time.time())}
 
