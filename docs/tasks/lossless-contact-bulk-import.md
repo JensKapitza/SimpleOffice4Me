@@ -92,3 +92,7 @@ The shared validator rejects BEGIN or END properties inside an otherwise complet
 ## Partial implementation: grouped vCard 3.0 envelope markers
 
 The file splitter and single-record validator recognize optional ASCII alphanumeric/hyphen groups on the outer BEGIN and END markers as permitted by RFC 2426 section 4. The original property order and text remain intact (apart from existing VERSION normalization). The 4.0 validator still rejects grouped markers, and nested or malformed structural properties fail before storage. Folded ordinary values do not become record boundaries. This does not add folded outer-marker support in the file splitter, preserve envelope group labels on export, or add vCard 2.1. Four isolated regression methods on the exact shared helper passed; full Store and client acceptance remain open.
+
+## Partial implementation: folded outer envelope markers
+
+The file splitter now detects record boundaries only after assembling each complete logical line, keeping original physical lines in the returned records (with the existing CRLF normalization). Folded grouped vCard 3.0 and ungrouped 4.0 envelopes agree with single-card validation; grouped 4.0, nested starts and malformed continuations remain rejected by the splitter or existing validator before any write. An empty continuation after an apparent end is no longer silently discarded. Five focused regression methods passed on the exact helper; full Store/HTTP/client acceptance and vCard 2.1 remain open.

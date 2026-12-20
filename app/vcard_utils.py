@@ -118,19 +118,34 @@ def unfold_vcard_lines(card: str) -> list[str]:
     return lines
 
 
+def _physical_line_groups(content: str) -> Iterable[list[str]]:
+    """Keep physical lines together until their logical content is complete."""
+    parts: list[str] = []
+    for line in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if parts and line.startswith((" ", "\t")):
+            parts.append(line)
+        else:
+            if parts:
+                yield parts
+            parts = [line]
+    if parts:
+        yield parts
+
+
 def split_vcard_file(content: str) -> list[str]:
     """Split a file into complete cards without accepting stray data."""
     # A UTF-8 signature is file metadata, not part of the first vCard.
     content = content.removeprefix("\ufeff")
     cards: list[str] = []
     current: list[str] | None = None
-    for line in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for physical in _physical_line_groups(content):
+        line = physical[0] + "".join(fragment[1:] for fragment in physical[1:])
         if _BEGIN_VCARD.fullmatch(line):
             if current is not None:
                 raise ValueError("nested BEGIN:VCARD is not allowed")
-            current = [line]
+            current = physical
         elif current is not None:
-            current.append(line)
+            current.extend(physical)
             if _END_VCARD.fullmatch(line):
                 cards.append("\r\n".join(current) + "\r\n")
                 current = None
