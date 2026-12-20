@@ -36,8 +36,8 @@ class IsoBootPreviewHttpTests(unittest.TestCase):
     def test_csrf_version_and_private_result_without_publication(self):
         with patch("app.documents_routes_iso_boot.is_admin", return_value=True), patch.dict(
             self.app.config, {"TEST_CSRF_PROTECTION": True},
-        ), patch("app.documents_routes_iso_boot.shutil.disk_usage") as disk:
-            disk.return_value.free = 1024 ** 3
+):
+            
             source = Path(self.fixture.root) / "test.iso"
             before = self.fixture.store.get_document(source)
             self.assertNotEqual(200, self.client.get(self.endpoint).status_code)
@@ -56,10 +56,7 @@ class IsoBootPreviewHttpTests(unittest.TestCase):
             self.assertEqual(before, self.fixture.store.get_document(source))
 
     def test_non_iso_or_replaced_source_cannot_return_an_old_preview(self):
-        with patch("app.documents_routes_iso_boot.is_admin", return_value=True), patch(
-            "app.documents_routes_iso_boot.shutil.disk_usage",
-        ) as disk:
-            disk.return_value.free = 1024 ** 3
+        with patch("app.documents_routes_iso_boot.is_admin", return_value=True):
             other = self.fixture.address("not-an-iso.txt", self.source).removesuffix("/simpleoffice-file")
             self.assertEqual(404, self.client.post(other + "/iso-boot/preview", data=self.fields).status_code)
             source = Path(self.fixture.root) / "test.iso"

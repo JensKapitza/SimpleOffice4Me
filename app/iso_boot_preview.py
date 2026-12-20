@@ -1,12 +1,14 @@
 """Bounded, read-only ISO9660 layout probe; never mounts or executes an image."""
 
 from dataclasses import dataclass
+from io import BytesIO
 import re
 from typing import BinaryIO
 
 _BLOCK = 2048
 _MAX_DIRECTORY = 256 * 1024
 _MAX_CONFIG = 64 * 1024
+METADATA_WINDOW = 16 * 1024 * 1024
 _PATHS = (("LIVE", "VMLINUZ"), ("LIVE", "INITRD.IMG"), ("LIVE", "FILESYSTEM.SQUASHFS"))
 _CONFIGS = (("BOOT", "GRUB", "GRUB.CFG"), ("SYSLINUX", "SYSLINUX.CFG"),
             ("ISOLINUX", "ISOLINUX.CFG"))
@@ -18,6 +20,28 @@ _HINTS = (("toram", rb"(?<![\w-])toram(?:=\S+)?(?=\s|$)"),
 
 class UnsupportedIso(ValueError):
     """The bounded preview cannot reliably describe this image."""
+
+
+class MetadataWindowExceeded(UnsupportedIso):
+    """The required metadata is outside the retained prefix."""
+
+
+class IsoMetadataBuffer:
+    """Accept full verification stream but keep only a bounded prefix in RAM."""
+
+    def __init__(self, size: int, stream: BytesIO, *, window: int = METADATA_WINDOW):
+        self.remaining = size
+        self.stream = stream
+        self.window = window
+
+    def write(self, block: bytes) -> int:
+        if len(block) > self.remaining:
+            raise OSError("ISO changed size during preview")
+        keep = min(len(block), max(0, self.window - self.stream.tell()))
+        if keep:
+            self.stream.write(memoryview(block)[:keep])
+        self.remaining -= len(block)
+        return len(block)
 
 
 @dataclass(frozen=True)
@@ -32,6 +56,7 @@ class IsoBootPreview:
     clonezilla_hint: bool
     files: tuple[tuple[str, int], ...]
     boot_hints: tuple[str, ...]
+    more_config: bool = False
 
 
 def _dual(data: bytes, offset: int, width: int) -> int:
@@ -47,7 +72,7 @@ def _read(source: BinaryIO, limit: int, offset: int, count: int) -> bytes:
     source.seek(offset)
     data = source.read(count)
     if len(data) != count:
-        raise UnsupportedIso("truncated image")
+        raise MetadataWindowExceeded("outside ISO preview window")
     return data
 
 
@@ -143,11 +168,21 @@ def inspect_iso(source: BinaryIO, size: int) -> IsoBootPreview:
         entry = find(path)
         if entry:
             known.append(("/" + "/".join(path).lower(), entry.size))
+    more_config = False
     for path in _CONFIGS:
-        entry = find(path)
-        if entry and entry.size <= _MAX_CONFIG:
+        try:
+            entry = find(path)
+            if not entry:
+                continue
+            if entry.size > _MAX_CONFIG:
+                more_config = True
+                continue
             data = _read(source, limit, entry.start, entry.size)
+        except MetadataWindowExceeded:
+            more_config = True
+            continue
+        else:
             if b"\x00" not in data:
                 clonezilla |= b"clonezilla" in data.lower()
                 hints.update(name for name, pattern in _HINTS if re.search(pattern, data))
-    return IsoBootPreview(clonezilla and len(known) == len(_PATHS), tuple(known), tuple(sorted(hints)))
+    return IsoBootPreview(clonezilla and len(known) == len(_PATHS), tuple(known), tuple(sorted(hints)), more_config)

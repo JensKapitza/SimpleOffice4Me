@@ -16,6 +16,7 @@
   <p>{{ 'Fixed hints found in the boot configuration (not applied):' if en else 'Bekannte Hinweise in der Startkonfiguration (nicht übernommen):' }}
      <code>{{ preview.boot_hints | join(', ') }}</code>.</p>
   {% endif %}
+  {% if preview.more_config %}<p>{{ 'Some boot configuration is outside the preview window.' if en else 'Ein Teil der Startkonfiguration liegt außerhalb des Vorschaufensters.' }}</p>{% endif %}
   <p>{{ 'Verify the original release and test the actual boot path before publishing.' if en else 'Vor einer Freigabe die Originalversion und den tatsächlichen Startweg prüfen.' }}</p>
   {% else %}
   <p role="status">

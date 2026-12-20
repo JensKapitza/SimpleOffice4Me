@@ -98,3 +98,22 @@ class IsoBootPreviewTests(unittest.TestCase):
                 assert not 22 * BLOCK <= offset < 25 * BLOCK, offset
 
         self.assertTrue(inspect_iso(MetadataOnly(data), len(data)).clonezilla_hint)
+
+    def test_verifies_full_stream_but_retains_only_memory_window(self):
+        from app.iso_boot_preview import IsoMetadataBuffer
+        data = fixture(boot_config=b"# Clonezilla\nlinux toram")
+        with BytesIO() as prefix:
+            window = 25 * BLOCK
+            target = IsoMetadataBuffer(len(data), prefix, window=window)
+            for start in range(0, len(data), 1021):
+                block = data[start:start + 1021]
+                self.assertEqual(len(block), target.write(block))
+            self.assertEqual(0, target.remaining)
+            self.assertEqual(window, len(prefix.getbuffer()))
+            result = inspect_iso(prefix, len(data))
+            self.assertTrue(result.clonezilla_hint)
+            self.assertEqual(3, len(result.files))
+            self.assertTrue(result.more_config)
+            self.assertEqual((), result.boot_hints)
+            with self.assertRaises(OSError):
+                target.write(b"unexpected extra byte")
