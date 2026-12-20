@@ -46,7 +46,18 @@ def property_signature(line: str) -> str:
             start = index + 1
     parts.append(header[start:])
     property_part, *parameters = parts
-    normalized_parameters = sorted(parameter.strip().upper() for parameter in parameters if parameter.strip())
+    normalized_parameters = []
+    for parameter in parameters:
+        if not parameter.strip():
+            continue
+        name, equals, value = parameter.partition("=")
+        name = name.strip().upper()
+        # Only normalize known case-insensitive tokens. Extension parameters,
+        # text and URIs may carry case-sensitive data (RFC 6350 sections 3.3, 5).
+        if name in {"TYPE", "VALUE", "LANGUAGE", "CALSCALE", "ENCODING", "CHARSET"}:
+            value = value.upper()
+        normalized_parameters.append(name + equals + value)
+    normalized_parameters.sort()
     return ";".join((property_part.strip().upper(), *normalized_parameters))
 
 
