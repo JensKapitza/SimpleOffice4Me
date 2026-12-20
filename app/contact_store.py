@@ -27,6 +27,7 @@ from .vcard_utils import (
     safe_resource_id,
     serialize_folded,
     split_content_line,
+    split_vcard_file,
     validate_single_vcard,
 )
 
@@ -634,36 +635,31 @@ class ContactStore(ContactRecovery):
         return "".join(self.vcard(contact["contact_id"], actor) for contact in self.contacts(actor))
 
     def import_vcards(self, content: str, actor: str) -> int:
-        """Import vCards; reject repeated target IDs before writing any contact."""
+        """Preflight all file targets under the write lock before changing contacts."""
         self._require_actor(actor)
-        cards: list[str] = []
-        current: list[str] | None = None
-        for line in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-            if line.upper() == "BEGIN:VCARD":
-                if current is not None:
-                    raise ValueError("nested BEGIN:VCARD is not allowed")
-                current = [line]
-            elif current is not None:
-                current.append(line)
-                if line.upper() == "END:VCARD":
-                    cards.append("\r\n".join(current) + "\r\n")
-                    current = None
-            elif line.strip():
-                raise ValueError("unexpected data outside vCard records")
-        if current is not None:
-            raise ValueError("unterminated vCard record")
-        if not cards:
-            raise ValueError("no vCard records found")
+        cards = split_vcard_file(content)
+        schema = self.schema()
+        prepared = []
         seen_ids: set[str] = set()
         for record_number, card in enumerate(cards, start=1):
-            values, contact_id, _metadata = self._vcard_values(card)
-            self._validated_fields(values)
+            values, contact_id, metadata = self._vcard_values(card)
+            fields = self._validated_fields(values, schema=schema)
             if contact_id:
                 if contact_id in seen_ids:
                     raise ValueError(f"duplicate vCard target at record {record_number}; resolve repeated UIDs before import")
                 seen_ids.add(contact_id)
-        for card in cards:
-            self.upsert_vcard(card, actor)
+            prepared.append((fields, contact_id, metadata))
+        with exclusive_file_lock(self.control / ".contacts-write.lock"):
+            payload = self._read(self.contacts_path, {"contacts": []})
+            existing = {}
+            for item in payload["contacts"]:
+                existing.setdefault(item.get("contact_id"), item)
+            principal = self._principal(actor)
+            for record_number, (_, contact_id, _) in enumerate(prepared, start=1):
+                if contact_id and contact_id in existing and not self._can_manage(existing[contact_id], principal):
+                    raise ValueError(f"vCard target unavailable at record {record_number}; no contacts imported")
+            for fields, contact_id, metadata in prepared:
+                self._upsert_locked(fields, actor, contact_id, payload=payload, metadata=metadata)
         self.history.record("contacts_imported", actor, "contacts", "vcard-import", {"count": len(cards)})
         return len(cards)
 

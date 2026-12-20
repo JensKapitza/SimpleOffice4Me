@@ -32,3 +32,7 @@ Multiple CATEGORIES and X-SIMPLEOFFICE-GROUP properties in one card now accumula
 ## Partial implementation: explicit rejection of unretainable raw properties
 
 The shared parser rejects an additional property if the existing raw-property safety filter would truncate or discard it. In bulk file import this happens during preflight, before any contact writes. The existing 4,000-character non-photo raw-line limit, separate embedded-photo limit and export filtering remain unchanged; this is an explicit failure instead of silent loss, not an increase of supported property size. Whitespace normalization, first-value labels and Android batch processing remain open.
+
+## Partial implementation: authorization preflight for file imports
+
+The existing file import now parses and validates each card once and checks all explicit target IDs against the current contact store while holding the existing contact write lock. A later inaccessible or read-only target no longer leaves earlier contacts created or updated. The error names only the record number. Manager-authorized updates and UID-less contacts remain supported. A single schema snapshot is used for the batch; writes and history still occur per contact under the lock, so storage/history failures can still leave partial progress and large files hold the write lock longer. This is not a transactional rollback, conflict-merge policy, Android batch automation or resumable import.

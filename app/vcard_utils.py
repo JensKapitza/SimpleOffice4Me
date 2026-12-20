@@ -56,6 +56,29 @@ def unfold_vcard_lines(card: str) -> list[str]:
     return lines
 
 
+def split_vcard_file(content: str) -> list[str]:
+    """Split a file into complete cards without accepting stray data."""
+    cards: list[str] = []
+    current: list[str] | None = None
+    for line in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if line.upper() == "BEGIN:VCARD":
+            if current is not None:
+                raise ValueError("nested BEGIN:VCARD is not allowed")
+            current = [line]
+        elif current is not None:
+            current.append(line)
+            if line.upper() == "END:VCARD":
+                cards.append("\r\n".join(current) + "\r\n")
+                current = None
+        elif line.strip():
+            raise ValueError("unexpected data outside vCard records")
+    if current is not None:
+        raise ValueError("unterminated vCard record")
+    if not cards:
+        raise ValueError("no vCard records found")
+    return cards
+
+
 def validate_single_vcard(card: str) -> tuple[list[str], str]:
     """Validate one complete vCard 3.0/4.0 envelope before parsing fields."""
     lines = unfold_vcard_lines(card)

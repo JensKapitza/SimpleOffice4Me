@@ -209,6 +209,36 @@ class ContactStoreTest(unittest.TestCase):
         identity = f"UID:{uid}\r\n" if uid is not None else ""
         return f"BEGIN:VCARD\r\nVERSION:4.0\r\n{identity}FN:{name}\r\nEND:VCARD\r\n"
 
+    def test_bulk_vcard_rejects_read_only_target_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            store.upsert_vcard(self._bulk_card("foreign", "Original"), "other")
+            store.share("foreign", [], "other", readers=["admin"])
+            before = store.contacts_path.read_bytes()
+            cards = "".join(self._bulk_card(f"new-{index}") for index in range(20))
+            with self.assertRaisesRegex(ValueError, "record 21; no contacts imported"):
+                store.import_vcards(cards + self._bulk_card("foreign", "Changed"), "admin")
+            self.assertEqual(before, store.contacts_path.read_bytes())
+            self.assertEqual("Original", store.get("foreign", "other")["fields"]["display_name"])
+
+    def test_bulk_vcard_preflights_before_shared_updates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            store.upsert_vcard(self._bulk_card("shared", "Original"), "other")
+            store.share("shared", ["admin"], "other")
+            store.upsert_vcard(self._bulk_card("foreign"), "other")
+            before = store.contacts_path.read_bytes()
+            changed = self._bulk_card("shared", "Changed")
+            with self.assertRaisesRegex(ValueError, "record 2; no contacts imported"):
+                store.import_vcards(changed + self._bulk_card("foreign"), "admin")
+            self.assertEqual(before, store.contacts_path.read_bytes())
+            self.assertEqual(2, store.import_vcards(changed + self._bulk_card("new"), "admin"))
+            shared = store.get("shared", "other")
+            self.assertEqual("Changed", shared["fields"]["display_name"])
+            self.assertEqual("other", shared["owner"])
+            self.assertEqual(["admin"], shared["managers"])
+            self.assertEqual("admin", store.get("new", "admin")["owner"])
+
     def test_bulk_vcard_rejects_repeated_uid_before_any_write(self):
         with tempfile.TemporaryDirectory() as temp:
             store = ContactStore(temp)
