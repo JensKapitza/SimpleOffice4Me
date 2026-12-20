@@ -26,11 +26,21 @@ class MixedIntakeTests(unittest.TestCase):
     setup = fixture.CapturePersistRouteTests
     password = setup.password
     keys = setup.keys
-    setUp = setup.setUp
     tearDown = setup.tearDown
     login = setup.login
 
     path = "/inventory/capture/intake"
+
+    def setUp(self):
+        fixture.CapturePersistRouteTests.setUp(self)
+        # These assertions intentionally check German wording. The scanner
+        # fragment and the main page now honor the same account language.
+        csrf = self.get_page().select_one('input[name="_csrf_token"]')["value"]
+        switched = self.client.post("/documents/settings/language", data={
+            "language": "de", "_csrf_token": csrf,
+        })
+        self.assertEqual(302, switched.status_code)
+        self.assertEqual("de", self.get_page().html["lang"])
 
     def get_page(self, who=None):
         page = (who or self.client).get(self.path)
@@ -492,8 +502,8 @@ class MixedIntakeTests(unittest.TestCase):
         title_sources = title.select('[data-intake-source-kind]')
         self.assertEqual(["Manuell", "Open Library", "Google Books", "OCR (mögliche Titelzeile)"],
                          [node.select_one(".badge").get_text(strip=True) for node in title_sources])
-        self.assertEqual(2, sum(node.select_one('[translate="no"]').get_text(strip=True) == "A Book: Ä Edition"
-                                for node in title_sources))
+        self.assertEqual(2, sum(node.select_one('div.text-break[translate="no"]').get_text(strip=True)
+                                == "A Book: Ä Edition" for node in title_sources))
         self.assertIn("Titel nicht eindeutig erkannt", title_sources[-1].get_text(" ", strip=True))
         edition = sources.select_one('[data-intake-source-field="edition"]')
         self.assertIn("Belegt durch Open Library",

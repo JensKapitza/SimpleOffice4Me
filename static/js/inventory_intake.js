@@ -13,6 +13,8 @@
   const openSaved = pending.querySelector('[data-intake-open-saved]');
   const status = pending.querySelector('[role="status"]');
   const tabCount = pending.querySelector('[data-intake-tab-count]');
+  const english = document.documentElement?.lang === 'en';
+  const intakeText = (de, en) => english ? en : de;
   const savedIds = new Set();
   const submit = form.querySelector('[type="submit"]');
   const nativeSaveLimitMs = 8000;
@@ -76,7 +78,7 @@
       clearTimeout(timer);
     }
   };
-  const retryNote = 'Speicherung nicht bestätigt. Bitte denselben Scan erneut speichern.';
+  const retryNote = intakeText("Speicherung nicht bestätigt. Bitte denselben Scan erneut speichern.", "Save not confirmed. Retry saving the same scan.");
 
   async function addSavedCard(id) {
     const list = document.querySelector('#intake-draft-cards');
@@ -120,7 +122,7 @@
       return;
     }
     if (editedElsewhere()) {
-      status.textContent = 'Ungespeicherte Änderungen zuerst speichern. Der neue Entwurf ist bereits gespeichert.';
+      status.textContent = intakeText("Ungespeicherte Änderungen zuerst speichern. Der neue Entwurf ist bereits gespeichert.", "Save your unsaved changes first. The new draft has already been saved.");
       return;
     }
     window.location.hash = 'draft-' + lastSaved;
@@ -182,7 +184,7 @@
     pending.hidden = false;
     picture.hidden = !input.files[0];
     showBarcode();
-    status.textContent = 'Privater Entwurf wird gespeichert …';
+    status.textContent = intakeText("Privater Entwurf wird gespeichert …", "Saving private draft …");
     if (!window.fetch) return;
     event.preventDefault();
     uploading = true;
@@ -208,7 +210,7 @@
           : nativeCapture ? retryNote : 'Speicherung nicht bestätigt. Bitte erneut speichern.';
         return;
       }
-      status.textContent = 'Privater Entwurf gespeichert';
+      status.textContent = intakeText("Privater Entwurf gespeichert", "Private draft saved");
       saved = true;
       lastSaved = parsed.draft.id;
       if (tabCount && !savedIds.has(lastSaved)) {
@@ -219,8 +221,8 @@
       }
       if (editedElsewhere()) {
         const cardVisibleInList = await addSavedCard(lastSaved);
-        status.textContent += ' · Andere Entwürfe enthalten noch ungespeicherte Änderungen.';
-        if (!cardVisibleInList) status.textContent += ' Die neue Karte konnte nicht geladen werden.';
+        status.textContent += intakeText(" · Andere Entwürfe enthalten noch ungespeicherte Änderungen.", " · Other drafts still have unsaved changes.");
+        if (!cardVisibleInList) status.textContent += intakeText(" Die neue Karte konnte nicht geladen werden.", " The new card could not be loaded.");
         openSaved.hidden = false;
         const nextToken = parsed.next_capture_token;
         if (captureToken && typeof nextToken === 'string' && /^[0-9a-f]{32}$/.test(nextToken)
@@ -233,7 +235,7 @@
           picture.replaceChildren();
           picture.hidden = code.hidden = true;
           saved = false;
-          status.textContent += ' Du kannst direkt weiterscannen.';
+          status.textContent += intakeText(" Du kannst direkt weiterscannen.", " You can keep scanning.");
         }
       } else {
         window.location.hash = 'draft-' + lastSaved;
@@ -245,7 +247,7 @@
     } finally {
       uploading = false;
       if (!saved) {
-        submit.textContent = nativeCapture ? 'Scan erneut speichern' : initialSubmitLabel;
+        submit.textContent = nativeCapture ? intakeText("Scan erneut speichern", "Retry saving scan") : initialSubmitLabel;
         lockCapture(false);
       }
     }
