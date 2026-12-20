@@ -72,7 +72,7 @@ class PwaNavigationBrowserTest(unittest.TestCase):
             thread.start()
             try:
                 base = f"http://127.0.0.1:{server.server_port}"
-                page = browser.new_page()
+                page = browser.new_page(viewport={"width": 390, "height": 840})
                 page.set_default_timeout(15000)
                 page.goto(base)
                 page.evaluate("() => navigator.serviceWorker.register('/service-worker.js')")
@@ -95,14 +95,17 @@ class PwaNavigationBrowserTest(unittest.TestCase):
                 clock_state["offline"] = True
                 page.goto(base + clock_path, wait_until="domcontentloaded")
                 self.assertIn("bestätigt keine Buchung", page.locator("body").inner_text())
+                self.assertIn("does not confirm a clock entry", page.locator('p[lang="en"]').inner_text())
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
                 self.assertEqual(0, page.locator("form").count())
                 self.assertEqual(0, clock_state["punches"])
                 clock_state["offline"] = False
-                retry = page.get_by_role("link", name="Erneut versuchen")
+                retry = page.get_by_role("link", name="Erneut versuchen / Try again")
                 self.assertGreaterEqual(retry.bounding_box()["height"], 44)
                 page.keyboard.press("Tab")
                 self.assertTrue(retry.evaluate("(link) => document.activeElement === link"))
                 page.keyboard.press("Enter")
+                self.assertEqual(0, clock_state["punches"])
                 page.get_by_role("button", name="Kommen").click()
                 self.assertIn("synthetic punch accepted", page.locator("body").inner_text())
                 self.assertEqual(1, clock_state["punches"])
