@@ -218,7 +218,7 @@ class ContactStore(ContactRecovery):
                 key = str(key).strip()
                 if not key or key.startswith("__"):
                     continue
-                normalized = str(value).strip()
+                normalized = self._field_text(key, value)
                 if normalized:
                     merged[key] = normalized
                 else:
@@ -474,7 +474,7 @@ class ContactStore(ContactRecovery):
         raw = str(line)
         if "\r" in raw or "\n" in raw:
             return ""
-        line = raw.strip()
+        line = raw.lstrip()
         if "BEGIN:VCARD" in line.upper() or "END:VCARD" in line.upper():
             return ""
         key, sep, _ = line.partition(":")
@@ -885,7 +885,7 @@ class ContactStore(ContactRecovery):
                     if any(item in {"ENCODING=B", "ENCODING=BASE64"} for item in params) or raw_value.casefold().startswith("data:image/"):
                         ContactStore._decode_embedded_photo_line(raw)
                 safe = ContactStore._safe_raw_vcard_line(raw)
-                if safe != raw.strip():
+                if safe != raw:
                     raise ValueError("vCard property cannot be preserved without loss")
                 if safe:
                     values[f"custom_vcard_{extra_index:03d}_{name.casefold()}"] = safe
@@ -954,6 +954,10 @@ class ContactStore(ContactRecovery):
         return "".join(result)
 
     @staticmethod
+    def _field_text(key: str, value: str) -> str:
+        return str(value).lstrip() if key.startswith("vcard_") and key != "vcard_uid" else str(value).strip()
+
+    @staticmethod
     def _normalize(values: dict[str, str], schema: dict[str, Any]) -> dict[str, str]:
         result: dict[str, str] = {}
         for canonical, aliases in schema.get("aliases", {}).items():
@@ -963,7 +967,7 @@ class ContactStore(ContactRecovery):
                 if str(values.get(key, "")).strip():
                     result[canonical] = str(values[key]).strip()
                     break
-        result.update({key[7:]: str(value).strip() for key, value in values.items() if key.startswith("custom_") and str(value).strip()})
+        result.update({key[7:]: ContactStore._field_text(key[7:], value) for key, value in values.items() if key.startswith("custom_") and str(value).strip()})
         return result
 
     @staticmethod
