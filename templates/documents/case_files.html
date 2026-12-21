@@ -1,0 +1,106 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% set entry = url_for('documents.case_file', case_id=case_id) if case_id else url_for('documents.case_files') %}
+<main class="container-xl py-4" id="main-content">
+  <a href="{{ url_for('documents.index') }}">{{ 'Documents' if en else 'Dokumente' }}</a>
+  <h1 class="h2">{{ 'Document cases' if en else 'Dokumentenakten' }}</h1>
+  <p>{{ 'Cases link to documents. One original can belong to multiple cases, without being moved or copied.' if en else 'Akten verknüpfen Dokumente. Ein Original kann in mehreren Akten liegen, ohne verschoben oder kopiert zu werden.' }}</p>
+  {% for message in get_flashed_messages() %}
+  <p class="alert alert-info" role="status">{{ message }}</p>
+  {% endfor %}
+  <div class="row g-4">
+    <section class="col-lg-4" aria-labelledby="own-case-files">
+      <h2 class="h5" id="own-case-files">{{ 'My cases' if en else 'Meine Akten' }}</h2>
+      <form method="post" action="{{ url_for('documents.create_case_file') }}" class="mb-3">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {% if pinned_id %}<input type="hidden" name="document" value="{{ pinned_id }}">{% endif %}
+        <label class="form-label" for="case-title">{{ 'New case name' if en else 'Name der neuen Akte' }}</label>
+        <input class="form-control mb-2" id="case-title" name="title" maxlength="{{ max_title }}" required>
+        <button class="btn btn-primary" type="submit">{{ 'Create case' if en else 'Akte anlegen' }}</button>
+      </form>
+      <ul class="list-group">
+        {% for case in cases %}
+        <li class="list-group-item">
+          <a translate="no" class="text-break" href="{{ url_for('documents.case_file', case_id=case.id, document=pinned_id or None, tag=selected_tag or None, q=query or None) }}"{% if case.id == case_id %} aria-current="page"{% endif %}>{{ case.title }}</a>
+        </li>
+        {% else %}
+        <li class="list-group-item">{{ 'No cases yet.' if en else 'Noch keine Akten.' }}</li>
+        {% endfor %}
+      </ul>
+    </section>
+    <div class="col-lg-8">
+      {% if case_id %}
+      <section class="mb-4" aria-labelledby="case-file-heading">
+        <h2 class="h4 text-break" id="case-file-heading" translate="no">{{ case_title }}</h2>
+        <p>{{ 'Visible documents in this case' if en else 'Sichtbare Dokumente in dieser Akte' }}</p>
+        <ul class="list-group">
+          {% for item in members %}
+          <li class="list-group-item d-flex flex-wrap gap-2 justify-content-between align-items-center" data-case-member>
+            <a translate="no" class="text-break" href="{{ url_for('documents.detail', document_id=item.document_id) }}">{{ item.last_path }}</a>
+            <form method="post" action="{{ url_for('documents.modify_case_documents', case_id=case_id) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="document_ids" value="{{ item.document_id }}">
+              <button class="btn btn-sm btn-outline-secondary" type="submit" name="action" value="remove" aria-label="{{ ('Unlink: ' if en else 'Verknüpfung lösen: ') ~ item.last_path }}">{{ 'Unlink only' if en else 'Nur Verknüpfung lösen' }}</button>
+            </form>
+          </li>
+          {% else %}
+          <li class="list-group-item">{{ 'No visible documents linked yet.' if en else 'Noch keine sichtbaren Dokumente verknüpft.' }}</li>
+          {% endfor %}
+        </ul>
+      </section>
+      {% endif %}
+      <section aria-labelledby="case-tag-heading">
+        <h2 class="h5" id="case-tag-heading">{{ 'Tag cloud' if en else 'Tag-Wolke' }}</h2>
+        <p class="small">{{ 'Tags filter the document list. They do not change case memberships.' if en else 'Tags filtern die Dokumentliste. Sie ändern keine Zuordnung zu einer Akte.' }}</p>
+        {% if has_more %}<p class="small">{{ 'Showing tags from the 100 most recent visible documents. Open an older document directly to add it.' if en else 'Tags aus den 100 zuletzt erfassten sichtbaren Dokumenten. Ältere Dokumente kannst du über ihre Detailseite hinzufügen.' }}</p>{% endif %}
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <a class="btn btn-sm btn-outline-secondary" href="{{ entry }}{% if pinned_id %}?document={{ pinned_id|urlencode }}{% endif %}">{{ 'Clear tag filter' if en else 'Tag-Filter aufheben' }}</a>
+          {% for title, count, key in cloud %}
+          <a class="btn btn-sm {% if key == selected_tag %}btn-primary{% else %}btn-outline-primary{% endif %} text-break"
+             href="{{ url_for('documents.case_file', case_id=case_id, tag=key, document=pinned_id or None) if case_id else url_for('documents.case_files', tag=key, document=pinned_id or None) }}"
+             {% if key == selected_tag %}aria-current="true"{% endif %} translate="no" data-case-tag>{{ title }} · {{ count }}</a>
+          {% endfor %}
+        </div>
+        <form method="get" action="{{ entry }}" class="mb-3">
+          {% if selected_tag %}<input type="hidden" name="tag" value="{{ selected_tag }}">{% endif %}
+          {% if pinned_id %}<input type="hidden" name="document" value="{{ pinned_id }}">{% endif %}
+          <label class="form-label" for="case-filter">{{ 'Filter by file name' if en else 'Nach Dateiname filtern' }}</label>
+          <div class="input-group">
+            <input id="case-filter" class="form-control" name="q" value="{{ query }}" maxlength="{{ max_title }}">
+            <button type="submit" class="btn btn-outline-primary">{{ 'Filter' if en else 'Filtern' }}</button>
+          </div>
+        </form>
+      </section>
+      {% if case_id and candidates %}
+      <form method="post" action="{{ url_for('documents.modify_case_documents', case_id=case_id) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <fieldset>
+          <legend class="h5">{{ 'Add documents' if en else 'Dokumente zuordnen' }}</legend>
+          <p class="small">{{ ('Select up to ' if en else 'Wähle bis zu ') ~ max_batch ~ (' documents at a time.' if en else ' Dokumente pro Vorgang.') }}</p>
+          {% for item in candidates %}
+          <label class="d-flex align-items-start gap-2 py-2 border-bottom text-break" data-case-candidate>
+            <input type="checkbox" class="form-check-input flex-shrink-0" name="document_ids" value="{{ item.document_id }}"
+                   {% if pinned_id == item.document_id %}checked{% endif %}>
+            <span translate="no">{{ item.last_path }}</span>
+          </label>
+          {% endfor %}
+          <button type="submit" class="btn btn-primary mt-3" name="action" value="add">{{ 'Link selected documents' if en else 'Ausgewählte Dokumente verknüpfen' }}</button>
+        </fieldset>
+      </form>
+      {% elif not case_id %}
+      <ul class="list-group" aria-label="{{ 'Matching documents' if en else 'Passende Dokumente' }}">
+        {% for item in candidates %}
+        <li class="list-group-item"><a translate="no" class="text-break" href="{{ url_for('documents.detail', document_id=item.document_id) }}">{{ item.last_path }}</a></li>
+        {% else %}
+        <li class="list-group-item">{{ 'No matching documents.' if en else 'Keine passenden Dokumente.' }}</li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p>{{ 'No further documents match the filter.' if en else 'Keine weiteren Dokumente passen zum Filter.' }}</p>
+      {% endif %}
+    </div>
+  </div>
+</main>
+{% endblock %}
