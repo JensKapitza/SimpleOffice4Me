@@ -2,12 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 {% set en = g.language == 'en' %}
-{% macro scan_decimal(cents) -%}
-  {%- if cents is none -%}–{%- else -%}
-    {%- set magnitude = cents|abs -%}
-    {{- '-' if cents < 0 else '' -}}{{- magnitude // 100 -}}{{- '.' if en else ',' -}}{{- '%02d'|format(magnitude % 100) -}}
-  {%- endif -%}
-{%- endmacro %}
+{% from 'finance/_scan_amount.html' import scan_decimal %}
 {% set labels = {
   'folio': 'Page marker' if en else 'Seitenmarke',
   'identity': 'Account / statement identifier' if en else 'Konto / Auszugskennung',
@@ -124,7 +119,7 @@
         {% for role, value in archive_structured.balances.items() %}
           <dt>{{ ('Opening balance (as printed)' if en else 'Anfangssaldo (laut Auszug)') if role == 'opening' else ('Closing balance (as printed)' if en else 'Endsaldo (laut Auszug)') }}</dt>
           <dd>{% if value %}
-            {{ scan_decimal(value.cents) }}{% if value.currency %} {{ value.currency }}{% endif %}
+            {{ scan_decimal(value.cents, en) }}{% if value.currency %} {{ value.currency }}{% endif %}
             · {{ ('PDF text' if en else 'PDF-Text') if value.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}
             · {{ 'page' if en else 'Seite' }} {{ value.page }}, {{ 'line' if en else 'Zeile' }} {{ value.line }}
             {% if value.source == 'local_ocr' %} · {{ 'Check against the scan' if en else 'Am Scan prüfen' }}{% endif %}
@@ -163,8 +158,8 @@
             <td>{{ line.cells.get('number', '–') }}</td>
             <td class="text-break">{{ line.cells.get('counterparty', '–') }} / {{ line.cells.get('counterparty_account', '–') }}</td>
             <td class="text-break">{{ line.cells.get('purpose', line.cells.get('party_and_purpose', '–')) }}</td>
-            <td>{{ scan_decimal(line.amount) }}</td>
-            {% if archive_structured.shows_balance %}<td>{{ scan_decimal(line.balance) }}</td>{% endif %}
+            <td>{{ scan_decimal(line.amount, en) }}</td>
+            {% if archive_structured.shows_balance %}<td>{{ scan_decimal(line.balance, en) }}</td>{% endif %}
             <td>{{ ('PDF text' if en else 'PDF-Text') if line.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }} · {{ line.page }} / {{ line.lines | join(', ') }}
               {% if line.warnings %}
                 <ul class="mb-0 ps-3 text-danger" aria-label="{{ 'Review notes' if en else 'Prüfhinweise' }}">

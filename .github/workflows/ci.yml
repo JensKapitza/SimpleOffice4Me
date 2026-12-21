@@ -416,6 +416,17 @@ jobs:
         run: >-
           python -m unittest -v
           tests.test_quick_search_browser.QuickSearchBrowserTests.test_saved_quick_search_document_reveals_id_only_in_desktop
+      - name: Verify global search shortcut and keyboard focus in Chromium
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = "tests.test_quick_search_browser.QuickSearchBrowserTests.test_global_search_shortcut_returns_focus_and_leaves_editor_alone"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required search keyboard acceptance did not pass")
+          PYTHON
       - name: Verify acoustic media protocol and mobile PNG round trip without uploads
         run: >-
           python -m unittest -v
