@@ -26,17 +26,18 @@ def has_disallowed_control(line: str) -> bool:
     return re.search(r"[\x00-\x08\x0a-\x1f\x7f]", line) is not None
 
 
-def name_tail_for_export(stored: str) -> str | None:
-    """Return the encoded N suffix only for a safe, dedicated storage value."""
-    if not isinstance(stored, str) or not stored.startswith("N:;;") or len(stored) > 4000:
+def structured_tail_for_export(stored: str, name: str) -> str | None:
+    """Return the encoded suffix only for the corresponding safe storage value."""
+    prefix = name + ":;;"
+    if not isinstance(stored, str) or not stored.startswith(prefix) or len(stored) > 4000:
         return None
     if has_disallowed_control(stored):
         return None
-    return stored[4:]
+    return stored[len(prefix):]
 
 
-def retain_name_tail(raw_value: str) -> str:
-    """Keep encoded additional name components, prefixes and suffixes verbatim."""
+def retain_structured_tail(raw_value: str, name: str) -> str:
+    """Keep components after the first two, including escaped separators."""
     escaped = False
     separators = 0
     for index, character in enumerate(raw_value):
@@ -48,13 +49,21 @@ def retain_name_tail(raw_value: str) -> str:
             separators += 1
             if separators == 2:
                 tail = raw_value[index + 1:]
-                if tail in {"", ";;"}:
+                if name == "N" and tail in {"", ";;"}:
                     return ""
-                stored = "N:;;" + tail
-                if name_tail_for_export(stored) is None:
-                    raise ValueError("vCard name components cannot be preserved without loss")
+                stored = name + ":;;" + tail
+                if structured_tail_for_export(stored, name) is None:
+                    raise ValueError("vCard structured components cannot be preserved without loss")
                 return stored
     return ""
+
+
+def name_tail_for_export(stored: str) -> str | None:
+    return structured_tail_for_export(stored, "N")
+
+
+def retain_name_tail(raw_value: str) -> str:
+    return retain_structured_tail(raw_value, "N")
 
 
 def split_content_line(line: str) -> tuple[str, str, str]:

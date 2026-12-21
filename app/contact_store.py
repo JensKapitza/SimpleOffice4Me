@@ -26,10 +26,10 @@ from .vcard_utils import (
     address_type_tokens,
     has_disallowed_control,
     matched_raw_property_keys,
-    name_tail_for_export,
+    structured_tail_for_export,
     property_name as vcard_property_name,
     property_signature,
-    retain_name_tail,
+    retain_structured_tail,
     safe_resource_id,
     serialize_folded,
     split_content_line,
@@ -497,7 +497,7 @@ class ContactStore(ContactRecovery):
     @staticmethod
     def _safe_stored_raw_vcard_line(key: str, line: str) -> str:
         # UID is canonical; only numbered FN slots may contain additional names.
-        safe = "" if key in {"vcard_uid", "vcard_n_tail"} else ContactStore._safe_raw_vcard_line(
+        safe = "" if key in {"vcard_uid", "vcard_n_tail", "vcard_org_tail"} else ContactStore._safe_raw_vcard_line(
             line, allow_additional_name=bool(re.fullmatch(r"vcard_(?:preserved_)?[0-9]+_fn", key))
         )
         return safe if safe == line else ""
@@ -532,11 +532,11 @@ class ContactStore(ContactRecovery):
     def photo(self, contact_id: str, actor: str = "") -> tuple[bytes, str]:
         """Decode a safe raster PHOTO property retained from a vCard."""
         fields = self.get(contact_id, actor).get("fields", {})
-        raw = next((str(value) for key, value in fields.items() if key.startswith("vcard_") and key not in {"vcard_uid", "vcard_n_tail"} and self._vcard_property_name(str(value)) == "PHOTO"), "")
+        raw = next((str(value) for key, value in fields.items() if key.startswith("vcard_") and key not in {"vcard_uid", "vcard_n_tail", "vcard_org_tail"} and self._vcard_property_name(str(value)) == "PHOTO"), "")
         return self._decode_embedded_photo_line(raw)
 
     def has_photo(self, contact: dict[str, Any]) -> bool:
-        return any(key.startswith("vcard_") and key not in {"vcard_uid", "vcard_n_tail"} and self._vcard_property_name(str(value)) == "PHOTO" for key, value in contact.get("fields", {}).items())
+        return any(key.startswith("vcard_") and key not in {"vcard_uid", "vcard_n_tail", "vcard_org_tail"} and self._vcard_property_name(str(value)) == "PHOTO" for key, value in contact.get("fields", {}).items())
 
     @staticmethod
     def _vcard_property_name(line: str) -> str:
@@ -570,13 +570,12 @@ class ContactStore(ContactRecovery):
                     continue
                 if raw and not (self._vcard_property_name(raw) == "ADR" and contact.get("addresses")):
                     extras.append(raw)
-        org = value("company")
-        if fields.get("department"):
-            org += ";" + value("department")
+        org_tail = structured_tail_for_export(fields.get("vcard_org_tail", ""), "ORG")
+        org = value("company") + (";" + value("department") if fields.get("department") or org_tail is not None else "") + (";" + org_tail if org_tail is not None else "")
 
         external_uid = str(fields.get("vcard_uid") or contact["contact_id"]).replace("\r", "").replace("\n", "")
         birthday = vcard4_birthday(fields.get("birthday")) or value("birthday")
-        name_tail = name_tail_for_export(fields.get("vcard_n_tail", "")) or ";;"
+        name_tail = structured_tail_for_export(fields.get("vcard_n_tail", ""), "N") or ";;"
         raw_lines = [
             "BEGIN:VCARD", "VERSION:4.0", f"UID:{external_uid}", f"FN:{value('display_name')}",
             f"N:{value('last_name')};{value('first_name')};{name_tail}",
@@ -742,7 +741,7 @@ class ContactStore(ContactRecovery):
         """Keep fields a CardDAV client could not see or cannot represent."""
         merged = dict(incoming)
         field_policy = {
-            "first_name": "name", "last_name": "name", "department": "department", "vcard_n_tail": "name",
+            "first_name": "name", "last_name": "name", "department": "department", "vcard_n_tail": "name", "vcard_org_tail": "department",
         }
         existing_raw = {key: safe for key, value in existing.items()
                         if key.startswith("vcard_") and (safe := self._safe_stored_raw_vcard_line(key, value))}
@@ -754,7 +753,7 @@ class ContactStore(ContactRecovery):
             if key == "vcard_uid" or (key in merged and not key.startswith("vcard_")):
                 merged.setdefault(key, value)
                 continue
-            if key.startswith("vcard_") and key != "vcard_n_tail":
+            if key.startswith("vcard_") and key not in {"vcard_n_tail", "vcard_org_tail"}:
                 safe = existing_raw.get(key)
                 if key in matched_keys:
                     continue
@@ -780,7 +779,7 @@ class ContactStore(ContactRecovery):
                 merged[target] = value
                 continue
             policy_key = field_policy.get(key, key)
-            if key in set(VCARD_EXTENSION_FIELDS.values()) or policy_key not in released or (key == "department" and "company" not in released):
+            if key in set(VCARD_EXTENSION_FIELDS.values()) or policy_key not in released or (key in {"department", "vcard_org_tail"} and "company" not in released) or (key == "vcard_org_tail" and key not in merged and structured_tail_for_export(value, "ORG") is None):
                 merged[key] = value
         return merged
 
@@ -832,7 +831,7 @@ class ContactStore(ContactRecovery):
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["last_name"] = parts[0] if parts else ""
                 values["first_name"] = parts[1] if len(parts) > 1 else ""
-                if (tail := retain_name_tail(raw_value)):
+                if (tail := retain_structured_tail(raw_value, "N")):
                     values["custom_vcard_n_tail"] = tail
             elif name == "NICKNAME" and "nickname" not in values:
                 values["nickname"] = value
@@ -846,6 +845,8 @@ class ContactStore(ContactRecovery):
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["company"] = parts[0] if parts else ""
                 values["department"] = parts[1] if len(parts) > 1 else ""
+                if (tail := retain_structured_tail(raw_value, "ORG")):
+                    values["custom_vcard_org_tail"] = tail
             elif name == "TITLE" and "title" not in values:
                 values["title"] = value
             elif name == "ROLE" and "role" not in values:
