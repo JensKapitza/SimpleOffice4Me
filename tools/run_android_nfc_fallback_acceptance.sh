@@ -50,7 +50,20 @@ if [[ -z "$serial" ]]; then
   if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
     sudo chown "$(id -u):$(id -g)" /dev/kvm
   fi
-  timeout 480 "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
+  # Retry only the known unreadable SDK archive before starting the AVD.
+  sdk_log=$(mktemp "${RUNNER_TEMP:?}/sdk-install.XXXXXXXX")
+  if timeout 480 "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image" 2>&1 | tee "$sdk_log"; then
+    rm -f -- "$sdk_log"
+  else
+    sdk_status=$?
+    if ! grep -Fq 'Google APIs Intel x86_64 Atom System Image: Error on ZipFile unknown archive.' "$sdk_log"; then
+      rm -f -- "$sdk_log"
+      exit "$sdk_status"
+    fi
+    rm -f -- "$sdk_log"
+    echo 'Retrying the same Android SDK system-image installation once after an unreadable archive.' >&2
+    timeout 240 "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image"
+  fi
   timeout 30 adb start-server
   export ANDROID_USER_HOME
   ANDROID_USER_HOME="$(mktemp -d "${RUNNER_TEMP:?}/nfc-android.XXXXXX")"
