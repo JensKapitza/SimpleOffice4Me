@@ -74,6 +74,9 @@ oder IMPP-Eigenschaft, wird diese Entfernung übernommen. Nicht standardisierte
 serverseitige Erweiterungen bleiben dagegen erhalten. Felder, die durch die
 vCard-Freigabepolitik verborgen sind, werden durch einen CardDAV-`PUT` niemals
 gelöscht.
+Bekannte SimpleOffice-Erweiterungen unterliegen auch bei Speicherung als
+vCard-Rohfeld der jeweiligen spezifischen Feldfreigabe; die Freigabe für
+unbekannte Eigenschaften ersetzt diese nicht.
 
 Grundlage sind vCard 4.0 nach RFC 6350 und CardDAV nach RFC 6352.
 
