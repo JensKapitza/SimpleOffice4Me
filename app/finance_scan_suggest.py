@@ -11,7 +11,7 @@ from .finance_statement_scan import read_folio
 _DATE = re.compile(r"[0-9]{2}\.[0-9]{2}\.[0-9]{4}")
 _STRUCTURE_LABELS = {
     "identity": re.compile(r"^(?:konto\s+|iban\b|auszug(?:snummer)?\s+|beleg-nr\.)", re.I),
-    "balance": re.compile(r"^(?:anfangssaldo|endsaldo|neuer saldo|vortrag|übertrag|saldo)\b", re.I),
+    "balance": re.compile(r"^(?:anfangssaldo|endsaldo|neuer saldo|zwischensaldo|saldovortrag|vortrag|übertrag|uebertrag|saldo)\b", re.I),
 }
 
 

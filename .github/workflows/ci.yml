@@ -369,6 +369,8 @@ jobs:
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_and_desktop_group_export_and_private_folder_save",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_and_desktop_show_distinct_new_balance_regions",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_template_survives_page_switch",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_structured_columns_follow_the_physical_page",
@@ -472,6 +474,10 @@ jobs:
         env:
           SIMPLEOFFICE_PRIVATE_CLOCK_LOGIN_BROWSER: '1'
         run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_private_clock_bookmark_returns_using_keyboard_after_language_switch
+      - name: Verify the private timer stop link at mobile and desktop widths
+        env:
+          SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER: '1'
+        run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_revoked_timer_owner_can_reach_stop_link_with_keyboard_on_mobile_and_desktop
       - name: Validate rendered folder-picker HTML5
         shell: bash
         run: |
