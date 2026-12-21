@@ -369,3 +369,28 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             expect(second).to_be_visible()
             expect(third).to_be_hidden()
             self.assertEqual([confirm_url], requests)
+
+    def test_mobile_confirmation_keeps_open_filter_and_focuses_status(self):
+        with sync_playwright() as playwright, self._mobile_context(playwright) as context:
+            page = context.new_page()
+            self._sign_in(page)
+            card = self._scan(page, FIRST, 1)
+            card.locator('input[name="title"]').fill("Bestätigt und ausgefiltert")
+            card.locator('select[name="kind"]').select_option("book")
+            state = page.locator("#intake-draft-state")
+            state.select_option("open")
+            expect(card).to_be_visible()
+            page.evaluate("window.sameIntakePage = true")
+
+            card.locator("[data-intake-confirm]").press("Enter")
+
+            expect(card).to_be_hidden()
+            expect(card).to_have_attribute("data-intake-draft-state", "confirmed")
+            expect(state).to_have_value("open")
+            summary = page.locator("#intake-confirmation-summary")
+            expect(summary).to_have_text("Exemplar gespeichert. Der aktuelle Filter blendet die Karte aus.")
+            expect(summary).to_be_focused()
+            self.assertTrue(page.evaluate("window.sameIntakePage"))
+
+            state.select_option("confirmed")
+            expect(card.get_by_role("link", name="Inventareintrag öffnen")).to_be_visible()
