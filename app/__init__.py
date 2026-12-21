@@ -607,6 +607,10 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.amazon_purchase_preview":
+        from .finance_amazon_preview import limit_amazon_preview_request
+
+        limit_amazon_preview_request()
     if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_sample":
         from .finance_scan_sample import limit_scan_sample_request
 
