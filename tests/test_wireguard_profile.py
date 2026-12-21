@@ -105,6 +105,32 @@ class WireGuardProfileTests(unittest.TestCase):
         with self.assertRaises(ProfileError):
             update_profile(profile, {}, [{**profile.peers[0], "Endpoint": "vpn.example.test:0"}])
 
+    def test_existing_draft_lookup_rejects_untrusted_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            store = DraftStore(root / "drafts")
+            draft_id = store.create(12, VALID)
+            original = store.directory / f"{draft_id}.json"
+            external = root / "external.json"
+            external.write_bytes(original.read_bytes())
+            linked_id = "a" * 32 if draft_id != "a" * 32 else "b" * 32
+            link = store.directory / f"{linked_id}.json"
+            link.symlink_to(external)
+            missing_id = "c" * 32 if draft_id != "c" * 32 else "d" * 32
+            for invalid in ("../external", str(external), missing_id, linked_id):
+                for operation in (store.read, store.delete):
+                    with self.subTest(draft_id=invalid, operation=operation.__name__), self.assertRaises(ProfileError):
+                        operation(invalid, 12)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(original.read_bytes(), external.read_bytes())
+            with self.assertRaises(ProfileError):
+                store.delete(draft_id, 13)
+            self.assertEqual(VALID, store.read(draft_id, 12))
+            store.delete(draft_id, 12)
+            self.assertFalse(original.exists())
+            with self.assertRaises(ProfileError):
+                store.read(draft_id, 12)
+
     def test_drafts_are_private_short_lived_and_scoped_to_creator(self):
         with tempfile.TemporaryDirectory() as directory:
             now = [1000.0]

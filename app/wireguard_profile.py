@@ -291,10 +291,15 @@ class DraftStore:
             raise ProfileError("Unsafe draft storage")
         self._purge()
 
-    def _path(self, draft_id: str) -> Path:
+    def _existing_path(self, draft_id: str) -> Path:
         if not _DRAFT_ID.fullmatch(draft_id):
             raise ProfileError("Invalid draft")
-        return self.directory / f"{draft_id}.json"
+        # Match an opaque ID to a server-side directory entry; never construct
+        # a filesystem path from a request parameter.
+        for path in self.directory.glob("*.json"):
+            if path.stem == draft_id and not path.is_symlink() and path.is_file():
+                return path
+        raise ProfileError("Draft is unavailable")
 
     def _purge(self, maximum: int = MAX_DRAFTS) -> None:
         cutoff = self.clock() - DRAFT_TTL_SECONDS
@@ -311,7 +316,7 @@ class DraftStore:
         self._prepare()
         self._purge(MAX_DRAFTS - 1)
         draft_id = secrets.token_hex(16)
-        destination = self._path(draft_id)
+        destination = self.directory / f"{draft_id}.json"
         temporary = self.directory / f".{draft_id}.tmp"
         content = json.dumps({"owner": int(owner_id), "created": self.clock(),
                               "payload": payload.decode("utf-8-sig")}, ensure_ascii=False).encode("utf-8")
@@ -329,7 +334,9 @@ class DraftStore:
 
     def read(self, draft_id: str, owner_id: int) -> bytes:
         self._prepare()
-        path = self._path(draft_id)
+        return self._read_path(self._existing_path(draft_id), owner_id)
+
+    def _read_path(self, path: Path, owner_id: int) -> bytes:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, UnicodeDecodeError) as exc:
@@ -342,5 +349,7 @@ class DraftStore:
         return payload.encode("utf-8")
 
     def delete(self, draft_id: str, owner_id: int) -> None:
-        self.read(draft_id, owner_id)
-        self._path(draft_id).unlink(missing_ok=True)
+        self._prepare()
+        path = self._existing_path(draft_id)
+        self._read_path(path, owner_id)
+        path.unlink(missing_ok=True)
