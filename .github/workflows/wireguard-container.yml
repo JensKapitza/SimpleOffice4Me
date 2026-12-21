@@ -1,0 +1,46 @@
+name: WireGuard container acceptance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/wireguard-container.yml'
+      - 'deploy/wireguard/**'
+      - 'tools/smoke_simpleoffice_wireguard.sh'
+      - 'tests/test_wireguard_container.py'
+      - 'Dockerfile'
+      - 'deploy/docker/entrypoint.sh'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/wireguard-container.yml'
+      - 'deploy/wireguard/**'
+      - 'tools/smoke_simpleoffice_wireguard.sh'
+      - 'tests/test_wireguard_container.py'
+      - 'Dockerfile'
+      - 'deploy/docker/entrypoint.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wireguard-container-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated:
+    name: Ordinary SimpleOffice through an isolated WireGuard client
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the parser and fail-closed policy
+        run: python3 -m unittest discover -s tests -p test_wireguard_container.py -v
+      - name: Check that the Linux runner supports WireGuard
+        run: sudo modprobe wireguard
+      - name: Build the normal application image without publishing it
+        run: docker build --tag simpleoffice-wireguard-acceptance:local .
+      - name: Reach the login only through the tunnel and stop it
+        run: bash tools/smoke_simpleoffice_wireguard.sh simpleoffice-wireguard-acceptance:local
