@@ -392,19 +392,32 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
                         self.assertTrue(page.evaluate("window.originalIntakePage"))
                         self.assertEqual([intake_url], writes)
                         self.assertEqual(1, len(pending))
-                        with page.expect_navigation(wait_until="domcontentloaded"):
-                            route = pending.pop()
-                            response = route.fetch()
-                            route.fulfill(response=response)
-                            self.assertEqual(201, response.status)
+                        # Saving first changes the URL fragment, then reloads the document.
+                        # A same-document navigation is not proof deferred handlers are ready.
+                        before_reload = page.evaluate("performance.timeOrigin")
+                        route = pending.pop()
+                        response = route.fetch()
+                        route.fulfill(response=response)
+                        self.assertEqual(201, response.status)
+                        page.wait_for_function(
+                            """before => performance.timeOrigin !== before &&
+                                location.pathname === "/inventory/capture/intake" &&
+                                performance.getEntriesByType("navigation")[0]
+                                    ?.domContentLoadedEventEnd > 0""",
+                            arg=before_reload,
+                        )
                         expect(page.locator("article[id^=draft-]")).to_have_count(start_count + 1)
                         expect(page.locator("html")).to_have_attribute("lang", "de")
                         if nav_toggle.is_visible() and nav_toggle.get_attribute("aria-expanded") != "true":
                             nav_toggle.press("Enter")
                         langform.locator('select[name="language"]').select_option("en")
-                        with page.expect_navigation(wait_until="domcontentloaded"):
+                        with page.expect_response(
+                            lambda response: response.url == language_url and response.request.method == "POST"
+                        ) as changed:
                             apply.press("Enter")
+                        self.assertEqual(204, changed.value.status)
                         expect(page.locator("html")).to_have_attribute("lang", "en")
+                        self.assertEqual(intake_url, page.url.split("#", 1)[0])
                         expect(page.locator("article[id^=draft-]")).to_have_count(start_count + 1)
                         self.assertEqual([intake_url, language_url], writes)
                     finally:
