@@ -263,6 +263,16 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                 ))).to_be_focused()
                                 page.keyboard.press("Enter")
                                 expect(page.locator("[data-case-member]")).to_contain_text("rechnung-a.txt")
+                                download_button = page.get_by_role("button", name=(
+                                    "Akte als ZIP herunterladen" if language == "de" else "Download case as ZIP"
+                                ))
+                                with page.expect_download() as downloaded:
+                                    download_button.press("Enter")
+                                download = downloaded.value
+                                self.assertEqual(f"Testakte {language}.zip", download.suggested_filename)
+                                with ZipFile(download.path()) as archive:
+                                    self.assertEqual(["rechnung-a.txt"], archive.namelist())
+                                    self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
                                 self.assertLessEqual(page.locator("body").evaluate("(body) => body.scrollWidth"),
                                                      width + 2)
                             finally:
