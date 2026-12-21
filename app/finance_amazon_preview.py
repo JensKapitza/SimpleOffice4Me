@@ -4,6 +4,7 @@ import csv
 from dataclasses import dataclass
 from datetime import date
 import hashlib
+import json
 from io import StringIO
 import re
 import shutil
@@ -99,6 +100,49 @@ def parse_orders(payload: bytes) -> OrderPreview:
     raise AmazonPreviewError("csv_format")
 
 
+def _unique_json_fields(pairs):
+    record = {}
+    for key, value in pairs:
+        if key in record:
+            raise AmazonPreviewError("json_format")
+        record[key] = value
+    return record
+
+
+def parse_physical_orders(payload: bytes) -> OrderPreview:
+    """Read an extracted Amazon Data Portability Physical Orders JSON array."""
+    if not payload or len(payload) > CSV_LIMIT:
+        raise AmazonPreviewError("order_size")
+    try:
+        records = json.loads(payload.decode("utf-8-sig"), object_pairs_hook=_unique_json_fields)
+    except (UnicodeError, ValueError, RecursionError):
+        raise AmazonPreviewError("json_format") from None
+    if not isinstance(records, list):
+        raise AmazonPreviewError("json_format")
+    if len(records) > _MAX_ROWS:
+        raise AmazonPreviewError("csv_rows")
+    groups: dict[str, tuple[set[str], int]] = {}
+    unknown = 0
+    for row in records:
+        if not isinstance(row, dict) or row.get("marketplace") != "DE":
+            unknown += 1
+            continue
+        identifier, placed = row.get("orderId"), row.get("orderDate")
+        event = row.get("eventDate")
+        day = _order_day(placed) if isinstance(placed, str) else ""
+        if (not isinstance(identifier, str) or not _ORDER_ID.fullmatch(identifier)
+                or not day or not isinstance(event, str) or not _order_day(event)):
+            unknown += 1
+            continue
+        days, count = groups.get(identifier, (set(), 0))
+        days.add(day)
+        groups[identifier] = (days, count + 1)
+    return OrderPreview(tuple(
+        Order(identifier, next(iter(days)) if len(days) == 1 else "", rows)
+        for identifier, (days, rows) in groups.items()
+    ), unknown)
+
+
 def match_pdf_text(text: str, known_ids: set[str]) -> tuple[str, str, str]:
     """Only explicit order labels may yield a unique proposal; amount and filename do not."""
     refs = set(_ORDER_LABEL.findall(text))
@@ -163,7 +207,9 @@ def amazon_purchase_preview():
         return show(error="busy", status=503)
     try:
         try:
-            preview = parse_orders(orders[0].stream.read(CSV_LIMIT + 1))
+            data = orders[0].stream.read(CSV_LIMIT + 1)
+            parser = parse_physical_orders if orders[0].filename.lower().endswith(".json") else parse_orders
+            preview = parser(data)
         except AmazonPreviewError as exc:
             return show(error=str(exc), status=400)
         known_ids = {order.id for order in preview.orders}

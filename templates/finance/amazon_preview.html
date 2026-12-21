@@ -3,10 +3,12 @@
 {% block body %}
 {% set en = g.language == 'en' %}
 {% set labels = {
-  'invalid': ('Select one order CSV and up to six PDFs.', 'Wähle eine Bestell-CSV und bis zu sechs PDFs.'),
+  'invalid': ('Select one order file and up to six PDFs.', 'Wähle eine Bestelldatei und bis zu sechs PDFs.'),
   'csv_size': ('CSV is empty or over 4 MiB.', 'Die CSV ist leer oder größer als 4 MiB.'),
+  'order_size': ('Order file is empty or over 4 MiB.', 'Die Bestelldatei ist leer oder größer als 4 MiB.'),
+  'json_format': ('Select the extracted JSON for physical orders.', 'Wähle die entpackte JSON-Datei für physische Bestellungen.'),
   'csv_format': ('No supported order column in the CSV.', 'Keine unterstützte Bestellspalte in der CSV.'),
-  'csv_rows': ('Too many rows. Choose a smaller CSV.', 'Zu viele Zeilen. Wähle eine kleinere CSV.'),
+  'csv_rows': ('Too many rows. Choose a smaller order file.', 'Zu viele Zeilen. Wähle eine kleinere Bestelldatei.'),
   'busy': ('A preview is running. Please try again.', 'Eine Vorschau läuft bereits. Bitte erneut versuchen.'),
   'suggested': ('Matching labeled order reference', 'Passende beschriftete Bestellreferenz'),
   'ambiguous': ('Several order references; review', 'Mehrere Bestellreferenzen; bitte prüfen'),
@@ -17,22 +19,22 @@
 <main id="main-content" class="container-xl py-4">
   <a href="{{ url_for('.index') }}">{{ 'Back to Finances' if en else 'Zurück zu Finanzen' }}</a>
   <h1 class="h2 mt-3">{{ 'Amazon purchases: import preview' if en else 'Amazon-Einkäufe: Importvorschau' }}</h1>
-  <p>{{ 'Select your extracted order CSV and optional invoice or credit-note PDFs. Nothing is booked or archived.' if en else 'Wähle deine entpackte Bestell-CSV und bei Bedarf Rechnungen oder Gutschriften als PDF. Es wird nichts gebucht oder archiviert.' }}</p>
+  <p>{{ 'Select your extracted order CSV or Physical Orders JSON and optional invoice or credit-note PDFs. Nothing is booked or archived.' if en else 'Wähle eine entpackte Bestell-CSV oder die JSON-Datei für physische Bestellungen und bei Bedarf Rechnungen oder Gutschriften als PDF. Es wird nichts gebucht oder archiviert.' }}</p>
   <p><a href="https://www.amazon.de/hz/privacy-central/data-requests/preview.html" rel="noreferrer">{{ 'Request order data from Amazon.de' if en else 'Bestelldaten bei Amazon.de anfordern' }}</a></p>
   {% if error %}<p role="alert" class="alert alert-danger">{{ labels[error][0 if en else 1] }}</p>{% endif %}
   <form method="post" enctype="multipart/form-data" action="{{ url_for('.amazon_purchase_preview') }}" class="vstack gap-3 mb-4">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-    <div><label class="form-label" for="amazon-order-csv">{{ 'Order CSV (up to 4 MiB)' if en else 'Bestell-CSV (bis 4 MiB)' }}</label>
-      <input id="amazon-order-csv" class="form-control" type="file" name="orders" accept=".csv,text/csv" required></div>
+    <div><label class="form-label" for="amazon-order-csv">{{ 'Order file, CSV or JSON (up to 4 MiB)' if en else 'Bestelldatei, CSV oder JSON (bis 4 MiB)' }}</label>
+      <input id="amazon-order-csv" class="form-control" type="file" name="orders" accept=".csv,.json,text/csv,application/json" required></div>
     <div><label class="form-label" for="amazon-invoices">{{ 'Invoice PDFs (optional, up to 6, 3 MiB each)' if en else 'Rechnungs-PDFs (optional, bis zu 6, je 3 MiB)' }}</label>
       <input id="amazon-invoices" class="form-control" type="file" name="pdfs" accept=".pdf,application/pdf" multiple></div>
     <button class="btn btn-primary align-self-start" type="submit">{{ 'Compare files' if en else 'Dateien abgleichen' }}</button>
   </form>
   {% if orders %}
   <h2 class="h4">{{ 'Orders found' if en else 'Gefundene Bestellungen' }} ({{ orders.orders|length }})</h2>
-  {% if orders.unknown_rows %}<p>{{ 'Rows not assigned:' if en else 'Nicht zugeordnete CSV-Zeilen:' }} {{ orders.unknown_rows }}</p>{% endif %}
+  {% if orders.unknown_rows %}<p>{{ 'Records not assigned:' if en else 'Nicht zugeordnete Datensätze:' }} {{ orders.unknown_rows }}</p>{% endif %}
   {% if orders.orders|length > 100 %}<p>{{ 'Showing the first 100 orders; comparisons use all parsed orders.' if en else 'Die ersten 100 Bestellungen werden angezeigt. Der Abgleich verwendet alle gelesenen Bestellungen.' }}</p>{% endif %}
-  <ul>{% for order in orders.orders[:100] %}<li><code>{{ order.id }}</code> · {{ order.day or '—' }} · {{ order.rows }} {{ 'CSV rows' if en else 'CSV-Zeilen' }}</li>{% endfor %}</ul>
+  <ul>{% for order in orders.orders[:100] %}<li><code>{{ order.id }}</code> · {{ order.day or '—' }} · {{ order.rows }} {{ 'source records' if en else 'Quelldatensätze' }}</li>{% endfor %}</ul>
   {% if documents %}
   <h2 class="h4">{{ 'Selected documents' if en else 'Ausgewählte Belege' }}</h2>
   <p>{{ 'Text references are suggestions only. Scans without a text layer are not analyzed here.' if en else 'Eine Bestellreferenz aus dem Text ist ein Vorschlag. Scans ohne Textschicht werden hier nicht ausgewertet.' }}</p>

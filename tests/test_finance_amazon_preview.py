@@ -1,12 +1,13 @@
 """Synthetic Amazon private order and invoice preview acceptance."""
 
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from app.finance_amazon_preview import CSV_LIMIT, AmazonPreviewError, match_pdf_text, parse_orders
+from app.finance_amazon_preview import CSV_LIMIT, AmazonPreviewError, match_pdf_text, parse_orders, parse_physical_orders
 
 
 FIRST = "305-1234567-1234567"
@@ -39,6 +40,19 @@ class AmazonPreviewCoreTests(unittest.TestCase):
         for data in (b"", b"x" * (CSV_LIMIT + 1), b"wrong,header\nbogus,other", b"Order ID\n\xff"):
             with self.subTest(length=len(data)), self.assertRaises(AmazonPreviewError):
                 parse_orders(data)
+
+    def test_physical_orders_json_keeps_missing_ids_unmatched_and_never_uses_event_date(self):
+        day = {"marketplace": "DE", "orderDate": "2026-12-01T10:00:00Z",
+               "eventDate": "2026-12-03T10:00:00Z"}
+        records = [{**day, "orderId": FIRST, "productName": "not exported"},
+                   {**day, "orderId": FIRST}, day,
+                   {**day, "marketplace": "FR", "orderId": SECOND}]
+        result = parse_physical_orders(json.dumps(records).encode())
+        self.assertEqual([(FIRST, "2026-12-01", 2)], [(o.id, o.day, o.rows) for o in result.orders])
+        self.assertEqual(2, result.unknown_rows)
+        self.assertNotIn("not exported", repr(result))
+        with self.assertRaises(AmazonPreviewError):
+            parse_physical_orders(b'[{"marketplace":"DE","marketplace":"FR"}]')
 
     def test_pdf_only_explicit_unique_reference_creates_a_proposal(self):
         ids = {FIRST, SECOND}
@@ -112,3 +126,15 @@ class AmazonPreviewHttpTests(unittest.TestCase):
         self.assertNotIn("sensitive-private-title", body)
         self.assertFalse(any(self.root.rglob("*.pdf")))
         reader.assert_called_once()
+
+    def test_preview_accepts_extracted_physical_orders_json(self):
+        day = {"marketplace": "DE", "orderDate": "2026-12-01T10:00:00Z",
+               "eventDate": "2026-12-03T10:00:00Z"}
+        payload = json.dumps([{**day, "orderId": FIRST}, day]).encode()
+        response = self.client.post(self.url, data={"orders": (io.BytesIO(payload), "physical-orders.json")},
+                                    headers={"X-CSRF-Token": "m" * 40})
+        self.assertEqual(200, response.status_code)
+        body = response.get_data(as_text=True)
+        self.assertIn(FIRST, body)
+        self.assertIn("Nicht zugeordnete Datensätze: 1", body)
+        self.assertNotIn("2026-12-03", body)
