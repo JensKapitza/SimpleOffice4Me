@@ -36,7 +36,7 @@ class VcardStructuredOrganizationTests(unittest.TestCase):
         fields = {"display_name": "Synthetic", "company": "First", "department": "Dept"}
         contact = {"contact_id": "synthetic", "fields": fields}
         with patch.object(store, "get", return_value=contact), patch.object(
-            store, "vcard_export_fields", return_value=set(VCARD_EXPORT_FIELDS)
+            store, "vcard_export_fields", side_effect=lambda: set(VCARD_EXPORT_FIELDS)
         ):
             for invalid in ("ORG:;;a\r\nUID:other", "ORG:;;a\x00", "N:;;secret", "X-PRIVATE:secret", "ORG:;;" + "x" * 4000):
                 with self.subTest(invalid=invalid[:30]):
