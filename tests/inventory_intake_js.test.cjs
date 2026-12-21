@@ -23,6 +23,7 @@ function harness({scope, initialChoice} = {}) {
   const openSaved = node({hidden: true});
   const captureToken = node({value: 'stable-token'});
   let dirty = false;
+  let editedFields = [];
   const picture = node({hidden: true, children: [], replaceChildren(...children) { this.children = children; }});
   let choice = initialChoice ?? null;
   const batch = scope ? node({value: '', disabled: true, dataset: {intakeBatchScope: scope}, options: ['', 'one', 'two']
@@ -57,14 +58,14 @@ function harness({scope, initialChoice} = {}) {
       get(key) { return key === 'location_id' ? this.location : this.token; }
       set(key, value) { assert.equal(key, 'location_id'); this.location = value; }
     },
-    document: {querySelector: key => key.includes('data-so-dirty') ? dirty : map[key], querySelectorAll: () => [], createElement: tag => {
+    document: {querySelector: key => key.includes('data-so-dirty') ? dirty : map[key], querySelectorAll: selector => selector.includes('input:not') ? editedFields : [], createElement: tag => {
       const context = {draws: [], drawImage(...args) { this.draws.push(args); }};
       return node({tag, context, attributes: {}, setAttribute(key, value) { this.attributes[key] = value; },
         getContext: () => context});
     }}};
   runInNewContext(script, ctx);
   return {input, form, pending, picture, status, tabCount, calls, location, barcode, code, codeLabel, openSaved, scan, submit, timers,
-    batch, getChoice: () => choice, setDirty(on = true) { dirty = on; }, ack: data => request(data),
+    batch, getChoice: () => choice, setDirty(on = true) { dirty = on; }, setEditedFields(fields) { editedFields = fields; }, ack: data => request(data),
     setBitmapSize(width, height) { decodedWidth = width; decodedHeight = height; },
     setDecode(callback) { decode = callback; }};
 }
@@ -139,6 +140,24 @@ test('barcode-only capture waits with text, never fabricates image', async () =>
   ui.ack({ok: true, json: async () => ({ok: true, draft: {id: 'b'.repeat(32)}})});
   await saving;
   assert.equal(ui.location.hash, 'draft-' + 'b'.repeat(32));
+});
+
+test('capture preserves an early edit even without a dirty-event marker', async () => {
+  for (const field of [
+    {tagName: 'INPUT', type: 'text', value: 'early edit', defaultValue: ''},
+    {tagName: 'SELECT', value: 'book', options: [{value: ''}, {value: 'book'}]},
+  ]) {
+    const ui = harness();
+    ui.input.files = [];
+    ui.barcode.value = '9780140328721';
+    ui.setEditedFields([field]);
+    const saving = ui.form.handlers.submit({preventDefault() {}});
+    ui.ack({ok: true, json: async () => ({ok: true, draft: {id: 'c'.repeat(32)}, next_capture_token: 'a'.repeat(32)})});
+    await saving;
+    assert.equal(ui.location.reloads, 0);
+    assert.equal(ui.scan.disabled, false);
+    assert.match(ui.status.textContent, /ungespeicherte Änderungen/);
+  }
 });
 
 test('native capture submits once and does not reload away another draft edit', async () => {

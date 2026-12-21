@@ -25,7 +25,17 @@
   let uploading = false;
   let saved = false;
   let lastSaved = '';
-  const editedElsewhere = () => document.querySelector('[data-intake-editor][data-so-dirty="1"]');
+  // A restored or early edit may predate the deferred dirty-event listeners.
+  // Never reload over a draft whose live controls differ from its server values.
+  const editedElsewhere = () => Boolean(document.querySelector('[data-intake-editor][data-so-dirty="1"]')) ||
+    Array.from(document.querySelectorAll('[data-intake-editor] input:not([type="hidden"]), [data-intake-editor] select')).some(field => {
+      if (field.tagName === 'SELECT') {
+        const initial = Array.from(field.options).find(option => option.defaultSelected) || field.options[0];
+        return field.value !== (initial?.value ?? '');
+      }
+      if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked;
+      return field.value !== field.defaultValue;
+    });
   const batchKey = 'simpleoffice.intake.batch-location';
   if (batch) {
     const scope = batch.dataset.intakeBatchScope;
