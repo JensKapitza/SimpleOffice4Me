@@ -139,6 +139,59 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual("E2E-CAMT", row["end_to_end_id"])
         self.assertEqual("MANDATE-1", row["mandate_id"])
 
+    def test_camt_optional_counterparty_requires_unambiguous_direct_identity(self):
+        sender = "DE12500105170648489890"
+        other = "DE44500105175407324931"
+        account = f"<DbtrAcct><Id><IBAN>{sender}</IBAN></Id></DbtrAcct>"
+        other_account = f"<DbtrAcct><Id><IBAN>{other}</IBAN></Id></DbtrAcct>"
+        related = f"<RltdPties><Dbtr><Nm>Sender</Nm></Dbtr>{account}</RltdPties>"
+        for fragment in (
+            f"<RltdPties>{account}{other_account}</RltdPties>",
+            f"<RltdPties><DbtrAcct><Id><IBAN>{sender}</IBAN></Id><Id><IBAN>{other}</IBAN></Id></DbtrAcct></RltdPties>",
+            f"<RltdPties><DbtrAcct><Id><IBAN>{sender}</IBAN><IBAN>{other}</IBAN></Id></DbtrAcct></RltdPties>",
+            f"<RltdPties><DbtrAcct><Id><Othr><Id>123</Id><IBAN>{sender}</IBAN></Othr></Id></DbtrAcct></RltdPties>",
+            f"<RltdPties><DbtrAcct><Id><IBAN>{sender}<X/></IBAN></Id></DbtrAcct></RltdPties>",
+            related + f"<RltdPties>{other_account}</RltdPties>",
+            f"<Prtry>{related}</Prtry>",
+            f"<RltdPties><DbtrAcct><Prtry><IBAN>{sender}</IBAN></Prtry></DbtrAcct></RltdPties>",
+        ):
+            with self.subTest(fragment=fragment):
+                row = parse_statement_bytes(self._camt_sender_fixture(fragment), "sender.xml")[0].transactions[0]
+                self.assertEqual("", row["counterparty_iban"])
+                self.assertEqual(1000, row["amount_cents"])
+        row = parse_statement_bytes(self._camt_sender_fixture(related), "sender.xml")[0].transactions[0]
+        self.assertEqual(("Sender", sender), (row["counterparty_name"], row["counterparty_iban"]))
+
+    @staticmethod
+    def _camt_sender_fixture(fragment):
+        return (
+            '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>'
+            '<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id></Acct>'
+            '<Ntry><Amt>10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+            '<BookgDt><Dt>2026-09-03</Dt></BookgDt><NtryDtls><TxDtls>'
+            '<Refs><EndToEndId>SYNTHETIC-E2E</EndToEndId></Refs>'
+            + fragment + '</TxDtls></NtryDtls></Ntry></Stmt></Document>'
+        ).encode()
+
+    def test_camt_ambiguous_sender_does_not_suppress_reference_duplicate_warning(self):
+        sender = "DE12500105170648489890"
+        other = "DE44500105175407324931"
+        first = self._camt_sender_fixture(f"<RltdPties><DbtrAcct><Id><IBAN>{sender}</IBAN></Id></DbtrAcct></RltdPties>")
+        second = self._camt_sender_fixture(
+            f"<RltdPties><DbtrAcct><Id><IBAN>{other}</IBAN></Id></DbtrAcct>"
+            f"<DbtrAcct><Id><IBAN>{sender}</IBAN></Id></DbtrAcct></RltdPties>"
+        )
+        self.assertEqual(1, self.importer.commit(first, "one.xml", "jens")["created"])
+        before = self.store.bank_transactions(self.account["account_id"], "jens")
+        self.assertEqual(1, self.importer.preview(second, "two.xml", "jens")["summary"]["possible_duplicate"])
+        self.assertEqual(before, self.store.bank_transactions(self.account["account_id"], "jens"))
+        result = self.importer.commit(second, "two.xml", "jens")
+        self.assertEqual((0, 0, 1), (result["created"], result["existing"], result["possible_duplicates"]))
+        self.assertEqual("", result["transactions"][0]["counterparty_iban"])
+        after = self.store.bank_transactions(self.account["account_id"], "jens")
+        self.assertEqual(2, len(after))
+        self.assertIn(before[0], after)
+
     def test_camt_rejects_ambiguous_receiving_account_before_import(self):
         own = b"<IBAN>DE89370400440532013000</IBAN>"
         other = b"<IBAN>DE12500105170648489890</IBAN>"

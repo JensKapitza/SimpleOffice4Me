@@ -326,17 +326,20 @@ def _camt_party(tx: ET.Element | None, credit: bool) -> tuple[str, str]:
     # For incoming credits the counterparty is the debtor, for outgoing debits the creditor.
     party_name = "Dbtr" if credit else "Cdtr"
     account_name = "DbtrAcct" if credit else "CdtrAcct"
-    related = next((child for child in tx.iter() if _local(child.tag) == "RltdPties"), None)
-    if related is None:
+    related = [child for child in tx if _local(child.tag) == "RltdPties"]
+    if len(related) != 1:
         return "", ""
-    party = next((child for child in list(related) if _local(child.tag) == party_name), None)
-    account = next((child for child in list(related) if _local(child.tag) == account_name), None)
-    name = _desc_text(party, "Nm")
-    iban = _desc_text(account, "IBAN")
+    parties = [child for child in related[0] if _local(child.tag) == party_name]
+    accounts = [child for child in related[0] if _local(child.tag) == account_name]
+    name = text(_desc_text(parties[0], "Nm"), 300) if len(parties) == 1 else ""
+    if len(accounts) != 1:
+        return name, ""
     try:
-        return text(name, 300), normalize_iban(iban)
+        iban, _ = _camt_account_identity(accounts[0])
     except ValueError:
-        return text(name, 300), ""
+        # An uncertain optional counterparty must not suppress a duplicate warning.
+        iban = ""
+    return name, iban
 
 
 def _camt_currency(value: str) -> str:
