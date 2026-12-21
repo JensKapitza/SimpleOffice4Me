@@ -24,9 +24,13 @@ def run_osm_download(root: str | Path, region: str) -> int:
         source = index.download_region(region)
     except Exception as exc:
         print(f"OSM-Download fehlgeschlagen: {exc}", file=sys.stderr, flush=True)
+        # Status reads can also fail on an exhausted volume. Keep both
+        # operations inside the existing failure-status boundary.
+        def record_failure(**values):
+            index._write_status(ready=index.status().get("ready", False), **values)
+
         write_download_failure_status(
-            index._write_status, state="error",
-            ready=index.status().get("ready", False),
+            record_failure, state="error",
             resumable=True,
             error=str(exc)[:500],
         )
