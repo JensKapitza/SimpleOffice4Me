@@ -35,6 +35,37 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual("already_imported", again["status"])
         self.assertEqual(2, len(self.store.bank_transactions(self.account["account_id"], "jens")))
 
+    def test_csv_rejects_ambiguous_headers_before_import(self):
+        for columns in (
+            "Betrag;Betrag",
+            "Betrag;Amount",
+            "Betrag;Auftraggeber-IBAN;Auftraggeber IBAN",
+            "Betrag;Auftraggeber-IBAN;PayerIBAN",
+            "Betrag;EndToEndId;EndToEndReference",
+            "Betrag;Unbekannt;Unbekannt",
+        ):
+            with self.subTest(columns=columns):
+                header = "Buchungstag;" + columns
+                row = "2026-09-01;10,00" + ";DE12500105170648489890" * (columns.count(";"))
+                raw = ("IBAN: DE89370400440532013000\n" + header + "\n" + row + "\n").encode()
+                with self.assertRaisesRegex(ValueError, "mehrdeutige Spaltenüberschriften"):
+                    self.importer.preview(raw, "ambiguous.csv", "jens")
+                with self.assertRaisesRegex(ValueError, "mehrdeutige Spaltenüberschriften"):
+                    self.importer.commit(raw, "ambiguous.csv", "jens")
+                self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+    def test_csv_distinct_party_fields_and_descriptive_aliases_remain_supported(self):
+        own, sender, recipient = "DE89370400440532013000", "DE12500105170648489890", "DE44500105175407324931"
+        raw = (
+            f"IBAN: {own}\n"
+            "Buchungstag;Betrag;IBAN;Auftraggeber-IBAN;Empfänger-IBAN;Gegenkonto-IBAN;Buchungstext;Verwendungszweck\n"
+            f"2026-09-01;10,00;{own};{sender};{own};{recipient};Überweisung;Rechnung\n"
+        ).encode()
+        row = parse_statement_bytes(raw, "distinct.csv")[0].transactions[0]
+        self.assertEqual((1000, sender, "Rechnung"), (row["amount_cents"], row["counterparty_iban"], row["purpose"]))
+        self.assertEqual("Überweisung", row["raw"]["Buchungstext"])
+        self.assertEqual(1, self.importer.commit(raw, "distinct.csv", "jens")["created"])
+
     def test_csv_uses_the_party_for_the_direction_not_own_iban(self):
         own, sender, recipient = "DE89370400440532013000", "DE12500105170648489890", "DE44500105175407324931"
         raw = (

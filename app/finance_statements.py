@@ -142,12 +142,20 @@ _CSV_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _csv_column_map(fieldnames: Iterable[str]) -> dict[str, str]:
-    normalized = {_header(name): name for name in fieldnames if name is not None}
+    names = [name for name in fieldnames if name is not None]
+    if len(set(names)) != len(names):
+        raise ValueError("CSV enthält mehrdeutige Spaltenüberschriften")
+    normalized = [(_header(name), name) for name in names]
     result: dict[str, str] = {}
     for target, aliases in _CSV_ALIASES.items():
+        matches = [name for key, name in normalized if key in aliases]
+        # Names and purposes may legitimately have multiple descriptive columns.
+        if len(matches) > 1 and target not in {"counterparty_name", "sender_name", "recipient_name", "purpose"}:
+            raise ValueError("CSV enthält mehrdeutige Spaltenüberschriften")
         for alias in aliases:
-            if alias in normalized:
-                result[target] = normalized[alias]
+            matching = [name for key, name in normalized if key == alias]
+            if matching:
+                result[target] = matching[-1]
                 break
     if "booking_date" not in result or "amount" not in result:
         raise ValueError("CSV benötigt mindestens Buchungstag und Betrag")
