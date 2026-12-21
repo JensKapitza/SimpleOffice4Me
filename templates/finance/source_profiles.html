@@ -1,0 +1,44 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% set uses = {'private': ('Personal' if en else 'Privat'), 'business': ('Business' if en else 'Geschäftlich')} %}
+<main class="container-xl py-4" id="main-content">
+  <a href="{{ url_for('.index') }}">{{ 'Back to Finances' if en else 'Zurück zu Finanzen' }}</a>
+  <h1 class="h2 mt-3">{{ 'Accounts and sources' if en else 'Konten und Quellen' }}</h1>
+  <p>{{ 'Name each source and mark how you use it. This does not connect to a provider, book an expense, or change permissions.' if en else 'Gib jeder Quelle einen Namen und wähle ihre Nutzung. Das verbindet kein Konto, bucht keine Ausgabe und ändert keine Berechtigungen.' }}</p>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ 'Check the source details or the 100-source limit.' if en else 'Prüfe die Quellenangaben oder das Limit von 100 Quellen.' }}</p>{% endif %}
+  <form method="post" action="{{ url_for('.source_profiles_view') }}" class="row g-2 mb-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div class="col-sm"><label class="form-label" for="finance-profile-name">{{ 'Name' if en else 'Name' }}</label>
+      <input class="form-control" id="finance-profile-name" name="label" maxlength="80" required></div>
+    <div class="col-sm"><label class="form-label" for="finance-profile-provider">{{ 'Provider' if en else 'Anbieter' }}</label>
+      <select class="form-select" id="finance-profile-provider" name="provider" required>
+        <option value="">{{ 'Choose provider' if en else 'Anbieter wählen' }}</option>
+        {% for key, label in providers.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select></div>
+    <div class="col-sm"><label class="form-label" for="finance-profile-usage">{{ 'Use' if en else 'Nutzung' }}</label>
+      <select class="form-select" id="finance-profile-usage" name="usage" required>
+        <option value="">{{ 'Choose use' if en else 'Nutzung wählen' }}</option>
+        {% for key, label in uses.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}
+      </select></div>
+    <div class="col-sm-auto align-self-end"><button class="btn btn-primary" type="submit">{{ 'Add source' if en else 'Quelle anlegen' }}</button></div>
+  </form>
+  <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="{{ 'Filter sources' if en else 'Quellen filtern' }}">
+    <a class="btn btn-outline-secondary" href="{{ url_for('.source_profiles_view') }}"{% if not selected_usage %} aria-current="page"{% endif %}>{{ 'All' if en else 'Alle' }}</a>
+    {% for key, label in uses.items() %}<a class="btn btn-outline-secondary" href="{{ url_for('.source_profiles_view', usage=key) }}"{% if selected_usage == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}
+  </nav>
+  <ul class="list-group">
+    {% for profile in profiles %}
+    <li class="list-group-item d-flex flex-wrap justify-content-between gap-2 align-items-center">
+      <span><strong>{{ profile.label }}</strong> · {{ providers[profile.provider] }} · {{ uses[profile.usage] }}</span>
+      {% if profile.provider == 'amazon' %}
+      <a class="btn btn-outline-primary" href="{{ url_for('.amazon_purchase_preview', source=profile.id) }}" aria-label="{{ 'Compare Amazon files for' if en else 'Amazon-Dateien abgleichen für' }} {{ profile.label }}">{{ 'Compare Amazon files' if en else 'Amazon-Dateien abgleichen' }}</a>
+      {% else %}
+      <span class="text-secondary">{{ 'PayPal statement import is not available here yet.' if en else 'Der PayPal-Auszug kann hier noch nicht importiert werden.' }}</span>
+      {% endif %}
+    </li>
+    {% else %}<li class="list-group-item">{{ 'No sources for this filter.' if en else 'Keine Quellen in dieser Auswahl.' }}</li>{% endfor %}
+  </ul>
+</main>
+{% endblock %}

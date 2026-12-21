@@ -143,6 +143,83 @@ class AmazonPreviewHttpTests(unittest.TestCase):
         self.assertNotIn("2026-12-03", body)
 
 
+    def test_account_profiles_stay_separate_by_owner_provider_and_use(self):
+        from app.db import get_db
+        from app.finance_source_profiles import add_source_profile, list_source_profiles
+        from bs4 import BeautifulSoup
+        from werkzeug.security import generate_password_hash
+
+        profiles_url = self.url.replace("amazon-preview", "source-profiles")
+        headers = {"X-CSRF-Token": "m" * 40}
+        self.assertEqual(302, self.app.test_client().get(profiles_url).status_code)
+        self.assertEqual(415, self.client.post(profiles_url, data=b"x",
+                                              content_type="application/octet-stream", headers=headers).status_code)
+        self.assertEqual(413, self.client.post(profiles_url, data={"label": "x" * 4097},
+                                              headers=headers).status_code)
+        data = {"provider": "amazon", "usage": "private", "label": "Erste Quelle"}
+        self.assertEqual(403, self.client.post(profiles_url, data=data).status_code)
+        self.assertEqual(303, self.client.post(profiles_url, data=data, headers=headers).status_code)
+        for provider, usage, label in (
+            ("amazon", "private", "Zweite Quelle"),
+            ("amazon", "business", "Betrieb"),
+            ("paypal", "business", "Zahlungen"),
+        ):
+            self.assertEqual(303, self.client.post(profiles_url, data={
+                "provider": provider, "usage": usage, "label": label,
+            }, headers=headers).status_code)
+        self.assertEqual(400, self.client.post(profiles_url, data={
+            "provider": "amazon", "usage": "made-up", "label": "Falsche Nutzung",
+        }, headers=headers).status_code)
+        res = self.client.get(profiles_url + "?usage=private")
+        self.assertIn("no-store", res.headers["Cache-Control"])
+        html = res.get_data(as_text=True)
+        self.assertIn("Erste Quelle", html)
+        self.assertIn("Zweite Quelle", html)
+        self.assertNotIn(">Betrieb<", html)
+        self.assertNotIn(">Zahlungen<", html)
+        links = BeautifulSoup(html, "html.parser").select("a[href*='amazon-preview?source=']")
+        self.assertEqual(2, len({link["href"] for link in links}))
+        with self.app.app_context():
+            db = get_db()
+            uid = db.execute("SELECT id FROM user WHERE username='amazon-test'").fetchone()["id"]
+            owned = {row["label"]: row["id"] for row in list_source_profiles(db, uid)}
+            events = [json.loads(row[0]) for row in db.execute(
+                "SELECT detail FROM security_event WHERE actor_id=? AND outcome='success'", (uid,),
+            )]
+            profile_events = [event for event in events
+                              if event.get("endpoint", "").endswith(".source_profiles_view")]
+            self.assertEqual(4, len(profile_events), profile_events)
+            self.assertNotIn("Erste Quelle", json.dumps(profile_events, ensure_ascii=False))
+            cur = db.execute(
+                "INSERT INTO user(username,password,is_admin,created_at,updated_at) "
+                "VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                ("other-source-user", generate_password_hash("test-only-password")),
+            )
+            other_id = cur.lastrowid
+            db.commit()
+            foreign_id = add_source_profile(db, other_id, "amazon", "private", "Fremde Quelle")
+            self.assertEqual(1, db.execute("SELECT count(*) FROM finance_source_profile WHERE user_id=?",
+                                           (other_id,)).fetchone()[0])
+        for label in ("Erste Quelle", "Zweite Quelle", "Betrieb"):
+            target = self.url + "?source=" + owned[label]
+            result = self.client.post(target, data={"orders": (io.BytesIO(FIXTURE), "synthetic.csv")},
+                                      headers=headers)
+            self.assertEqual(200, result.status_code)
+            parsed = BeautifulSoup(result.data, "html.parser")
+            self.assertIn(label, parsed.select_one("#amazon-preview-source").get_text(" ", strip=True))
+            self.assertIn(FIRST, parsed.get_text())
+            self.assertIn(owned[label], parsed.select_one("form[enctype='multipart/form-data']")["action"])
+        with patch("app.finance_amazon_preview.parse_orders") as parse:
+            for profile_id in (foreign_id, owned["Zahlungen"], "0" * 32):
+                target = self.url + "?source=" + profile_id
+                self.assertEqual(404, self.client.get(target).status_code)
+                self.assertEqual(404, self.client.post(target, data={
+                    "orders": (io.BytesIO(FIXTURE), "synthetic.csv"),
+                }, headers=headers).status_code)
+            parse.assert_not_called()
+        self.assertNotIn("Fremde Quelle", self.client.get(profiles_url).get_data(as_text=True))
+        self.assertFalse(any(self.root.rglob("*.pdf")))
+
     def test_audit_keeps_preview_refusal_without_reading_form(self):
         from flask import Response, g
         from app.request_audit import audit_mutation_response
@@ -222,6 +299,25 @@ class AmazonPreviewHttpTests(unittest.TestCase):
                         self.assertFalse(any(self.root.rglob("*.pdf")))
                         page.locator('main a[href="' + self.url.rsplit("/", 1)[0] + '"]').press("Enter")
                         expect(page).to_have_url(origin + self.url.rsplit("/", 1)[0])
+                        profiles_url = self.url.replace("amazon-preview", "source-profiles")
+                        page.locator('a[href="' + profiles_url + '"]').press("Enter")
+                        for width, label in ((390, "QA Privat"), (1280, "QA Betrieb")):
+                            page.set_viewport_size({"width": width, "height": 844})
+                            page.locator("#finance-profile-name").fill(label)
+                            page.locator("#finance-profile-provider").select_option("amazon")
+                            usage = page.locator("#finance-profile-usage")
+                            usage.select_option("private" if width == 390 else "business")
+                            usage.focus()
+                            page.keyboard.press("Tab")
+                            add = page.get_by_role("button", name="Quelle anlegen")
+                            expect(add).to_be_focused()
+                            page.keyboard.press("Enter")
+                            link = page.get_by_role("link", name=f"Amazon-Dateien abgleichen für {label}")
+                            expect(link).to_be_visible()
+                            link.press("Enter")
+                            expect(page.locator("#amazon-preview-source")).to_contain_text(label)
+                            self.assertIn("?source=", page.locator("form[enctype]").get_attribute("action"))
+                            page.locator('main a[href="' + profiles_url + '"]').press("Enter")
                     finally:
                         context.close()
                         browser.close()
