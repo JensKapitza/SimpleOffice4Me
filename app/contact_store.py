@@ -868,9 +868,9 @@ class ContactStore(ContactRecovery):
                 if seen_uid:
                     raise ValueError("vCard contains more than one UID")
                 seen_uid = True
-                uid = value.strip()
-                if "\r" in uid or "\n" in uid:
+                if "\r" in value or "\n" in value:
                     raise ValueError("vCard UID must not contain line breaks")
+                uid = value.strip()
                 if uid:
                     mapped_uid = safe_resource_id(uid)
                     values["custom_vcard_uid"] = uid

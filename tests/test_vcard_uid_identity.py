@@ -79,3 +79,37 @@ class VcardUidIdentityTests(unittest.TestCase):
             self.assertTrue(store.has_photo(contact))
             self.assertEqual((b"\x89PNG\r\n\x1a\n", "image/png"),
                              store.photo(contact["contact_id"], "admin"))
+
+    def test_uid_line_breaks_rejected_before_trimming(self):
+        for version in ("3.0", "4.0"):
+            for uid in (r"\nknown", r"known\N", r"\n", r" \Nknown\n ", r"known\nother"):
+                for target in ("", "existing"):
+                    with self.subTest(version=version, uid=uid, target=target):
+                        card = "\r\n".join(("BEGIN:VCARD", f"VERSION:{version}",
+                                           "FN:Example", f"UID:{uid}", "END:VCARD", ""))
+                        with self.assertRaisesRegex(ValueError, "UID must not contain line breaks"):
+                            ContactStore._vcard_values(card, target)
+
+    def test_uid_valid_literal_backslash_and_padding(self):
+        for raw, expected in ((r"known\\n", r"known\n"), ("  known  ", "known")):
+            with self.subTest(raw=raw):
+                card = "\r\n".join(("BEGIN:VCARD", "VERSION:4.0",
+                                   "FN:Example", f"UID:{raw}", "END:VCARD", ""))
+                values, _, _ = ContactStore._vcard_values(card)
+                self.assertEqual(expected, values["custom_vcard_uid"])
+
+    def test_invalid_uid_cannot_change_existing_contact(self):
+        def card(uid, name):
+            return "\r\n".join(("BEGIN:VCARD", "VERSION:4.0", f"FN:{name}",
+                               f"UID:{uid}", "END:VCARD", ""))
+        with tempfile.TemporaryDirectory() as root:
+            store = ContactStore(root)
+            existing = store.upsert_vcard(card("known", "Original"), "admin")
+            before = store.contacts("admin")
+            with self.assertRaisesRegex(ValueError, "UID must not contain line breaks"):
+                store.import_vcards(card("new", "New") + card(r"known\n", "Changed"), "admin")
+            self.assertEqual(before, store.contacts("admin"))
+            with self.assertRaisesRegex(ValueError, "UID must not contain line breaks"):
+                store.conditional_upsert_vcard(card(r"\nknown", "Changed"),
+                                               "carddav:admin", existing["contact_id"])
+            self.assertEqual(before, store.contacts("admin"))
