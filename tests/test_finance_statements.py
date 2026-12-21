@@ -139,6 +139,52 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual("E2E-CAMT", row["end_to_end_id"])
         self.assertEqual("MANDATE-1", row["mandate_id"])
 
+    def test_camt_rejects_ambiguous_receiving_account_before_import(self):
+        own = b"<IBAN>DE89370400440532013000</IBAN>"
+        other = b"<IBAN>DE12500105170648489890</IBAN>"
+        valid = b"<Acct><Id>" + own + b"</Id></Acct>"
+        entry = (b"<Ntry><Amt>1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>"
+                 b"<BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry>")
+        cases = (
+            valid + b"<Acct><Id>" + other + b"</Id></Acct>",
+            valid + valid,
+            b"<Acct><Id>" + own + b"</Id><Id>" + other + b"</Id></Acct>",
+            b"<Acct><Id>" + own + other + b"</Id></Acct>",
+            b"<Acct><Id>" + own + b"<Othr><Id>123</Id></Othr></Id></Acct>",
+            b"<Acct><Id><IBAN>bad</IBAN></Id></Acct>",
+            b"<Acct><Id><IBAN/></Id></Acct>",
+            b"<Acct><Id><IBAN>DE89370400440532013000<X/></IBAN></Id></Acct>",
+        )
+        for fragment in cases:
+            with self.subTest(fragment=fragment):
+                raw = (b"<Document><Stmt>" + valid + entry + b"</Stmt><Stmt>"
+                       + fragment + entry + b"</Stmt></Document>")
+                with self.assertRaisesRegex(ValueError, "CAMT-Konto"):
+                    self.importer.preview(raw, "account.xml", "jens", account_id=self.account["account_id"])
+                with self.assertRaisesRegex(ValueError, "CAMT-Konto"):
+                    self.importer.commit(raw, "account.xml", "jens", account_id=self.account["account_id"])
+                self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+    def test_camt_only_direct_account_iban_can_match_automatically(self):
+        entry = (b"<Ntry><Amt>1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>"
+                 b"<BookgDt><Dt>2026-09-03</Dt></BookgDt></Ntry>")
+        cases = (
+            (b"<Acct><Id><IBAN>DE89 3704 0044 0532 0130 00</IBAN></Id></Acct>",
+             "DE89370400440532013000", ""),
+            (b"<Acct><Id><Othr><Id>123</Id></Othr></Id></Acct>", "", "123"),
+            (b"<Acct><Id>123</Id></Acct>", "", "123"),
+            (b"", "", ""),
+            (b"<Acct><Id><Othr><Id>123</Id></Othr></Id><Prxy><Id>"
+             b"<IBAN>DE89370400440532013000</IBAN></Id></Prxy></Acct>", "", "123"),
+        )
+        for fragment, iban, reference in cases:
+            with self.subTest(fragment=fragment):
+                raw = b"<Document><Stmt>" + fragment + entry + b"</Stmt></Document>"
+                statement = parse_statement_bytes(raw, "account.xml")[0]
+                self.assertEqual((iban, reference), (statement.account_iban, statement.account_reference))
+                preview = self.importer.preview(raw, "account.xml", "jens")
+                self.assertEqual(0 if iban else 1, preview["summary"]["unmatched_account"])
+
     def test_camt_requires_valid_credit_debit_indicator_before_any_import(self):
         def entry(indicator):
             return (b'<Ntry><Amt Ccy="EUR">12.34</Amt>' + indicator

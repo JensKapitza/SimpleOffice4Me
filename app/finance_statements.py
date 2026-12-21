@@ -355,6 +355,32 @@ def _camt_account_currency(account: ET.Element | None) -> str:
     return _camt_currency(nodes[0].text or "")
 
 
+def _camt_account_identity(account: ET.Element | None) -> tuple[str, str]:
+    ids = [child for child in account if _local(child.tag) == "Id"] if account is not None else []
+    if not ids:
+        return "", ""
+    if len(ids) != 1 or len(ids[0]) > 1:
+        raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+    identity = ids[0]
+    if not len(identity):
+        # Legacy plain account references still require explicit account selection.
+        return "", text(identity.text, 100)
+    choice = identity[0]
+    if (identity.text or "").strip() or (choice.tail or "").strip():
+        raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+    if _local(choice.tag) == "Othr":
+        return "", _first_text(choice, "Id") or text(choice.text, 100)
+    if _local(choice.tag) != "IBAN" or len(choice):
+        raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+    try:
+        iban = normalize_iban(choice.text)
+    except ValueError as exc:
+        raise ValueError("CAMT-Konto mit ungueltiger IBAN") from exc
+    if not iban:
+        raise ValueError("CAMT-Konto mit ungueltiger IBAN")
+    return iban, ""
+
+
 def parse_camt(raw: bytes) -> list[ParsedStatement]:
     try:
         root = ET.fromstring(raw)
@@ -365,13 +391,11 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
         raise ValueError("Kein CAMT.052/053-Kontoauszug gefunden")
     statements: list[ParsedStatement] = []
     for container in containers:
-        account = next((child for child in list(container) if _local(child.tag) == "Acct"), None)
-        iban = _desc_text(account, "IBAN")
-        try:
-            iban = normalize_iban(iban)
-        except ValueError:
-            iban = ""
-        account_ref = _desc_text(account, "Othr") or _desc_text(account, "Id")
+        accounts = [child for child in container if _local(child.tag) == "Acct"]
+        if len(accounts) > 1:
+            raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+        account = accounts[0] if accounts else None
+        iban, account_ref = _camt_account_identity(account)
         statement_id = _first_text(container, "Id")
         rows: list[dict[str, Any]] = []
         dates: list[str] = []
