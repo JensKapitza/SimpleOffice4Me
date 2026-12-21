@@ -76,6 +76,36 @@ class FinanceStatementTests(unittest.TestCase):
                 self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
                 self.assertEqual([], self.store.statement_imports(account_id, "jens"))
 
+    def test_csv_rejects_amounts_that_would_be_silently_reinterpreted(self):
+        prefix = (
+            "IBAN: DE89370400440532013000\n"
+            "Buchungstag;Betrag;Verwendungszweck\n"
+            "2026-09-01;10,00;Valid\n"
+        )
+        for amount in ("(10,00)", "1e3", "10abc99", "10,00+", "1 2,00",
+                       "1.23,45", "1,23.45", "EUR 10,00"):
+            with self.subTest(amount=amount):
+                raw = (prefix + f"2026-09-02;{amount};Invalid\n").encode()
+                with self.assertRaisesRegex(ValueError, "CSV-Betrag"):
+                    self.importer.preview(raw, "invalid.csv", "jens")
+                with self.assertRaisesRegex(ValueError, "CSV-Betrag"):
+                    self.importer.commit(raw, "invalid.csv", "jens")
+                account_id = self.account["account_id"]
+                self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+                self.assertEqual([], self.store.statement_imports(account_id, "jens"))
+
+    def test_csv_preserves_valid_signed_and_grouped_amounts(self):
+        for amount, cents in (("+1.234,56", 123456), ("-1,234.56", -123456),
+                              ("1 234,56", 123456), ("1\u00a0234.56", 123456),
+                              ("-0,50", -50), ("2500,00", 250000), (".50", 50)):
+            with self.subTest(amount=amount):
+                raw = (
+                    "Buchungstag;Betrag;Verwendungszweck\n"
+                    f"2026-09-01;{amount};Valid\n"
+                ).encode()
+                row = parse_statement_bytes(raw, "valid.csv")[0].transactions[0]
+                self.assertEqual(cents, row["amount_cents"])
+
     def test_csv_preserves_quoted_delimiters_and_empty_optional_cells(self):
         raw = (
             "IBAN: DE89370400440532013000\n"

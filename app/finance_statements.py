@@ -95,6 +95,20 @@ def _amount_cents(value: Any) -> int:
     return cents
 
 
+def _csv_amount_cents(value: Any) -> int:
+    raw = str(value or "").strip()
+    # Never strip unknown characters or malformed grouping into a different amount.
+    if not re.fullmatch(
+        r"[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+"
+        r"|[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]+"
+        r"|[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]+"
+        r"|[0-9]{1,3}(?:[ \u00a0][0-9]{3})+(?:[.,][0-9]+)?)",
+        raw,
+    ):
+        raise ValueError("CSV-Betrag ist ungültig")
+    return _amount_cents(raw)
+
+
 def _date_value(value: Any) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -264,7 +278,7 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
         if not booking_date:
             raise ValueError(f"CSV-Zeile {number} ohne Buchungsdatum")
         value_date = _date_value(source.get(columns.get("value_date", ""), "")) if columns.get("value_date") and source.get(columns["value_date"], "") else ""
-        amount = _amount_cents(source.get(columns["amount"], ""))
+        amount = _csv_amount_cents(source.get(columns["amount"], ""))
         row_currency = currency(source.get(columns.get("currency", ""), detected_currency) or detected_currency)
         detected_currency = row_currency
         counterparty_name, counterparty_iban = _csv_counterparty(source, columns, amount, account_iban)
