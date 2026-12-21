@@ -149,6 +149,12 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                 expect(document).to_have_count(1)
                                 document.press("Space")
                                 document.press("Tab")
+                                # The layout inserts a keyboard-reachable help button after each checkbox.
+                                page.keyboard.press("Tab")
+                                expect(page.get_by_role("button", name=(
+                                    "Ausgewählte Dokumente verknüpfen" if language == "de"
+                                    else "Link selected documents"
+                                ))).to_be_focused()
                                 page.keyboard.press("Enter")
                                 expect(page.locator("[data-case-member]")).to_contain_text("rechnung-a.txt")
                                 self.assertLessEqual(page.locator("body").evaluate("(body) => body.scrollWidth"),
