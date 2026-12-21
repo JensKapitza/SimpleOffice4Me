@@ -267,4 +267,3 @@ class WireGuardProfileHTTPTests(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=5)
                 server.server_close()
-

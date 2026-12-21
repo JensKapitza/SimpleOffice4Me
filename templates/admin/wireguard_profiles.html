@@ -20,7 +20,7 @@
     </div>
   </section>
   {% else %}
-    <div class="alert alert-info" role="status">
+    <div class="alert alert-info" role="status" aria-live="polite">
       {{ 'Private keys and unknown values are kept on the server for this temporary draft and are not rendered in this page.' if en else 'Private Schlüssel und unbekannte Werte bleiben nur im temporären Serverentwurf und werden nicht auf dieser Seite ausgegeben.' }}
       {{ 'The draft expires after 15 minutes.' if en else 'Der Entwurf läuft nach 15 Minuten ab.' }}
     </div>
@@ -66,7 +66,7 @@
       {% if profile.interface.get('Table', '').casefold() == 'off' %}
       <div class="alert alert-warning">{{ 'Table = off prevents wg-quick from automatically creating routes. AllowedIPs alone does not prove a default route or kill switch.' if en else 'Table = off verhindert automatische Routen durch wg-quick. AllowedIPs allein belegt weder eine Default-Route noch einen Kill-Switch.' }}</div>
       {% elif profile.peers|selectattr('AllowedIPs', 'defined')|list|length %}
-      <div class="alert alert-info">{{ 'AllowedIPs are profile values; actual routes and filtering depend on the selected client and platform.' if en else 'AllowedIPs sind Profilwerte; tatsächliche Routen und Filter hängen vom ausgewählten Client und Betriebssystem ab.' }}</div>
+      <div class="alert alert-info" role="status" aria-live="polite">{{ 'AllowedIPs are profile values; actual routes and filtering depend on the selected client and platform.' if en else 'AllowedIPs sind Profilwerte; tatsächliche Routen und Filter hängen vom ausgewählten Client und Betriebssystem ab.' }}</div>
       {% endif %}
       {% if not profile.hooks %}<button class="btn btn-primary" type="submit">{{ 'Download new profile' if en else 'Neue Profildatei herunterladen' }}</button>{% else %}<button class="btn btn-primary" type="button" disabled>{{ 'Export blocked by command hooks' if en else 'Export durch Befehlshooks gesperrt' }}</button>{% endif %}
     </form>
