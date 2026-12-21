@@ -33,6 +33,7 @@ on:
       - 'app/federation*.py'
       - 'app/lan_proxy*.py'
       - 'app/v2/**'
+      - 'templates/documents/images.html'
       - 'templates/library/**'
       - 'templates/inventory/**'
       - 'templates/layout.html'
