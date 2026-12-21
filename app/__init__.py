@@ -486,6 +486,9 @@ app.register_blueprint(admin_error_reporting_settings.bp)
 from . import admin_error_relay_settings
 app.register_blueprint(admin_error_relay_settings.bp)
 
+from . import wireguard_profiles_admin
+app.register_blueprint(wireguard_profiles_admin.bp)
+
 from . import v3_finance_routes
 app.register_blueprint(v3_finance_routes.bp)
 
@@ -607,6 +610,13 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    if request.method == "POST" and request.endpoint == "wireguard_profiles_admin.preview":
+        # Bound multipart parsing before CSRF middleware reads request.form.
+        limit = 64 * 1024 + 128 * 1024
+        existing = request.max_content_length
+        request.max_content_length = min(existing, limit) if existing is not None else limit
+        request.max_form_parts = min(request.max_form_parts or 3, 3)
+        request.max_form_memory_size = min(request.max_form_memory_size or 64 * 1024, 64 * 1024)
     if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_sample":
         from .finance_scan_sample import limit_scan_sample_request
 

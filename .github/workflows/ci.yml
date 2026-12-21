@@ -280,6 +280,10 @@ jobs:
         env:
           SIMPLEOFFICE_SLIDESHOW_FRAME_BROWSER: '1'
         run: python -m unittest -v tests.test_slideshow_frontend.SlideshowFrontendTest.test_slideshow_frame_keeps_active_image_and_focus_in_chromium
+      - name: Verify the WireGuard profile editor in mobile and desktop Chromium
+        env:
+          SIMPLEOFFICE_WIREGUARD_PROFILE_BROWSER: '1'
+        run: python -m unittest -v tests.test_wireguard_profile.WireGuardProfileHTTPTests.test_mobile_and_desktop_profile_preview_redacts_keys_and_downloads
       - name: Verify bilingual Reader shelf in Chromium
         env:
           SIMPLEOFFICE_READER_SHELF_BROWSER: '1'
