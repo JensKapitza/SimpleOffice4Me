@@ -4,15 +4,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {spawn} = require('node:child_process');
+const {execFileSync, spawn, spawnSync} = require('node:child_process');
 const {setTimeout: delay} = require('node:timers/promises');
 const {Inspector} = require('./inspector.cjs');
 const {listenerClosed} = require('./smoke-windows.cjs'); // Portable loopback TCP probe.
 
 async function waitFor(probe, timeout, label) {
-  const end = Date.now() + timeout;
-  while (Date.now() < end) {
-    const value = await probe();
+  const end = performance.now() + timeout;
+  let remaining;
+  while ((remaining = end - performance.now()) >= 1) {
+    const value = await probe(Math.floor(remaining));
     if (value) return value;
     await delay(200);
   }
@@ -25,6 +26,24 @@ async function evaluateForStage(inspector, stage, expression) {
   } catch (error) {
     throw new Error(`${stage}: ${error.message}`, {cause: error});
   }
+}
+
+function windowReadinessProbe(readWindow, reportRetry) {
+  let retried = false;
+  return async remaining => {
+    const budget = Math.min(10000, remaining);
+    try {
+      return await readWindow(budget);
+    } catch (error) {
+      // Only a read-only window query can be repeated, and only once.
+      if (!retried && budget < remaining && error.message === 'Inspector timeout: Runtime.evaluate') {
+        retried = true;
+        reportRetry(error);
+        return null;
+      }
+      throw new Error(`window readiness evaluation: ${error.message}`, {cause: error});
+    }
+  };
 }
 
 async function withSmokeCleanup(run, cleanup, reportCleanupFailure) {
@@ -60,7 +79,23 @@ async function main() {
   const expectedArch = process.argv[3] ?? 'x64';
   assert.ok(['x64', 'arm64'].includes(expectedArch), 'Invalid macOS smoke architecture');
   assert.equal(process.arch, expectedArch);
-  const executable = fs.realpathSync(path.join(process.argv[2], 'Contents/MacOS/SimpleOffice4Me'));
+  const contents = path.join(process.argv[2], 'Contents');
+  const executable = fs.realpathSync(path.join(contents, 'MacOS/SimpleOffice4Me'));
+  const info = path.join(contents, 'Info.plist');
+  for (const key of ['NSMicrophoneUsageDescription', 'NSCameraUsageDescription']) {
+    const purpose = execFileSync('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', info], {encoding: 'utf8'});
+    assert.ok(purpose.trim(), `Packaged macOS app is missing ${key}`);
+  }
+  const codesign = spawnSync('/usr/bin/codesign', ['-d', '-vv', executable], {encoding: 'utf8'});
+  if (codesign.error) throw codesign.error;
+  if (codesign.status === 0 && /flags=.*\bruntime\b/.test(codesign.stderr)) {
+    const entitlements = execFileSync('/usr/bin/codesign', ['-d', '--entitlements', '-', '--xml', executable], {encoding: 'utf8'});
+    for (const device of ['camera', 'audio-input']) {
+      const expected = `<key>com.apple.security.device.${device}</key>`;
+      assert.ok(entitlements.split(expected)[1]?.trimStart().startsWith('<true/>'),
+        `Hardened macOS app lacks the ${device} entitlement`);
+    }
+  }
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'simpleoffice-macos-smoke-'));
   for (const name of ['userData', 'sessionData', 'documents']) fs.mkdirSync(path.join(root, name));
   const child = spawn(executable, ['--inspect-brk=127.0.0.1:0', '--enable-logging=stderr',
@@ -115,14 +150,16 @@ async function main() {
       return true;
     })()`, frame.callFrameId);
     await socket.send('Debugger.resume');
-    await waitFor(async () => {
-      assert.ok(!exit, 'Packaged Electron quit during startup');
-      const info = await evaluateForStage(socket, 'window readiness evaluation', `(() => {
+    const readWindow = windowReadinessProbe(timeout => socket.evaluate(`(() => {
         const {app, BrowserWindow} = __miniSmokeElectron;
         return {executable: process.execPath, windows: app.isReady()
           ? BrowserWindow.getAllWindows().map(w => ({url: w.webContents.getURL(), loading: w.webContents.isLoading()}))
           : []};
-      })()`);
+    })()`, undefined, timeout), () => console.warn('Read-only window probe timed out once; retrying within startup deadline'));
+    await waitFor(async remaining => {
+      assert.ok(!exit, 'Packaged Electron quit during startup');
+      const info = await readWindow(remaining);
+      if (!info) return false;
       assert.equal(fs.realpathSync(info.executable), executable);
       const window = info.windows.find(w => /^http:\/\/127\.0\.0\.1:\d+\//.test(w.url) && !w.loading);
       if (!window) return false;
@@ -151,5 +188,5 @@ async function main() {
   }, () => console.error('macOS DMG smoke: cleanup also failed'));
 }
 
-module.exports = {evaluateForStage, quitPackagedApp, withSmokeCleanup};
+module.exports = {evaluateForStage, quitPackagedApp, windowReadinessProbe, withSmokeCleanup};
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });

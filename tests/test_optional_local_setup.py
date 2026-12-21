@@ -13,6 +13,7 @@ from threading import Event
 import time
 from types import SimpleNamespace
 import wave
+from unittest import skipUnless
 from unittest.mock import patch
 
 from bs4 import BeautifulSoup
@@ -766,6 +767,100 @@ class OptionalLocalSetupTests(PublicHttpTestCase):
         with patch.object(ocr_runtime, "host_available", return_value=True), \
                 patch.object(ocr_runtime, "install_supported", return_value=False):
             self.assertEqual("ready", optional.queue(self.root, "ocr-runtime"))
+
+    def test_android_ffmpeg_card_reports_packaged_tools_not_desktop_installer(self):
+        for language, messages in (
+            ("de", ("FFmpeg und FFprobe erkannt", "FFmpeg ist in dieser App nicht verfügbar",
+                    "FFprobe ist in dieser App nicht verfügbar", "FFmpeg und FFprobe sind in dieser App nicht verfügbar")),
+            ("en", ("FFmpeg and FFprobe detected", "FFmpeg is not available in this app",
+                    "FFprobe is not available in this app", "FFmpeg and FFprobe are not available in this app")),
+        ):
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = language
+            for commands, expected in zip(({"ffmpeg", "ffprobe"}, {"ffprobe"}, {"ffmpeg"}, set()), messages):
+                with self.subTest(language=language, commands=commands), \
+                        patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                        patch.object(optional, "resolve_command", side_effect=lambda name, *_: name if name in commands else None):
+                    response = self.client.get(SETUP)
+                    self.assertEqual(200, response.status_code)
+                    card = document(response).select_one("#ffmpeg-runtime")
+                    badge = card.select_one(".badge")
+                    self.assertIn(expected, badge.get_text(" ", strip=True))
+                    self.assertTrue({"text-wrap", "mw-100"} <= set(badge["class"]))
+                    self.assertIsNone(card.select_one("form"))
+
+    def test_android_existing_unusable_ffmpeg_is_reported_as_unavailable(self):
+        from app import android_ffmpeg_tools
+
+        native = self.root.parent / "apk-native-fixture"
+        native.mkdir()
+        ffmpeg = native / "libffmpeg_tool.so"
+        ffmpeg.write_bytes(b"synthetic non-ELF file, never executed")
+        ffmpeg.chmod(0o700)
+        self.assertTrue(ffmpeg.is_file())
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "de"
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                patch.object(android_ffmpeg_tools, "_directory", native):
+            self.assertIsNone(android_ffmpeg_tools.resolve_apk_tool("ffmpeg"))
+            response = self.client.get(SETUP)
+        self.assertEqual(200, response.status_code)
+        card = document(response).select_one("#ffmpeg-runtime")
+        self.assertEqual("FFmpeg und FFprobe sind in dieser App nicht verfügbar",
+                         card.select_one(".badge").get_text(" ", strip=True))
+        self.assertIsNone(card.select_one("form"))
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER") == "1",
+                "Run in the named Android diagnostic Chromium acceptance")
+    def test_android_ffmpeg_missing_badge_wraps_in_chromium(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with patch.dict(os.environ, {"SIMPLEOFFICE_ANDROID": "1"}), \
+                patch.object(optional, "resolve_command", return_value=None), \
+                make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    chromium = pw.chromium.launch()
+                    for language, label in (
+                        ("de", "FFmpeg und FFprobe sind in dieser App nicht verfügbar"),
+                        ("en", "FFmpeg and FFprobe are not available in this app"),
+                    ):
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name)
+                        for width in (320, 390, 1280):
+                            with self.subTest(width=width, language=language), chromium.new_context(
+                                viewport={"width": width, "height": 850},
+                            ) as context:
+                                context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                page = context.new_page()
+                                response = page.goto(origin + SETUP)
+                                self.assertEqual(200, response.status)
+                                expect(page.locator("html")).to_have_attribute("lang", language)
+                                card = page.locator("#ffmpeg-runtime")
+                                status = card.locator(".badge")
+                                expect(status).to_be_visible()
+                                expect(status).to_have_text(label)
+                                expect(status).to_have_css("white-space", "normal")
+                                expect(card.locator("form")).to_have_count(0)
+                                self.assertTrue(status.evaluate("""badge => {
+                                    const card = badge.closest('#ffmpeg-runtime');
+                                    const outer = card.getBoundingClientRect();
+                                    const inner = badge.getBoundingClientRect();
+                                    return inner.left >= outer.left && inner.right <= outer.right + 1
+                                        && inner.right <= window.innerWidth + 1
+                                        && badge.scrollWidth <= badge.clientWidth + 1;
+                                }"""))
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_android_inventory_shows_native_ocr_without_offering_linux_installer(self):
         for photo, pdf, expected in ((True, True, "configured"), (False, True, "partial"), (False, False, "missing")):

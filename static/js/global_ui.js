@@ -69,7 +69,7 @@
   }
 
   const isEditable = (element) => element instanceof HTMLElement
-    && element.matches("input, textarea, select, [contenteditable=''], [contenteditable='true']");
+    && (element.isContentEditable || !!element.closest("input, textarea, select, [role='textbox']"));
 
   const enhanceLink = (link) => {
     if (!(link instanceof HTMLAnchorElement) || link.target !== "_blank") return;
@@ -267,10 +267,21 @@
   observer.observe(document.documentElement, {childList: true, subtree: true});
 
   document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.repeat) return;
+    if (document.querySelector(".modal.show, dialog[open]")) return;
     const key = String(event.key || "").toLowerCase();
-    const shortcut = key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey
-      || key === "k" && (event.ctrlKey || event.metaKey) && !event.altKey;
-    if (shortcut && !isEditable(event.target)) {
+    const shortcut = !event.altKey && !event.getModifierState?.("AltGraph") && (
+      key === "/" && !event.ctrlKey && !event.metaKey
+      || key === "k" && (event.ctrlKey || event.metaKey) && !event.shiftKey
+    );
+    const target = event.composedPath?.()[0] ?? event.target;
+    if (shortcut && !isEditable(target) && !isEditable(document.activeElement)) {
+      // The command palette claims the shared search key when it is available.
+      const request = new CustomEvent("simpleoffice:open-search", {cancelable: true});
+      if (!document.dispatchEvent(request)) {
+        event.preventDefault();
+        return;
+      }
       const search = searchInputs()[0];
       if (search) {
         event.preventDefault();
@@ -367,7 +378,10 @@
     try { id = decodeURIComponent(window.location.hash.slice(1)); } catch (_error) { return; }
     const target = document.getElementById(id);
     if (!(target instanceof HTMLElement)) return;
+    // The browser may already have moved focus to a control under this target.
+    // A delayed hashchange must not pull the keyboard back to the container.
     if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    if (target.contains(document.activeElement)) return;
     target.focus({preventScroll: true});
   };
   window.addEventListener("hashchange", focusHashTarget);

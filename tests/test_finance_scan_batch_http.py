@@ -80,6 +80,29 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
         self.assertIn("PDF-Text", text)
         self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
 
+    def test_complete_page_numbers_do_not_claim_that_statement_identity_was_verified(self):
+        for language, explanation in (
+            ("de", "Sie wurden nicht mit den PDFs abgeglichen."),
+            ("en", "They were not verified against the PDFs."),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.post(URL, data=self.fields)
+                self.assertEqual(200, response.status_code)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                page = BeautifulSoup(response.data, "html.parser")
+                result = page.select_one('section[aria-labelledby="batch-review-title"]')
+                self.assertEqual("batch-identity-note", result["aria-describedby"])
+                self.assertIn(explanation, result.select_one("#batch-identity-note").get_text(" ", strip=True))
+                amount = "-5.00" if language == "en" else "-5,00"
+                self.assertEqual([amount, amount],
+                                 [cell.get_text(strip=True) for cell in result.select("tbody tr > td:nth-of-type(3)")])
+                status = ("All printed pages are in this selection." if language == "en"
+                          else "Alle gedruckten Seiten sind in dieser Auswahl.")
+                self.assertIn(status, result.select_one('[role="status"]').get_text(" ", strip=True))
+                self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
+
     def test_older_pdf_can_be_selected_from_the_document_without_extraction_on_get(self):
         older = self.first
         recent_non_pdfs = [

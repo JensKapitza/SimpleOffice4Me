@@ -103,6 +103,55 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
                                              headers={'X-CSRF-Token': 'm' * 40}).status_code)
         self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
 
+    def test_return_preserves_date_filters_when_the_booking_moves_to_another_page(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import parse_qs, urlsplit
+
+        actor = "match-user"
+        account_id = self.account["account_id"]
+        period = {"booking_from": "2026-10-01", "booking_to": "2026-10-31", "booking_page": "1"}
+
+        def add_row(i, day):
+            self.store.import_bank_transaction({
+                "account_id": account_id, "booking_date": day, "amount_cents": -(100 + i),
+                "counterparty_name": "Testkauf", "purpose": f"Synthetischer Import {i}",
+                "bank_transaction_id": f"page-drift-{i}",
+            }, actor)
+
+        def return_url(args):
+            with patch("app.finance_web.proposals_for_transaction", return_value=[]):
+                result = self.client.get(self.url, query_string=args)
+            self.assertEqual(200, result.status_code)
+            link = BeautifulSoup(result.data, "html.parser").select_one("main a.btn-outline-secondary.mb-3")
+            self.assertIsNotNone(link)
+            return urlsplit(link["href"])
+
+        for i in range(99):
+            add_row(i, "2026-10-02")
+        initial = return_url(period)
+        transaction_id = self.transaction["transaction_id"]
+        self.assertEqual("bank-booking-" + transaction_id, initial.fragment)
+
+        add_row(99, "2026-10-03")
+        second_page = self.store.bank_transactions(account_id, actor, limit=1, offset=100,
+                                                  booking_from="2026-10-01", booking_to="2026-10-31")
+        self.assertEqual([transaction_id], [row["transaction_id"] for row in second_page])
+        moved = return_url(period)
+        self.assertEqual("", moved.fragment)
+        self.assertEqual({key: [value] for key, value in {**period, "account_id": account_id}.items()},
+                         parse_qs(moved.query))
+
+        other = self.store.create_account({"name": "Anderes Testkonto"}, actor)
+        batch, _ = self.store.create_import_batch(other["account_id"], {"source_name": "andere.csv"}, actor)
+        for args in ({**period, "booking_from": "2026-10-02"},
+                     {**period, "booking_import": batch["batch_id"]},
+                     {**period, "booking_page": "nope"}):
+            with self.subTest(args=args):
+                fallback = return_url(args)
+                self.assertEqual({"account_id": [account_id]}, parse_qs(fallback.query))
+                self.assertEqual("", fallback.fragment)
+        self.assertEqual([], self.store.transaction_matches(transaction_id, actor))
+
     def test_manual_receipt_selection_handles_an_unranked_partial_original(self):
         from bs4 import BeautifulSoup
         from io import BytesIO
@@ -150,7 +199,31 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         confirmed = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'}, headers=headers)
         self.assertEqual(url, confirmed.headers['Location'])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
-        self.assertIn('Manuell zugeordnet', self.client.get(url).get_data(as_text=True))
+        confirmed_page = self.client.get(url)
+        self.assertEqual('no-store', confirmed_page.headers['Cache-Control'])
+        page = BeautifulSoup(confirmed_page.data, 'html.parser')
+        self.assertIn('-24,90 EUR', page.select_one('section .row').get_text(" ", strip=True))
+        self.assertEqual('Zahlungsbetrag: 24,90 · bereits zugeordnet: 10,00 · offen: 14,90',
+                         page.select_one('[data-allocation-summary]').get_text(" ", strip=True))
+        row = page.select_one('[data-confirmed-match]')
+        self.assertIn('Manuell zugeordnet', row.get_text(" ", strip=True))
+        self.assertEqual(['Nordlicht Design', 'NLD-124'],
+                         [label.get_text(strip=True) for label in row.select('[translate=no]')])
+        self.assertEqual('10,00 EUR', row.select_one('[data-confirmed-allocation]').get_text(strip=True))
+        with patch('app.finance_web.has_feature', return_value=False):
+            hidden = BeautifulSoup(self.client.get(url).data, 'html.parser').select_one('[data-confirmed-match]')
+            self.assertIn('Belegdetails nicht verfügbar', hidden.get_text(" ", strip=True))
+            self.assertNotIn('Nordlicht Design', hidden.get_text(" ", strip=True))
+            self.assertNotIn(receipt_id, str(hidden))
+            self.assertEqual('10,00 EUR', hidden.select_one('[data-confirmed-allocation]').get_text(strip=True))
+        with self.client.session_transaction() as state:
+            state['simpleoffice_language'] = 'en'
+        english = BeautifulSoup(self.client.get(url).data, 'html.parser')
+        self.assertEqual('Payment amount: 24.90 · already assigned: 10.00 · open: 14.90',
+                         english.select_one('[data-allocation-summary]').get_text(" ", strip=True))
+        self.assertEqual('10.00 EUR', english.select_one('[data-confirmed-allocation]').get_text(strip=True))
+        with self.client.session_transaction() as state:
+            state['simpleoffice_language'] = 'de'
         repeated = self.client.post(form['action'], data={'receipt_id': receipt_id, 'allocated_amount': '10.00'},
                                     headers=headers, follow_redirects=True)
         self.assertIn('Beleg zugeordnet.', repeated.get_data(as_text=True))
@@ -161,6 +234,60 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         matches = self.store.transaction_matches(bank['transaction_id'], 'match-user')
         self.assertEqual([1000], [row['allocated_cents'] for row in matches])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
+
+    def test_receipt_choices_keep_original_gross_distinct_from_capped_amount(self):
+        from bs4 import BeautifulSoup
+        from io import BytesIO
+
+        from app.eur_store import EurReceiptStore
+        from tests.finance_scan_fixtures import sample_pdf
+
+        account = self.account['account_id']
+        owner = 'match-user'
+        tx, _ = self.store.import_bank_transaction({
+            'account_id': account, 'booking_date': '2026-10-25', 'amount_cents': -2490,
+            'counterparty_name': 'Marketplace Synthetic', 'purpose': 'Fixture',
+            'bank_transaction_id': 'synthetic-equal-suggestions',
+        }, owner)
+        receipts = EurReceiptStore(self.root)
+        items = {}
+        for gross in ('40.00', '65.00'):
+            receipt, created = receipts.create_from_upload({
+                'direction': 'expense', 'party': 'Nordlicht Handel', 'receipt_date': '2026-10-05',
+                'payment_method': 'card', 'category': 'Test', 'business_purpose': 'Fixture',
+                'gross': gross, 'vat_rate': '0',
+            }, BytesIO(sample_pdf()), f'demo-{gross}.pdf', owner, max_bytes=1024 * 1024)
+            self.assertTrue(created)
+            items[receipt['receipt_id']] = gross
+        url = self.url.replace(self.transaction['transaction_id'], tx['transaction_id']) + '/choose-receipt'
+        page = BeautifulSoup(self.client.get(url).data, 'html.parser')
+        forms = page.select('form:has(input[name=receipt_id])')
+        self.assertEqual(2, len(forms))
+        chosen = None
+        for form in forms:
+            receipt_id = form.select_one('input[name=receipt_id]')['value']
+            gross = items[receipt_id]
+            amount = form.select_one('input[name=allocated_amount]')
+            self.assertEqual('24.90', amount['value'])
+            described_by = form.select_one('button[type=submit]')['aria-describedby']
+            self.assertEqual(described_by, amount['aria-describedby'])
+            field_label = form.find("label", attrs={"for": amount["id"]})
+            label_text = field_label.find(id=amount.get("aria-labelledby"))
+            self.assertIsNotNone(label_text)
+            self.assertEqual("Zuordnungsbetrag (EUR)", label_text.get_text(strip=True))
+            descriptions = [page.find(id=value).get_text(' ', strip=True) for value in described_by.split()]
+            self.assertIn('Nordlicht Handel', descriptions)
+            self.assertIn(gross.replace('.', ',') + ' EUR', ' '.join(descriptions))
+            if gross == '65.00':
+                chosen = (form['action'], receipt_id)
+        self.assertEqual([], self.store.transaction_matches(tx['transaction_id'], owner))
+        self.assertIsNotNone(chosen)
+        action, receipt_id = chosen
+        response = self.client.post(action, data={'receipt_id': receipt_id, 'allocated_amount': '24.90'},
+                                    headers={'X-CSRF-Token': 'm' * 40})
+        self.assertEqual(302, response.status_code)
+        matches = self.store.transaction_matches(tx['transaction_id'], owner)
+        self.assertEqual([(receipt_id, 2490)], [(r['source_id'], r['allocated_cents']) for r in matches])
 
     def test_confirmation_rejects_forged_candidate_and_keeps_bank_transaction_unchanged(self):
         proposal = {"source_type": "contract", "source_id": "current-contract", "score": 85}
