@@ -23,6 +23,7 @@ from .v3_activity import emit_activity_best_effort
 from .vcard_utils import (
     MAX_CONTACT_PHOTO_BYTES,
     MAX_RAW_PHOTO_LINE_CHARS,
+    has_disallowed_control,
     matched_raw_property_keys,
     property_name as vcard_property_name,
     property_signature,
@@ -473,12 +474,11 @@ class ContactStore(ContactRecovery):
     @staticmethod
     def _safe_raw_vcard_line(line: str, *, allow_additional_name: bool = False) -> str:
         raw = str(line)
-        if "\r" in raw or "\n" in raw:
+        if has_disallowed_control(raw):
             return ""
         line = raw.lstrip()
         # Reject structural property names below, not literal marker text in values.
-        # Use the same delimiter rules as the import parser; a colon inside
-        # a quoted parameter cannot introduce a property value.
+        # A colon inside a quoted parameter cannot introduce a property value.
         _, sep, _ = split_content_line(line)
         name = vcard_property_name(line)
         if not sep or not re.fullmatch(r"[A-Z0-9-]{1,80}", name):
@@ -751,8 +751,9 @@ class ContactStore(ContactRecovery):
                 continue
             if key.startswith("vcard_"):
                 safe = existing_raw.get(key)
-                if not safe or key in matched_keys:
+                if key in matched_keys or (not safe and not has_disallowed_control(value)):
                     continue
+                safe = safe or value  # Keep legacy controls hidden from DAV without deleting them.
                 name = self._vcard_property_name(safe)
                 raw_policy = {"FN": "display_name", "EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",
                               "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role", "NOTE": "note", "ORG": "company"}
@@ -762,7 +763,7 @@ class ContactStore(ContactRecovery):
                     "SOUND", "FBURL", "CALADRURI", "CALURI", "REV", "PRODID",
                 }
                 policy_key = raw_policy.get(name, "unknown_properties")
-                client_can_manage = (
+                client_can_manage = bool(existing_raw.get(key)) and (
                     (name in raw_policy and policy_key in released and (name != "ORG" or "department" in released))
                     or (name in standard_raw and "unknown_properties" in released)
                 )

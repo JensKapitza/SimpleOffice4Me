@@ -25,8 +25,10 @@ class VcardRepeatedNameTests(unittest.TestCase):
         for key in ('vcard_000_x-label', 'vcard_uid', 'vcard_fn', 'vcard_000_fn_other'):
             self.assertEqual('', ContactStore._safe_stored_raw_vcard_line(key, raw))
         self.assertEqual(raw, ContactStore._safe_raw_vcard_line(raw, allow_additional_name=True))
-        for bad in ('FN;LABEL="a:b"', 'FN:ok\r\nUID:bad', 'FN:BEGIN:VCARD', 'UID:bad'):
+        for bad in ('FN;LABEL="a:b"', 'FN:ok\r\nUID:bad', 'item.BEGIN:VCARD', 'UID:bad'):
             self.assertEqual('', ContactStore._safe_stored_raw_vcard_line('vcard_000_fn', bad))
+        self.assertEqual('FN:BEGIN:VCARD', ContactStore._safe_stored_raw_vcard_line('vcard_000_fn', 'FN:BEGIN:VCARD'))
+        self.assertEqual('', ContactStore._safe_stored_raw_vcard_line('vcard_000_x-label', 'FN:BEGIN:VCARD'))
         self.assertEqual('X-LABEL:valid', ContactStore._safe_stored_raw_vcard_line('vcard_000_x-label', 'X-LABEL:valid'))
 
     def test_parser_keeps_first_and_preserves_additional_names(self):
@@ -65,16 +67,17 @@ class VcardRepeatedNameTests(unittest.TestCase):
     def test_store_roundtrip_and_private_export(self):
         with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as target:
             store = ContactStore(source)
-            self.assertEqual(1, store.import_vcards(card(SECONDARY, "FN:Third"), "admin"))
+            self.assertEqual(1, store.import_vcards(card(SECONDARY, "FN:Third", "FN:BEGIN:VCARD"), "admin"))
             contact = store.contacts("admin")[0]
             cid = contact["contact_id"]
             exported = store.vcard(cid, "admin")
-            self.assertEqual(["FN:Primary", SECONDARY, "FN:Third"], names(exported))
+            self.assertEqual(["FN:Primary", SECONDARY, "FN:Third", "FN:BEGIN:VCARD"], names(exported))
             restored = ContactStore(target)
             self.assertEqual(1, restored.import_vcards(exported, "admin"))
             self.assertEqual("Primary", restored.get(cid, "admin")["fields"]["display_name"])
             self.assertIn(SECONDARY, restored.get(cid, "admin")["fields"].values())
             self.assertIn("FN:Third", restored.get(cid, "admin")["fields"].values())
+            self.assertIn("FN:BEGIN:VCARD", restored.get(cid, "admin")["fields"].values())
             schema = store.schema()
             aliases = dict(schema["aliases"])
             aliases[VCARD_EXPORT_CONFIG_KEY] = ["unknown_properties"]

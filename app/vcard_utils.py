@@ -21,6 +21,11 @@ _PROPERTY_IDENTIFIER = re.compile(r"(?:[A-Za-z0-9-]+\.)?([A-Za-z0-9-]+)")
 _SAFE_RESOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$")
 
 
+def has_disallowed_control(line: str) -> bool:
+    """Reject ASCII controls other than HTAB in a logical content line."""
+    return re.search(r"[\x00-\x08\x0a-\x1f\x7f]", line) is not None
+
+
 def split_content_line(line: str) -> tuple[str, str, str]:
     """Partition a content line at the first colon outside quoted parameters."""
     head, sep, value = line.partition(":")
@@ -175,6 +180,8 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     # BEGIN/END. This includes malformed, grouped and parameterized markers.
     if any(property_name(line) in {"BEGIN", "END"} for line in lines[1:-1]):
         raise ValueError("unexpected vCard envelope property inside record")
+    if any(has_disallowed_control(line) for line in lines[1:-1]):
+        raise ValueError("vCard property contains a disallowed control character")
     if any(not property_name(line) or not split_content_line(line)[1] for line in lines[1:-1]):
         raise ValueError("vCard property is malformed")
 

@@ -271,16 +271,32 @@ class ContactStoreTest(unittest.TestCase):
             self.assertEqual(23, len(store.contacts("admin")))
 
     def test_bulk_vcard_rejects_unretainable_raw_property_before_writing(self):
-        for raw in ("X-DETAIL:" + "a" * 4000, "X-DETAIL:BEGIN:VCARD"):
-            with self.subTest(raw_length=len(raw)), tempfile.TemporaryDirectory() as temp:
+        cases = (
+            ("X-DETAIL:" + "a" * 4000, "without loss"),
+            ("item.BEGIN;X-LABEL=x:VCARD", "envelope property"),
+            ("X-DETAIL:a\x00b", "control character"),
+        )
+        for raw, error in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temp:
                 store = ContactStore(temp)
                 existing = store.upsert({"display_name": "Existing"}, "admin")
                 before = store.contacts("admin")
                 bad = self._bulk_card("bad-extra", "Bad").replace("END:VCARD", raw + "\r\nEND:VCARD")
-                with self.assertRaisesRegex(ValueError, "without loss"):
+                with self.assertRaisesRegex(ValueError, error):
                     store.import_vcards(self._bulk_card("first", "First") + bad, "admin")
                 self.assertEqual(before, store.contacts("admin"))
                 self.assertEqual(existing, store.get(existing["contact_id"], "admin"))
+
+    def test_bulk_vcard_literal_marker_is_data(self):
+        from app.vcard_utils import unfold_vcard_lines
+
+        raw = "X-DETAIL:BEGIN:VCARD"
+        second = self._bulk_card("literal", "Synthetic").replace("END:VCARD", raw + "\r\nEND:VCARD")
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            self.assertEqual(2, store.import_vcards(self._bulk_card("first") + second, "admin"))
+            self.assertIn(raw, store.get("literal", "admin")["fields"].values())
+            self.assertIn(raw, unfold_vcard_lines(store.vcard("literal", "admin")))
 
     def test_vcard_raw_property_at_limit_roundtrips(self):
         from app.vcard_utils import unfold_vcard_lines
