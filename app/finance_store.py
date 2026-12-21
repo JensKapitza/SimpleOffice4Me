@@ -22,7 +22,7 @@ from .document_store import CONTROL_DIR
 from .finance_schema import (
     ACCOUNT_KINDS, ALLOCATION_TARGETS, ENTRY_DIRECTIONS, ENTRY_STATUSES, SCHEMA,
     SOURCE_TYPES, TAG_RE, OBLIGATION_KINDS, RECURRENCE_UNITS, TAX_YEAR_STATUSES, BANK_CONNECTION_STATUSES, currency, iso_date, new_id, normalize_iban,
-    positive_cents, signed_cents, text, transaction_fingerprint,
+    incoming_duplicate_sender, positive_cents, signed_cents, text, transaction_fingerprint,
 )
 
 
@@ -245,6 +245,95 @@ class FinanceStore:
             self._audit(db, actor, "import_batch_created", "import_batch", row["batch_id"], {"account_id": row["account_id"], "file_sha256": digest})
         return row, True
 
+    @staticmethod
+    def _find_bank_duplicate(db: sqlite3.Connection, row: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
+        account_id = row["account_id"]
+        if row["bank_transaction_id"]:
+            existing = db.execute("SELECT * FROM finance_bank_transaction WHERE account_id=? AND bank_transaction_id=? ORDER BY created_at LIMIT 1", (account_id, row["bank_transaction_id"])).fetchone()
+            if existing:
+                return dict(existing), "existing"
+        sender = incoming_duplicate_sender(row)
+        reference_queries = (
+            ("end_to_end_id", "SELECT transaction_id FROM finance_bank_transaction "
+             "WHERE account_id=? AND end_to_end_id=? AND amount_cents=? AND booking_date=? AND currency=? "
+             "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1"),
+            ("mandate_id", "SELECT transaction_id FROM finance_bank_transaction "
+             "WHERE account_id=? AND mandate_id=? AND amount_cents=? AND booking_date=? AND currency=? "
+             "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1"),
+        )
+        for field, query in reference_queries:
+            if not row[field]:
+                continue
+            likely = db.execute(query, (
+                account_id, row[field], row["amount_cents"], row["booking_date"],
+                currency(row.get("currency")), sender, sender,
+            )).fetchone()
+            if likely:
+                return None, "likely_duplicate"
+        possible = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? LIMIT 1", (account_id, row["fingerprint"])).fetchone()
+        if possible:
+            return None, "possible_duplicate"
+        # Older MT940 imports swapped field 61 dates and used the value year
+        # for the optional booking MMDD. Require the original field prefix as
+        # evidence, not just two dates in reverse order. Warn, never merge.
+        booking, effective = row.get("booking_date"), row.get("value_date")
+        if booking and effective and booking != effective:
+            legacy = transaction_fingerprint({
+                **row, "booking_date": effective, "value_date": effective[:4] + booking[4:],
+            })
+            field_prefix = effective[2:].replace("-", "") + booking[5:].replace("-", "")
+            possible = db.execute(
+                "SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? "
+                "AND CASE WHEN json_valid(raw_json) THEN substr(json_extract(raw_json, '$.mt940_61'), 1, 10) END=? LIMIT 1",
+                (account_id, legacy, field_prefix),
+            ).fetchone()
+            if possible:
+                return None, "possible_duplicate"
+        return None, "distinct"
+
+    def preview_bank_transaction_states(self, account_id: str, actor: str, transactions: list[dict[str, Any]]) -> list[str]:
+        actor, account_id = self._actor(actor), text(account_id, 100)
+        states = []
+        # Only earlier rows that commit would insert participate in the preview.
+        # Keep the overlay local to this statement; never write preview data.
+        seen_ids: set[str] = set()
+        seen_fingerprints: set[str] = set()
+        seen_references: dict[tuple[str, str, int, str, str], set[str]] = {}
+        with self._db() as db:
+            db.execute("BEGIN")
+            account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (account_id,)).fetchone()
+            if not account or str(account["owner"]) != actor:
+                raise ValueError("account not found")
+            for transaction in transactions:
+                row = {**transaction, "account_id": account_id}
+                row["fingerprint"] = transaction_fingerprint(row)
+                for field in ("bank_transaction_id", "end_to_end_id", "mandate_id"):
+                    row[field] = text(row.get(field), 300)
+                bank_id = row["bank_transaction_id"]
+                _, state = self._find_bank_duplicate(db, row)
+                if state == "existing" or (bank_id and bank_id in seen_ids):
+                    states.append("existing")
+                    continue
+                sender = incoming_duplicate_sender(row)
+                reference_keys = [
+                    (field, row[field], row["amount_cents"], row["booking_date"], currency(row.get("currency")))
+                    for field in ("end_to_end_id", "mandate_id") if row[field]
+                ]
+                # Mirror the persisted lookup: unknown senders are conservative,
+                # but two different known incoming senders cannot match a reference.
+                for key in reference_keys:
+                    senders = seen_references.setdefault(key, set())
+                    if senders and (not sender or "" in senders or sender in senders):
+                        state = "likely_duplicate"
+                    senders.add(sender)
+                if state == "distinct" and row["fingerprint"] in seen_fingerprints:
+                    state = "possible_duplicate"
+                if bank_id:
+                    seen_ids.add(bank_id)
+                seen_fingerprints.add(row["fingerprint"])
+                states.append("new" if state == "distinct" else "possible_duplicate")
+        return states
+
     def import_bank_transaction(self, values: dict[str, Any], actor: str) -> tuple[dict[str, Any], str]:
         """Append bank raw data; fingerprints warn but never silently deduplicate."""
         actor = self._actor(actor); account_id = text(values.get("account_id"), 100)
@@ -256,16 +345,11 @@ class FinanceStore:
             if row["import_batch_id"]:
                 batch = db.execute("SELECT account_id FROM finance_import_batch WHERE batch_id=?", (row["import_batch_id"],)).fetchone()
                 if not batch or str(batch["account_id"]) != account_id: raise ValueError("import batch does not belong to account")
-            if row["bank_transaction_id"]:
-                existing = db.execute("SELECT * FROM finance_bank_transaction WHERE account_id=? AND bank_transaction_id=? ORDER BY created_at LIMIT 1", (account_id, row["bank_transaction_id"])).fetchone()
-                if existing: return dict(existing), "existing"
-            likely = None
-            if row["end_to_end_id"]: likely = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND end_to_end_id=? AND amount_cents=? AND booking_date=? LIMIT 1", (account_id, row["end_to_end_id"], row["amount_cents"], row["booking_date"])).fetchone()
-            if not likely and row["mandate_id"]: likely = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND mandate_id=? AND amount_cents=? AND booking_date=? LIMIT 1", (account_id, row["mandate_id"], row["amount_cents"], row["booking_date"])).fetchone()
-            possible = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? LIMIT 1", (account_id, row["fingerprint"])).fetchone()
-            if likely: row["duplicate_state"], result = "likely_duplicate", "possible_duplicate"
-            elif possible: row["duplicate_state"], result = "possible_duplicate", "possible_duplicate"
-            else: result = "created"
+            existing, duplicate_state = self._find_bank_duplicate(db, row)
+            if existing is not None:
+                return existing, "existing"
+            row["duplicate_state"] = duplicate_state
+            result = "created" if duplicate_state == "distinct" else "possible_duplicate"
             db.execute("INSERT INTO finance_bank_transaction(transaction_id,account_id,import_batch_id,booking_date,value_date,amount_cents,currency,counterparty_name,counterparty_iban,purpose,bank_transaction_id,end_to_end_id,mandate_id,fingerprint,duplicate_state,raw_json,created_at) VALUES(:transaction_id,:account_id,:import_batch_id,:booking_date,:value_date,:amount_cents,:currency,:counterparty_name,:counterparty_iban,:purpose,:bank_transaction_id,:end_to_end_id,:mandate_id,:fingerprint,:duplicate_state,:raw_json,:created_at)", row)
             self._audit(db, actor, "bank_transaction_imported", "bank_transaction", row["transaction_id"], {"account_id": account_id, "duplicate_state": row["duplicate_state"]})
         return row, result
