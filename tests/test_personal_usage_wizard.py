@@ -1,5 +1,6 @@
 """Public HTTP coverage of the setup choice and the separate project timer."""
 import os
+from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -140,8 +141,12 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                     for width in (390, 1280):
                         with self.subTest(width=width), chromium.new_context(
                             viewport={"width": width, "height": 850},
+                            # Keep delayed-script interception deterministic across the language redirect.
+                            service_workers="block" if width == 1280 else "allow",
                         ) as context:
                             page = context.new_page()
+                            if width == 1280:
+                                context.route("**/static/js/password_toggle.js*", lambda route: route.abort())
                             page.goto(origin + CLOCK)
                             expect(page).to_have_url(origin + "/auth/login?view=project-clock")
                             language = page.locator('button[name="language"][value="en"]')
@@ -153,7 +158,19 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                             page.locator("#username").fill("owner")
                             password = page.locator("#password")
                             password.fill("test-only-api-password")
-                            password.press("Enter")
+                            if width == 1280:
+                                # Simulate the deferred enhancement arriving after the password has focus.
+                                expect(password).to_be_focused()
+                                login_toggle = page.locator("#password + button")
+                                expect(login_toggle).to_have_count(0)
+                                toggle_js = Path(app.static_folder) / "js/password_toggle.js"
+                                page.evaluate(toggle_js.read_text(encoding="utf-8"))
+                                expect(login_toggle).to_be_visible()
+                                expect(login_toggle).to_have_accessible_name("Show password")
+                                expect(password).to_be_focused()
+                                page.keyboard.press("Enter")
+                            else:
+                                password.press("Enter")
                             expect(page).to_have_url(origin + CLOCK)
                             expect(page.get_by_role("heading", name="Private project timer", exact=True)).to_be_visible()
                             expect(page.get_by_role("button", name="Start", exact=True)).to_be_visible()
