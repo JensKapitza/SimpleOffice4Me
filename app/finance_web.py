@@ -46,11 +46,13 @@ from .finance_fints_sync import FinTSSyncService
 from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import confirmed_match_details, proposals_for_transaction
 from .finance_manual_receipts import register_manual_receipts
+from .finance_amazon_preview import amazon_purchase_preview
 from .safe_paths import safe_filename
 from .translations import translate
 
 bp = Blueprint("finance", __name__, url_prefix="/finances")
 register_manual_receipts(bp)
+bp.add_url_rule("/amazon-preview", view_func=login_required(amazon_purchase_preview), methods=("GET", "POST"))
 
 def _root() -> Path:
     return Path(current_app.config["DOCUMENT_ROOT"]).expanduser().resolve()
