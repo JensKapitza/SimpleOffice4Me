@@ -141,6 +141,7 @@ jobs:
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
+          python -m unittest -v tests.test_finance_amazon_preview
       - name: Run launcher, packaging, Android workflow and runtime regression tests
         run: |
           python -m unittest discover -s tests -p 'test_python_runtime_support.py' -v
