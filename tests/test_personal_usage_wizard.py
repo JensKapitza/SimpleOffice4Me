@@ -141,10 +141,12 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                     for width in (390, 1280):
                         with self.subTest(width=width), chromium.new_context(
                             viewport={"width": width, "height": 850},
+                            # Keep delayed-script interception deterministic across the language redirect.
+                            service_workers="block" if width == 1280 else "allow",
                         ) as context:
                             page = context.new_page()
                             if width == 1280:
-                                page.route("**/static/js/password_toggle.js*", lambda route: route.abort())
+                                context.route("**/static/js/password_toggle.js*", lambda route: route.abort())
                             page.goto(origin + CLOCK)
                             expect(page).to_have_url(origin + "/auth/login?view=project-clock")
                             language = page.locator('button[name="language"][value="en"]')
