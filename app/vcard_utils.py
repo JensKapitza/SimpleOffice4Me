@@ -40,11 +40,8 @@ def split_content_line(line: str) -> tuple[str, str, str]:
     return line, "", ""
 
 
-def property_signature(line: str) -> str:
-    """Normalize a property header without splitting quoted parameter values."""
-    header, separator, _ = split_content_line(line)
-    if not separator:
-        return line
+def split_property_header(header: str) -> list[str]:
+    """Split a property header at semicolons outside quoted parameters."""
     parts = []
     start = 0
     quoted = False
@@ -55,7 +52,27 @@ def property_signature(line: str) -> str:
             parts.append(header[start:index])
             start = index + 1
     parts.append(header[start:])
-    property_part, *parameters = parts
+    return parts
+
+
+def address_type_tokens(header: str) -> list[str]:
+    """Extract address types without treating quoted extension text as parameters."""
+    types = []
+    for parameter in split_property_header(header)[1:]:
+        name, equals, value = parameter.partition("=")
+        if equals and name.strip().upper() == "TYPE":
+            types.extend(token for item in value.split(",") if (token := item.strip().strip('"').strip().casefold()))
+        elif not equals and parameter.strip():
+            types.append(parameter.strip().casefold())
+    return types
+
+
+def property_signature(line: str) -> str:
+    """Normalize a property header without splitting quoted parameter values."""
+    header, separator, _ = split_content_line(line)
+    if not separator:
+        return line
+    property_part, *parameters = split_property_header(header)
     normalized_parameters = []
     for parameter in parameters:
         if not parameter.strip():

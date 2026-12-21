@@ -23,6 +23,7 @@ from .v3_activity import emit_activity_best_effort
 from .vcard_utils import (
     MAX_CONTACT_PHOTO_BYTES,
     MAX_RAW_PHOTO_LINE_CHARS,
+    address_type_tokens,
     has_disallowed_control,
     matched_raw_property_keys,
     property_name as vcard_property_name,
@@ -792,13 +793,7 @@ class ContactStore(ContactRecovery):
             for index, key in enumerate(("po_box", "extended", "street", "city", "state", "postal", "country"))
             if parts[index]
         }
-        address_types: list[str] = []
-        for parameter in header.split(";")[1:]:
-            name, equals, value = parameter.partition("=")
-            if equals and name.strip().upper() == "TYPE":
-                address_types.extend(item.strip().casefold() for item in value.split(",") if item.strip())
-            elif not equals and parameter.strip():
-                address_types.append(parameter.strip().casefold())
+        address_types = address_type_tokens(header)
         if "work" in address_types:
             label = "Arbeit"
         elif "home" in address_types:
