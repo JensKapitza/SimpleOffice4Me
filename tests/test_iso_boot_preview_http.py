@@ -37,7 +37,7 @@ class IsoBootPreviewHttpTests(unittest.TestCase):
         with patch("app.documents_routes_iso_boot.is_admin", return_value=True), patch.dict(
             self.app.config, {"TEST_CSRF_PROTECTION": True},
 ):
-            
+
             source = Path(self.fixture.root) / "test.iso"
             before = self.fixture.store.get_document(source)
             self.assertNotEqual(200, self.client.get(self.endpoint).status_code)
