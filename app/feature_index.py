@@ -198,6 +198,11 @@ def index():
     def feature_allowed(feature: str) -> bool:
         return has_feature(user, feature)
 
+    stop_only = False
+    if usage == "solo_projects" and not feature_allowed("projects"):
+        from .documents_routes_personal_project_clock import has_running_personal_project_timer
+        stop_only = has_running_personal_project_timer(int(user["id"]))
+
     visible = []
     for de, en, links in SECTIONS:
         entries = []
@@ -214,6 +219,10 @@ def index():
             # The legacy Inbox overview is intentionally not newly linked
             # while its reader scope is being verified separately.
             withheld = link.gate == "withheld"
+            if stop_only and link.endpoint == "documents.personal_project_clock":
+                label = "Stop running project timer" if english else "Laufende Projektzeit stoppen"
+                entries.append((label, href, False))
+                continue
             allowed = not withheld and _allowed(link, user, employee, feature_allowed)
             entries.append((link.en if english else link.de, href if allowed else None, withheld))
         if entries:

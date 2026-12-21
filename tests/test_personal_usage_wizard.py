@@ -265,7 +265,15 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                 (user, "projects", 0),
             )
             connection.commit()
-        page = other.get(CLOCK)
+        index = other.get("/funktionen")
+        self.assertEqual("private, no-store", index.headers["Cache-Control"])
+        stop_link = BeautifulSoup(index.data, "html.parser").find("a", string="Laufende Projektzeit stoppen")
+        self.assertIsNotNone(stop_link)
+        self.assertEqual(CLOCK, stop_link["href"])
+        self.assertNotIn(b"Privates Demoprojekt", index.data)
+        self.assertNotIn(b"Laufende Projektzeit stoppen", self.client.get("/funktionen").data)
+
+        page = other.get(stop_link["href"])
         self.assertEqual(200, page.status_code)
         self.assertIn("Projektzugriff wurde entzogen".encode(), page.data)
         self.assertNotIn(b"Privates Demoprojekt", page.data)
@@ -276,4 +284,93 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(303, stopped.status_code)
         self.assertIn("/setup#usage-mode", stopped.headers["Location"])
         self.assertEqual(403, other.get(CLOCK).status_code)
+        self.assertNotIn(b"Laufende Projektzeit stoppen", other.get("/funktionen").data)
         self.assertEqual(303, self.usage("team", other, csrf).status_code)
+
+    def _revoked_timer_browser_identity(self, viewport_width):
+        account = app.test_client()
+        username = f"browser-revoked-{viewport_width}"
+        with app.app_context():
+            connection = db.get_db()
+            connection.execute(
+                "INSERT INTO user(username,password,created_at,updated_at) VALUES(?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                (username, generate_password_hash("test-only-api-password")),
+            )
+            connection.commit()
+        self._login(account, username)
+        with account.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        csrf = self._csrf_headers(account, SETUP)
+        self.assertEqual(303, self.usage("solo_projects", account, csrf).status_code)
+        self.assertEqual(303, self.action(
+            account, csrf, action="start", project_id=self.project["project_id"]
+        ).status_code)
+        with app.app_context():
+            connection = db.get_db()
+            user_id = connection.execute(
+                "SELECT id FROM user WHERE username=?", (username,)
+            ).fetchone()[0]
+            connection.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES(?,?,?,CURRENT_TIMESTAMP)",
+                (user_id, "projects", 0),
+            )
+            connection.commit()
+        cookie = account.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+        self.assertIsNotNone(cookie)
+        return cookie
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER") == "1",
+                "Run via the named private timer index browser acceptance")
+    def test_revoked_timer_owner_can_reach_stop_link_with_keyboard_on_mobile_and_desktop(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        def tab_to(page, target):
+            expect(target).to_be_visible()
+            for _ in range(120):
+                page.keyboard.press("Tab")
+                if target.evaluate("(element) => element === document.activeElement"):
+                    return
+            self.fail("Target was not reachable through the browser's Tab order")
+
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    for width in (390, 1280):
+                        with self.subTest(width=width), browser.new_context(
+                            viewport={"width": width, "height": 850},
+                        ) as context:
+                            cookie = self._revoked_timer_browser_identity(width)
+                            context.add_cookies([{
+                                "name": cookie.key, "value": cookie.value, "url": origin,
+                            }])
+                            page = context.new_page()
+                            response = page.goto(origin + "/funktionen")
+                            self.assertIsNotNone(response)
+                            self.assertIn("no-store", response.headers.get("cache-control", ""))
+                            stop_link = page.get_by_role(
+                                "link", name="Laufende Projektzeit stoppen", exact=True
+                            )
+                            tab_to(page, stop_link)
+                            page.keyboard.press("Enter")
+                            expect(page).to_have_url(origin + CLOCK)
+                            expect(page.get_by_role("status")).to_contain_text(
+                                "Projektzugriff wurde entzogen"
+                            )
+                            self.assertNotIn("Privates Demoprojekt", page.locator("body").inner_text())
+
+                            stop_button = page.get_by_role("button", name="Stoppen", exact=True)
+                            tab_to(page, stop_button)
+                            page.keyboard.press("Enter")
+                            expect(page).to_have_url(origin + SETUP + "#usage-mode")
+                            page.goto(origin + "/funktionen")
+                            expect(stop_link).to_have_count(0)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
