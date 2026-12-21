@@ -8,6 +8,7 @@ from flask import abort, flash, g, make_response, redirect, render_template, req
 
 from .access_control import has_feature
 from .auth import login_required
+from .db import get_db
 from .document_cases import DocumentCases, MAX_BATCH, MAX_TAG, MAX_TITLE, candidate_tags, tag_cloud
 from .documents_core import _storage, _store, bp
 from .safe_paths import SAFE_DOCUMENT_ID
@@ -26,7 +27,10 @@ def _context():
         storage = _storage(actor)
     except (OSError, RuntimeError):
         abort(503)
-    owner = f"user:{int(g.user['id'])}"
+    namespace = get_db().execute("SELECT namespace FROM document_case_identity WHERE id=1").fetchone()
+    if namespace is None:
+        abort(503)
+    owner = f"{namespace['namespace']}:user:{int(g.user['id'])}"
     return DocumentCases(store.root, owner), store, storage
 
 

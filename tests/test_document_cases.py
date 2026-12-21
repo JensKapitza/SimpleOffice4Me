@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import PropertyMock, patch
 
 from app import app
-from app.db import get_db
+from app.db import ensure_auth_database, get_db
 from app.document_cases import DocumentCases, tag_cloud
 from app.document_store import DocumentStore
 from tests.http_api_fixture import PublicHttpTestCase
@@ -48,7 +48,8 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
     def _owner_key(self):
         with app.app_context():
             row = get_db().execute("SELECT id FROM user WHERE username = ?", ("owner",)).fetchone()
-            return f"user:{row['id']}"
+            namespace = get_db().execute("SELECT namespace FROM document_case_identity WHERE id=1").fetchone()
+            return f"{namespace['namespace']}:user:{row['id']}"
 
     def _create(self, title):
         r = self.client.post(URL, data={"title": title}, headers=self._csrf_headers(self.client, URL))
@@ -116,6 +117,23 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         response = self.client.get(case)
         self.assertEqual(200, response.status_code)
         self.assertIn("Kontoeigene Akte", response.get_data(as_text=True))
+
+    def test_document_only_restore_does_not_assign_cases_to_a_new_auth_database(self):
+        case = self._create("Kontoeigene Testakte")
+        prior_key = self._owner_key()
+        replacement = str(Path(app.config["DATABASE"]).with_name("separate-auth.sqlite3"))
+        with patch.dict(app.config, {"DATABASE": replacement}):
+            with app.app_context():
+                ensure_auth_database()
+            new_installation = app.test_client()
+            self._register(new_installation, "owner")
+            self._login(new_installation, "owner")
+            current_key = self._owner_key()
+            self.assertEqual(prior_key.rsplit(":", 1)[-1], current_key.rsplit(":", 1)[-1])
+            self.assertNotEqual(prior_key, current_key)
+            self.assertEqual(404, new_installation.get(case).status_code)
+            self.assertNotIn("Kontoeigene Testakte", new_installation.get(URL).get_data(as_text=True))
+        self.assertIn("Kontoeigene Testakte", self.client.get(case).get_data(as_text=True))
 
     def test_form_envelope_is_rejected_without_parsing_by_csrf_or_audit(self):
         for url in (URL, URL + "/" + "a" * 32 + "/documents"):
