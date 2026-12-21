@@ -68,6 +68,22 @@ class FeatureIndexTest(unittest.TestCase):
         page = BeautifulSoup(self.client.get("/documents/dashboard").data, "html.parser")
         self.assertIsNotNone(page.select_one('main a[href="/funktionen"]'))
 
+    def test_kids_register_has_a_localized_direct_link_without_new_permissions(self):
+        target = "/kids/lernen/kasse"
+        self.assertEqual("/auth/login", urlsplit(self.client.get(target).location).path)
+        self.login("index-reader")
+        for language, label in (("de", "Lernkasse"), ("en", "Play shop")):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                links = self.read_index().select(f'a[href="{target}"]')
+                self.assertEqual(1, len(links))
+                self.assertEqual(label, links[0].get_text(" ", strip=True))
+                response = self.client.get(links[0]["href"])
+                self.assertEqual(200, response.status_code)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertIsNotNone(BeautifulSoup(response.data, "html.parser").select_one("main[data-kids-register]"))
+
     def test_catalogue_targets_are_buildable_local_get_pages(self):
         with app.test_request_context("/funktionen"):
             for _, _, links in SECTIONS:
@@ -308,6 +324,12 @@ class FeatureIndexTest(unittest.TestCase):
                                 terminal.press("Enter")
                                 expect(page).to_have_url(origin + "/datalogger/serial")
                                 expect(page.get_by_role("heading", name="Serielles Terminal", exact=True)).to_be_visible()
+                                page.goto(origin + "/funktionen")
+                                register = page.get_by_role("main").get_by_role("link", name="Lernkasse", exact=True)
+                                expect(register).to_have_attribute("href", "/kids/lernen/kasse")
+                                register.press("Enter")
+                                expect(page).to_have_url(origin + "/kids/lernen/kasse")
+                                expect(page.get_by_role("main").get_by_role("heading", name="Lernkasse")).to_be_visible()
                                 for label, target_id in (("Buch erfassen", "capture-new-book"),
                                                          ("Buchseiten scannen", "book-scan-heading")):
                                     page.goto(origin + "/funktionen")

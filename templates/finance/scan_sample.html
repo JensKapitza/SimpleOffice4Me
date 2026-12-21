@@ -2,6 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 {% set en = g.language == 'en' %}
+{% from 'finance/_scan_amount.html' import scan_decimal %}
 {% set labels = {
   'folio': 'Page marker' if en else 'Seitenmarke',
   'identity': 'Account / statement identifier' if en else 'Konto / Auszugskennung',
@@ -118,7 +119,7 @@
         {% for role, value in archive_structured.balances.items() %}
           <dt>{{ ('Opening balance (as printed)' if en else 'Anfangssaldo (laut Auszug)') if role == 'opening' else ('Closing balance (as printed)' if en else 'Endsaldo (laut Auszug)') }}</dt>
           <dd>{% if value %}
-            {{ value.cents }} {{ 'cents' if en else 'Cent' }}{% if value.currency %} · {{ value.currency }}{% endif %}
+            {{ scan_decimal(value.cents, en) }}{% if value.currency %} {{ value.currency }}{% endif %}
             · {{ ('PDF text' if en else 'PDF-Text') if value.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}
             · {{ 'page' if en else 'Seite' }} {{ value.page }}, {{ 'line' if en else 'Zeile' }} {{ value.line }}
             {% if value.source == 'local_ocr' %} · {{ 'Check against the scan' if en else 'Am Scan prüfen' }}{% endif %}
@@ -146,8 +147,8 @@
           <th scope="col">{{ 'No.' if en else 'Nr.' }}</th>
           <th scope="col">{{ 'Counterparty / account' if en else 'Gegenpartei / Konto' }}</th>
           <th scope="col">{{ 'Purpose' if en else 'Verwendungszweck' }}</th>
-          <th scope="col">{{ 'Amount in cents' if en else 'Betrag in Cent' }}</th>
-          {% if archive_structured.shows_balance %}<th scope="col">{{ 'Running balance in cents' if en else 'Laufender Saldo in Cent' }}</th>{% endif %}
+          <th scope="col">{{ 'Amount' if en else 'Betrag' }}</th>
+          {% if archive_structured.shows_balance %}<th scope="col">{{ 'Running balance' if en else 'Laufender Saldo' }}</th>{% endif %}
           <th scope="col">{{ 'Source / lines' if en else 'Quelle / Zeilen' }}</th>
         </tr></thead>
         <tbody>
@@ -157,8 +158,8 @@
             <td>{{ line.cells.get('number', '–') }}</td>
             <td class="text-break">{{ line.cells.get('counterparty', '–') }} / {{ line.cells.get('counterparty_account', '–') }}</td>
             <td class="text-break">{{ line.cells.get('purpose', line.cells.get('party_and_purpose', '–')) }}</td>
-            <td>{{ line.amount if line.amount is not none else '–' }}</td>
-            {% if archive_structured.shows_balance %}<td>{{ line.balance if line.balance is not none else '–' }}</td>{% endif %}
+            <td>{{ scan_decimal(line.amount, en) }}</td>
+            {% if archive_structured.shows_balance %}<td>{{ scan_decimal(line.balance, en) }}</td>{% endif %}
             <td>{{ ('PDF text' if en else 'PDF-Text') if line.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }} · {{ line.page }} / {{ line.lines | join(', ') }}
               {% if line.warnings %}
                 <ul class="mb-0 ps-3 text-danger" aria-label="{{ 'Review notes' if en else 'Prüfhinweise' }}">

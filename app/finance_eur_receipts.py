@@ -31,3 +31,16 @@ def candidates(root: Path, actor: str, transaction: dict, allocated: dict[str, i
                 description=row["party"],
             ))
     return result
+
+def confirmed_receipt_labels(root: Path, actor: str, matches: list[dict]) -> dict[str, dict[str, str]]:
+    """Only copy display fields from this actor's currently owned receipts."""
+    ids = {row["source_id"] for row in matches if row["source_type"] == SOURCE_TYPE}
+    if not ids:
+        return {}
+    return {
+        row["receipt_id"]: {
+            "party": row.get("party", ""), "number": row.get("receipt_number", ""),
+            "date": row.get("receipt_date", ""),
+        }
+        for row in EurReceiptStore(root).list(actor) if row["receipt_id"] in ids
+    }

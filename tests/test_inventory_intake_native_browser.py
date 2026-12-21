@@ -281,7 +281,8 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
                 edit.fill("Noch nicht gespeichert")
                 page.evaluate("window.sameIntakePage = true")
                 page.evaluate(INSTALL_FIXTURE)
-                self._reply(page, self._start(page, 1), "ok", BOOK)
+                first_scan = self._start(page, 1)
+                self._reply(page, first_scan, "ok", BOOK)
                 expect(cards).to_have_count(2)
                 self.assertTrue(page.evaluate("window.sameIntakePage"))
                 expect(edit).to_have_value("Noch nicht gespeichert")
@@ -295,13 +296,131 @@ class InventoryIntakeNativeBrowserTests(PublicHttpTestCase):
                 expect(new.locator("input[name=barcode]")).to_have_value(BOOK)
                 expect(page.locator("article[data-intake-draft-state=confirmed]")).to_have_count(0)
                 self.assertEqual([self.origin + PATH], writes)
-                # Compare the same saved card after reload, without losing edits
+
+                # A confirmed private draft frees a new capture without reloading.
+                expect(page.locator("[data-intake-native-scan]")).to_be_enabled()
+                second_scan = self._start(page, 2)
+                self.assertNotEqual(first_scan, second_scan)
+                self._reply(page, second_scan, "ok", UPC)
+                expect(cards).to_have_count(3)
+                expect(pending.get_by_role("status")).to_contain_text("Private draft saved")
+                expect(pending.locator("[data-intake-tab-count]")).to_contain_text("2 confirmed drafts")
+                self.assertTrue(page.evaluate("window.sameIntakePage"))
+                expect(edit).to_have_value("Noch nicht gespeichert")
+                expect(cards.last.locator("input[name=barcode]")).to_have_value(UPC)
+                self.assertEqual(3, len({card.get_attribute("id") for card in cards.all()}))
+
+                search = page.locator("#intake-draft-search")
+                search.fill(BOOK)
+                expect(cards.first).to_be_hidden()
+                expect(cards.nth(1)).to_be_visible()
+                expect(cards.last).to_be_hidden()
+                expect(search).to_be_focused()
+                search.fill(UPC)
+                expect(cards.first).to_be_visible()
+                expect(cards.nth(1)).to_be_hidden()
+                expect(cards.last).to_be_visible()
+                search.fill("")
+                expect(edit).to_have_value("Noch nicht gespeichert")
+                expect(page.locator("article[data-intake-draft-state=confirmed]")).to_have_count(0)
+                self.assertEqual([self.origin + PATH] * 2, writes)
+                # Compare the same saved cards after reload, without losing edits
                 # as part of the production flow under test.
                 edit.fill(title)
                 page.reload(wait_until="domcontentloaded")
-                expect(cards).to_have_count(2)
-                expect(cards.last.locator("[data-intake-state]")).to_have_text("In review")
+                expect(cards).to_have_count(3)
+                for card in cards.all():
+                    expect(card.locator("[data-intake-state]")).to_have_text("In review")
                 expect(cards.first.locator("[data-intake-card-title]")).to_contain_text(title)
             finally:
                 context.close()
                 browser.close()
+
+    def test_language_choice_waits_for_an_inflight_inventory_draft(self):
+        with sync_playwright() as playwright:
+            configured = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+            options = {"executable_path": configured} if configured else {"channel": "chromium"}
+            browser = playwright.chromium.launch(chromium_sandbox=True, **options)
+            session = self.client.get_cookie(app.config["SESSION_COOKIE_NAME"])
+            intake_url = self.origin + PATH
+            language_url = self.origin + "/documents/settings/language"
+            for width in (390, 1280):
+                with self.subTest(width=width), browser.new_context(
+                    viewport={"width": width, "height": 844}, service_workers="block",
+                ) as context:
+                    change = self.client.post("/documents/settings/language", data={"language": "de"},
+                                              headers=self._csrf_headers(self.client, PATH))
+                    self.assertEqual(302, change.status_code)
+                    context.add_cookies([{"name": session.key, "value": session.value, "url": self.origin}])
+                    page = context.new_page()
+                    pending, writes = [], []
+
+                    def hold_intake(route):
+                        if route.request.method == "POST":
+                            pending.append(route)
+                        else:
+                            route.continue_()
+
+                    def count_writes(request):
+                        if request.method == "POST" and request.url in {intake_url, language_url}:
+                            writes.append(request.url)
+
+                    page.route(intake_url, hold_intake)
+                    page.on("request", count_writes)
+                    page.goto(intake_url, wait_until="domcontentloaded")
+                    start_count = page.locator("article[id^=draft-]").count()
+                    form = page.locator("#intake-capture")
+                    form.locator("#intake-barcode").fill(BOOK if width == 390 else UPC)
+                    page.evaluate("window.originalIntakePage = true")
+                    try:
+                        with page.expect_request(lambda r: r.url == intake_url and r.method == "POST"):
+                            form.get_by_role("button", name="Privaten Entwurf anlegen").press("Enter")
+                        expect(form).to_have_attribute("data-so-async-save", "1")
+                        nav_toggle = page.locator('button[aria-controls="main-navigation"]')
+                        if nav_toggle.is_visible() and nav_toggle.get_attribute("aria-expanded") != "true":
+                            nav_toggle.press("Enter")
+                        langform = page.locator("form[data-interface-language-change]")
+                        langform.locator('select[name="language"]').select_option("en")
+                        apply = langform.get_by_role("button", name="Übernehmen", exact=True)
+                        apply.press("Enter")
+                        saving_hint = langform.locator("[data-interface-language-saving]")
+                        expect(saving_hint).to_contain_text("Warte auf die Bestätigung")
+                        expect(saving_hint).to_be_visible()
+                        expect(langform.locator("[data-interface-language-pending]")).to_be_hidden()
+                        expect(apply).to_be_focused()
+                        expect(page.locator("html")).to_have_attribute("lang", "de")
+                        self.assertTrue(page.evaluate("window.originalIntakePage"))
+                        self.assertEqual([intake_url], writes)
+                        self.assertEqual(1, len(pending))
+                        # Saving first changes the URL fragment, then reloads the document.
+                        # A same-document navigation is not proof deferred handlers are ready.
+                        before_reload = page.evaluate("performance.timeOrigin")
+                        route = pending.pop()
+                        response = route.fetch()
+                        route.fulfill(response=response)
+                        self.assertEqual(201, response.status)
+                        page.wait_for_function(
+                            """before => performance.timeOrigin !== before &&
+                                location.pathname === "/inventory/capture/intake" &&
+                                performance.getEntriesByType("navigation")[0]
+                                    ?.domContentLoadedEventEnd > 0""",
+                            arg=before_reload,
+                        )
+                        expect(page.locator("article[id^=draft-]")).to_have_count(start_count + 1)
+                        expect(page.locator("html")).to_have_attribute("lang", "de")
+                        if nav_toggle.is_visible() and nav_toggle.get_attribute("aria-expanded") != "true":
+                            nav_toggle.press("Enter")
+                        langform.locator('select[name="language"]').select_option("en")
+                        with page.expect_response(
+                            lambda response: response.url == language_url and response.request.method == "POST"
+                        ) as changed:
+                            apply.press("Enter")
+                        self.assertEqual(204, changed.value.status)
+                        expect(page.locator("html")).to_have_attribute("lang", "en")
+                        self.assertEqual(intake_url, page.url.split("#", 1)[0])
+                        expect(page.locator("article[id^=draft-]")).to_have_count(start_count + 1)
+                        self.assertEqual([intake_url, language_url], writes)
+                    finally:
+                        for route in pending:
+                            route.abort()
+            browser.close()

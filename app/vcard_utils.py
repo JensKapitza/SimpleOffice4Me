@@ -233,6 +233,9 @@ def validate_single_vcard(card: str) -> tuple[list[str], str]:
     if any(not property_name(line) or not split_content_line(line)[1] for line in lines[1:-1]):
         raise ValueError("vCard property is malformed")
 
+    if sum(property_name(line) == "BDAY" for line in lines[1:-1]) > 1:
+        raise ValueError("vCard contains more than one BDAY property")
+
     versions = [
         (index, line.partition(":")[2].strip())
         for index, line in enumerate(lines)

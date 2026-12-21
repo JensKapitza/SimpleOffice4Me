@@ -37,6 +37,11 @@ def _running(db, user_id):
     ).fetchone() if _timer_exists(db) else None
 
 
+def has_running_personal_project_timer(user_id: int) -> bool:
+    """Expose only whether the authenticated owner has an unfinished timer."""
+    return _running(get_db(), user_id) is not None
+
+
 @bp.post("/setup/usage")
 @login_required
 def save_usage_mode():
