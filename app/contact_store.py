@@ -493,9 +493,8 @@ class ContactStore(ContactRecovery):
 
     @staticmethod
     def _safe_stored_raw_vcard_line(key: str, line: str) -> str:
-        # Only the numbered FN slots used by import and DAV preservation may
-        # contain an additional name. Other raw slots retain the generic guard.
-        return ContactStore._safe_raw_vcard_line(
+        # UID is canonical; only numbered FN slots may contain additional names.
+        return "" if key == "vcard_uid" else ContactStore._safe_raw_vcard_line(
             line, allow_additional_name=bool(re.fullmatch(r"vcard_(?:preserved_)?[0-9]+_fn", key))
         )
 
@@ -529,11 +528,11 @@ class ContactStore(ContactRecovery):
     def photo(self, contact_id: str, actor: str = "") -> tuple[bytes, str]:
         """Decode a safe raster PHOTO property retained from a vCard."""
         fields = self.get(contact_id, actor).get("fields", {})
-        raw = next((str(value) for key, value in fields.items() if key.startswith("vcard_") and self._vcard_property_name(str(value)) == "PHOTO"), "")
+        raw = next((str(value) for key, value in fields.items() if key.startswith("vcard_") and key != "vcard_uid" and self._vcard_property_name(str(value)) == "PHOTO"), "")
         return self._decode_embedded_photo_line(raw)
 
     def has_photo(self, contact: dict[str, Any]) -> bool:
-        return any(key.startswith("vcard_") and self._vcard_property_name(str(value)) == "PHOTO" for key, value in contact.get("fields", {}).items())
+        return any(key.startswith("vcard_") and key != "vcard_uid" and self._vcard_property_name(str(value)) == "PHOTO" for key, value in contact.get("fields", {}).items())
 
     @staticmethod
     def _vcard_property_name(line: str) -> str:
@@ -747,7 +746,8 @@ class ContactStore(ContactRecovery):
         matched_keys = matched_raw_property_keys(existing_raw, incoming_raw)
         preserved_index = 0
         for key, value in existing.items():
-            if key in merged and not key.startswith("vcard_"):
+            if key == "vcard_uid" or (key in merged and not key.startswith("vcard_")):
+                merged.setdefault(key, value)
                 continue
             if key.startswith("vcard_"):
                 safe = existing_raw.get(key)
