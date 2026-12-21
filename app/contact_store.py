@@ -494,9 +494,10 @@ class ContactStore(ContactRecovery):
     @staticmethod
     def _safe_stored_raw_vcard_line(key: str, line: str) -> str:
         # UID is canonical; only numbered FN slots may contain additional names.
-        return "" if key == "vcard_uid" else ContactStore._safe_raw_vcard_line(
+        safe = "" if key == "vcard_uid" else ContactStore._safe_raw_vcard_line(
             line, allow_additional_name=bool(re.fullmatch(r"vcard_(?:preserved_)?[0-9]+_fn", key))
         )
+        return safe if safe == line else ""
 
     @staticmethod
     def _decode_embedded_photo_line(raw: str) -> tuple[bytes, str]:
@@ -751,10 +752,9 @@ class ContactStore(ContactRecovery):
                 continue
             if key.startswith("vcard_"):
                 safe = existing_raw.get(key)
-                if key in matched_keys or (not safe and not has_disallowed_control(value)):
+                if key in matched_keys:
                     continue
-                safe = safe or value  # Keep legacy controls hidden from DAV without deleting them.
-                name = self._vcard_property_name(safe)
+                name = self._vcard_property_name(safe) if safe else "RAW"  # Never promote hidden legacy FN slots.
                 raw_policy = {"FN": "display_name", "EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",
                               "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role", "NOTE": "note", "ORG": "company"}
                 standard_raw = {
@@ -773,7 +773,7 @@ class ContactStore(ContactRecovery):
                 while target in merged:
                     preserved_index += 1
                     target = f"vcard_preserved_{preserved_index:03d}_{name.casefold()}"
-                merged[target] = safe
+                merged[target] = value
                 continue
             policy_key = field_policy.get(key, key)
             if key in set(VCARD_EXTENSION_FIELDS.values()) or policy_key not in released or (key == "department" and "company" not in released):
