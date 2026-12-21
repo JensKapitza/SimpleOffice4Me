@@ -60,3 +60,57 @@ class VcardAddressParameterTests(unittest.TestCase):
             self.assertEqual({"Office": "Arbeit", "House": "Privat"}, {
                 a["components"]["street"]: a["label"] for a in restored.contacts("admin")[0]["addresses"]
             })
+
+    def test_address_component_overflow_is_rejected(self):
+        for version in ("3.0", "4.0"):
+            for adr in (
+                "ADR:;;Street;City;;;DE;extra",
+                "ADR:;;Street;City;;;DE;",
+                "item1.ADR;TYPE=home:1;2;3;4;5;6;7;8;9",
+            ):
+                with self.subTest(version=version, adr=adr):
+                    source = "\r\n".join(("BEGIN:VCARD", f"VERSION:{version}", "FN:Synthetic", adr, "END:VCARD", ""))
+                    with self.assertRaisesRegex(ValueError, "more than seven components"):
+                        ContactStore._vcard_values(source)
+
+    def test_address_escaped_and_short_components_still_parse(self):
+        for raw, expected in (
+            ("ADR:1;2;3;4;5;6;7", dict(zip(("po_box", "extended", "street", "city", "state", "postal", "country"), "1234567", strict=True))),
+            ("ADR:;;Street", {"street": "Street"}),
+            ("ADR:;;;;;;", {}),
+            (r'item1.ADR;X-LABEL="a:b;c":;;Street\;Unit;City;;;DE', {"street": "Street;Unit", "city": "City", "country": "DE"}),
+            (r"ADR:;;Back\\;City;;;DE", {"street": "Back\\", "city": "City", "country": "DE"}),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(expected, ContactStore._vcard_address(raw)["components"])
+
+    def test_file_import_rejects_excess_components_before_any_write(self):
+        def card(uid, address):
+            return "\r\n".join(("BEGIN:VCARD", "VERSION:4.0", "FN:Synthetic", f"UID:{uid}", address, "END:VCARD", ""))
+
+        with tempfile.TemporaryDirectory() as root:
+            store = ContactStore(root)
+            store.import_vcards(card("existing", "ADR:;;Original;;;;"), "admin")
+            before = store.contacts("admin")
+            with self.assertRaisesRegex(ValueError, "more than seven components"):
+                store.import_vcards(
+                    card("new", "ADR:;;New;;;;")
+                    + card("existing", "ADR:;;Changed;;;;;extra"),
+                    "admin",
+                )
+            self.assertEqual(before, store.contacts("admin"))
+
+    def test_dav_rejects_excess_components_without_changing_contact(self):
+        def card(address):
+            return "\r\n".join(("BEGIN:VCARD", "VERSION:4.0", "FN:Synthetic", address, "END:VCARD", ""))
+
+        with tempfile.TemporaryDirectory() as root:
+            store = ContactStore(root)
+            original = store.upsert_vcard(card("ADR:;;Original;;;;"), "admin")
+            contact_id = original["contact_id"]
+            before = store.get(contact_id, "admin")
+            with self.assertRaisesRegex(ValueError, "more than seven components"):
+                store.conditional_upsert_vcard(
+                    card("ADR:;;Changed;;;;;extra"), "carddav:admin", contact_id,
+                )
+            self.assertEqual(before, store.get(contact_id, "admin"))

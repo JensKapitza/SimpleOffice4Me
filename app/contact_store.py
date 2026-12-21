@@ -789,12 +789,10 @@ class ContactStore(ContactRecovery):
         if not separator:
             raise ValueError("ADR property is malformed")
         parts = ContactStore._split_vcard_components(raw_value)
-        parts += [""] * (7 - len(parts))
-        components = {
-            key: parts[index]
-            for index, key in enumerate(("po_box", "extended", "street", "city", "state", "postal", "country"))
-            if parts[index]
-        }
+        if len(parts) > 7:
+            raise ValueError("ADR contains more than seven components")
+        keys = ("po_box", "extended", "street", "city", "state", "postal", "country")
+        components = {key: value for key, value in zip(keys, parts, strict=False) if value}
         address_types = address_type_tokens(header)
         if "work" in address_types:
             label = "Arbeit"
