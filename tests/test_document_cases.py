@@ -45,6 +45,11 @@ class DocumentCasesTests(unittest.TestCase):
 
 
 class DocumentCasesHttpTests(PublicHttpTestCase):
+    def _owner_key(self):
+        with app.app_context():
+            row = get_db().execute("SELECT id FROM user WHERE username = ?", ("owner",)).fetchone()
+            return f"user:{row['id']}"
+
     def _create(self, title):
         r = self.client.post(URL, data={"title": title}, headers=self._csrf_headers(self.client, URL))
         self.assertEqual(303, r.status_code)
@@ -71,8 +76,8 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         self.assertEqual(303, self._assign(two, [first_id]).status_code)
         self.assertEqual(400, self._assign(two, []).status_code)
         self.assertEqual(303, self._assign(one, [first_id], action="remove").status_code)
-        self.assertEqual([second_id], DocumentCases(store.root, "owner").get(one.rsplit("/", 1)[-1])["members"])
-        self.assertEqual([first_id], DocumentCases(store.root, "owner").get(two.rsplit("/", 1)[-1])["members"])
+        self.assertEqual([second_id], DocumentCases(store.root, self._owner_key()).get(one.rsplit("/", 1)[-1])["members"])
+        self.assertEqual([first_id], DocumentCases(store.root, self._owner_key()).get(two.rsplit("/", 1)[-1])["members"])
         original = store.get_document(first_id)
         self.assertEqual((first["last_path"], first["sha256"]), (original["last_path"], original["sha256"]))
         self.assertEqual(b"first original", (Path(store.root) / original["last_path"]).read_bytes())
@@ -100,6 +105,17 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                     response = self.client.get(URL)
                     self.assertEqual(200, response.status_code)
                     self.assertIn(scope, response.get_data(as_text=True))
+
+    def test_case_stays_with_same_account_after_username_change(self):
+        case = self._create("Kontoeigene Akte")
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET username = ? WHERE username = ?", ("renamed-owner", "owner"))
+            db.commit()
+        self._login(self.client, "renamed-owner")
+        response = self.client.get(case)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Kontoeigene Akte", response.get_data(as_text=True))
 
     def test_form_envelope_is_rejected_without_parsing_by_csrf_or_audit(self):
         for url in (URL, URL + "/" + "a" * 32 + "/documents"):
@@ -140,7 +156,7 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         self.assertNotIn("rechnung-a.txt", html)
         self.assertNotIn("NurPrivat", html)
         self.assertNotIn(first_id, html)
-        self.assertEqual([first_id], DocumentCases(store.root, "owner").get(case.rsplit("/", 1)[-1])["members"])
+        self.assertEqual([first_id], DocumentCases(store.root, self._owner_key()).get(case.rsplit("/", 1)[-1])["members"])
         self.assertEqual(404, self.client.get(URL, query_string={"document": first_id}).status_code)
 
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_DOCUMENT_CASES_BROWSER") == "1",

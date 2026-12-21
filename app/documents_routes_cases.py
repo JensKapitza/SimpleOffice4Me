@@ -26,7 +26,8 @@ def _context():
         storage = _storage(actor)
     except (OSError, RuntimeError):
         abort(503)
-    return DocumentCases(store.root, actor), store, storage
+    owner = f"user:{int(g.user['id'])}"
+    return DocumentCases(store.root, owner), store, storage
 
 
 def _visible_document(store, storage, document_id):
