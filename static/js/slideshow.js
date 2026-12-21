@@ -37,6 +37,17 @@
     change();
   }
 
+  function filmstripKeyIndex(event, thumbnails) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return -1;
+    const index = thumbnails.indexOf(event.target);
+    if (index < 0 || thumbnails.length < 2) return -1;
+    if (event.key === "Home") return 0;
+    if (event.key === "End") return thumbnails.length - 1;
+    if (event.key === "ArrowLeft") return (index + thumbnails.length - 1) % thumbnails.length;
+    if (event.key === "ArrowRight") return (index + 1) % thumbnails.length;
+    return -1;
+  }
+
   function initializeSlideshow() {
     const modalElement = document.getElementById("slideshow");
     const carouselElement = document.getElementById("image-carousel");
@@ -70,6 +81,10 @@
     const delay = () => Math.min(60, Math.max(3, Number(seconds.value) || 5)) * 1000;
     const updateDelayLabel = () => { secondsValue.textContent = String(Math.round(delay() / 1000)); };
 
+    function setFilmstripTabStop(index) {
+      thumbnails.forEach((thumbnail, i) => { thumbnail.tabIndex = i === index ? 0 : -1; });
+    }
+
     function showSlideState(index) {
       const safeIndex = Math.min(items.length - 1, Math.max(0, index));
       const item = items[safeIndex];
@@ -78,10 +93,11 @@
       currentTitle.textContent = item?.dataset.slideTitle || "";
       currentMeta.textContent = item?.dataset.slideMeta || "";
       currentTags.textContent = item?.dataset.slideTags || "";
+      setFilmstripTabStop(safeIndex);
       thumbnails.forEach((thumbnail, thumbnailIndex) => {
         const active = thumbnailIndex === safeIndex;
         thumbnail.classList.toggle("active", active);
-        thumbnail.setAttribute("aria-selected", String(active));
+        thumbnail.setAttribute("aria-current", String(active));
       });
       thumbnails[safeIndex]?.scrollIntoView({behavior: "smooth", block: "nearest", inline: "center"});
     }
@@ -130,6 +146,16 @@
       const index = Number.isInteger(event.to) ? event.to : 0;
       showSlideState(index);
       schedule();
+    });
+    filmstrip.addEventListener("keydown", event => {
+      const index = filmstripKeyIndex(event, thumbnails);
+      if (index < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      stopAutoplay();
+      setFilmstripTabStop(index);
+      thumbnails[index].focus({preventScroll: true});
+      carousel.to(index);
     });
     modalElement.addEventListener("keydown", event => {
       if (event.key === " " && !["INPUT", "SELECT", "OPTION", "TEXTAREA", "BUTTON", "A", "SUMMARY"].includes(event.target.tagName)) {
