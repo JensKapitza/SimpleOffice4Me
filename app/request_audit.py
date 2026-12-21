@@ -113,7 +113,7 @@ def audit_mutation_response(response):
     inspect_fields = endpoint not in {
         "documents.create_case_file", "documents.modify_case_documents", "documents.download_case_archive",
     }
-    if inspect_fields and endpoint not in {"fakturama_admin.preview", "reader_runtime.check", "library.book_scan", "library.book_scan_publications", "contact_audit.euer.finance.statement_scan_sample", "contact_audit.euer.finance.statement_scan_profile", "contact_audit.euer.finance.statement_scan_archived", "contact_audit.euer.finance.statement_scan_batch"} and request.mimetype in FORM_MIMETYPES:
+    if inspect_fields and endpoint not in {"fakturama_admin.preview", "reader_runtime.check", "library.book_scan", "library.book_scan_publications", "contact_audit.euer.finance.statement_scan_sample", "contact_audit.euer.finance.statement_scan_profile", "contact_audit.euer.finance.statement_scan_archived", "contact_audit.euer.finance.statement_scan_batch", "contact_audit.euer.finance.amazon_purchase_preview"} and request.mimetype in FORM_MIMETYPES:
         form_fields = sorted({str(key)[:80] for key in request.form.keys() if _safe_name(key)})[:100]
         file_fields = sorted({str(key)[:80] for key in request.files.keys() if _safe_name(key)})[:50]
     else:
