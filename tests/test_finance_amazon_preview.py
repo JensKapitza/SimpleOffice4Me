@@ -8,7 +8,7 @@ import shutil
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from app.finance_amazon_preview import CSV_LIMIT, AmazonPreviewError, match_pdf_text, parse_orders, parse_physical_orders
 
@@ -142,6 +142,25 @@ class AmazonPreviewHttpTests(unittest.TestCase):
         self.assertIn("Nicht zugeordnete Datensätze: 1", body)
         self.assertNotIn("2026-12-03", body)
 
+
+    def test_audit_keeps_preview_refusal_without_reading_form(self):
+        from flask import Response, g
+        from app.request_audit import audit_mutation_response
+
+        with self.app.test_request_context(self.url, method="POST", content_type="multipart/form-data"):
+            g.user = {"id": None, "username": "amazon-test"}
+            cls = self.app.request_class
+            with (patch.object(cls, "form", new_callable=PropertyMock) as form,
+                  patch.object(cls, "files", new_callable=PropertyMock) as files,
+                  patch("app.request_audit.audit") as logger):
+                response = audit_mutation_response(Response(status=413))
+                form.assert_not_called()
+                files.assert_not_called()
+                logger.assert_called_once()
+            self.assertEqual(413, response.status_code)
+            self.assertEqual("failed", logger.call_args.kwargs["outcome"])
+            self.assertEqual([], logger.call_args.kwargs["detail"]["form_fields"])
+            self.assertEqual([], logger.call_args.kwargs["detail"]["file_fields"])
 
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_AMAZON_PREVIEW_BROWSER") == "1",
                          "run on the prepared Chromium runner")
