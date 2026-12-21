@@ -92,6 +92,41 @@ class InventoryLibraryCaptureHttpContracts(unittest.TestCase):
         self.assertIn("Inventareintrag öffnen".encode("utf-8"), listing.data)
         self.assertIn(f"/inventory/{item['object_id']}".encode(), listing.data)
 
+    def test_original_book_title_is_marked_in_library_and_inventory(self):
+        from bs4 import BeautifulSoup
+
+        name = "Dokumente zur Zeit"
+        response = self.client.post("/inventory/items", data=self.capture_form(title=name))
+        self.assertEqual(302, response.status_code)
+        item_id = self.book_items()[0]["object_id"]
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                for path, target in (
+                    (response.location, "main summary[translate='no']"),
+                    (f"/inventory/{item_id}", "main h1[translate='no']"),
+                ):
+                    page = self.client.get(path)
+                    self.assertEqual(200, page.status_code)
+                    html = BeautifulSoup(page.data, "html.parser")
+                    self.assertEqual(language, html.html["lang"])
+                    self.assertIn(name, [entry.get_text(strip=True) for entry in html.select(target)])
+                    self.assertIsNone(html.select_one("main[translate='no']"))
+                    if path == response.location:
+                        checkbox = html.select_one(f'input[name="object_id"][value="{item_id}"]')
+                        self.assertIsNotNone(checkbox)
+                        label = checkbox.find_parent("label")
+                        self.assertIsNotNone(label)
+                        self.assertEqual(name, label.select_one('span[translate="no"]').get_text(strip=True))
+                        suffix = "select for label or export" if language == "en" else "für Etikett oder Export auswählen"
+                        self.assertEqual(f"{name} {suffix}", label.get_text(" ", strip=True))
+                        title_id, action_id = checkbox["aria-labelledby"].split()
+                        self.assertEqual(name, label.find(id=title_id).get_text(strip=True))
+                        self.assertEqual("no", label.find(id=title_id)["translate"])
+                        self.assertEqual(suffix, label.find(id=action_id).get_text(strip=True))
+                        self.assertIsNone(label.find(id=action_id).get("translate"))
+
     def test_capture_uses_the_shelf_selected_in_the_editable_assignment_field(self):
         other = LibraryStore(self.document_root).create_location("Regal B", "capture-member")
 

@@ -194,6 +194,11 @@ def _session_language() -> str:
     return supported_language(getattr(g, "language", None)) or supported_language(session.get("simpleoffice_language")) or "en"
 
 
+def _login_view():
+    view = request.args.get("view")
+    return view if view in ("clock", "project-clock") else None
+
+
 @bp.post('/language')
 def set_session_language():
     """Public session-language switch for the login page (no login needed)."""
@@ -204,11 +209,12 @@ def set_session_language():
         save_account_language(getattr(g, "user", None), language)
         session.pop("simpleoffice_language_logout_hint", None)
         session["simpleoffice_language"] = language
-    return redirect(url_for('auth.login', view="clock" if request.args.get("view") == "clock" else None))
+    return redirect(url_for('auth.login', view=_login_view()))
 
 
 @bp.route('/login', methods=('GET', 'POST'))
 def login():
+    login_view = _login_view()
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
@@ -220,7 +226,7 @@ def login():
             audit("login", "session", outcome="throttled")
             flash(translate(_session_language(), "auth.error.throttled"))
             return render_template(
-                'auth/login.html', google_enabled=_google_config() is not None,
+                'auth/login.html', google_enabled=_google_config() is not None, login_view=login_view,
                 registration_enabled=_registration_enabled(),
                 login_qr_targets=login_qr_targets(),
                 bootstrap_registration=get_db().execute("SELECT COUNT(*) FROM user").fetchone()[0] == 0,
@@ -247,8 +253,10 @@ def login():
             clear_login_failures(db, username, client_ip)
             _login_user(user)
             audit("login", "session", outcome="success", actor=user)
-            if request.args.get("view") == "clock":
+            if login_view == "clock":
                 return redirect(url_for("personnel.index", pwa="clock"))
+            if login_view == "project-clock":
+                return redirect(url_for("documents.personal_project_clock"))
             return redirect(url_for('home'))
 
         record_login_failure(db, username, client_ip)
@@ -256,7 +264,7 @@ def login():
         flash(error)
 
     return render_template(
-        'auth/login.html', google_enabled=_google_config() is not None,
+        'auth/login.html', google_enabled=_google_config() is not None, login_view=login_view,
         registration_enabled=_registration_enabled(),
         login_qr_targets=login_qr_targets(),
         bootstrap_registration=get_db().execute("SELECT COUNT(*) FROM user").fetchone()[0] == 0,
@@ -461,6 +469,8 @@ def login_required(view):
     @functools.wraps(view)
     def wrapped_view(**kwargs):
         if g.user is None:
+            if request.method == "GET" and request.endpoint == "documents.personal_project_clock":
+                return redirect(url_for("auth.login", view="project-clock"))
             if request.endpoint == "personnel.index" and request.args.get("pwa") == "clock":
                 return redirect(url_for("auth.login", view="clock"))
             return redirect(url_for('auth.login'))
