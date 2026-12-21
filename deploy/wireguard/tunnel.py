@@ -193,8 +193,11 @@ def main():
     for signum in (signal.SIGTERM, signal.SIGINT):
         signal.signal(signum, lambda _s, _f: stop.set())
     try:
-        with PROFILE.open("rb") as stream:
-            raw = stream.read(65537)
+        try:
+            with PROFILE.open("rb") as stream:
+                raw = stream.read(65537)
+        except OSError:
+            raise SetupError("The mounted profile is unreadable by container root") from None
         if len(raw) > 65536:
             raise SetupError("The WireGuard profile is too large")
         serve(parse_profile(raw.decode("utf-8-sig")), parse_ports(os.getenv("VPN_TCP_PORTS", "")), stop)

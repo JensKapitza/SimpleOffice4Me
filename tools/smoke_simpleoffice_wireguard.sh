@@ -52,6 +52,8 @@ PublicKey = $office_public
 AllowedIPs = 10.77.0.2/32
 EOF
 rm -- "$scratch/office.key" "$scratch/peer.key"
+# Only synthetic bind-mounted files: container root has NET_ADMIN, not DAC override.
+sudo chown 0:0 -- "$SIMPLEOFFICE_WG_PROFILE" "$WG_PEER_PROFILE"
 
 cat > "$scratch/smoke.yaml" <<'YAML'
 services:
@@ -85,7 +87,10 @@ networks:
     internal: true
 YAML
 
-compose up -d --wait --wait-timeout 90
+if ! compose up -d --wait --wait-timeout 90; then
+    compose logs --no-color --tail=30 wireguard >&2 || true
+    exit 1
+fi
 compose exec -T peer python -c '
 from urllib.request import build_opener, ProxyHandler
 from time import sleep
