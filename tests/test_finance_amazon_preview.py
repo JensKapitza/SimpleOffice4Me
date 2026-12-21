@@ -2,8 +2,11 @@
 
 import io
 import json
+import os
 from pathlib import Path
+import shutil
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -138,3 +141,86 @@ class AmazonPreviewHttpTests(unittest.TestCase):
         self.assertIn(FIRST, body)
         self.assertIn("Nicht zugeordnete Datensätze: 1", body)
         self.assertNotIn("2026-12-03", body)
+
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_AMAZON_PREVIEW_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_mobile_finance_navigation_compares_orders_and_real_invoice(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        self.assertIsNotNone(shutil.which("pdftotext"), "Poppler is required for this acceptance")
+        day = {"marketplace": "DE", "orderDate": "2026-12-01T10:00:00Z",
+               "eventDate": "2026-12-03T10:00:00Z"}
+        orders = json.dumps([{**day, "orderId": FIRST}, day]).encode()
+        pdf = _invoice_fixture()
+        cookie_name = self.app.config.get("SESSION_COOKIE_NAME", "session")
+        cookie = self.client.get_cookie(cookie_name)
+        with make_server("127.0.0.1", 0, self.app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    context = browser.new_context(viewport={"width": 390, "height": 844})
+                    try:
+                        context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                        page = context.new_page()
+                        page.goto(origin + self.url.rsplit("/", 1)[0], wait_until="domcontentloaded")
+                        page.locator('a[href="' + self.url + '"]').press("Enter")
+                        expect(page).to_have_url(origin + self.url)
+                        expect(page.get_by_role("heading", name="Amazon-Einkäufe: Importvorschau")).to_be_visible()
+                        page.get_by_label("Bestelldatei, CSV oder JSON", exact=False).set_input_files({
+                            "name": "physical-orders.json", "mimeType": "application/json", "buffer": orders,
+                        })
+                        upload = page.get_by_label("Rechnungs-PDFs", exact=False)
+                        upload.set_input_files([
+                            {"name": name, "mimeType": "application/pdf", "buffer": pdf}
+                            for name in ("only-for-this-test.pdf", "duplicate.pdf")
+                        ])
+                        upload.press("Tab")
+                        expect(page.get_by_role("button", name="Dateien abgleichen")).to_be_focused()
+                        with page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                            page.keyboard.press("Enter")
+                        response = navigation.value
+                        self.assertEqual(200, response.status)
+                        self.assertIn("no-store", response.headers["cache-control"])
+                        expect(page.get_by_text("Nicht zugeordnete Datensätze: 1")).to_be_visible()
+                        expect(page.get_by_text("Passende beschriftete Bestellreferenz", exact=False)).to_contain_text(FIRST)
+                        expect(page.get_by_text("Doppelt in dieser Auswahl", exact=False)).to_be_visible()
+                        expect(page.locator("main")).not_to_contain_text("only-for-this-test.pdf")
+                        expect(page.locator("main")).not_to_contain_text("2026-12-03")
+                        self.assertFalse(any(self.root.rglob("*.pdf")))
+                        page.locator('main a[href="' + self.url.rsplit("/", 1)[0] + '"]').press("Enter")
+                        expect(page).to_have_url(origin + self.url.rsplit("/", 1)[0])
+                    finally:
+                        context.close()
+                        browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+
+def _invoice_fixture() -> bytes:
+    """One-page PDF with an actual extractable, explicitly labeled order reference."""
+    stream = f"BT /F1 14 Tf 50 750 Td (Rechnung) Tj 0 -24 Td (Bestellnummer: {FIRST}) Tj ET".encode()
+    objects = (
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources "
+        b"<< /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream",
+    )
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, obj in enumerate(objects, 1):
+        offsets.append(len(out))
+        out.extend(f"{index} 0 obj\n".encode() + obj + b"\nendobj\n")
+    xref = len(out)
+    out.extend(f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode())
+    for offset in offsets:
+        out.extend(f"{offset:010d} 00000 n \n".encode())
+    out.extend(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode())
+    return bytes(out)
