@@ -7,6 +7,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from app import app
 from app.db import get_db
@@ -82,6 +83,23 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         store.set_tags(first_id, [], "owner")
         self.assertIn("rechnung-a.txt", self.client.get(two).get_data(as_text=True))
         self.assertNotIn("rechnung-a.txt", self.client.get(URL, query_string={"tag": "projekt"}).get_data(as_text=True))
+
+    def test_tag_cloud_scope_notice_does_not_depend_on_global_index_size(self):
+        _, first, _ = self._documents()
+        for language, scope in (
+            ("de", "Die Tag-Wolke zeigt eine Auswahl neuerer Dokumente."),
+            ("en", "The tag cloud shows a selection of recent documents."),
+        ):
+            with self.client.session_transaction() as session:
+                session["simpleoffice_language"] = language
+            for has_next in (True, False):
+                with self.subTest(language=language, has_next=has_next), patch.object(
+                    DocumentStore, "document_page",
+                    return_value={"documents": [{"document_id": first["document_id"]}], "has_next": has_next},
+                ):
+                    response = self.client.get(URL)
+                    self.assertEqual(200, response.status_code)
+                    self.assertIn(scope, response.get_data(as_text=True))
 
     def test_hidden_documents_and_other_users_never_gain_access(self):
         store, first, second = self._documents()

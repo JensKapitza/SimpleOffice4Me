@@ -54,7 +54,7 @@
       <section aria-labelledby="case-tag-heading">
         <h2 class="h5" id="case-tag-heading">{{ 'Tag cloud' if en else 'Tag-Wolke' }}</h2>
         <p class="small">{{ 'Tags filter the document list. They do not change case memberships.' if en else 'Tags filtern die Dokumentliste. Sie ändern keine Zuordnung zu einer Akte.' }}</p>
-        {% if has_more %}<p class="small">{{ 'Showing tags from the 100 most recent visible documents. Open an older document directly to add it.' if en else 'Tags aus den 100 zuletzt erfassten sichtbaren Dokumenten. Ältere Dokumente kannst du über ihre Detailseite hinzufügen.' }}</p>{% endif %}
+        <p class="small">{{ 'The tag cloud shows a selection of recent documents. Open an older document directly to add it.' if en else 'Die Tag-Wolke zeigt eine Auswahl neuerer Dokumente. Ältere Dokumente kannst du über ihre Detailseite hinzufügen.' }}</p>
         <div class="d-flex flex-wrap gap-2 mb-3">
           <a class="btn btn-sm btn-outline-secondary" href="{{ entry }}{% if pinned_id %}?document={{ pinned_id|urlencode }}{% endif %}">{{ 'Clear tag filter' if en else 'Tag-Filter aufheben' }}</a>
           {% for title, count, key in cloud %}

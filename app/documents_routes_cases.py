@@ -92,7 +92,7 @@ def _page(case_id=""):
         cases=summaries, case_id=case_id, case_title=selected["title"] if selected else "",
         candidates=[row for row in visible if row["document_id"] not in linked_ids],
         members=members, cloud=cloud, selected_tag=tag, query=query,
-        pinned_id=pinned_id, has_more=page["has_next"], max_batch=MAX_BATCH, max_title=MAX_TITLE,
+        pinned_id=pinned_id, max_batch=MAX_BATCH, max_title=MAX_TITLE,
     )
 
 
