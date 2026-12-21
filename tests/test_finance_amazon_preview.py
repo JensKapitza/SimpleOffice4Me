@@ -190,10 +190,14 @@ class AmazonPreviewHttpTests(unittest.TestCase):
                         page.locator('a[href="' + self.url + '"]').press("Enter")
                         expect(page).to_have_url(origin + self.url)
                         expect(page.get_by_role("heading", name="Amazon-Einkäufe: Importvorschau")).to_be_visible()
-                        page.get_by_label("Bestelldatei, CSV oder JSON", exact=False).set_input_files({
+                        expect(page.locator('label[for="amazon-order-csv"]')).to_contain_text(
+                            "Bestelldatei, CSV oder JSON"
+                        )
+                        page.locator("#amazon-order-csv").set_input_files({
                             "name": "physical-orders.json", "mimeType": "application/json", "buffer": orders,
                         })
-                        upload = page.get_by_label("Rechnungs-PDFs", exact=False)
+                        expect(page.locator('label[for="amazon-invoices"]')).to_contain_text("Rechnungs-PDFs")
+                        upload = page.locator("#amazon-invoices")
                         upload.set_input_files([
                             {"name": name, "mimeType": "application/pdf", "buffer": pdf}
                             for name in ("only-for-this-test.pdf", "duplicate.pdf")
