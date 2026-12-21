@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
                     fileChooserCallback.onReceiveValue(null);
                     fileChooserCallback = null;
                 }
-                if (AndroidPhotoCapture.requestedForInventory(view.getUrl(), params.isCaptureEnabled(),
+                if (AndroidPhotoCapture.requestedForCapturePage(view.getUrl(), params.isCaptureEnabled(),
                         params.getMode() == FileChooserParams.MODE_OPEN, params.getAcceptTypes())) {
                     photoCapture.open(callback);
                     return true;
@@ -831,7 +831,7 @@ public class MainActivity extends Activity {
         }
         if (requestCode == AndroidPhotoCapture.PERMISSION_REQUEST) {
             photoCapture.onPermissionResult(localPageVisible && webView != null
-                    && AndroidPhotoCapture.isInventoryCapturePage(webView.getUrl()));
+                    && AndroidPhotoCapture.isPhotoCapturePage(webView.getUrl()));
             return;
         }
         if (requestCode == AndroidSmsImportController.PERMISSION_REQUEST) {
@@ -1041,8 +1041,8 @@ public class MainActivity extends Activity {
             return;
         }
         if (requestCode == AndroidPhotoCapture.CAPTURE_REQUEST) {
-            photoCapture.onActivityResult(resultCode, localPageVisible && webView != null
-                    && AndroidPhotoCapture.isInventoryCapturePage(webView.getUrl()));
+            // Android delivers the result before onResume restores the visible page.
+            photoCapture.recordActivityResult(resultCode);
             return;
         }
         if (requestCode == FILE_CHOOSER_REQUEST) {
@@ -2373,8 +2373,11 @@ public class MainActivity extends Activity {
             flushPendingLocalFolderResult();
             if (localPageVisible) {
                 if (navigateToPendingIntent(webView, webView.getUrl())) {
+                    photoCapture.cancel();
                     webPermissionFlow.denyPending();
                 } else {
+                    photoCapture.deliverOnResume(bundledBackendReady && !mainFrameLoadFailed
+                            && AndroidPhotoCapture.isPhotoCapturePage(webView.getUrl()));
                     flushPendingBarcodeResult();
                     if (bundledBackendReady && !mainFrameLoadFailed) {
                         bindOfflineSpeechSettings(webView, webView.getUrl());
@@ -2382,6 +2385,8 @@ public class MainActivity extends Activity {
                     }
                     injectPendingShareUi(webView, webView.getUrl());
                 }
+            } else {
+                photoCapture.cancel();
             }
         }
         intakeBarcode.setResumed(true);

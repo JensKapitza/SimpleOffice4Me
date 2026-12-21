@@ -724,11 +724,13 @@ class ManagementPagesLanguageTest(unittest.TestCase):
 
     def test_photo_snapshot_renders_both_languages(self) -> None:
         en_body = self._render("documents/_photo_snapshot.html", "en")
-        self.assertIn("Capture &amp; save", en_body)
         self.assertIn("New photo", en_body)
+        self.assertRegex(en_body, r'id="photo-snapshot-open" type="button"[^>]*>[^\n]*Open camera')
+        self.assertRegex(en_body, r'id="photo-snapshot-submit" type="submit"[^>]*>[^\n]*Save photo')
         de_body = self._render("documents/_photo_snapshot.html", "de")
-        self.assertIn("Aufnehmen &amp; speichern", de_body)
         self.assertIn("Neues Foto", de_body)
+        self.assertRegex(de_body, r'id="photo-snapshot-open" type="button"[^>]*>[^\n]*Kamera öffnen')
+        self.assertRegex(de_body, r'id="photo-snapshot-submit" type="submit"[^>]*>[^\n]*Foto speichern')
 
     def test_euer_booking_form(self) -> None:
         en_body = self._get("/documents/business/bookkeeping/new", "en")

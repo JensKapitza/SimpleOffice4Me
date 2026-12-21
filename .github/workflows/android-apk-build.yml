@@ -36,6 +36,7 @@ on:
       - 'static/js/inventory*.js'
       - 'templates/inventory/**'
       - 'tools/*android_nfc_fallback_acceptance*'
+      - 'tests/test_android_sdk_image_retry.py'
       - 'tools/android_folder_picker_acceptance.py'
       - 'tools/android_acoustic_media_acceptance.py'
       - 'tools/acoustic_media_pcm_fixture.py'
@@ -387,6 +388,9 @@ jobs:
           for apk in android/apk/app/build/outputs/apk/{debug/app-debug,release/app-release}.apk; do
             python -m tools.check_android_ffmpeg_apk "$apk"
           done
+
+      - name: Verify the Android SDK archive retry boundary
+        run: python -m unittest -v tests.test_android_sdk_image_retry
 
       - name: Exercise packaged FFmpeg as the Android app UID, offline
         if: env.SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS != ''
