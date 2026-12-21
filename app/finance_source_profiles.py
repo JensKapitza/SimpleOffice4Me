@@ -47,7 +47,8 @@ def add_source_profile(db, user_id, provider, usage, label):
             or any(ord(char) < 32 or ord(char) == 127 for char in label)):
         raise ValueError("invalid source profile")
     profile_id = uuid4().hex
-    with db:
+    try:
+        # Flask owns this handle; a connection context would close it before response auditing.
         cursor = db.execute(
             """INSERT INTO finance_source_profile(id, user_id, provider, usage, label)
                SELECT ?, ?, ?, ?, ?
@@ -56,6 +57,10 @@ def add_source_profile(db, user_id, provider, usage, label):
         )
         if cursor.rowcount != 1:
             raise ValueError("source profile limit")
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
     return profile_id
 
 

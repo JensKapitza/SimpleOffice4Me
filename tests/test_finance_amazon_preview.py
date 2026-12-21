@@ -183,6 +183,13 @@ class AmazonPreviewHttpTests(unittest.TestCase):
             db = get_db()
             uid = db.execute("SELECT id FROM user WHERE username='amazon-test'").fetchone()["id"]
             owned = {row["label"]: row["id"] for row in list_source_profiles(db, uid)}
+            events = [json.loads(row[0]) for row in db.execute(
+                "SELECT detail FROM security_event WHERE actor_id=? AND outcome='success'", (uid,),
+            )]
+            profile_events = [event for event in events
+                              if event.get("endpoint", "").endswith(".source_profiles_view")]
+            self.assertEqual(4, len(profile_events), profile_events)
+            self.assertNotIn("Erste Quelle", json.dumps(profile_events, ensure_ascii=False))
             cur = db.execute(
                 "INSERT INTO user(username,password,is_admin,created_at,updated_at) "
                 "VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
@@ -191,6 +198,8 @@ class AmazonPreviewHttpTests(unittest.TestCase):
             other_id = cur.lastrowid
             db.commit()
             foreign_id = add_source_profile(db, other_id, "amazon", "private", "Fremde Quelle")
+            self.assertEqual(1, db.execute("SELECT count(*) FROM finance_source_profile WHERE user_id=?",
+                                           (other_id,)).fetchone()[0])
         for label in ("Erste Quelle", "Zweite Quelle", "Betrieb"):
             target = self.url + "?source=" + owned[label]
             result = self.client.post(target, data={"orders": (io.BytesIO(FIXTURE), "synthetic.csv")},
