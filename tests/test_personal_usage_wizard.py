@@ -159,9 +159,12 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                             if width == 1280:
                                 # Simulate the deferred enhancement arriving after the password has focus.
                                 expect(password).to_be_focused()
+                                login_toggle = page.locator("#password + button")
+                                expect(login_toggle).to_have_count(0)
                                 toggle_js = Path(app.static_folder) / "js/password_toggle.js"
                                 page.evaluate(toggle_js.read_text(encoding="utf-8"))
-                                expect(page.get_by_role("button", name="Show password")).to_be_visible()
+                                expect(login_toggle).to_be_visible()
+                                expect(login_toggle).to_have_accessible_name("Show password")
                                 expect(password).to_be_focused()
                                 page.keyboard.press("Enter")
                             else:
