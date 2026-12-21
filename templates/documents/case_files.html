@@ -8,7 +8,7 @@
   <h1 class="h2">{{ 'Document cases' if en else 'Dokumentenakten' }}</h1>
   <p>{{ 'Cases link to documents. One original can belong to multiple cases, without being moved or copied.' if en else 'Akten verknüpfen Dokumente. Ein Original kann in mehreren Akten liegen, ohne verschoben oder kopiert zu werden.' }}</p>
   {% for message in get_flashed_messages() %}
-  <p class="alert alert-info" role="status">{{ message }}</p>
+  <p class="alert alert-info" role="status" aria-live="polite">{{ message }}</p>
   {% endfor %}
   <div class="row g-4">
     <section class="col-lg-4" aria-labelledby="own-case-files">

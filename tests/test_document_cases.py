@@ -172,6 +172,8 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
             self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
             self.assertEqual(b"second original", archive.read("beleg-b.txt"))
         response.close()
+        # Only the existing administrator can create a second active account.
+        self._register(self.client, "archive-other")
         store.update_metadata(first["document_id"], attributes={"chat_attachment": {
             "visibility": "chat", "allowed_local_users": ["other"],
         }}, author="owner")
@@ -185,7 +187,6 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
             self.assertEqual(["beleg-b.txt"], archive.namelist())
         response.close()
         stranger = app.test_client()
-        self._register(stranger, "archive-other")
         self._login(stranger, "archive-other")
         self.assertEqual(404, stranger.post(url, data={"download": "1"}, headers=self._csrf_headers(stranger, URL)).status_code)
 
@@ -196,7 +197,7 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         self.assertEqual(303, self._assign(case, [first_id]).status_code)
         stranger = app.test_client()
         self.assertEqual(302, stranger.get(URL).status_code)
-        self._register(stranger, "other")
+        self._register(self.client, "other")
         self._login(stranger, "other")
         self.assertEqual(404, stranger.get(case).status_code)
         self.assertNotIn("Privater Vorgang", stranger.get(URL).get_data(as_text=True))
