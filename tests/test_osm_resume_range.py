@@ -286,6 +286,42 @@ class OsmResumeRangeTests(unittest.TestCase):
                 self.assertEqual("error", status["state"])
                 self.assertEqual(2048, status["downloaded_bytes"])
 
+
+    def test_oversized_full_body_is_not_published_or_retained(self):
+        for size in (2048, 1024 * 1024):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                target.write_bytes(b"published")
+                response = self._response(200, {"Content-Length": str(size)}, b"")
+                response.read.side_effect = [b"a" * size, b"!", b""]
+                with patch.object(index, "region_info", return_value={"bytes": size}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as transport, patch("app.osm_address_storage.time.sleep") as sleep:
+                    with self.assertRaisesRegex(ValueError, "exceeded its Content-Length"):
+                        index.download_region("germany")
+                transport.assert_called_once()
+                sleep.assert_not_called()
+                self.assertEqual(b"published", target.read_bytes())
+                self.assertEqual(b"", partial.read_bytes())
+                status = index._stored_status()
+                self.assertEqual("error", status["state"])
+                self.assertEqual(0, status["downloaded_bytes"])
+
+    def test_unknown_full_body_length_remains_supported(self):
+        with tempfile.TemporaryDirectory() as root:
+            index = LocalAddressIndex(root)
+            response = self._response(200, {}, b"a" * 2048)
+            with patch.object(index, "region_info", return_value={"bytes": 0}), patch(
+                "app.osm_address_storage._open_geofabrik", return_value=response
+            ), patch("app.osm_download_space.shutil.disk_usage") as disk:
+                target = index.download_region("germany")
+            disk.assert_not_called()
+            self.assertEqual(b"a" * 2048, target.read_bytes())
+            self.assertEqual("downloaded", index._stored_status()["state"])
+
     def test_oversized_range_body_is_not_published_or_appended(self):
         with tempfile.TemporaryDirectory() as root:
             index = LocalAddressIndex(root)

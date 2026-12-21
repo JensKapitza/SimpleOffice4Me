@@ -539,13 +539,13 @@ class LocalAddressIndex:
                         if resume_from and not can_resume:
                             resume_from = 0
                         total = resume_from
-                        range_end = None
                         if status_code == 206:
-                            range_end, response_total = _resume_range(response.headers, resume_from)
+                            body_end, response_total = _resume_range(response.headers, resume_from)
                             if response_identity is None or response_identity != saved_identity:
                                 raise ValueError("OSM download changed snapshot while resuming")
                         else:
                             response_total = _remote_total(response.headers)
+                            body_end = response_total or None
                         if response_total:
                             expected = response_total
                         if expected > max_bytes:
@@ -564,10 +564,10 @@ class LocalAddressIndex:
                                 if not block:
                                     break
                                 total += len(block)
-                                if range_end is not None and total > range_end:
+                                if body_end is not None and total > body_end:
                                     # Reject the entire invalid response, including earlier blocks.
                                     output.truncate(resume_from)
-                                    raise ValueError("OSM download exceeded its Content-Range")
+                                    raise ValueError(f"OSM download exceeded its {'Content-Range' if status_code == 206 else 'Content-Length'}")
                                 if total > max_bytes:
                                     raise ValueError("OSM download exceeds configured size limit")
                                 output.write(block)
