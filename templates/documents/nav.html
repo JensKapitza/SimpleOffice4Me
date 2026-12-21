@@ -13,7 +13,7 @@
         <a class="nav-link" href="{{ url_for('feature_index.index') }}"{% if request.endpoint == 'feature_index.index' %} aria-current="page"{% endif %}>{{ 'All features' if g.language == 'en' else 'Alle Funktionen' }}</a>
 
         <div class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="nav-work" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Work' if g.language == 'en' else 'Arbeit' }}</a>
+          <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-work" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Work' if g.language == 'en' else 'Arbeit' }}</button>
           <ul class="dropdown-menu" aria-labelledby="nav-work">
             <li><a class="dropdown-item" href="{{ url_for('documents.projects') }}">{{ 'Projects' if g.language == 'en' else 'Projekte' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('site_visits.index') }}">{{ 'Site visits' if g.language == 'en' else 'Ortstermine' }}</a></li>
@@ -29,7 +29,7 @@
         </div>
 
         <div class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="nav-finance" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Finance' if g.language == 'en' else 'Finanzen' }}</a>
+          <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-finance" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Finance' if g.language == 'en' else 'Finanzen' }}</button>
           <ul class="dropdown-menu" aria-labelledby="nav-finance">
             <li><a class="dropdown-item" href="{{ url_for('contact_audit.euer.finance.index') }}">{{ 'Overview' if g.language == 'en' else 'Übersicht' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('eur.receipts') }}">{{ 'EÜR receipts' if g.language == 'en' else 'EÜR-Belege' }}</a></li>
@@ -40,7 +40,7 @@
 
         {% if feature_enabled('mail') or feature_enabled('calendar') or feature_enabled('contacts') or v3_automation_nav %}
           <div class="nav-item dropdown">
-            <a class="nav-link dropdown-toggle" href="#" id="nav-communication" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Communication' if g.language == 'en' else 'Kommunikation' }}</a>
+            <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-communication" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Communication' if g.language == 'en' else 'Kommunikation' }}</button>
             <ul class="dropdown-menu" aria-labelledby="nav-communication">
               {% if v3_automation_nav %}<li><a class="dropdown-item" href="{{ url_for('v3_automation.index') }}">Automation 3.0</a></li>{% endif %}
               {% if feature_enabled('mail') %}<li><a class="dropdown-item" href="{{ url_for('chat.index') }}">Chat</a></li><li><a class="dropdown-item" href="{{ url_for('mail_reader.index') }}">Mail</a></li><li><a class="dropdown-item" href="{{ url_for('sms_archive.index') }}">{{ 'SMS archive' if g.language == 'en' else 'SMS-Archiv' }}</a></li><li><a class="dropdown-item" href="{{ url_for('mail_index.index') }}">{{ 'Spam/duplicates' if g.language == 'en' else 'Spam/Dubletten' }}</a></li>{% endif %}
@@ -52,7 +52,7 @@
         {% endif %}
 
         <div class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="nav-documents" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ tr('documents') }}</a>
+          <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-documents" data-bs-toggle="dropdown" aria-expanded="false">{{ tr('documents') }}</button>
           <ul class="dropdown-menu" aria-labelledby="nav-documents">
             <li><a class="dropdown-item fw-semibold" href="{{ url_for('documents.images', _anchor='capture-first') }}">{{ 'Capture' if g.language == 'en' else 'Erfassen' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('documents.index') }}">{{ tr('documents') }}</a></li>
@@ -67,7 +67,7 @@
         </div>
 
         <div class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="nav-tools" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Tools & services' if g.language == 'en' else 'Werkzeuge & Dienste' }}</a>
+          <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-tools" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Tools & services' if g.language == 'en' else 'Werkzeuge & Dienste' }}</button>
           <ul class="dropdown-menu" aria-labelledby="nav-tools">
             <li><a class="dropdown-item" href="{{ url_for('repository_workspace.index') }}">{{ 'Repository workspace' if g.language == 'en' else 'Repository-Arbeitszentrale' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('library.index') }}">{{ 'Library' if g.language == 'en' else 'Bibliothek' }}</a></li>
@@ -89,7 +89,7 @@
         </div>
 
         <div class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="nav-admin" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Administration' if g.language == 'en' else 'Verwaltung' }}</a>
+          <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-admin" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Administration' if g.language == 'en' else 'Verwaltung' }}</button>
           <ul class="dropdown-menu" aria-labelledby="nav-admin">
             {% if simpleoffice_usage_mode not in ('solo', 'solo_projects') %}<li><a class="dropdown-item" href="{{ url_for('personnel.index') }}">{{ 'Staff' if g.language == 'en' else 'Personal' }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.security_center') }}">{{ 'Security' if g.language == 'en' else 'Sicherheit' }}</a></li>
@@ -108,7 +108,7 @@
         </div>
 
         <div class="nav-item dropdown">
-          <a class="nav-link dropdown-toggle" href="#" id="nav-more" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'More' if g.language == 'en' else 'Mehr' }}</a>
+          <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-more" data-bs-toggle="dropdown" aria-expanded="false">{{ 'More' if g.language == 'en' else 'Mehr' }}</button>
           <ul class="dropdown-menu" aria-labelledby="nav-more">
             <li><a class="dropdown-item" href="{{ url_for('electrical_learning.index') }}">{{ 'Electrical learning' if g.language == 'en' else 'E‑Technik lernen' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('gamification.index') }}">{{ 'Data roulette' if g.language == 'en' else 'Daten-Roulette' }}</a></li>
@@ -125,7 +125,7 @@
 
         {% if g.user['is_admin'] %}
           <div class="nav-item dropdown">
-            <a class="nav-link dropdown-toggle" href="#" id="nav-system" role="button" data-bs-toggle="dropdown" aria-expanded="false">{{ 'System' if g.language == 'en' else 'System' }}</a>
+            <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-system" data-bs-toggle="dropdown" aria-expanded="false">{{ 'System' if g.language == 'en' else 'System' }}</button>
             <ul class="dropdown-menu" aria-labelledby="nav-system">
               <li><a class="dropdown-item" href="{{ url_for('remote_admin.index') }}">{{ 'Remote access' if g.language == 'en' else 'Fernzugriff' }}</a></li>
               <li><a class="dropdown-item" href="{{ url_for('v3_health.index') }}">System Health 3.0</a></li>
@@ -170,7 +170,7 @@
           </form>
         {% endif %}
 
-        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2" data-interface-language-change>
+        <form method="post" action="{{ url_for('documents.set_language') }}" class="px-xxl-2" data-interface-language-change data-no-unsaved-guard="true">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <label class="visually-hidden" for="language">{{ tr('lang.label') }}</label>
           <div class="input-group input-group-sm">
@@ -179,6 +179,9 @@
             </select>
             <button type="submit" class="btn btn-outline-light">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
           </div>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-pending>{{ 'Save or discard your unsaved changes before switching languages. Your language was not changed.' if g.language == 'en' else 'Speichere oder verwirf deine offenen Änderungen, bevor du die Sprache wechselst. Deine Sprache wurde nicht geändert.' }}</p>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-saving>{{ 'Your draft is still saving. Wait for confirmation, then choose the language again.' if g.language == 'en' else 'Dein Entwurf wird gerade gespeichert. Warte auf die Bestätigung und wähle dann die Sprache erneut.' }}</p>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-saved-with-edits>{{ 'Language saved. Finish your edits, then reload to apply it.' if g.language == 'en' else 'Sprache gespeichert. Schließe erst deine Änderungen ab und lade dann die Seite neu.' }}</p>
           <p class="small text-warning mb-0" role="status" hidden data-interface-language-error>{{ 'Could not change the language. Reload and try again.' if g.language == 'en' else 'Sprache konnte nicht geändert werden. Lade die Seite neu und versuch es noch einmal.' }}</p>
         </form>
 

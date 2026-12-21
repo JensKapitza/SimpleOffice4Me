@@ -123,3 +123,37 @@ class SnapshotGalleryTests(unittest.TestCase):
                       [*old, "/documents/new-one", "/documents/new-one"], [*old, "/documents/x?bad=1"]):
             with self.subTest(after=after), self.assertRaises(AssertionError):
                 photo.new_gallery_document(old, after)
+
+class SharedAndroidSmokeOrderTests(unittest.TestCase):
+    def run_smoke(self, *flags):
+        import sys
+        from contextlib import nullcontext, redirect_stdout
+        from io import StringIO
+        from types import SimpleNamespace
+        from tools import android_nfc_fallback_acceptance as smoke
+
+        calls = []
+        picker = SimpleNamespace(
+            verify_selection=lambda *args: calls.append("folder-select"),
+            verify_restored_import=lambda *args: calls.append("folder-restore"),
+            verify_single_import=lambda *args: calls.append("folder-import"),
+        )
+        serial = "emulator-5554"
+        with patch.object(sys, "argv", ["smoke", "--serial", serial, *flags]), \
+                patch.dict(sys.modules, {"tools.android_folder_picker_acceptance": picker}), \
+                patch.object(smoke, "_adb", return_value="ranchu"), \
+                patch.object(smoke, "apk_webview", side_effect=lambda *args: nullcontext(object())), \
+                patch.object(smoke, "verify", side_effect=lambda *args: calls.append("nfc")), \
+                patch.object(photo, "verify", side_effect=lambda *args: calls.append("photo-save")), \
+                redirect_stdout(StringIO()):
+            smoke.main()
+        return calls
+
+    def test_persistent_camera_waits_until_folder_checks_finish(self):
+        self.assertEqual(self.run_smoke("--photo-capture", "--folder-picker"),
+                         ["nfc", "folder-select", "folder-restore", "folder-import", "photo-save"])
+
+    def test_camera_only_runs_once_and_folder_only_does_not_run_it(self):
+        self.assertEqual(self.run_smoke("--photo-capture"), ["nfc", "photo-save"])
+        self.assertEqual(self.run_smoke("--folder-picker"),
+                         ["nfc", "folder-select", "folder-restore", "folder-import"])

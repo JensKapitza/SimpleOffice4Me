@@ -44,7 +44,7 @@ from .finance_fints import (
 from .finance_fints_balances import fetch_balance
 from .finance_fints_sync import FinTSSyncService
 from .finance_browser_download import capture_santander_statement
-from .finance_match_adapters import proposals_for_transaction
+from .finance_match_adapters import confirmed_match_details, proposals_for_transaction
 from .finance_manual_receipts import register_manual_receipts
 from .safe_paths import safe_filename
 from .translations import translate
@@ -927,7 +927,7 @@ def transaction_matches(transaction_id: str):
         can_enter_receipt = has_feature(g.user, "documents")
         proposals = proposals_for_transaction(
             _root(), store, transaction_id, actor, include_eur_receipts=can_enter_receipt)
-        confirmed = store.transaction_matches(transaction_id, actor)
+        confirmed = confirmed_match_details(_root(), actor, store.transaction_matches(transaction_id, actor), can_enter_receipt)
         allocation = store.transaction_match_allocation(transaction_id, actor)
         return_params = booking_return_params(store, actor, transaction, request.args)
         return _private_finance_response(make_response(render_template(

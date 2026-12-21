@@ -28,7 +28,7 @@ function harness({scope, initialChoice} = {}) {
   const batch = scope ? node({value: '', disabled: true, dataset: {intakeBatchScope: scope}, options: ['', 'one', 'two']
     .map(value => ({value, remove() {batch.options = batch.options.filter(row => row !== this);}})),
     dispatchEvent(event) { this.handlers[event.type]?.(); }}) : null;
-  const form = node({action: '/inventory/capture/intake',
+  const form = node({action: '/inventory/capture/intake', dataset: {},
     querySelector: key => key === '#intake-barcode' ? barcode : key.includes('native-scan') ? scan
       : key.includes('capture_token') ? captureToken : submit,
     requestSubmit() {}});
@@ -85,12 +85,14 @@ test('local raster canvas preview is bounded; stored state only after server ack
   const saving = ui.form.handlers.submit({preventDefault() {}});
   assert.equal(ui.calls[0][0], '/inventory/capture/intake');
   assert.equal(ui.calls[0][1].credentials, 'same-origin');
+  assert.equal(ui.form.dataset.soAsyncSave, '1');
   assert.equal(ui.location.reloads, 0);
   await ui.form.handlers.submit({preventDefault() {}});
   assert.equal(ui.calls.length, 1);
   ui.ack({ok: true, json: async () => ({ok: true, draft: {id: 'a'.repeat(32)}})});
   await saving;
   assert.equal(ui.location.hash, 'draft-' + 'a'.repeat(32));
+  assert.equal(ui.form.dataset.soAsyncSave, undefined);
   assert.equal(ui.location.reloads, 1);
 });
 

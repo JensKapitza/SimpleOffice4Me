@@ -61,6 +61,75 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             finally:
                 browser.close()
 
+    def test_mobile_and_desktop_show_distinct_new_balance_regions(self):
+        """Render parser-proposed balance regions through the real private preview route."""
+        from playwright.sync_api import expect, sync_playwright
+
+        from app.finance_scan_layout import LayoutRow, LayoutWord
+        from app.finance_scan_sample import ScanSample
+        from app.finance_scan_suggest import propose_statement_regions
+
+        rows = []
+        for y, label in ((.30, "Zwischensaldo"), (.40, "SaldoVortrag"), (.50, "UEBERTRAG")):
+            rows.append(LayoutRow(1, "pdf_text", (
+                LayoutWord(label, .10, y, .30, .02),
+                LayoutWord("1.285,10", .75, y, .14, .02),
+            )))
+        rows.append(LayoutRow(1, "pdf_text", (
+            LayoutWord("03.11.2026", .08, .70, .16, .02),
+            LayoutWord("Material", .32, .70, .18, .02),
+            LayoutWord("-39,90", .82, .70, .12, .02),
+        )))
+        regions = propose_statement_regions(rows)
+        self.assertEqual([region.kind for region in regions].count("balance"), 3)
+        self.assertIn("booking_group", [region.kind for region in regions])
+        sample = ScanSample(
+            page=1,
+            image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lS8AAAAASUVORK5CYII=",
+            width=1,
+            height=1,
+            regions=regions,
+            sources=("pdf_text",),
+            recognized_rows=tuple(rows),
+        )
+
+        with patch("app.finance_scan_sample.render_scan_sample", return_value=sample), \
+                patch("app.finance_scan_sample.SCAN_SAMPLE_SLOT.acquire", return_value=True), \
+                patch("app.finance_scan_sample.SCAN_SAMPLE_SLOT.release"):
+            chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=chromium)
+                try:
+                    for width in (390, 1280):
+                        with self.subTest(width=width):
+                            context = browser.new_context(viewport={"width": width, "height": 850})
+                            try:
+                                context.add_cookies([self.cookie])
+                                page = context.new_page()
+                                page.goto(self.base + _SCAN)
+                                upload = page.locator("#scan-sample")
+                                upload.set_input_files({
+                                    "name": "synthetic-statement.pdf", "mimeType": "application/pdf",
+                                    "buffer": sample_pdf(),
+                                })
+                                page.locator("form").filter(has=upload).locator("button[type=submit]").click()
+                                result = page.locator("#scan-sample-result")
+                                expect(result).to_be_visible()
+                                balances = result.locator('[data-kind="balance"]')
+                                expect(balances).to_have_count(3)
+                                expect(balances.nth(0)).to_contain_text("Seite 1")
+                                expect(balances.nth(1)).to_contain_text("Seite 1")
+                                expect(balances.nth(2)).to_contain_text("Seite 1")
+                                expect(balances.locator("input[type=checkbox]")).to_have_count(0)
+                                booking = result.locator("li").filter(has_text="Buchung / Folgezeilen")
+                                expect(booking).to_have_count(1)
+                                expect(booking.get_by_role("checkbox")).to_have_count(1)
+                                expect(result).to_contain_text("Buchung / Folgezeilen")
+                            finally:
+                                context.close()
+                finally:
+                    browser.close()
+
     def test_statement_import_drilldown_is_keyboard_accessible_and_account_scoped(self):
         from playwright.sync_api import expect, sync_playwright
 
@@ -239,10 +308,16 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                 expect(stale_amount).to_have_value("10.00")
                 stale_amount.fill("9.00")
                 card.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
-                expect(page.get_by_text("offen: 14.90", exact=True)).to_be_visible()
+                summary = "Zahlungsbetrag: 24,90 · bereits zugeordnet: 10,00 · offen: 14,90"
+                expect(page.locator("[data-allocation-summary]")).to_have_text(summary)
+                confirmed = page.locator("[data-confirmed-match]")
+                expect(confirmed).to_have_count(1)
+                expect(confirmed.get_by_text("Nordlicht Design", exact=True)).to_be_visible()
+                expect(confirmed.get_by_text("NLD-124", exact=True)).to_be_visible()
+                expect(confirmed.locator("[data-confirmed-allocation]")).to_have_text("10,00 EUR")
                 stale.get_by_role("button", name="Zuordnung bestätigen", exact=True).press("Enter")
                 expect(stale.get_by_text("bereits ein anderer Betrag zugeordnet", exact=False)).to_be_visible()
-                expect(stale.get_by_text("offen: 14.90", exact=True)).to_be_visible()
+                expect(stale.locator("[data-allocation-summary]")).to_have_text(summary)
                 expect(stale.get_by_text("Beleg zugeordnet.", exact=True)).to_have_count(0)
                 expect(page.get_by_text("Manuell zugeordnet")).to_be_visible()
                 destination, original = urlsplit(page.url), urlsplit(assignment)
@@ -344,6 +419,11 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                 expect(result).to_contain_text("Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden: 3")
                 expect(result).to_contain_text("PDF-Seite 1 · Gedruckt 2/3")
                 expect(result).to_contain_text("Beträge und Salden sind nicht bestätigt")
+                expect(result).to_have_accessible_description(
+                    "Konto, Auszugsnummer und Monat stammen aus deinen Angaben. "
+                    "Sie wurden nicht mit den PDFs abgeglichen. Beträge und Salden sind nicht bestätigt."
+                )
+                expect(result.locator("#batch-identity-note")).to_be_visible()
                 expect(result.get_by_role("link", name="Auszug-1.pdf")).to_have_attribute("href", f"/documents/{docs[0]['document_id']}")
                 for label in ("Auszug-1.pdf", "Auszug-2.pdf"):
                     expect(result.get_by_role("link", name=label)).to_be_visible()
@@ -547,10 +627,10 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(preview).to_contain_text("Nur Vorschau")
                             expect(preview).to_contain_text(f"Aufgedruckte Seitenangabe: {number} / 2")
                             rows = preview.locator("tbody tr")
-                            expect(rows.first).to_contain_text("12500")
+                            expect(rows.first.locator("td").nth(3)).to_have_text("125,00")
                             expect(rows.first).to_contain_text(f"PDF-Text · {number} /")
                             expect(rows.first).to_contain_text("Sensitive-looking synthetic text")
-                            expect(rows.last).to_contain_text("-1500")
+                            expect(rows.last.locator("td").nth(3)).to_have_text("-15,00")
                             expect(page.locator("main input[type=file]")).to_have_count(0)
             finally:
                 browser.close()
