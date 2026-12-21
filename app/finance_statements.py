@@ -307,11 +307,17 @@ def _desc_text(node: ET.Element | None, name: str) -> str:
 
 
 def _camt_date(node: ET.Element, container: str) -> str:
-    parent = next((child for child in list(node) if _local(child.tag) == container), None)
-    if parent is None:
+    parents = [child for child in node if _local(child.tag) == container]
+    if not parents:
         return ""
-    value = _desc_text(parent, "Dt") or _desc_text(parent, "DtTm")
-    return _date_value(value) if value else ""
+    if len(parents) != 1 or len(parents[0]) != 1:
+        raise ValueError("CAMT-Buchung ohne eindeutiges Datum")
+    value = parents[0][0]
+    if (_local(value.tag) not in {"Dt", "DtTm"} or len(value)
+            or not (value.text or "").strip() or (parents[0].text or "").strip()
+            or (value.tail or "").strip()):
+        raise ValueError("CAMT-Buchung ohne eindeutiges Datum")
+    return _date_value(text(value.text, 2000))
 
 
 def _camt_party(tx: ET.Element | None, credit: bool) -> tuple[str, str]:

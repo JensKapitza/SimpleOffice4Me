@@ -168,6 +168,52 @@ class FinanceStatementTests(unittest.TestCase):
         result = self.importer.commit(valid, "direction.xml", "jens")
         self.assertEqual(2, result["created"])
 
+    def test_camt_rejects_ambiguous_booking_and_value_dates_before_import(self):
+        def entry(dates):
+            return b'<Ntry><Amt Ccy="EUR">12.34</Amt><CdtDbtInd>CRDT</CdtDbtInd>' + dates + b'</Ntry>'
+
+        prefix = (b'<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>'
+                  b'<Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>')
+        suffix = b'</Stmt></Document>'
+        booking = b'<BookgDt><Dt>2026-09-03</Dt></BookgDt>'
+        value = b'<ValDt><Dt>2026-09-04</Dt></ValDt>'
+        malformed = (
+            b'<BookgDt/>',
+            b'<BookgDt><Dt/></BookgDt>',
+            b'<BookgDt><Dt>2026-09-03</Dt><Dt>2026-09-04</Dt></BookgDt>',
+            b'<BookgDt><Dt>2026-09-03</Dt><DtTm>2026-09-04T00:00:00</DtTm></BookgDt>',
+            booking + b'<BookgDt><Dt>2026-09-04</Dt></BookgDt>',
+            b'<BookgDt><X><Dt>2026-09-03</Dt></X></BookgDt>',
+            b'<BookgDt><Dt>2026-09-03<X/></Dt></BookgDt>',
+            b'<BookgDt>unexpected<Dt>2026-09-03</Dt></BookgDt>',
+            b'<BookgDt><Dt>2026-09-03</Dt>unexpected</BookgDt>',
+        )
+        for field in (b'BookgDt', b'ValDt'):
+            for fragment in malformed:
+                dates = (fragment + value if field == b'BookgDt'
+                         else booking + fragment.replace(b'BookgDt', b'ValDt'))
+                with self.subTest(field=field, fragment=fragment):
+                    raw = prefix + entry(booking + value) + entry(dates) + suffix
+                    with self.assertRaisesRegex(ValueError, "CAMT.*Datum"):
+                        self.importer.preview(raw, "date.xml", "jens")
+                    with self.assertRaisesRegex(ValueError, "CAMT.*Datum"):
+                        self.importer.commit(raw, "date.xml", "jens")
+                    self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+    def test_camt_date_choice_preserves_value_date_fallback_and_timestamp(self):
+        prefix = b'<Document><Stmt><Ntry><Amt>1.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+        suffix = b'</Ntry></Stmt></Document>'
+        cases = (
+            (b'<ValDt><Dt>2026-09-04</Dt></ValDt>', "2026-09-04", "2026-09-04"),
+            (b'<BookgDt><Dt>2026-09-03</Dt></BookgDt>', "2026-09-03", ""),
+            (b'<BookgDt><DtTm>2026-09-03T23:59:59+02:00</DtTm></BookgDt>'
+             b'<ValDt><Dt>2026-09-04</Dt></ValDt>', "2026-09-03", "2026-09-04"),
+        )
+        for dates, booking, value in cases:
+            with self.subTest(dates=dates):
+                row = parse_statement_bytes(prefix + dates + suffix, "date.xml")[0].transactions[0]
+                self.assertEqual((booking, value), (row["booking_date"], row["value_date"]))
+
     def test_camt_requires_one_valid_unsigned_entry_amount_before_any_import(self):
         def entry(amount, direction=b"CRDT"):
             return (b"<Ntry>" + amount + b"<CdtDbtInd>" + direction
