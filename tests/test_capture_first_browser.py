@@ -100,7 +100,15 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                     expect(camera).to_be_visible()
                     expect(submit).to_be_disabled()
                     expect(still).to_be_hidden()
-                    expect(still).to_have_attribute("loading", "eager")
+                    self.assertEqual("CANVAS", still.evaluate("e => e.tagName"))
+                    # Reject an ordinary non-image even if the chooser reports image/jpeg.
+                    page.locator("#scan-camera-photo").set_input_files({
+                        "name": "unreadable.jpg", "mimeType": "image/jpeg", "buffer": b"not a photo",
+                    })
+                    expect(page.locator("#scan-camera-status")).not_to_have_text("")
+                    expect(still).to_be_hidden()
+                    expect(submit).to_be_disabled()
+                    self.assertEqual([], requests)
                     # Inject a still through the browser chooser, not via a live camera.
                     with page.expect_file_chooser() as requested:
                         camera.press("Enter")
