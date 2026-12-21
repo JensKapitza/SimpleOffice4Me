@@ -369,6 +369,8 @@ jobs:
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_and_desktop_group_export_and_private_folder_save",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_and_desktop_show_distinct_new_balance_regions",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_template_survives_page_switch",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_structured_columns_follow_the_physical_page",
@@ -414,6 +416,17 @@ jobs:
         run: >-
           python -m unittest -v
           tests.test_quick_search_browser.QuickSearchBrowserTests.test_saved_quick_search_document_reveals_id_only_in_desktop
+      - name: Verify global search shortcut and keyboard focus in Chromium
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = "tests.test_quick_search_browser.QuickSearchBrowserTests.test_global_search_shortcut_returns_focus_and_leaves_editor_alone"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required search keyboard acceptance did not pass")
+          PYTHON
       - name: Verify acoustic media protocol and mobile PNG round trip without uploads
         run: >-
           python -m unittest -v
@@ -472,6 +485,10 @@ jobs:
         env:
           SIMPLEOFFICE_PRIVATE_CLOCK_LOGIN_BROWSER: '1'
         run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_private_clock_bookmark_returns_using_keyboard_after_language_switch
+      - name: Verify the private timer stop link at mobile and desktop widths
+        env:
+          SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER: '1'
+        run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_revoked_timer_owner_can_reach_stop_link_with_keyboard_on_mobile_and_desktop
       - name: Validate rendered folder-picker HTML5
         shell: bash
         run: |

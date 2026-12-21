@@ -48,6 +48,13 @@
 </ul>
 </details>
 {% endif %}
+{% if g.user and g.user.is_admin and not g.user.is_disabled and document is transferable and document.last_path.lower().endswith('.iso') and document.sha256 %}
+<form method="post" action="{{ url_for('documents.iso_boot_preview', document_id=document.document_id) }}">
+<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="expected_sha256" value="{{ document.sha256 }}">
+<button type="submit" class="btn btn-outline-secondary">{{ 'Preview network boot' if g.language == 'en' else 'Netzwerkstart prüfen' }}</button>
+</form>
+{% endif %}
 <a class="btn btn-outline-success" href="{{ url_for('contact_audit.euer.new_booking', document_id=document.document_id) }}">{{ 'Book receipt' if g.language == 'en' else 'Beleg buchen' }}</a>
 <form method="post" action="{{ url_for('documents.create_document_task', document_id=document.document_id) }}">
 <input type="hidden" name="title" value="{{ 'Review document' if g.language == 'en' else 'Dokument prüfen' }}">

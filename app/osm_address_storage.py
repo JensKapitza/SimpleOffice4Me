@@ -609,7 +609,7 @@ class LocalAddressIndex:
                     retry = not published and not disk_full and attempt < max_attempts
                     if not published:
                         total = partial_size_for_failure_status(partial)
-                    write_download_failure_status(
+                    status_saved = write_download_failure_status(
                         self._write_status, state="retrying" if retry else "error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
@@ -618,7 +618,7 @@ class LocalAddressIndex:
                         download_attempts=max_attempts,
                         error=str(last_error)[:500],
                     )
-                    if not retry:
+                    if not retry or not status_saved:
                         break
                     time.sleep(min(2 ** (attempt - 1), 10))
                 except Exception as exc:

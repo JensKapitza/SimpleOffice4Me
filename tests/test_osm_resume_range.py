@@ -363,3 +363,35 @@ class OsmResumeRangeTests(unittest.TestCase):
                 self.assertEqual("error", status["state"])
                 self.assertIsNone(status["downloaded_bytes"])
                 self.assertIsNone(status["progress_percent"])
+
+    def test_timeout_does_not_retry_when_failure_status_storage_is_full(self):
+        for number in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            with self.subTest(errno=number), tempfile.TemporaryDirectory() as root:
+                index = LocalAddressIndex(root)
+                index.data_dir.mkdir(parents=True)
+                target = index.data_dir / "germany-latest.osm.pbf"
+                partial = index.data_dir / "germany-latest.osm.pbf.part"
+                target.write_bytes(b"published")
+                _seed_partial(partial)
+                response = self._response(206, {"Content-Range": "bytes 1024-2047/2048"}, b"")
+                failure = TimeoutError("network interrupted")
+                response.read.side_effect = failure
+                actual_status = index._write_status
+
+                def fail_retry_status(**fields):
+                    if fields["state"] in {"retrying", "error"}:
+                        raise OSError(number, "status volume exhausted")
+                    return actual_status(**fields)
+
+                with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
+                    "app.osm_address_storage._open_geofabrik", return_value=response
+                ) as open_source, patch.object(index, "_write_status", side_effect=fail_retry_status), patch(
+                    "app.osm_address_storage.time.sleep"
+                ) as sleep, self.assertLogs("app.osm_download_space", "WARNING"):
+                    with self.assertRaises(TimeoutError) as caught:
+                        index.download_region("germany")
+                self.assertIs(failure, caught.exception)
+                open_source.assert_called_once()
+                sleep.assert_not_called()
+                self.assertEqual(b"published", target.read_bytes())
+                self.assertEqual(b"a" * 1024, partial.read_bytes())
