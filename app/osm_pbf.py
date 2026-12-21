@@ -496,7 +496,10 @@ class PurePythonAddressIndex(LocalAddressIndex):
             stats = self._empty_pbf_stats()
             for key in stats:
                 stats[key] = max(0, int(loaded.get(key, 0)))
-            stats["stored"] = int(db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
+            actual_count = int(db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
+            if type(loaded.get("stored")) is not int or loaded["stored"] != actual_count:
+                raise ValueError("PBF checkpoint row count does not match staging")
+            stats["stored"] = actual_count
             return stats, offset
         except (TypeError, ValueError, OverflowError) as exc:
             if completed:

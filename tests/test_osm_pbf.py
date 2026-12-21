@@ -211,6 +211,45 @@ class PurePythonPbfTests(unittest.TestCase):
             self.assertTrue(status["resumed"])
             self.assertGreater(status["resume_bytes"], 0)
 
+    def test_partial_checkpoint_with_missing_or_extra_rows_restarts_from_source(self):
+        for case in ("missing", "extra"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                index = PurePythonAddressIndex(Path(root))
+                index.data_dir.mkdir(parents=True)
+                source = index.data_dir / "test-latest.osm.pbf"
+                _write_pbf(source, [[self._node(101)]])
+                index.build(source)
+                _write_pbf(source, [[self._node(102)], [self._node(103)], [self._node(104)]])
+                data = source.read_bytes()
+
+                def interrupt(progress):
+                    if progress["processed"] >= 1:
+                        raise RuntimeError("intentional interruption")
+
+                with patch("app.osm_pbf.time.monotonic", side_effect=[100.0, 100.0, 103.0]):
+                    with self.assertRaisesRegex(RuntimeError, "intentional interruption"):
+                        index.build(source, progress=interrupt)
+                with index._open_db(index.staging_db_path, staging=True) as db:
+                    self.assertEqual(1, db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
+                    if case == "missing":
+                        db.execute("DELETE FROM address")
+                    else:
+                        db.execute("UPDATE address SET osm_id = '999'")
+                        row = list(db.execute("SELECT street,house_number,postal,city,country,state,"
+                                              "lat,lon,osm_type,osm_id,normalized FROM address").fetchone())
+                        row[9] = "102"
+                        db.execute("INSERT INTO address(street,house_number,postal,city,country,state,"
+                                   "lat,lon,osm_type,osm_id,normalized) VALUES(?,?,?,?,?,?,?,?,?,?,?)", row)
+                    db.commit()
+                self.assertEqual(["101"], [row["osm_id"] for row in
+                                           index.search("Teststr. 101 47137 Duisburg")])
+                self.assertEqual(3, index.build(source)["stored"])
+                self.assertFalse(index.status()["resumed"])
+                with index._db() as db:
+                    self.assertEqual(["102", "103", "104"], [row[0] for row in
+                                     db.execute("SELECT osm_id FROM address ORDER BY osm_id")])
+                self.assertEqual(data, source.read_bytes())
+
     def test_missing_staging_after_completed_status_failure_can_resume_next_build(self):
         with tempfile.TemporaryDirectory() as root:
             index = PurePythonAddressIndex(Path(root))
