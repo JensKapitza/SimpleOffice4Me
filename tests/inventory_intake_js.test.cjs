@@ -299,3 +299,55 @@ test('confirmed draft count does not duplicate an id on repeated acknowledgments
   await submit('c'.repeat(32));
   assert.equal(ui.tabCount.textContent, '1 confirmed');
 });
+
+const confirmDraftId = 'b'.repeat(32);
+function confirmationFixture({postOk=true, reads=[true]}={}) {
+  const handlers = {}, calls=[], untouched = {value:'user edit'}, status={}, heading={focus(){this.focused=true;}};
+  let replacement;
+  const list = {addEventListener(n,f){handlers[n]=f;},dispatchEvent(e){calls.push(e.type);}};
+  const card = {id:'draft-'+confirmDraftId,parentElement:list,querySelector(selector){return selector === '[data-intake-editor]' ? editor : status;},replaceWith(other){replacement=other;}};
+  const field = {disabled:false};
+  const editor = {matches:()=>true, closest:()=>card, elements:[field],dataset:{},dispatchEvent(e){calls.push(e.type);}};
+  const button = {dataset:{},hasAttribute:()=>true, formAction:'http://local.test/inventory/capture/intake/'+confirmDraftId+'/confirm'};
+  const rendered = {id:card.id,tagName:'ARTICLE',hasAttribute:()=>true,dataset:{},querySelector:()=>heading,querySelectorAll:()=>[]};
+  const capture = {action:'http://local.test/inventory/capture/intake',querySelector:()=>button,addEventListener(){}};
+  const event={target:editor,submitter:button,preventDefault(){this.defaultPrevented=true;},stopPropagation(){}};
+  const pending={querySelector:()=>({addEventListener(){}})};
+  const document={querySelector:s=>({'#intake-capture':capture,'#intake-photo':{addEventListener(){}},'#intake-pending':pending,'#intake-draft-cards':list}[s]),getElementById:()=>card,querySelectorAll:()=>[],importNode:c=>c};
+  class DOMParser {parseFromString(){rendered.dataset.intakeDraftState=reads.shift()?'confirmed':'in_review';return {body:{firstElementChild:rendered,children:[rendered]}};}}
+  const window={location:{href:capture.action,origin:"http://local.test"},fetch:async(url,opt)=>{
+    calls.push(opt.method);
+    if(opt.method==='POST'){
+      assert.equal(opt.credentials,'same-origin');
+      if(!postOk)throw Error('connection lost');
+      return {ok:true,json:async()=>({ok:true,draft:{id:confirmDraftId,confirmed:{object_id:'known'}}})};
+    }
+    return {ok:true,headers:{get:()=> 'text/html'},text:async()=>'<article></article>'};
+  }};
+  runInNewContext(script,{document,window,URL,AbortController,DOMParser,FormData:class{get(){return "1"}},Event,setTimeout,clearTimeout});
+  return {calls,event,status,untouched,heading,field,editor,replace:()=>replacement,send:()=>handlers.submit({...event})};
+}
+test('confirmed B replaces only B and restores focus',async()=>{
+  const f=confirmationFixture();
+  await f.send();
+  assert.deepEqual(f.calls,['POST','GET','simpleoffice:form-saved','intake:cards-changed']);
+  assert.ok(f.replace());
+  assert.equal(f.heading.focused,true);
+  assert.equal(f.untouched.value,'user edit');
+  assert.equal(f.field.disabled,false);
+});
+test('lost response can resolve the saved B using only GET',async()=>{
+  const f=confirmationFixture({postOk:false});
+  await f.send();
+  assert.deepEqual(f.calls,['POST','GET','simpleoffice:form-saved','intake:cards-changed']);
+  assert.ok(f.replace());
+});
+test('unclear state preserves B, next click only performs read',async()=>{
+  const f=confirmationFixture({postOk:false,reads:[false,true]});
+  await f.send();
+  assert.equal(f.replace(),undefined);
+  assert.match(f.status.textContent,/unklar/);
+  await f.send();
+  assert.ok(f.replace());
+  assert.deepEqual(f.calls,['POST','GET','GET','simpleoffice:form-saved','intake:cards-changed']);
+});
