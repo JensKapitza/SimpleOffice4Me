@@ -476,8 +476,7 @@ class ContactStore(ContactRecovery):
         if "\r" in raw or "\n" in raw:
             return ""
         line = raw.lstrip()
-        if "BEGIN:VCARD" in line.upper() or "END:VCARD" in line.upper():
-            return ""
+        # Reject structural property names below, not literal marker text in values.
         # Use the same delimiter rules as the import parser; a colon inside
         # a quoted parameter cannot introduce a property value.
         _, sep, _ = split_content_line(line)
