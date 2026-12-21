@@ -103,7 +103,8 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
 
     def test_form_envelope_is_rejected_without_parsing_by_csrf_or_audit(self):
         for url in (URL, URL + "/" + "a" * 32 + "/documents"):
-            with self.subTest(url=url), (
+            with (
+                self.subTest(url=url),
                 patch.object(app.request_class, "form", new_callable=PropertyMock) as form,
                 patch.object(app.request_class, "files", new_callable=PropertyMock) as files,
             ):
