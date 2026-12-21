@@ -8,7 +8,7 @@ const source = fs.readFileSync(path.join(__dirname, "../static/js/slideshow.js")
 const css = fs.readFileSync(path.join(__dirname, "../static/css/slideshow.css"), "utf8");
 const hook = source.replace(
   '  if (document.readyState === "loading") {',
-  '  globalThis.testFrame = {addFrameControl};\n  if (document.readyState === "loading") {',
+  '  globalThis.testFrame = {addFrameControl, filmstripKeyIndex};\n  if (document.readyState === "loading") {',
 );
 
 function frameControl(language, supported) {
@@ -71,4 +71,21 @@ test("fixed ratios fit inside the available space and keep contain", () => {
   assert.ok(frameWidth < width);
   assert.equal(frameWidth / ratio, height);
   assert.match(source, /"INPUT", "SELECT", "OPTION"/);
+});
+
+test("filmstrip navigation wraps, supports endpoints and leaves other controls alone", () => {
+  const context = {document: {readyState: "loading", addEventListener() {}}};
+  vm.runInNewContext(hook, context);
+  const index = context.testFrame.filmstripKeyIndex;
+  const thumbnails = [{}, {}, {}];
+  const key = (key, target, modifiers = {}) => ({key, target, ...modifiers});
+  assert.equal(index(key("ArrowLeft", thumbnails[0]), thumbnails), 2);
+  assert.equal(index(key("ArrowRight", thumbnails[2]), thumbnails), 0);
+  assert.equal(index(key("Home", thumbnails[2]), thumbnails), 0);
+  assert.equal(index(key("End", thumbnails[0]), thumbnails), 2);
+  assert.equal(index(key("Tab", thumbnails[0]), thumbnails), -1);
+  assert.equal(index(key("Enter", thumbnails[0]), thumbnails), -1);
+  assert.equal(index(key("ArrowRight", {}, {}), thumbnails), -1);
+  assert.equal(index(key("ArrowRight", thumbnails[0], {altKey: true}), thumbnails), -1);
+  assert.equal(index(key("ArrowLeft", thumbnails[0]), thumbnails.slice(0, 1)), -1);
 });
