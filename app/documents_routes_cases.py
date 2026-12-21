@@ -4,14 +4,17 @@ from __future__ import annotations
 from functools import partial
 import unicodedata
 
-from flask import abort, flash, g, make_response, redirect, render_template, request, url_for
+from flask import abort, flash, g, make_response, redirect, render_template, request, send_file, url_for
 
 from .access_control import has_feature
 from .auth import login_required
 from .db import get_db
+from .document_case_archive import ZIP_INPUT_LIMIT, ZIP_SLOT, CaseArchiveChanged, build_case_zip
 from .document_cases import DocumentCases, MAX_BATCH, MAX_TAG, MAX_TITLE, candidate_tags, tag_cloud
 from .documents_core import _storage, _store, bp
+from .documents_routes_transfer import _transfer_document
 from .safe_paths import SAFE_DOCUMENT_ID
+from .simpleoffice_file import safe_filename
 from .v2.contracts import LogicalObjectId
 
 _CANDIDATE_LIMIT = 100
@@ -117,7 +120,7 @@ def case_file(case_id):
 def limit_case_form_before_csrf():
     # The documents blueprint is registered before the app-wide CSRF hook.
     if request.method != "POST" or request.endpoint not in {
-        "documents.create_case_file", "documents.modify_case_documents",
+        "documents.create_case_file", "documents.modify_case_documents", "documents.download_case_archive",
     }:
         return
     if (request.content_length is None or request.content_length > _BODY_LIMIT
@@ -169,3 +172,52 @@ def modify_case_documents(case_id):
     flash("Akte aktualisiert. Originale bleiben unverändert." if g.language != "en"
           else "Case updated. Originals are unchanged.")
     return redirect(url_for("documents.case_file", case_id=case_id), code=303)
+
+@bp.post("/case-files/<case_id>/archive")
+@login_required
+def download_case_archive(case_id):
+    cases, store, storage = _context()
+    try:
+        case = cases.get(case_id)
+    except KeyError:
+        abort(404)
+    except (OSError, ValueError):
+        abort(503)
+    selected = [key for key in case["members"] if _visible_document(store, storage, key) is not None]
+    if not selected:
+        abort(404)
+    entries = [_transfer_document(key) for key in selected]
+    size = sum(stored.size for _, stored in entries)
+    if size > ZIP_INPUT_LIMIT:
+        from .documents_routes_simpleoffice_file import _archive_limit_error
+
+        _archive_limit_error(None, size, ZIP_INPUT_LIMIT, is_bundle=True)
+    if any(stored.size < 0 for _, stored in entries):
+        abort(404)
+    if not ZIP_SLOT.acquire(blocking=False):
+        from .documents_routes_simpleoffice_file import _archive_busy_error
+
+        _archive_busy_error()
+    payload = None
+    try:
+        payload = build_case_zip(entries, storage)
+        # Revalidate read permission and versions before exposing any archive bytes.
+        for key, (_, stored) in zip(selected, entries, strict=True):
+            _, current = _transfer_document(key)
+            if (current.version, current.size) != (stored.version, stored.size):
+                abort(404)
+        title = safe_filename(case["title"].encode("utf-8")[:240].decode("utf-8", "ignore")) + ".zip"
+        response = send_file(payload, as_attachment=True, download_name=title,
+                             mimetype="application/zip", conditional=False)
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        payload = None  # Response owns the file from this point.
+        return response
+    except CaseArchiveChanged:
+        abort(404)
+    except OSError:
+        abort(503)
+    finally:
+        if payload is not None:
+            payload.close()
+        ZIP_SLOT.release()

@@ -8,9 +8,11 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import PropertyMock, patch
+from zipfile import ZipFile
 
 from app import app
 from app.db import ensure_auth_database, get_db
+from app.document_case_archive import _member_names
 from app.document_cases import DocumentCases, tag_cloud
 from app.document_store import DocumentStore
 from tests.http_api_fixture import PublicHttpTestCase
@@ -36,6 +38,14 @@ class DocumentCasesTests(unittest.TestCase):
             self.assertEqual(["doc-a"], views.get(two)["members"])
             with self.assertRaises(KeyError):
                 DocumentCases(root, "other").get(one)
+
+    def test_zip_names_keep_original_spelling_without_paths_or_collisions(self):
+        names = list(_member_names([
+            {"last_path": "private-folder/Rechnung.pdf"},
+            {"last_path": "other-folder/rechnung.PDF"},
+            {"last_path": "another-folder/Dokument-2.pdf"},
+        ]))
+        self.assertEqual(["Rechnung.pdf", "Dokument-3.PDF", "Dokument-2.pdf"], names)
 
     def test_cloud_counts_each_case_insensitive_tag_once_per_document(self):
         self.assertEqual(
@@ -146,6 +156,38 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                 self.assertEqual(400, response.status_code)
                 form.assert_not_called()
                 files.assert_not_called()
+
+    def test_case_download_contains_only_its_readable_originals(self):
+        store, first, second = self._documents()
+        case = self._create("Projektakte")
+        self.assertEqual(303, self._assign(case, [first["document_id"], second["document_id"]]).status_code)
+        url = case + "/archive"
+        self.assertEqual(403, self.client.post(url, data={"download": "1"}).status_code)
+        response = self.client.post(url, data={"download": "1"}, headers=self._csrf_headers(self.client, case))
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Projektakte.zip", response.headers["Content-Disposition"])
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        with ZipFile(io.BytesIO(response.data)) as archive:
+            self.assertEqual(["rechnung-a.txt", "beleg-b.txt"], archive.namelist())
+            self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+            self.assertEqual(b"second original", archive.read("beleg-b.txt"))
+        response.close()
+        store.update_metadata(first["document_id"], attributes={"chat_attachment": {
+            "visibility": "chat", "allowed_local_users": ["other"],
+        }}, author="owner")
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin = 0 WHERE username = ?", ("owner",))
+            db.commit()
+        response = self.client.post(url, data={"download": "1"}, headers=self._csrf_headers(self.client, case))
+        self.assertEqual(200, response.status_code)
+        with ZipFile(io.BytesIO(response.data)) as archive:
+            self.assertEqual(["beleg-b.txt"], archive.namelist())
+        response.close()
+        stranger = app.test_client()
+        self._register(stranger, "archive-other")
+        self._login(stranger, "archive-other")
+        self.assertEqual(404, stranger.post(url, data={"download": "1"}, headers=self._csrf_headers(stranger, URL)).status_code)
 
     def test_hidden_documents_and_other_users_never_gain_access(self):
         store, first, second = self._documents()
