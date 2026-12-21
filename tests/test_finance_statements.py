@@ -153,7 +153,11 @@ class FinanceStatementTests(unittest.TestCase):
         rows = parse_statement_bytes(valid, "direction.xml")[0].transactions
         self.assertEqual([1234, -1234], [row["amount_cents"] for row in rows])
         for indicator in (b'', b'<CdtDbtInd/>', b'<CdtDbtInd>UNKNOWN</CdtDbtInd>',
-                          b'<CdtDbtInd>CRD</CdtDbtInd>'):
+                          b'<CdtDbtInd>CRD</CdtDbtInd>',
+                          b'<CdtDbtInd>CRDT</CdtDbtInd><CdtDbtInd>DBIT</CdtDbtInd>',
+                          b'<CdtDbtInd>DBIT</CdtDbtInd><CdtDbtInd>CRDT</CdtDbtInd>',
+                          b'<CdtDbtInd>CRDT</CdtDbtInd><CdtDbtInd>CRDT</CdtDbtInd>',
+                          b'<CdtDbtInd>CRDT<X/></CdtDbtInd>'):
             with self.subTest(indicator=indicator):
                 raw = prefix + credit + entry(indicator) + suffix
                 with self.assertRaisesRegex(ValueError, "Soll-/Haben"):

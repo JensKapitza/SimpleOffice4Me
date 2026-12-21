@@ -380,7 +380,10 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
             if len(amount_text) > 100 or not re.fullmatch(r"\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", amount_text):
                 raise ValueError("CAMT-Buchung mit ungueltigem Betrag")
             cents = _amount_cents(amount_text)
-            indicator = _first_text(entry, "CdtDbtInd").upper()
+            indicator_nodes = [child for child in entry if _local(child.tag) == "CdtDbtInd"]
+            if len(indicator_nodes) != 1 or len(indicator_nodes[0]):
+                raise ValueError("CAMT-Buchung ohne eindeutige Soll-/Haben-Kennzeichnung")
+            indicator = text(indicator_nodes[0].text, 2000).upper()
             if indicator not in {"CRDT", "DBIT"}:
                 raise ValueError("CAMT-Buchung ohne gueltige Soll-/Haben-Kennzeichnung")
             credit = indicator == "CRDT"
