@@ -41,17 +41,20 @@ class AndroidWebViewMicrophonePermissionTests(unittest.TestCase):
         source = JAVA.read_text(encoding="utf-8")
         callback = source.split("public void onReceivedError(", 1)[1].split("webView.setDownloadListener", 1)[0]
         self.assertIn("getString(R.string.webview_load_failed, error.getErrorCode())", callback)
-        self.assertIn("getString(R.string.webview_local_server_error, errorResponse.getStatusCode())", callback)
+        self.assertIn("getString(R.string.webview_http_server_error, errorResponse.getStatusCode())", callback)
+        http_error = callback.split("public void onReceivedHttpError(", 1)[1]
+        self.assertIn("request.isForMainFrame() && errorResponse.getStatusCode() >= 500", http_error)
+        self.assertNotIn("request.getUrl()", http_error)
         self.assertNotIn("error.getDescription()", callback)
         resource = MANIFEST.parent / "res"
         for folder, expected in (
-            ("values", ("Could not load the page. (Error %1$d)", "Local server error: HTTP %1$d.")),
-            ("values-de", ("Seite konnte nicht geladen werden. (Fehler %1$d)", "Lokaler Serverfehler: HTTP %1$d.")),
+            ("values", ("Could not load the page. (Error %1$d)", "Server error while loading the page (HTTP %1$d).")),
+            ("values-de", ("Seite konnte nicht geladen werden. (Fehler %1$d)", "Serverfehler beim Laden der Seite (HTTP %1$d).")),
         ):
             with self.subTest(folder=folder):
                 root = ElementTree.parse(resource / folder / "webview_status_strings.xml").getroot()
                 messages = {node.attrib["name"]: node.text for node in root.findall("string")}
-                self.assertEqual(expected, (messages["webview_load_failed"], messages["webview_local_server_error"]))
+                self.assertEqual(expected, (messages["webview_load_failed"], messages["webview_http_server_error"]))
 
 
 if __name__ == "__main__":

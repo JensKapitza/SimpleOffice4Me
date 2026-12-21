@@ -547,6 +547,7 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "license": optional_ffmpeg_runtime.LICENSE,
          "license_url": optional_ffmpeg_runtime.LICENSE_URL,
          "artifact": None if android_ffmpeg else optional_ffmpeg_runtime.artifact(),
+         "android_missing_tool": ("ffmpeg" if not ffmpeg else "ffprobe") if android_ffmpeg and bool(ffmpeg) != bool(ffprobe) else None,
          "detail": "android-system-playback" if android_ffmpeg else ("ffplay-available" if ffplay else "ffplay-missing")},
         {"id": "thorsten-scratch", "status": str(readiness_state["voice_package"]), "managed": True,
          "install_feature": VOICE_PACKAGE if voice_download_supported else None,

@@ -90,7 +90,7 @@
           <button class="carousel-control-prev" type="button" data-bs-target="#image-carousel" data-bs-slide="prev"><span class="carousel-control-prev-icon"></span><span class="visually-hidden">{{ tr('slideshow.previous') }}</span></button>
           <button class="carousel-control-next" type="button" data-bs-target="#image-carousel" data-bs-slide="next"><span class="carousel-control-next-icon"></span><span class="visually-hidden">{{ tr('slideshow.next') }}</span></button>
         </div>
-        <div class="slideshow-filmstrip" id="slide-filmstrip" role="tablist" aria-label="{{ tr('slideshow.thumbnails') }}">{% for picture in pictures %}<button type="button" class="slideshow-thumb {% if loop.first %}active{% endif %}" data-bs-target="#image-carousel" data-bs-slide-to="{{ loop.index0 }}" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-label="{{ tr('slideshow.image') }} {{ loop.index }}"><img src="{{ url_for('documents.document_thumbnail', document_id=picture.document_id) }}" loading="lazy" decoding="async" alt=""></button>{% endfor %}</div>
+        <div class="slideshow-filmstrip" id="slide-filmstrip" role="group" aria-label="{{ tr('slideshow.thumbnails') }}">{% for picture in pictures %}<button type="button" class="slideshow-thumb {% if loop.first %}active{% endif %}" data-bs-target="#image-carousel" data-bs-slide-to="{{ loop.index0 }}" tabindex="{{ 0 if loop.first else -1 }}" aria-current="{{ 'true' if loop.first else 'false' }}" aria-label="{{ tr('slideshow.image') }} {{ loop.index }}"><img src="{{ url_for('documents.document_thumbnail', document_id=picture.document_id) }}" loading="lazy" decoding="async" alt=""></button>{% endfor %}</div>
       </div>
     </div></div>
   </div>

@@ -185,6 +185,13 @@ def index():
     return render_template("kids/learning.html", language_vocabulary=language_vocabulary, kids_mode=True)
 
 
+@bp.get("/kasse")
+@login_required
+def register_game():
+    """Play shop: no payments, storage, or server-side game state."""
+    return render_template("kids/register.html", kids_mode=True)
+
+
 @bp.get("/shinobi")
 @login_required
 def shinobi_mission():

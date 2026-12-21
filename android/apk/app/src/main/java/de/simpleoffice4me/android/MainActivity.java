@@ -467,7 +467,7 @@ public class MainActivity extends Activity {
                 if (request.isForMainFrame() && errorResponse.getStatusCode() >= 500) {
                     mainFrameLoadFailed = true;
                     webPermissionFlow.denyPending();
-                    showStatus(getString(R.string.webview_local_server_error, errorResponse.getStatusCode()), false);
+                    showStatus(getString(R.string.webview_http_server_error, errorResponse.getStatusCode()), false);
                 }
             }
         });
