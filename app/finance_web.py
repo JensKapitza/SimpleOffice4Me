@@ -35,9 +35,7 @@ from .finance_booking_view import _bank_booking_view, booking_period_choices, bo
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
-    FinTSAuthenticationRequired,
-    FinTSFeatureUnavailable,
-    FinTSUnavailable,
+    FinTSAuthenticationRequired, FinTSFeatureUnavailable, FinTSUnavailable,
     discover_accounts_with_capabilities,
 )
 from .finance_fints_balances import fetch_balance
@@ -485,8 +483,7 @@ def statement_preview():
 def statement_scan_sample():
     from .finance_scan_group_rules import apply_group_examples
     from .finance_scan_profiles import FolderScanProfiles
-    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
-    from .finance_scan_sample import SCAN_SAMPLE_SLOT
+    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES, SCAN_SAMPLE_SLOT
     from .private_read_aloud import ReadAloudError
 
     profiles = FolderScanProfiles(_root())
