@@ -258,7 +258,11 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
             raise ValueError("CSV enthält zu viele Buchungen")
         if not any(str(value or "").strip() for value in source.values()):
             continue
+        if None in source or any(value is None for value in source.values()):
+            raise ValueError(f"CSV-Zeile {number} hat eine abweichende Spaltenanzahl")
         booking_date = _date_value(source.get(columns["booking_date"], ""))
+        if not booking_date:
+            raise ValueError(f"CSV-Zeile {number} ohne Buchungsdatum")
         value_date = _date_value(source.get(columns.get("value_date", ""), "")) if columns.get("value_date") and source.get(columns["value_date"], "") else ""
         amount = _amount_cents(source.get(columns["amount"], ""))
         row_currency = currency(source.get(columns.get("currency", ""), detected_currency) or detected_currency)

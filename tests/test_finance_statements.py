@@ -54,6 +54,41 @@ class FinanceStatementTests(unittest.TestCase):
                     self.importer.commit(raw, "ambiguous.csv", "jens")
                 self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
 
+    def test_csv_rejects_malformed_rows_before_creating_import_batch(self):
+        prefix = (
+            "IBAN: DE89370400440532013000\n"
+            "Buchungstag;Betrag;Verwendungszweck\n"
+            "2026-09-01;10,00;Valid\n"
+        )
+        for row, error in (
+            ("2026-09-02;20,00;extra;unexpected", "Spaltenanzahl"),
+            ("2026-09-02;20,00", "Spaltenanzahl"),
+            (";20,00;undated", "Buchungsdatum"),
+            ("   ;20,00;undated", "Buchungsdatum"),
+        ):
+            with self.subTest(row=row):
+                raw = (prefix + row + "\n").encode()
+                with self.assertRaisesRegex(ValueError, error):
+                    self.importer.preview(raw, "malformed.csv", "jens")
+                with self.assertRaisesRegex(ValueError, error):
+                    self.importer.commit(raw, "malformed.csv", "jens")
+                account_id = self.account["account_id"]
+                self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+                self.assertEqual([], self.store.statement_imports(account_id, "jens"))
+
+    def test_csv_preserves_quoted_delimiters_and_empty_optional_cells(self):
+        raw = (
+            "IBAN: DE89370400440532013000\n"
+            "Buchungstag;Betrag;Verwendungszweck\n"
+            '2026-09-01;10,00;"A; B"\n'
+            ";;\n"
+            "2026-09-02;20,00;\n"
+        ).encode()
+        parsed = parse_statement_bytes(raw, "valid.csv")[0]
+        self.assertEqual([(1000, "A; B"), (2000, "")],
+                         [(row["amount_cents"], row["purpose"]) for row in parsed.transactions])
+        self.assertEqual(2, self.importer.commit(raw, "valid.csv", "jens")["created"])
+
     def test_csv_distinct_party_fields_and_descriptive_aliases_remain_supported(self):
         own, sender, recipient = "DE89370400440532013000", "DE12500105170648489890", "DE44500105175407324931"
         raw = (
