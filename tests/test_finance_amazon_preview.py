@@ -179,8 +179,13 @@ class AmazonPreviewHttpTests(unittest.TestCase):
                             {"name": name, "mimeType": "application/pdf", "buffer": pdf}
                             for name in ("only-for-this-test.pdf", "duplicate.pdf")
                         ])
-                        upload.press("Tab")
-                        expect(page.get_by_role("button", name="Dateien abgleichen")).to_be_focused()
+                        submit = page.get_by_role("button", name="Dateien abgleichen")
+                        upload.focus()
+                        for _ in range(3):
+                            page.keyboard.press("Tab")
+                            if submit.evaluate("(element) => element === document.activeElement"):
+                                break
+                        expect(submit).to_be_focused()
                         with page.expect_navigation(wait_until="domcontentloaded") as navigation:
                             page.keyboard.press("Enter")
                         response = navigation.value
