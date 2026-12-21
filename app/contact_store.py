@@ -541,10 +541,10 @@ class ContactStore(ContactRecovery):
             released &= {str(field).strip() for field in selected_fields if str(field).strip()}
 
         def value(key: str) -> str:
-            return str(fields.get(key, "")).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+            return text(fields.get(key, ""))
 
         def text(raw_value: str) -> str:
-            return str(raw_value).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+            return str(raw_value).replace("\r\n", "\n").replace("\r", "\n").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
         categories = ",".join(text(item) for item in contact.get("tags", []))
         groups = ",".join(text(item) for item in contact.get("groups", []))
