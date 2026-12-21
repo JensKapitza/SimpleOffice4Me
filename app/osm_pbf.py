@@ -481,27 +481,26 @@ class PurePythonAddressIndex(LocalAddressIndex):
         }
 
     def _load_pbf_progress(
-        self, db: sqlite3.Connection, source_fingerprint: str
+        self, db: sqlite3.Connection, source_fingerprint: str, *, completed: bool = False
     ) -> tuple[dict[str, int], int]:
         row = db.execute(
             "SELECT source_fingerprint, stats_json FROM build_progress WHERE singleton=1"
         ).fetchone()
-        if row is None or str(row["source_fingerprint"]) != source_fingerprint:
-            db.execute("DELETE FROM address")
-            db.execute("DELETE FROM build_progress")
-            db.commit()
-            return self._empty_pbf_stats(), 0
         try:
+            if row is None or str(row["source_fingerprint"]) != source_fingerprint:
+                raise ValueError("missing or mismatched PBF checkpoint")
             loaded = json.loads(str(row["stats_json"]))
-            if loaded.get("_parser_version") != PARSER_VERSION:
-                raise ValueError("legacy parser checkpoint")
+            if not isinstance(loaded, dict) or loaded.get("_parser_version") != PARSER_VERSION:
+                raise ValueError("invalid or legacy parser checkpoint")
             offset = max(0, int(loaded.get("_pbf_offset", 0)))
             stats = self._empty_pbf_stats()
             for key in stats:
                 stats[key] = max(0, int(loaded.get(key, 0)))
             stats["stored"] = int(db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
             return stats, offset
-        except (TypeError, ValueError, json.JSONDecodeError):
+        except (TypeError, ValueError, OverflowError) as exc:
+            if completed:
+                raise RuntimeError("completed Python PBF staging checkpoint is incomplete") from exc
             db.execute("DELETE FROM address")
             db.execute("DELETE FROM build_progress")
             db.commit()
@@ -812,7 +811,7 @@ class PurePythonAddressIndex(LocalAddressIndex):
             and self.staging_db_path.is_file()
         ):
             with self._open_db(self.staging_db_path, staging=True) as staging_db:
-                stats, completed_offset = self._load_pbf_progress(staging_db, fingerprint)
+                stats, completed_offset = self._load_pbf_progress(staging_db, fingerprint, completed=True)
             expected_count = previous_build.get("imported_stored")
             if (
                 completed_offset != source_size

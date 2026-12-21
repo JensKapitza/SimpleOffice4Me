@@ -299,6 +299,49 @@ class PurePythonPbfTests(unittest.TestCase):
                                          db.execute("SELECT COUNT(*) FROM address").fetchone()[0])
                 self.assertEqual(data, source.read_bytes())
 
+    def test_invalid_completed_checkpoint_does_not_destroy_staging(self):
+        for case in ("missing", "wrong_source", "array", "null", "broken", "legacy", "overflow"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as root:
+                index = PurePythonAddressIndex(Path(root))
+                index.data_dir.mkdir(parents=True)
+                source = index.data_dir / "test-latest.osm.pbf"
+                _write_pbf(source, [[self._node(101)]])
+                index.build(source)
+                _write_pbf(source, [[self._node(102), self._node(103)]])
+                data = source.read_bytes()
+                with patch.object(index, "_promote_staging_index", side_effect=OSError(errno.ENOSPC, "disk")):
+                    with self.assertRaises(OSError):
+                        index.build(source)
+                self.assertTrue(index._build_status()["parse_complete"])
+                with index._open_db(index.staging_db_path, staging=True) as db:
+                    if case == "missing":
+                        db.execute("DELETE FROM build_progress")
+                    elif case == "wrong_source":
+                        db.execute("UPDATE build_progress SET source_fingerprint = ?", ("other",))
+                    else:
+                        payload = {
+                            "array": "[]",
+                            "null": "null",
+                            "broken": "{",
+                            "legacy": '{"_parser_version":"old"}',
+                            "overflow": '{"_parser_version":"python-pbf-v1","_pbf_offset":1e999}',
+                        }[case]
+                        db.execute("UPDATE build_progress SET stats_json = ?", (payload,))
+                    db.commit()
+                    before = [tuple(row) for row in db.execute("SELECT * FROM build_progress")]
+                with patch.object(index, "_promote_staging_index", wraps=index._promote_staging_index) as promote:
+                    with self.assertRaisesRegex(RuntimeError, "staging checkpoint is incomplete"):
+                        index.build(source)
+                    promote.assert_not_called()
+                with index._open_db(index.staging_db_path, staging=True) as db:
+                    self.assertEqual(before, [tuple(row) for row in db.execute("SELECT * FROM build_progress")])
+                    self.assertEqual(
+                        ["102", "103"], [row[0] for row in db.execute("SELECT osm_id FROM address ORDER BY osm_id")]
+                    )
+                self.assertEqual(["101"], [row["osm_id"] for row in index.search("Teststr. 101 47137 Duisburg")])
+                self.assertEqual([], index.search("Teststr. 102 47137 Duisburg"))
+                self.assertEqual(data, source.read_bytes())
+
     def test_promotion_failure_keeps_previous_addresses_and_source(self):
         with tempfile.TemporaryDirectory() as root:
             index = PurePythonAddressIndex(Path(root))
