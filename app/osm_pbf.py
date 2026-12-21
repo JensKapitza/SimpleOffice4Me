@@ -747,10 +747,16 @@ class PurePythonAddressIndex(LocalAddressIndex):
                 if city
                 else self._promote_staging_index(current["stored"])
             )
-            self.staging_db_path.unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-journal").unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-wal").unlink(missing_ok=True)
-            Path(str(self.staging_db_path) + "-shm").unlink(missing_ok=True)
+            try:
+                self.staging_db_path.unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-journal").unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-wal").unlink(missing_ok=True)
+                Path(str(self.staging_db_path) + "-shm").unlink(missing_ok=True)
+            except OSError as exc:
+                if exc.errno not in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                    raise
+                logger.warning("OSM-Adressen sind gespeichert; Staging-Bereinigung fehlgeschlagen. "
+                               "Kein neuer Download nötig.")
             elapsed = round(time.monotonic() - started, 1)
             # The live SQLite transaction has committed. A full status volume
             # cannot undo the published addresses or make the source invalid.

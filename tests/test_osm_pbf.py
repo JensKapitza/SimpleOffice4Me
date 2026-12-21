@@ -359,6 +359,47 @@ class PurePythonPbfTests(unittest.TestCase):
                 self.assertEqual(["103"], [row["osm_id"] for row in index.search("Teststr. 103 47137 Duisburg")])
                 self.assertEqual(data, source.read_bytes())
 
+    def test_full_volume_during_postcommit_cleanup_keeps_published_index(self):
+        for error in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+            for suffix in ("", "-journal", "-wal", "-shm"):
+                with self.subTest(error=error, suffix=suffix), tempfile.TemporaryDirectory() as root:
+                    index = PurePythonAddressIndex(Path(root))
+                    index.data_dir.mkdir(parents=True)
+                    source = index.data_dir / "test-latest.osm.pbf"
+                    _write_pbf(source, [[self._node(101)]])
+                    index.build(source)
+                    _write_pbf(source, [[self._node(102), self._node(103)]])
+                    data = source.read_bytes()
+                    target = Path(str(index.staging_db_path) + suffix)
+                    promote = index._promote_staging_index
+                    unlink = Path.unlink
+                    published = False
+
+                    def promote_then_mark(count):
+                        nonlocal published
+                        result = promote(count)
+                        published = True
+                        return result
+
+                    def fail_cleanup(path, *args, **kwargs):
+                        if published and path == target:
+                            raise OSError(error, "synthetic cleanup failure")
+                        return unlink(path, *args, **kwargs)
+
+                    with patch.object(index, "_promote_staging_index", side_effect=promote_then_mark), \
+                            patch.object(Path, "unlink", new=fail_cleanup), \
+                            self.assertLogs("app.osm_pbf", "WARNING") as logs:
+                        self.assertEqual(2, index.build(source)["stored"])
+                    self.assertIn("Staging-Bereinigung fehlgeschlagen", " ".join(logs.output))
+                    self.assertTrue(index._build_status()["completed_at"])
+                    self.assertEqual("ready", index.status()["state"])
+                    self.assertEqual([], index.search("Teststr. 101 47137 Duisburg"))
+                    self.assertEqual(["102"], [row["osm_id"] for row in
+                                               index.search("Teststr. 102 47137 Duisburg")])
+                    self.assertEqual(data, source.read_bytes())
+                    self.assertEqual(2, index.build(source)["stored"])
+                    self.assertFalse(index.staging_db_path.exists())
+
     def test_corrupt_zlib_blob_is_rejected(self):
         with tempfile.TemporaryDirectory() as root:
             source = Path(root) / "bad.osm.pbf"
