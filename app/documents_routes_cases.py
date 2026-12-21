@@ -108,17 +108,24 @@ def case_file(case_id):
     return _page(case_id)
 
 
-def _check_body():
+@bp.before_app_request
+def limit_case_form_before_csrf():
+    # The documents blueprint is registered before the app-wide CSRF hook.
+    if request.method != "POST" or request.endpoint not in {
+        "documents.create_case_file", "documents.modify_case_documents",
+    }:
+        return
     if (request.content_length is None or request.content_length > _BODY_LIMIT
             or request.mimetype != "application/x-www-form-urlencoded"):
         abort(400)
+    existing = request.max_content_length
+    request.max_content_length = min(existing, _BODY_LIMIT) if existing is not None else _BODY_LIMIT
 
 
 @bp.post("/case-files")
 @login_required
 def create_case_file():
     cases, store, storage = _context()
-    _check_body()
     pinned = request.form.get("document", "")
     if pinned and _visible_document(store, storage, pinned) is None:
         abort(404)
@@ -136,7 +143,6 @@ def create_case_file():
 @login_required
 def modify_case_documents(case_id):
     cases, store, storage = _context()
-    _check_body()
     action = request.form.get("action", "")
     selected = request.form.getlist("document_ids")
     def visible(key):

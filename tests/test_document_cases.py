@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 from app import app
 from app.db import get_db
@@ -100,6 +100,17 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                     response = self.client.get(URL)
                     self.assertEqual(200, response.status_code)
                     self.assertIn(scope, response.get_data(as_text=True))
+
+    def test_form_envelope_is_rejected_without_parsing_by_csrf_or_audit(self):
+        for url in (URL, URL + "/" + "a" * 32 + "/documents"):
+            with self.subTest(url=url), (
+                patch.object(app.request_class, "form", new_callable=PropertyMock) as form,
+                patch.object(app.request_class, "files", new_callable=PropertyMock) as files,
+            ):
+                response = self.client.post(url, content_type="multipart/form-data", data=b"")
+                self.assertEqual(400, response.status_code)
+                form.assert_not_called()
+                files.assert_not_called()
 
     def test_hidden_documents_and_other_users_never_gain_access(self):
         store, first, second = self._documents()
