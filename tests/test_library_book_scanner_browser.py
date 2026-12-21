@@ -50,7 +50,22 @@ class BookScannerBrowserTests(PublicHttpTestCase):
             page.locator('input[name="password"]').fill("test-only-api-password")
             with page.expect_navigation(wait_until="domcontentloaded"):
                 page.locator("form").filter(has=username).locator('button[type="submit"]').click()
-            page.goto(origin + "/library/book-scan", wait_until="domcontentloaded")
+            page.goto(origin + "/documents/images#capture-first", wait_until="domcontentloaded")
+            capture_actions = page.locator("#capture-first")
+            english = page.locator("html").get_attribute("lang") == "en"
+            book_scan = capture_actions.get_by_role(
+                "link", name="Scan book pages" if english else "Buchseiten scannen", exact=True,
+            )
+            expect(book_scan).to_be_visible()
+            # Reach the new action by keyboard without taking or importing a photo.
+            capture_actions.locator("#photo-snapshot-entry").focus()
+            page.keyboard.press("Tab")
+            expect(capture_actions.locator('a[href="#mobile-photo-import"]')).to_be_focused()
+            page.keyboard.press("Tab")
+            expect(book_scan).to_be_focused()
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.keyboard.press("Enter")
+            expect(page).to_have_url(origin + "/library/book-scan")
             share = page.locator("form[data-scan-share]")
             expect(share).to_be_hidden()
             page.locator("#book-scan-files").set_input_files({
