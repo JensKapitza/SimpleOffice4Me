@@ -11,6 +11,7 @@
     <div class="d-flex flex-wrap gap-2" role="group" aria-label="{{ 'Select capture type' if g.language == 'en' else 'Erfassungsart auswählen' }}">
       <a class="btn btn-primary" id="photo-snapshot-entry" href="#photo-snapshot-form"><i class="fas fa-camera me-1" aria-hidden="true"></i>{{ 'Open camera' if g.language == 'en' else 'Kamera öffnen' }}</a>
       <a class="btn btn-outline-primary" href="#mobile-photo-import"><i class="fas fa-images me-1" aria-hidden="true"></i>{{ 'Import multiple photos' if g.language == 'en' else 'Mehrere Fotos importieren' }}</a>
+      <a class="btn btn-outline-primary" href="{{ url_for('library.book_scan') }}"><i class="fas fa-file-pdf me-1" aria-hidden="true"></i>{{ 'Scan book pages' if g.language == 'en' else 'Buchseiten scannen' }}</a>
       <a class="btn btn-outline-secondary" href="{{ url_for('documents.index', _anchor='capture-first') }}"><i class="fas fa-file-arrow-up me-1" aria-hidden="true"></i>{{ 'Other files / PDF' if g.language == 'en' else 'Andere Dateien / PDF' }}</a>
       <a class="btn btn-outline-secondary" href="{{ url_for('documents.inbox') }}"><i class="fas fa-inbox me-1" aria-hidden="true"></i>{{ 'Not assigned yet' if g.language == 'en' else 'Noch nicht zugeordnet' }}</a>
       {% if v3_inbox_enabled %}<a class="btn btn-outline-secondary" href="{{ url_for('v3_inbox.index') }}"><i class="fas fa-list-check me-1" aria-hidden="true"></i>{{ 'Upload status' if g.language == 'en' else 'Uploadstatus' }}</a>{% endif %}
