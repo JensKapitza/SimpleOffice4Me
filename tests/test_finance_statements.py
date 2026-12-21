@@ -321,6 +321,34 @@ class FinanceStatementTests(unittest.TestCase):
                 + opening + f":61:2609010901{mark}10,00NTRFNONREF\n:86:Test\n"
                 + closing).encode()
 
+    def test_mt940_rejects_malformed_amount_boundary_before_import(self):
+        for field in (
+            b"10.99NTRFNONREF", b"1.234,56NTRFNONREF", b"10,00.9NTRFNONREF",
+            b"10,00 1NTRFNONREF", b",50NTRFNONREF", b"10,,00NTRFNONREF",
+            b"10,00", b"10,00XTRFNONREF",
+        ):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(
+                    b":86:Test\n",
+                    b":86:Test\n:61:2609010901C" + field + b"\n:86:Second\n",
+                )
+                with self.assertRaises(ValueError):
+                    self.importer.preview(raw, "konto.sta", "jens")
+                with self.assertRaises(ValueError):
+                    self.importer.commit(raw, "konto.sta", "jens")
+                self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
+    def test_mt940_preserves_valid_amount_and_type_boundaries(self):
+        for field, expected in (
+            (b"C10,99NTRFNONREF", 1099), (b"D10,00FINTNONREF", -1000),
+            (b"RC10,S100NONREF", -1000), (b"RD10NTRFNONREF", 1000),
+            (b"CK10,50NTRFNONREF", 1050), (b"C10,50N123NONREF", 1050),
+        ):
+            with self.subTest(field=field):
+                raw = self._mt940_fixture().replace(b"C10,00NTRFNONREF", field)
+                row = parse_statement_bytes(raw, "konto.sta")[0].transactions[0]
+                self.assertEqual(expected, row["amount_cents"])
+
     def test_mt940_bank_reference_is_limited_to_first_line(self):
         for suffix, expected in (
             (b"//BANKREF1", "BANKREF1"),

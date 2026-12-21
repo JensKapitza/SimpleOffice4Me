@@ -531,6 +531,12 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
                 raise ValueError("Nicht unterstützte MT940-:61:-Buchung")
             value_date = _mt940_date(match.group("date"))
             booking_date = _mt940_booking_date(match.group("value"), value_date)
+            # Do not let a malformed decimal suffix become part of the reference.
+            # The type code marks the end of the booked amount in field 61.
+            amount = match.group("amount")
+            if (not re.fullmatch(r"[0-9]+(?:,[0-9]*)?", amount)
+                    or not re.match(r"[NFS][A-Z0-9]{3}", match.group("rest"))):
+                raise ValueError("Ungültiger MT940-:61:-Betrag oder Buchungsschlüssel")
             cents = abs(_amount_cents(match.group("amount")))
             if match.group("mark") in {"D", "RC"}:
                 cents = -cents
