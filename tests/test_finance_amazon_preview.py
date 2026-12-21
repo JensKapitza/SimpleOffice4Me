@@ -143,6 +143,74 @@ class AmazonPreviewHttpTests(unittest.TestCase):
         self.assertNotIn("2026-12-03", body)
 
 
+    def test_account_profiles_stay_separate_by_owner_provider_and_use(self):
+        from app.db import get_db
+        from app.finance_source_profiles import add_source_profile, list_source_profiles
+        from bs4 import BeautifulSoup
+        from werkzeug.security import generate_password_hash
+
+        profiles_url = self.url.replace("amazon-preview", "source-profiles")
+        headers = {"X-CSRF-Token": "m" * 40}
+        self.assertEqual(302, self.app.test_client().get(profiles_url).status_code)
+        self.assertEqual(415, self.client.post(profiles_url, data=b"x",
+                                              content_type="application/octet-stream", headers=headers).status_code)
+        self.assertEqual(413, self.client.post(profiles_url, data={"label": "x" * 4097},
+                                              headers=headers).status_code)
+        data = {"provider": "amazon", "usage": "private", "label": "Erste Quelle"}
+        self.assertEqual(403, self.client.post(profiles_url, data=data).status_code)
+        self.assertEqual(303, self.client.post(profiles_url, data=data, headers=headers).status_code)
+        for provider, usage, label in (
+            ("amazon", "private", "Zweite Quelle"),
+            ("amazon", "business", "Betrieb"),
+            ("paypal", "business", "Zahlungen"),
+        ):
+            self.assertEqual(303, self.client.post(profiles_url, data={
+                "provider": provider, "usage": usage, "label": label,
+            }, headers=headers).status_code)
+        self.assertEqual(400, self.client.post(profiles_url, data={
+            "provider": "amazon", "usage": "made-up", "label": "Falsche Nutzung",
+        }, headers=headers).status_code)
+        res = self.client.get(profiles_url + "?usage=private")
+        self.assertIn("no-store", res.headers["Cache-Control"])
+        html = res.get_data(as_text=True)
+        self.assertIn("Erste Quelle", html)
+        self.assertIn("Zweite Quelle", html)
+        self.assertNotIn(">Betrieb<", html)
+        self.assertNotIn(">Zahlungen<", html)
+        links = BeautifulSoup(html, "html.parser").select("a[href*='amazon-preview?source=']")
+        self.assertEqual(2, len({link["href"] for link in links}))
+        with self.app.app_context():
+            db = get_db()
+            uid = db.execute("SELECT id FROM user WHERE username='amazon-test'").fetchone()["id"]
+            owned = {row["label"]: row["id"] for row in list_source_profiles(db, uid)}
+            cur = db.execute(
+                "INSERT INTO user(username,password,is_admin,created_at,updated_at) "
+                "VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                ("other-source-user", generate_password_hash("test-only-password")),
+            )
+            other_id = cur.lastrowid
+            db.commit()
+            foreign_id = add_source_profile(db, other_id, "amazon", "private", "Fremde Quelle")
+        for label in ("Erste Quelle", "Zweite Quelle", "Betrieb"):
+            target = self.url + "?source=" + owned[label]
+            result = self.client.post(target, data={"orders": (io.BytesIO(FIXTURE), "synthetic.csv")},
+                                      headers=headers)
+            self.assertEqual(200, result.status_code)
+            parsed = BeautifulSoup(result.data, "html.parser")
+            self.assertIn(label, parsed.select_one("#amazon-preview-source").get_text(" ", strip=True))
+            self.assertIn(FIRST, parsed.get_text())
+            self.assertIn(owned[label], parsed.select_one("form[enctype='multipart/form-data']")["action"])
+        with patch("app.finance_amazon_preview.parse_orders") as parse:
+            for profile_id in (foreign_id, owned["Zahlungen"], "0" * 32):
+                target = self.url + "?source=" + profile_id
+                self.assertEqual(404, self.client.get(target).status_code)
+                self.assertEqual(404, self.client.post(target, data={
+                    "orders": (io.BytesIO(FIXTURE), "synthetic.csv"),
+                }, headers=headers).status_code)
+            parse.assert_not_called()
+        self.assertNotIn("Fremde Quelle", self.client.get(profiles_url).get_data(as_text=True))
+        self.assertFalse(any(self.root.rglob("*.pdf")))
+
     def test_audit_keeps_preview_refusal_without_reading_form(self):
         from flask import Response, g
         from app.request_audit import audit_mutation_response
