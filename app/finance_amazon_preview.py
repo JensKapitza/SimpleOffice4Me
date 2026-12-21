@@ -187,11 +187,20 @@ def _pdf_text(payload: bytes) -> str:
 
 
 def amazon_purchase_preview():
-    from flask import make_response, render_template, request
+    from flask import abort, g, make_response, render_template, request
+    from .db import get_db
+    from .finance_source_profiles import lookup_source_profile
+
+    selection = request.args.getlist("source")
+    if len(selection) > 1:
+        abort(400)
+    profile = lookup_source_profile(get_db(), g.user["id"], selection[0], "amazon") if selection else None
+    if selection and profile is None:
+        abort(404)
 
     def show(*, error="", orders=None, documents=(), status=200):
         response = make_response(render_template(
-            "finance/amazon_preview.html", error=error, orders=orders, documents=documents,
+            "finance/amazon_preview.html", error=error, orders=orders, documents=documents, profile=profile,
         ), status)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"

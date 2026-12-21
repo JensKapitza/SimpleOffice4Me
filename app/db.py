@@ -76,6 +76,8 @@ def ensure_auth_database() -> None:
             password TEXT NOT NULL
         )"""
     )
+    from .finance_source_profiles import ensure_source_profiles
+    ensure_source_profiles(db)
     db.execute(
         """CREATE TABLE IF NOT EXISTS oauth_identity (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

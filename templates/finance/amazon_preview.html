@@ -21,8 +21,14 @@
   <h1 class="h2 mt-3">{{ 'Amazon purchases: import preview' if en else 'Amazon-Einkäufe: Importvorschau' }}</h1>
   <p>{{ 'Select your extracted order CSV or Physical Orders JSON and optional invoice or credit-note PDFs. Nothing is booked or archived.' if en else 'Wähle eine entpackte Bestell-CSV oder die JSON-Datei für physische Bestellungen und bei Bedarf Rechnungen oder Gutschriften als PDF. Es wird nichts gebucht oder archiviert.' }}</p>
   <p><a href="https://www.amazon.de/hz/privacy-central/data-requests/preview.html" rel="noreferrer">{{ 'Request order data from Amazon.de' if en else 'Bestelldaten bei Amazon.de anfordern' }}</a></p>
+  {% if profile %}
+  <p id="amazon-preview-source"><strong>{{ 'Selected source:' if en else 'Gewählte Quelle:' }}</strong> {{ profile.label }} · {{ ('Personal' if en else 'Privat') if profile.usage == 'private' else ('Business' if en else 'Geschäftlich') }}</p>
+  {% else %}
+  <p id="amazon-preview-source">{{ 'File preview without an assigned source.' if en else 'Dateivorschau ohne zugeordnete Quelle.' }}</p>
+  {% endif %}
+  <p><a href="{{ url_for('.source_profiles_view') }}">{{ 'Choose a specific source' if en else 'Konkrete Quelle wählen' }}</a></p>
   {% if error %}<p role="alert" class="alert alert-danger">{{ labels[error][0 if en else 1] }}</p>{% endif %}
-  <form method="post" enctype="multipart/form-data" action="{{ url_for('.amazon_purchase_preview') }}" class="vstack gap-3 mb-4">
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('.amazon_purchase_preview', source=profile.id) if profile else url_for('.amazon_purchase_preview') }}" aria-describedby="amazon-preview-source" class="vstack gap-3 mb-4">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <div><label class="form-label" for="amazon-order-csv">{{ 'Order file, CSV or JSON (up to 4 MiB)' if en else 'Bestelldatei, CSV oder JSON (bis 4 MiB)' }}</label>
       <input id="amazon-order-csv" class="form-control" type="file" name="orders" accept=".csv,.json,text/csv,application/json" required></div>

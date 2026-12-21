@@ -35,9 +35,7 @@ from .finance_booking_view import _bank_booking_view, booking_period_choices, bo
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
-    FinTSAuthenticationRequired,
-    FinTSFeatureUnavailable,
-    FinTSUnavailable,
+    FinTSAuthenticationRequired, FinTSFeatureUnavailable, FinTSUnavailable,
     discover_accounts_with_capabilities,
 )
 from .finance_fints_balances import fetch_balance
@@ -46,11 +44,13 @@ from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import confirmed_match_details, proposals_for_transaction
 from .finance_manual_receipts import register_manual_receipts
 from .finance_amazon_preview import amazon_purchase_preview
+from .finance_source_profiles import source_profiles_view
 from .safe_paths import safe_filename
 from .translations import translate
 
 bp = Blueprint("finance", __name__, url_prefix="/finances")
 register_manual_receipts(bp)
+bp.add_url_rule("/source-profiles", view_func=login_required(source_profiles_view), methods=("GET", "POST"))
 bp.add_url_rule("/amazon-preview", view_func=login_required(amazon_purchase_preview), methods=("GET", "POST"))
 
 def _root() -> Path:
@@ -483,8 +483,7 @@ def statement_preview():
 def statement_scan_sample():
     from .finance_scan_group_rules import apply_group_examples
     from .finance_scan_profiles import FolderScanProfiles
-    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES
-    from .finance_scan_sample import SCAN_SAMPLE_SLOT
+    from .finance_scan_sample import render_scan_sample, SCAN_SAMPLE_LIMIT_BYTES, SCAN_SAMPLE_SLOT
     from .private_read_aloud import ReadAloudError
 
     profiles = FolderScanProfiles(_root())
