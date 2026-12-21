@@ -304,7 +304,8 @@ class CaptureFirstBrowserTests(unittest.TestCase):
             page.goto(self.base_url + "/documents/images")
             snapshot_input = page.locator("#photo-snapshot-file")
             self.assertEqual("environment", snapshot_input.get_attribute("capture"))
-            self.assertTrue(snapshot_input.is_visible())
+            expect(page.locator("#photo-snapshot-open")).to_be_visible()
+            expect(page.locator("#photo-snapshot-submit")).to_be_disabled()
 
             with page.expect_response(
                 lambda response: response.url.endswith("/documents/photos/upload")
@@ -315,6 +316,8 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                         "name": f"capture-{seed}.jpg", "mimeType": "image/jpeg",
                         "buffer": self._jpeg_bytes(80 + seed),
                     })
+                    expect(page.locator("#photo-snapshot-preview")).to_be_visible()
+                    expect(page.locator("#photo-snapshot-submit")).to_be_enabled()
                     page.locator("#photo-snapshot-submit").click()
             self.assertEqual(200, uploaded.value.status)
             self.assertGreaterEqual(page.locator("img.card-img-top").count(), 1)

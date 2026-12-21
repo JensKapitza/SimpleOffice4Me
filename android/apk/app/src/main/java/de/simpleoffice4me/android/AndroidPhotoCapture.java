@@ -33,6 +33,7 @@ final class AndroidPhotoCapture {
     private ValueCallback<Uri[]> callback;
     private boolean waitingForPermission;
     private boolean waitingForCamera;
+    private Integer pendingResult;
     private File file;
     private Uri output;
 
@@ -41,19 +42,20 @@ final class AndroidPhotoCapture {
         this.status = status;
     }
 
-    static boolean requestedForInventory(String pageUrl, boolean capture, boolean single, String[] types) {
-        if (!isInventoryCapturePage(pageUrl)) return false;
+    static boolean requestedForCapturePage(String pageUrl, boolean capture, boolean single, String[] types) {
+        if (!isPhotoCapturePage(pageUrl)) return false;
         return requested(capture, single, types);
     }
 
-    static boolean isInventoryCapturePage(String pageUrl) {
+    static boolean isPhotoCapturePage(String pageUrl) {
         try {
             URI uri = new URI(pageUrl);
             return "http".equalsIgnoreCase(uri.getScheme())
                     && "127.0.0.1".equals(uri.getHost())
                     && uri.getPort() == 8765
                     && uri.getRawUserInfo() == null
-                    && "/inventory/capture".equals(uri.getRawPath());
+                    && ("/inventory/capture".equals(uri.getRawPath())
+                    || "/documents/images".equals(uri.getRawPath()));
         } catch (URISyntaxException | RuntimeException malformed) {
             return false;
         }
@@ -119,8 +121,15 @@ final class AndroidPhotoCapture {
         }
     }
 
-    void onActivityResult(int result, boolean trustedPage) {
-        if (!waitingForCamera) return;
+    void recordActivityResult(int result) {
+        if (!waitingForCamera || pendingResult != null) return;
+        pendingResult = result;
+    }
+
+    void deliverOnResume(boolean trustedPage) {
+        if (pendingResult == null) return;
+        int result = pendingResult;
+        pendingResult = null;
         waitingForCamera = false;
         if (result != Activity.RESULT_OK || !trustedPage || callback == null) { cancel(); return; }
         long bytes = file == null ? 0 : file.length();
@@ -141,6 +150,10 @@ final class AndroidPhotoCapture {
     void cancel() {
         ValueCallback<Uri[]> done = callback;
         callback = null;
+        if (pendingResult != null) {
+            pendingResult = null;
+            waitingForCamera = false;
+        }
         if (output != null) activity.revokeUriPermission(output, GRANTS);
         if (file != null) file.delete();
         output = null;
