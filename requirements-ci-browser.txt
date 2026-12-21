@@ -242,8 +242,8 @@ markupsafe==3.0.4 \
     # via
     #   -r requirements-ci-browser.in
     #   jinja2
-playwright==1.65.3 \
-    --hash=sha256:e1615b0858acfc20ca2b81bfdb74a0792a5e614889f296300d222446a55a77bf
+playwright==1.66.0 \
+    --hash=sha256:1c761e39d5b665e38d99abf939781ea41d4d23a18c161683816c353d9726a143
     # via -r requirements-ci-browser.in
 pyee==13.0.1 \
     --hash=sha256:0b931f7c14535667ed4c7e0d531716368715e860b988770fc7eb8578d1f67fc8 \

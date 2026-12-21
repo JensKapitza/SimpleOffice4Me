@@ -178,7 +178,7 @@ jobs:
           sudo apt-get "${apt_scope[@]}" update
           sudo apt-get "${apt_scope[@]}" install -y --no-install-recommends dbus-x11 xvfb xauth xdotool thunar
           # Use the same pinned client as the browser tests; Electron supplies the browser.
-          python -m pip install "playwright==1.65.3"
+          python -m pip install "playwright==1.66.0"
           mapfile -t binaries < <(find desktop/electron/dist/linux-unpacked -maxdepth 1 -type f -executable \
             \( -iname simpleoffice4me -o -iname simpleoffice4me-desktop \) -print)
           test "${#binaries[@]}" -eq 1
