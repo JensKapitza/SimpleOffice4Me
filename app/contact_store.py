@@ -818,8 +818,6 @@ class ContactStore(ContactRecovery):
         values: dict[str, str] = {}
         metadata: dict[str, Any] = {"tags": [], "addresses": []}
         lines, _version = validate_single_vcard(card)
-        seen_email = False
-        seen_phone = False
         seen_uid = False
         extra_index = 0
         for raw in lines[2:-1]:
@@ -838,12 +836,10 @@ class ContactStore(ContactRecovery):
                     values["custom_vcard_n_tail"] = tail
             elif name == "NICKNAME" and "nickname" not in values:
                 values["nickname"] = value
-            elif name == "EMAIL" and not seen_email:
+            elif name == "EMAIL" and "email" not in values:
                 values["email"] = value
-                seen_email = True
-            elif name == "TEL" and not seen_phone:
+            elif name == "TEL" and "phone" not in values:
                 values["phone"] = value
-                seen_phone = True
             elif name == "BDAY":
                 values["birthday"] = normal_birthday(value) or value
             elif name == "ORG" and "company" not in values:
@@ -865,7 +861,10 @@ class ContactStore(ContactRecovery):
             elif name == "X-SIMPLEOFFICE-GROUP":
                 metadata.setdefault("groups", []).extend(ContactStore._split_vcard_list(raw_value))
             elif name in VCARD_EXTENSION_FIELDS:
-                values[f"custom_{VCARD_EXTENSION_FIELDS[name]}"] = value
+                key = f"custom_{VCARD_EXTENSION_FIELDS[name]}"
+                if key in values:
+                    raise ValueError("repeated scalar vCard extension cannot be preserved without loss")
+                values[key] = value
             elif name == "UID":
                 if seen_uid:
                     raise ValueError("vCard contains more than one UID")
