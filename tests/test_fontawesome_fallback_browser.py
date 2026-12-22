@@ -162,3 +162,60 @@ class FontAwesomeFallbackBrowserTests(unittest.TestCase):
                     expect(page.get_by_text(results, exact=True)).to_be_visible()
                     submit.press("Enter")
                     expect(page).to_have_url("https://simpleoffice-fixture.test/search?q=test+entry")
+
+    def test_calendar_address_copy_announces_success_and_failure_with_or_without_icon_css(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        address = "https://calendar.example.invalid/dav/team"
+        origin = "https://simpleoffice-fixture.test"
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=os.getenv("CHROME_BIN")) as browser:
+            for with_font, language, heading, label, copied, failed in (
+                (False, "de", "Kalender", "Adresse kopieren", "Kopiert.",
+                 "Kopieren nicht möglich. Bitte die Adresse manuell kopieren."),
+                (True, "en", "Calendar", "Copy address", "Copied.",
+                 "Could not copy. Please copy the address manually."),
+            ):
+                with self.subTest(with_font=with_font, language=language), browser.new_context(
+                    viewport={"width": 390 if language == "de" else 1280, "height": 700},
+                    permissions=["clipboard-read", "clipboard-write"], reduced_motion="reduce",
+                ) as context:
+                    page = context.new_page()
+                    page.route(f"{origin}/**", lambda route: route.fulfill(body=""))
+                    page.goto(f"{origin}/calendar")
+                    page.set_content(f"""<!doctype html><html lang="{language}">
+                        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+                        <body><main class="container-xl"><header><h1>{heading}</h1></header>
+                        <div style="height:850px"></div>
+                        <section id="caldav"><code>{address}</code><code></code></section>
+                        <div style="height:850px"></div></main></body></html>""")
+                    page.add_style_tag(path=ROOT / "static/vendor/bootstrap-5.3.8/css/bootstrap.min.css")
+                    if with_font:
+                        page.add_style_tag(path=ROOT / "static/vendor/fontawesome-7.3.1/css/all.min.css")
+                    page.evaluate(f'window.SimpleOfficeI18n = '
+                                  f'{{text: (de, en) => "{language}" === "en" ? en : de}};')
+                    page.add_script_tag(path=ROOT / "static/js/calendar_quick_wins.js")
+                    button = page.get_by_role("button", name=f"{label}: {address}", exact=True)
+                    status = page.locator("#caldav").get_by_role("status")
+                    expect(page.locator("[data-copy-calendar-value]")).to_have_count(1)
+                    expect(button).to_have_text(label, use_inner_text=True)
+                    expect(status).to_have_text("")
+                    button.evaluate("node => node.scrollIntoView({block: 'center', behavior: 'instant'})")
+                    page.wait_for_function("window.scrollY > 0")
+                    button.evaluate("node => node.focus({preventScroll: true})")
+                    scroll_top = page.evaluate("window.scrollY")
+                    page.keyboard.press("Enter")
+                    expect(status).to_have_text(copied, use_inner_text=True)
+                    self.assertEqual(address, page.evaluate("navigator.clipboard.readText()"))
+                    expect(button).to_be_focused()
+                    self.assertEqual(scroll_top, page.evaluate("window.scrollY"))
+
+                    messages = []
+                    page.on("console", lambda message: messages.append(message.text))
+                    page.evaluate("""Object.defineProperty(navigator.clipboard, 'writeText', {
+                        value: async (value) => { throw new Error(value); },
+                    })""")
+                    page.keyboard.press("Space")
+                    expect(status).to_have_text(failed, use_inner_text=True)
+                    expect(button).to_be_focused()
+                    self.assertEqual(scroll_top, page.evaluate("window.scrollY"))
+                    self.assertFalse(any(address in message for message in messages))
