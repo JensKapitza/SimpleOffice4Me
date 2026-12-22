@@ -166,6 +166,7 @@ def index():
         bank_connections=connections,
         bank_account_mappings=bank_account_mappings,
         selected_account_id=selected,
+        show_statement_imports=bool(selected) and request.args.get("show_statements") == "1",
         transactions=transactions,
         booking_view=booking_view,
         statement_imports=store.statement_imports(selected, actor) if selected else [],

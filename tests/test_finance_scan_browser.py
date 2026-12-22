@@ -137,7 +137,9 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
 
         store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
         own = store.create_account({"name": "Konto A (Demo)"}, "owner")["account_id"]
+        own_second = store.create_account({"name": "Konto B (Demo)"}, "owner")["account_id"]
         other = store.create_account({"name": "Fremdkonto (Demo)"}, "other")["account_id"]
+        store.create_import_batch(own_second, {"source_name": "Nur-Konto-B.csv"}, "owner")
         first, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 1}, "owner")
         second, _ = store.create_import_batch(own, {"source_name": "Auszug-B.csv", "row_count": 1}, "owner")
         foreign, _ = store.create_import_batch(other, {"source_name": "Privat-Fremd.csv"}, "other")
@@ -167,9 +169,37 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                         context.add_cookies([self.cookie])
                         try:
                             page = context.new_page()
+                            page.goto(base)
+                            bucket = page.locator("#statement-imports")
+                            expect(bucket).to_have_count(0)
+                            account_list = page.locator("#finance-accounts")
+                            expect(account_list.get_by_text("Fremdkonto (Demo)", exact=True)).to_have_count(0)
+
+                            for account_id, name, filename, excluded in (
+                                (own, "Konto A (Demo)", "Auszug-A.csv", "Nur-Konto-B.csv"),
+                                (own_second, "Konto B (Demo)", "Nur-Konto-B.csv", "Auszug-A.csv"),
+                            ):
+                                row = account_list.locator(".list-group-item").filter(has_text=name)
+                                link = row.get_by_role("link", name="Auszüge")
+                                expect(link).to_have_accessible_description(name)
+                                row.get_by_role("link", name=re.compile(re.escape(name))).press("Tab")
+                                expect(link).to_be_focused()
+                                link.press("Enter")
+                                expect(page).to_have_url(
+                                    base + "?" + urlencode({"account_id": account_id, "show_statements": "1"})
+                                    + "#statement-imports-heading"
+                                )
+                                expect(bucket).to_have_attribute("open", "")
+                                expect(bucket.locator("summary")).to_be_in_viewport()
+                                expect(bucket.get_by_text(filename, exact=False)).to_be_visible()
+                                expect(bucket.get_by_text(excluded, exact=False)).to_have_count(0)
+                                expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
+
+                            page.goto(base + "?" + urlencode({"account_id": other, "show_statements": "1"}))
+                            expect(bucket).to_have_count(0)
+                            expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
                             reply = page.goto(base + "?account_id=" + own)
                             self.assertIn("no-store", reply.headers["cache-control"])
-                            bucket = page.locator("#statement-imports")
                             expect(bucket).not_to_have_attribute("open", "")
                             expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
                             bucket.locator("summary").press("Enter")
