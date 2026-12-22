@@ -39,19 +39,16 @@ def index():
             selected=lower.date().isoformat(),
             days=days,
         )
+    # Preserve the exact existing filters when the user changes only the
+    # period. The agenda service still decides which records are visible.
+    agenda_filters = {key: request.args.get(key, "") for key in ("project_id", "contact_id", "status")}
     service = WorkboardService(current_app.config["DOCUMENT_ROOT"])
-    items = service.agenda(
-        actor,
-        lower,
-        upper,
-        project_id=request.args.get("project_id", ""),
-        contact_id=request.args.get("contact_id", ""),
-        status=request.args.get("status", ""),
-    )
+    items = service.agenda(actor, lower, upper, **agenda_filters)
     return render_template(
         "work/v3_workboard.html",
         enabled=True,
         items=items,
+        agenda_filters=agenda_filters,
         selected=lower.date().isoformat(),
         days=days,
     )
