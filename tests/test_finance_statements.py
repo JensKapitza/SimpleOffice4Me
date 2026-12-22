@@ -231,6 +231,32 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual("DE89370400440532013000", parsed.account_iban)
         self.assertEqual(1, self.importer.commit(raw, "repeated.csv", "jens")["created"])
 
+    def test_csv_rejects_malformed_currency_before_import(self):
+        heading = "Buchungstag;Betrag;Währung\n"
+        account_id = self.account["account_id"]
+        for malformed in ("EURUSD", "USD extra", "EUR1", "USD$", "EU R", "ßD", "   "):
+            raw = (heading + "2026-09-01;10,00;EUR\n"
+                   + f"2026-09-02;10,00;{malformed}\n").encode()
+            with self.subTest(currency=malformed):
+                with self.assertRaisesRegex(ValueError, "ungültiger Währung"):
+                    self.importer.preview(raw, "currency.csv", "jens", account_id=account_id)
+                with self.assertRaisesRegex(ValueError, "ungültiger Währung"):
+                    self.importer.commit(raw, "currency.csv", "jens", account_id=account_id)
+                self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+                self.assertEqual([], self.store.statement_imports(account_id, "jens"))
+
+    def test_csv_accepts_valid_currency_and_preserves_empty_field_fallback(self):
+        raw = ("Buchungstag;Betrag;Währung\n"
+               "2026-09-01;10,00;\n"
+               "2026-09-02;10,00; usd \n"
+               "2026-09-03;10,00;\n"
+               "2026-09-04;10,00;GbP\n").encode()
+        parsed = parse_statement_bytes(raw, "currency.csv")[0]
+        self.assertEqual(["EUR", "USD", "USD", "GBP"],
+                         [row["currency"] for row in parsed.transactions])
+        self.assertEqual("EUR", parse_statement_bytes(
+            b"Buchungstag;Betrag\n2026-09-01;10,00\n", "default.csv")[0].transactions[0]["currency"])
+
     def test_csv_requires_explicit_account_when_statement_has_no_iban(self):
         raw = b"Buchungsdatum;Betrag;Verwendungszweck\n2026-09-01;-10,00;Test\n"
         preview = self.importer.preview(raw, "export.csv", "jens")

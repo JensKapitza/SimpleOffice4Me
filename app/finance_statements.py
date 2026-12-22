@@ -22,7 +22,7 @@ from typing import Any, Iterable
 
 from defusedxml import ElementTree as ET
 
-from .finance_schema import currency, normalize_iban, text
+from .finance_schema import normalize_iban, text
 from .finance_store import FinanceStore
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
 
@@ -283,7 +283,10 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
             raise ValueError(f"CSV-Zeile {number} ohne Buchungsdatum")
         value_date = _date_value(source.get(columns.get("value_date", ""), "")) if columns.get("value_date") and source.get(columns["value_date"], "") else ""
         amount = _csv_amount_cents(source.get(columns["amount"], ""))
-        row_currency = currency(source.get(columns.get("currency", ""), detected_currency) or detected_currency)
+        row_currency = (source.get(columns.get("currency", ""), "") or detected_currency).strip()
+        if not re.fullmatch(r"[A-Za-z]{3}", row_currency):
+            raise ValueError(f"CSV-Zeile {number} mit ungültiger Währung")
+        row_currency = row_currency.upper()
         detected_currency = row_currency
         counterparty_name, counterparty_iban = _csv_counterparty(source, columns, amount, account_iban)
         rows.append({
