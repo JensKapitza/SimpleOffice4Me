@@ -1,6 +1,7 @@
 """Private document grouping and dynamic tag views using synthetic originals."""
 from __future__ import annotations
 
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -78,6 +79,65 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         store.set_tags(first["document_id"], ["Projekt", "Finanzen"], "owner")
         store.set_tags(second["document_id"], ["Finanzen"], "owner")
         return store, first, second
+
+    def _upload_to_case(self, client, case, payload, filename="original-capture.txt"):
+        return client.post(
+            case + "/upload", data={"files": (io.BytesIO(payload), filename)},
+            headers=self._csrf_headers(client, URL),
+        )
+
+    def test_case_upload_keeps_canonical_original_and_same_id_can_be_added_again(self):
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        case = self._create("Upload-Demoakte")
+        self.assertIn(b'name="files"', self.client.get(case).data)
+        payload = b"synthetic case upload"
+        result = self._upload_to_case(self.client, case, payload)
+        self.assertEqual((303, case), (result.status_code, result.location))
+        [document] = store.list_documents()
+        self.assertTrue(document["last_path"].startswith("inbox/"))
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), document["sha256"])
+        self.assertEqual(payload, (store.root / document["last_path"]).read_bytes())
+        case_id = case.rsplit("/", 1)[-1]
+        cases = DocumentCases(store.root, self._owner_key())
+        saved_id = document["document_id"]
+        self.assertEqual([saved_id], cases.get(case_id)["members"])
+        self.assertEqual(303, self._assign(case, [saved_id]).status_code)
+        self.assertEqual([saved_id], cases.get(case_id)["members"])
+        self.assertEqual([saved_id], [item["document_id"] for item in store.list_documents()])
+
+    def test_case_upload_refuses_foreign_case_without_importing(self):
+        case = self._create("Eigene Testakte")
+        other = app.test_client()
+        self._register(other, "other")
+        self._login(other, "other")
+        self.assertEqual(404, self._upload_to_case(other, case, b"not imported").status_code)
+        self.assertEqual([], DocumentStore(app.config["DOCUMENT_ROOT"]).list_documents())
+
+    def test_case_upload_keeps_original_when_only_link_fails(self):
+        from flask import url_for
+
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        case = self._create("Import ohne Verknüpfung")
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        payload = b"recoverable original"
+        with patch.object(DocumentCases, "add", autospec=True, side_effect=OSError):
+            result = self._upload_to_case(self.client, case, payload)
+        with app.test_request_context():
+            self.assertEqual(url_for("documents.index"), result.location)
+        self.assertEqual(303, result.status_code)
+        [document] = store.list_documents()
+        self.assertEqual(payload, (store.root / document["last_path"]).read_bytes())
+        view = self.client.get(result.location).get_data(as_text=True)
+        self.assertIn("Bitte nicht erneut hochladen.", view)
+        cases = DocumentCases(store.root, self._owner_key())
+        case_id = case.rsplit("/", 1)[-1]
+        self.assertEqual([], cases.get(case_id)["members"])
+        saved_id = document["document_id"]
+        self.assertEqual(303, self._assign(case, [saved_id]).status_code)
+        self.assertEqual(303, self._assign(case, [saved_id]).status_code)
+        self.assertEqual([saved_id], cases.get(case_id)["members"])
+        self.assertEqual(1, len(store.list_documents()))
 
     def test_multiple_cases_keep_original_and_dynamic_tags_separate(self):
         store, first, second = self._documents()
