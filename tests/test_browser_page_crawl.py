@@ -15,6 +15,7 @@ from page_crawl import (  # noqa: E402
     CrawlFrontier,
     browser_page_candidate,
     canonical_browser_url,
+    font_awesome_stylesheet,
     load_route_inventory,
     normalize_discovered_targets,
     route_coverage_failures,
@@ -25,6 +26,23 @@ from route_inventory import browser_candidate  # noqa: E402
 
 
 class BrowserPageCrawlTests(unittest.TestCase):
+    def test_font_awesome_rehearsal_matches_only_local_icon_css(self):
+        origin = "http://127.0.0.1:8080"
+        self.assertTrue(font_awesome_stylesheet(
+            origin + "/static/vendor/fontawesome-7.3.1/css/all.min.css?v=1", origin,
+        ))
+        self.assertTrue(font_awesome_stylesheet(
+            origin + "/static/fontawesome-free-5.15.3-web/css/all.min.css", origin,
+        ))
+        for path in (
+            origin + "/static/vendor/bootstrap-5.3.8/css/bootstrap.min.css",
+            origin + "/static/vendor/fontawesome-7.3.1/webfonts/fa-solid-900.woff2",
+            "http://127.0.0.1:8081/static/vendor/fontawesome-7.3.1/css/all.min.css",
+            "https://example.invalid/static/vendor/fontawesome-7.3.1/css/all.min.css",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(font_awesome_stylesheet(path, origin))
+
     def test_android_motion_is_not_seeded_in_the_remote_docker_crawl(self):
         self.assertEqual(
             (False, "native-android-acceptance"),

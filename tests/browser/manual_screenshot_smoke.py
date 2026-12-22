@@ -31,6 +31,7 @@ from page_crawl import (
     browser_page_candidate,
     canonical_browser_url,
     discover_links,
+    font_awesome_stylesheet,
     install_navigation_observer,
     load_route_inventory,
     same_primary_origin,
@@ -56,6 +57,7 @@ PEER_B_DOCKER_URL = os.environ.get(
 ).rstrip("/")
 PEER_A_TOKEN = os.environ.get("BROWSER_PEER_A_TOKEN", "browser-peer-a-not-a-secret")
 PEER_B_TOKEN = os.environ.get("BROWSER_PEER_B_TOKEN", "browser-peer-b-not-a-secret")
+FONT_AWESOME_OFF = os.environ.get("BROWSER_FONT_AWESOME_OFF", "0") == "1"
 SCOPE = os.environ.get("BROWSER_SCREENSHOT_SCOPE", "all-pages").strip().lower()
 ROUTE_INVENTORY_PATH = Path(os.environ.get("BROWSER_ROUTE_INVENTORY", "test-results/browser/route-inventory.json"))
 MAX_PAGES = max(1, int(os.environ.get("BROWSER_MAX_PAGES", "2500")))
@@ -115,6 +117,8 @@ def main() -> int:
         "base_url": BASE_URL,
         "peer_base_url": PEER_BASE_URL,
         "scope": SCOPE,
+        "font_awesome_off": FONT_AWESOME_OFF,
+        "font_awesome_css_replaced": 0,
         "max_pages": MAX_PAGES,
         "max_query_variants_per_path": MAX_QUERY_VARIANTS_PER_PATH,
         "crawl_skipped_query_variants": 0,
@@ -141,6 +145,14 @@ def main() -> int:
     failures: list[str] = summary["failures"]  # type: ignore[assignment]
     pages: list[dict[str, object]] = summary["pages"]  # type: ignore[assignment]
 
+
+    css_replaced = 0
+
+    def replace_font_awesome_css(route) -> None:
+        nonlocal css_replaced
+        css_replaced += 1
+        route.fulfill(status=200, content_type="text/css", body="")
+
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -149,7 +161,10 @@ def main() -> int:
                 locale="de-DE",
                 timezone_id="Europe/Berlin",
                 reduced_motion="reduce",
+                service_workers="block" if FONT_AWESOME_OFF else "allow",
             )
+            if FONT_AWESOME_OFF:
+                context.route(lambda url: font_awesome_stylesheet(url, BASE_URL), replace_font_awesome_css)
             install_navigation_observer(context)
             page = context.new_page()
             page.set_default_timeout(20_000)
@@ -573,6 +588,10 @@ def main() -> int:
 
     except Exception as exc:
         failures.append(f"Fataler Browser-Testfehler: {type(exc).__name__}: {exc}")
+
+    summary["font_awesome_css_replaced"] = css_replaced
+    if FONT_AWESOME_OFF and css_replaced == 0:
+        failures.append("Font-Awesome-Off: Es wurde kein passendes Stylesheet angefordert.")
 
     update_route_coverage(summary)
     if SCOPE == "all-pages":

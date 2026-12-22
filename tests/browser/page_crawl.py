@@ -106,6 +106,16 @@ def same_primary_origin(url: str, base_url: str) -> bool:
     return candidate.scheme == base.scheme and candidate.netloc == base.netloc
 
 
+def font_awesome_stylesheet(url: str, base_url: str) -> bool:
+    """Match only the application's active or legacy Font Awesome CSS."""
+    if not same_primary_origin(url, base_url):
+        return False
+    path = urlparse(url).path
+    return path.endswith(".css") and path.startswith(
+        ("/static/vendor/fontawesome-", "/static/fontawesome-free-")
+    )
+
+
 def canonical_browser_url(url: str) -> str:
     clean = urldefrag(url)[0]
     parsed = urlparse(clean)
