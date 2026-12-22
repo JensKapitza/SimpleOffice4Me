@@ -87,7 +87,7 @@
             </div>
             {% if task.description %}<p class="text-secondary small mb-0 mt-2">{{ task.description }}</p>{% endif %}
           </div>
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#task-edit-{{ task.task_id }}" aria-expanded="false" aria-controls="task-edit-{{ task.task_id }}" aria-label="{{ 'Edit task' if g.language == 'en' else 'Aufgabe bearbeiten' }}"><i class="fas fa-ellipsis-vertical" aria-hidden="true"></i></button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#task-edit-{{ task.task_id }}" aria-expanded="false" aria-controls="task-edit-{{ task.task_id }}">{{ 'Edit task' if g.language == 'en' else 'Aufgabe bearbeiten' }}</button>
         </div>
 
         <div class="collapse" id="task-edit-{{ task.task_id }}">

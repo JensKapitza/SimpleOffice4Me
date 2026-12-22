@@ -30,7 +30,7 @@
             <label for="screen-share-code" class="form-label fw-semibold">Verbindungscode für Empfänger</label>
             <div class="input-group input-group-lg">
               <input id="screen-share-code" class="form-control font-monospace text-center fs-3 fw-semibold" readonly aria-describedby="screen-code-help">
-              <button class="btn btn-outline-secondary" id="screen-copy-code" type="button" title="Verbindungscode kopieren"><i class="fas fa-copy" aria-hidden="true"></i><span class="visually-hidden">Code kopieren</span></button>
+              <button class="btn btn-outline-secondary" id="screen-copy-code" type="button">{{ 'Copy code' if g.language == 'en' else 'Code kopieren' }}</button>
             </div>
             <div id="screen-code-help" class="form-text">Den Code nur an die Person weitergeben, die den Bildschirm empfangen soll.</div>
           </div>

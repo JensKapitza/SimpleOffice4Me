@@ -93,7 +93,7 @@
               <div class="project-task-meta">{% if task.planned_end %}<i class="far fa-calendar me-1" aria-hidden="true"></i>{{ task.planned_end }}{% endif %}{% if task.resources %}{% if task.planned_end %} · {% endif %}<i class="far fa-user me-1" aria-hidden="true"></i>{{ task.resources|join(', ') }}{% endif %}</div>
             </div>
             <span class="status-chip status-{{ task.status }}">{{ task_status_labels.get(task.status, task.status) }}</span>
-            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.project_tasks', project_id=project.project_id) }}#task-{{ task.task_id }}" aria-label="{{ 'Open task' if g.language == 'en' else 'Aufgabe öffnen' }}"><i class="fas fa-ellipsis-vertical" aria-hidden="true"></i></a>
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.project_tasks', project_id=project.project_id) }}#task-{{ task.task_id }}">{{ 'Open task' if g.language == 'en' else 'Aufgabe öffnen' }}</a>
           </div>
         {% else %}
           <div class="text-secondary py-3">{{ 'No tasks yet.' if g.language == 'en' else 'Noch keine Aufgaben.' }}</div>
