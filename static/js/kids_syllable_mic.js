@@ -16,8 +16,8 @@
     return Math.max(0, Math.min(100, Math.round((20 * Math.log10(rms) + 60) * 100 / 60)));
   }
 
-  function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {},
-    onHint = () => {}, scheduleTimeout = (callback, delay) => setTimeout(callback, delay), cancelTimeout = (id) => clearTimeout(id)}) {
+  function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {}, onHint = () => {},
+    scheduleTimeout = (callback, delay) => setTimeout(callback, delay), cancelTimeout = (id) => clearTimeout(id)}) {
     let generation = 0, owned = null, hint = null;
     const stopTracks = (stream) => stream?.getTracks().forEach(track => track.stop());
     function clearHint() {
