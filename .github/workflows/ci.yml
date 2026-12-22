@@ -120,11 +120,12 @@ jobs:
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
           python -m tools.benchmark_simpleoffice_stl --require-7z
-          python -m tools.benchmark_simpleoffice_file_structures \
-            static/fontawesome-free-5.15.3-web/metadata/icons.json
-          python -m tools.benchmark_simpleoffice_file \
-            libs/jbig2enc/fcd14492.pdf \
-            static/fontawesome-free-5.15.3-web/metadata/icons.json
+          fixture_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture_dir"' EXIT
+          fixture="$fixture_dir/phasepack-structured-json-v2.json"
+          python -m tools.phasepack_benchmark_json "$fixture" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m tools.benchmark_simpleoffice_file_structures "$fixture"
+          python -m tools.benchmark_simpleoffice_file libs/jbig2enc/fcd14492.pdf "$fixture"
       - name: Test receipt matching, original export and real PDF printing
         run: |
           if ! command -v pdftoppm >/dev/null; then
