@@ -355,8 +355,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
         before = {item["document_id"] for item in store.list_documents()}
 
-        file_input = page.get_by_label("Datei zum Importieren" if de else "File to import", exact=True)
+        file_input = page.locator("#case-new-file")
         expect(file_input).to_have_attribute("type", "file")
+        expect(file_input).to_have_accessible_name("Datei zum Importieren" if de else "File to import")
         file_input.focus()
         expect(file_input).to_be_focused()
         with page.expect_file_chooser() as picker:
