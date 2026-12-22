@@ -111,6 +111,11 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
             preview={"status": "pending"},
         )
         self.store._save_document(inline_photo)
+        pending_photo_payload = io.BytesIO()
+        Image.new("RGB", (7, 5), "lime").save(pending_photo_payload, format="PNG")
+        pending_photo = self._add_document("imports/pending-photo.png", pending_photo_payload.getvalue())
+        pending_photo["preview"] = {"status": "pending"}
+        self.store._save_document(pending_photo)
         unknown = self._add_document("imports/archive.unknown", b"opaque payload")
         archive_payload = io.BytesIO()
         with zipfile.ZipFile(archive_payload, "w", zipfile.ZIP_DEFLATED) as archive_file:
@@ -147,6 +152,7 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
             "pdf": pdf,
             "image": image,
             "inline_photo": inline_photo,
+            "pending_photo": pending_photo,
             "unknown": unknown,
             "archive": archive_document,
             "text": text,
@@ -244,15 +250,27 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
                 f"photo detail content overflows horizontally at {label}",
             )
 
+            pending_document = self.documents["pending_photo"]
+            page.goto(f"{self.base_url}/documents/{pending_document['document_id']}")
+            pending_panel = page.locator("#document-preview")
+            self.assertEqual("image", pending_panel.get_attribute("data-preview-kind"))
+            self.assertEqual(0, pending_panel.locator("img").count())
+            pending_status = pending_panel.locator("[data-preview-fallback]")
+            self.assertTrue(pending_status.is_visible())
+            self.assertRegex(pending_status.inner_text(), r"still being generated|noch erstellt")
+
             unknown_document = self.documents["unknown"]
             page.goto(f"{self.base_url}/documents/{unknown_document['document_id']}")
             unknown_panel = page.locator("#document-preview")
             self.assertEqual(0, unknown_panel.locator("img, video, audio, iframe").count())
-            fallback = unknown_panel.get_by_role("status").filter(
-                has_text=re.compile(r"No image preview is available|keine Bildvorschau verfügbar"),
-            )
+            self.assertEqual("file", unknown_panel.get_attribute("data-preview-kind"))
+            fallback = unknown_panel.locator("[data-preview-fallback]")
+            self.assertEqual("status", fallback.get_attribute("role"))
             self.assertTrue(fallback.is_visible())
-            self.assertRegex(fallback.inner_text(), r"The original remains unchanged|Das Original bleibt unverändert")
+            fallback_text = fallback.inner_text()
+            self.assertRegex(fallback_text, r"No inline preview is available|keine Vorschau verfügbar")
+            self.assertRegex(fallback_text, r"The original remains unchanged|Das Original bleibt unverändert")
+            self.assertNotRegex(fallback_text, r"still being generated|noch erstellt")
             download = unknown_panel.get_by_role(
                 "link", name=re.compile(r"^(Download original|Original herunterladen)$"),
             )

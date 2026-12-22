@@ -122,7 +122,7 @@ class Issue813MediaPreviewTests(unittest.TestCase):
         self.assertNotIn("<img", song_section)
         note_section = self.preview_section(note["document_id"])
         self.assertIn('role="status"', note_section)
-        self.assertIn("No image preview is available for this file type.", note_section)
+        self.assertIn("No inline preview is available for this file type.", note_section)
         self.assertIn("The original remains unchanged.", note_section)
         self.assertIn("Open original", note_section)
         self.assertIn("download=1", note_section)

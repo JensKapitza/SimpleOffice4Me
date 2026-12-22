@@ -238,7 +238,7 @@ class VideoPreviewHttpTests(unittest.TestCase):
         fixtures = (
             ("voice.m4a", b"audio-placeholder", "<audio", "audio/mp4"),
             ("scan.pdf", b"%PDF-1.7-placeholder", "<iframe", "Download PDF"),
-            ("unknown.bin", b"unknown", "No image preview is available for this file type.", "download=1"),
+            ("unknown.bin", b"unknown", "No inline preview is available for this file type.", "download=1"),
         )
         for filename, payload, expected_markup, expected_link in fixtures:
             with self.subTest(filename=filename):
