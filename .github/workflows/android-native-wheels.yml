@@ -162,6 +162,7 @@ jobs:
               # and reads the target CPython ABI from PYO3_CROSS_LIB_DIR.
               maturin_host_python="$(python -c 'import platform, sys; assert platform.system() == "Linux"; print(sys.executable)')"
               export CIBW_CONFIG_SETTINGS_ANDROID="build-args=\"--target aarch64-linux-android --interpreter $maturin_host_python\""
+              export CIBW_REPAIR_WHEEL_COMMAND_ANDROID="bash '$GITHUB_WORKSPACE/tools/repair_android_cryptography_wheel.sh' '{wheel}' '{dest_dir}' '{ldpaths}' '$maturin_host_python'"
               # cibuildwheel exposes the Android CPython headers under
               # prefix/include/python3.14. Rust's cc crate reads the target-
               # specific CFLAGS variable, not the general CFLAGS setting.
@@ -262,7 +263,13 @@ jobs:
           fi
           extension="${extensions[0]}"
           LC_ALL=C readelf -h "$extension" | grep -Eq 'Machine:[[:space:]]+AArch64[[:space:]]*$'
-          patchelf --add-needed libpython3.14.so "$extension"
+          if ! patchelf --print-needed "$extension" | grep -Fxq libpython3.14.so; then
+            patchelf --add-needed libpython3.14.so "$extension"
+          fi
+          if patchelf --print-needed "$extension" | grep -Fxq libpython3.so; then
+            echo "Unexpected unversioned Python dependency after Android repair" >&2
+            exit 1
+          fi
           readelf -d "$extension" | grep -F 'Shared library: [libpython3.14.so]'
           rm "$wheel_file"
           wheel_root="$(find unpacked-wheel -mindepth 1 -maxdepth 1 -type d -print -quit)"

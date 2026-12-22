@@ -55,6 +55,16 @@ class AndroidNativeWheelsWorkflowTests(unittest.TestCase):
         for name, line in zip(("cffi", "pycparser"), requirements, strict=True):
             self.assertRegex(line, rf"^{name}==[0-9.]+ --hash=sha256:[0-9a-f]{{64}}$")
 
+    def test_soname_normalization_preserves_standard_wheel_repair(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        helper = (root / "tools/repair_android_cryptography_wheel.sh").read_text(encoding="utf-8")
+        workflow = (root / ".github/workflows/android-native-wheels.yml").read_text(encoding="utf-8")
+        self.assertIn("CIBW_REPAIR_WHEEL_COMMAND_ANDROID", workflow)
+        self.assertIn("patchelf --replace-needed libpython3.so libpython3.14.so", helper)
+        self.assertIn('auditwheel repair --ldpaths "$ldpaths"', helper)
+        self.assertLess(helper.index("patchelf --replace-needed"), helper.index("auditwheel repair --ldpaths"))
+        self.assertNotIn("--exclude", helper)
+
 
 if __name__ == "__main__":
     unittest.main()
