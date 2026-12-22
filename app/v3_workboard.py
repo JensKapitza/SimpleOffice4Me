@@ -1,7 +1,7 @@
 """Combined workboard projection over native VTODO and VEVENT stores."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -75,12 +75,25 @@ def _event_row(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sort_key(row: dict[str, Any]):
-    # Compare offset-aware timestamps by instant. Floating times and DATE-only
-    # values use the same UTC comparison axis as the agenda window, without
-    # assigning that offset to the displayed or stored value.
-    marker = _parsed(str(row.get("start") or row.get("end") or ""), timezone.utc)
-    return (marker is None, marker or datetime.max.replace(tzinfo=timezone.utc),
-            0 if row.get("kind") == "event" else 1, str(row.get("title", "")).casefold())
+    marker = str(row.get("start") or row.get("end") or "9999")
+    return marker, 0 if row.get("kind") == "event" else 1, str(row.get("title", "")).casefold()
+
+
+def _sort_agenda(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    ordered = sorted(rows, key=_sort_key)
+    aware_events = []
+    for index, row in enumerate(ordered):
+        if row["kind"] != "event":
+            continue
+        start = _parsed(row["start"])
+        if start is not None and start.utcoffset() is not None:
+            aware_events.append((index, start, row))
+    # Keep every existing slot for DATE, floating, malformed and task rows.
+    # Only the aware calendar-event subsequence is ordered by actual instant.
+    chronological = sorted(aware_events, key=lambda item: (item[1], _sort_key(item[2])[2]))
+    for (index, _, _), (_, _, event) in zip(aware_events, chronological, strict=True):
+        ordered[index] = event
+    return ordered
 
 
 class WorkboardService:
@@ -141,7 +154,7 @@ class WorkboardService:
                 continue
             rows.append(row)
 
-        rows = sorted(rows, key=_sort_key)
+        rows = _sort_agenda(rows)
         return self._with_conflicts(rows[:MAX_ITEMS])
 
     @staticmethod

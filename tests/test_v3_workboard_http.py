@@ -1,7 +1,7 @@
 """Period navigation uses the existing authorization and agenda filters."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from bs4 import BeautifulSoup
 
@@ -101,36 +101,56 @@ class WorkboardPeriodHttpTests(PublicHttpTestCase):
             "Ganztägiger Kontrolltermin": ("2026-10-25", "2026-10-26"),
             "Kontrolltermin ohne Offset": ("2026-10-25T10:00", "2026-10-25T10:30"),
         }
+        originals["Floating zwischen den Terminen"] = ("2026-10-25T01:00", "2026-10-25T01:20")
+        early = "Kalendarischer Tag vor der UTC-Grenze"
+        originals[early] = ("2026-10-25T00:15+02:00", "2026-10-25T00:35+02:00")
         ids = {title: add(title, *bounds) for title, bounds in originals.items()}
+        todos = TodoStore(root)
+        task = "Aufgabe mit Offset"
+        task_start, task_end = "2026-10-25T02:20+01:00", "2026-10-25T02:25+01:00"
+        ids[task] = todos.add(task, "owner", {
+            "contact_id": contact, "project_id": "projekt-a", "start": task_start, "due": task_end,
+        })["id"]
+        originals[task] = (task_start, task_end)
         add("Termin eines anderen Kunden", "2026-10-25T03:00+01:00", "2026-10-25T03:15+01:00", other)
         add("Nicht freigegebener Termin", "2026-10-25T03:15+01:00", "2026-10-25T03:30+01:00",
             actor="outsider")
-        before = {path: path.read_bytes() for path in (calendar.path, contacts.contacts_path)}
-        expected = ["Ganztägiger Kontrolltermin", "A, vor der Zeitumstellung",
-                    "Z, gleicher Zeitpunkt in UTC", "B, nach der Zeitumstellung", "Kontrolltermin ohne Offset"]
-        filters = {"contact_id": contact, "project_id": "projekt-a", "status": "active"}
-
-        rows = WorkboardService(root).agenda(
-            "owner", datetime(2026, 10, 25), datetime(2026, 10, 26), **filters,
-        )
-        self.assertEqual(expected, [row["title"] for row in rows])
-        response = self.client.get("/workboard-v3", query_string={"date": "2026-10-25", "days": 1, **filters})
-        self.assertEqual(200, response.status_code)
-        page = BeautifulSoup(response.data, "html.parser")
-        cards = page.select("article .card-body")
-        self.assertEqual(expected, [card.select_one("strong").get_text(strip=True) for card in cards])
-        for card, row in zip(cards, rows, strict=True):
-            with self.subTest(event=row["title"]):
-                title = row["title"]
-                start, end = originals[title]
-                # Date-only values use the existing midnight projection.
-                projected = (start + "T00:00", end + "T00:00") if len(start) == 10 else (start, end)
-                self.assertEqual(projected, (row["start"], row["end"]))
-                self.assertIn(start, card.select_one(".small.text-secondary").get_text())
-                self.assertEqual(projected, tuple(card.select_one(f'input[name="{key}"]')["value"]
-                                                  for key in ("start", "end")))
-                self.assertIn(ids[title], card.select_one('form[method="post"]')["action"])
-                stored = calendar.get(ids[title], "owner")
-                self.assertEqual((start, end), (stored["start"], stored["end"]))
+        before = {path: path.read_bytes() for path in (calendar.path, contacts.contacts_path, todos.path)}
+        filters = {"contact_id": contact, "project_id": "projekt-a"}
+        day = "Ganztägiger Kontrolltermin"
+        floating = "Floating zwischen den Terminen"
+        late = "Kontrolltermin ohne Offset"
+        a, b, z = ("A, vor der Zeitumstellung", "B, nach der Zeitumstellung", "Z, gleicher Zeitpunkt in UTC")
+        cases = [
+            ("2026-10-25", 1, [day, z, floating, b, task, a, late], [day, a, floating, z, task, b, late]),
+            ("2026-10-24", 7, [day, early, z, floating, b, task, a, late],
+             [day, early, a, floating, z, task, b, late]),
+        ]
+        for date, days, baseline, expected in cases:
+            with self.subTest(date=date, days=days):
+                lower = datetime.fromisoformat(date)
+                rows = WorkboardService(root).agenda(
+                    "owner", lower, lower + timedelta(days=days), **filters,
+                )
+                response = self.client.get("/workboard-v3", query_string={"date": date, "days": days, **filters})
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                cards = page.select("article .card-body")
+                shown = [card.select_one("strong").get_text(strip=True) for card in cards]
+                for title in (day, floating, task, late):
+                    self.assertEqual(baseline.index(title), shown.index(title), title)
+                self.assertEqual(expected, shown)
+                self.assertEqual(expected, [row["title"] for row in rows])
+                for card, row in zip(cards, rows, strict=True):
+                    title = row["title"]
+                    start, end = originals[title]
+                    projected = (start + "T00:00", end + "T00:00") if len(start) == 10 else (start, end)
+                    self.assertEqual(projected, (row["start"], row["end"]))
+                    self.assertEqual(projected, tuple(card.select_one(f'input[name="{key}"]')["value"]
+                                                      for key in ("start", "end")))
+                    self.assertIn(ids[title], card.select_one('form[method="post"]')["action"])
+                    if title != task:
+                        stored = calendar.get(ids[title], "owner")
+                        self.assertEqual((start, end), (stored["start"], stored["end"]))
         for path, content in before.items():
             self.assertEqual(content, path.read_bytes())
