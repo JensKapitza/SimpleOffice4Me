@@ -29,8 +29,8 @@
        data-saved-percent="{{ reader_state.percent }}"
        data-saved-locator='{{ reader_state.locator|tojson }}'>
     {% if inspection_phrase %}
-    <div class="alert alert-info d-flex flex-wrap align-items-center gap-2" data-reader-inspection>
-      <span>{{ 'Search preview. Your reading position will not change.' if g.language == 'en' else 'Suchvorschau. Deine Leseposition bleibt unverändert.' }}</span>
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3" data-reader-inspection>
+      <p class="alert alert-info py-2 mb-0" role="status" aria-live="polite">{{ 'Search preview. Your reading position will not change.' if g.language == 'en' else 'Suchvorschau. Deine Leseposition bleibt unverändert.' }}</p>
       <a class="btn btn-sm btn-outline-primary" href="{{ url_for('reader.open_book', document_id=document.document_id) }}">{{ 'Resume reading' if g.language == 'en' else 'Lesen fortsetzen' }}</a>
     </div>
     {% elif reader_state.stale %}

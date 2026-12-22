@@ -141,6 +141,13 @@ class ReaderPdfFindTests(unittest.TestCase):
         self.assertEqual("no-referrer", opened.headers["Referrer-Policy"])
         self.assertIn(b'data-document-search-entry="true"', opened.data)
         reader_root = BeautifulSoup(opened.data, "html.parser").select_one("#reader-root")
+        notice = reader_root.select_one("[data-reader-inspection]")
+        status = notice.select_one(":scope > [role=status]")
+        self.assertEqual("polite", status["aria-live"])
+        self.assertIn("Leseposition bleibt unverändert", status.get_text(strip=True))
+        self.assertIsNone(status.select_one("a, button"))
+        self.assertEqual(endpoint, notice.select_one(":scope > a")["href"])
+        self.assertEqual("status", reader_root.select_one("[data-reader-find-status]")["role"])
         source_url = reader_root["data-pdf-url"]
         self.assertNotIn("Kranichmerkmal", source_url)
         file_response = self.client.get(source_url)
