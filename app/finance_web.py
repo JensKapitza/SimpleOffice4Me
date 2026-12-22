@@ -31,7 +31,7 @@ from .settings_store import (
     MIN_BANK_BROWSER_TIMEOUT_SECONDS,
     SettingsStore,
 )
-from .finance_booking_view import _bank_booking_view, booking_period_choices, booking_return_params
+from .finance_booking_view import _bank_booking_view, booking_origins, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
 from .finance_store import FinanceStore
 from .finance_fints import (
@@ -169,6 +169,7 @@ def index():
         show_statement_imports=bool(selected) and request.args.get("show_statements") == "1",
         transactions=transactions,
         booking_view=booking_view,
+        booking_origins=booking_origins(store, actor, selected, transactions),
         statement_imports=store.statement_imports(selected, actor) if selected else [],
         mapping_hints=suggest_unmapped_connections(connections, bank_account_mappings),
         bank_browser_enabled=_bank_browser_setting(),
