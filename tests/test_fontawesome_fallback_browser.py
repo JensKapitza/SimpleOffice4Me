@@ -277,3 +277,62 @@ class FontAwesomeFallbackBrowserTests(unittest.TestCase):
                     self.assertGreater(subject.bounding_box()["width"], 100)
                     subject.press("Enter")
                     expect(page).to_have_url(f"{origin}/mail/view?uid=1")
+
+    def test_vault_favorites_and_individual_only_contacts_have_text_without_icons(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        vault_source = (ROOT / "templates/vault/index.html").read_text(encoding="utf-8")
+        vault_start = vault_source.index("{% for row in entries %}")
+        vault_end_token = "{% endfor %}"
+        vault_end = vault_source.index(vault_end_token, vault_start) + len(vault_end_token)
+        contacts_source = (ROOT / "templates/documents/contact_duplicates.html").read_text(encoding="utf-8")
+        contact_loop = contacts_source.index('<article class="list-group-item py-3">')
+        contact_start = contacts_source.index("{% if pair.bulk_eligible %}", contact_loop)
+        contact_end_token = "{% endif %}"
+        contact_end = contacts_source.index(contact_end_token, contact_start) + len(contact_end_token)
+        renderer = Environment(autoescape=True)
+        renderer.globals["url_for"] = lambda _endpoint, **kwargs: "/vault/fixture/" + str(kwargs["entry_id"])
+        vault_entries = renderer.from_string(vault_source[vault_start:vault_end])
+        contact_choice = renderer.from_string(contacts_source[contact_start:contact_end])
+        origin = "https://simpleoffice-fixture.test"
+        contacts = {"left": {"contact_id": "left"}, "right": {"contact_id": "right"}}
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=os.getenv("CHROME_BIN")) as browser:
+            for width, language, favorite, single, select_pair in (
+                (320, "de", "Favorit", "Nur einzeln zusammenführen", "Kontaktpaar auswählen"),
+                (1280, "en", "Favorite", "Individual merge only", "Select contact pair"),
+            ):
+                with self.subTest(width=width), browser.new_context(
+                    viewport={"width": width, "height": 700}, forced_colors="active",
+                ) as context:
+                    page = context.new_page()
+                    page.route(f"{origin}/**", lambda route: route.fulfill(body=""))
+                    page.goto(f"{origin}/fixtures")
+                    translator = {
+                        "duplicates.individual_only": single,
+                        "duplicates.select_pair": select_pair,
+                    }.__getitem__
+                    vault = vault_entries.render(g=SimpleNamespace(language=language), entries=[
+                        {"entry_id": "saved", "name": "Marked test entry", "favorite": True, "type": "Fixture"},
+                        {"entry_id": "usual", "name": "Ordinary test entry", "favorite": False, "type": "Fixture"},
+                    ])
+                    bulk = contact_choice.render(pair={**contacts, "bulk_eligible": True}, tr=translator)
+                    review = contact_choice.render(pair={**contacts, "bulk_eligible": False}, tr=translator)
+                    page.set_content(f"""<!doctype html><html lang="{language}">
+                        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+                        <body><div class="list-group">{vault}</div><form id="bulk-merge-form"></form>
+                        <section id="bulk-fixture" class="row m-0">{bulk}</section>
+                        <section id="review-fixture" class="row m-0">{review}</section></body></html>""")
+                    page.add_style_tag(path=ROOT / "static/vendor/bootstrap-5.3.8/css/bootstrap.min.css")
+                    saved = page.get_by_role("link", name=f"Marked test entry {favorite} Fixture")
+                    expect(saved.get_by_text(favorite, exact=True)).to_be_visible()
+                    expect(page.get_by_role("link", name="Ordinary test entry Fixture")).to_be_visible()
+                    expect(page.locator("#review-fixture").get_by_text(single, exact=True)).to_be_visible()
+                    expect(page.locator("#review-fixture").get_by_role("checkbox")).to_have_count(0)
+                    checkbox = page.locator("#bulk-fixture").get_by_role("checkbox", name=select_pair)
+                    checkbox.press("Space")
+                    expect(checkbox).to_be_checked()
+                    self.assertEqual(["left:right"], page.eval_on_selector(
+                        "#bulk-merge-form", "form => new FormData(form).getAll('pairs')",
+                    ))
+                    saved.press("Enter")
+                    expect(page).to_have_url(f"{origin}/vault/fixture/saved")
