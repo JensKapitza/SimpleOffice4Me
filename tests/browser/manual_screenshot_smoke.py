@@ -31,6 +31,8 @@ from page_crawl import (
     browser_page_candidate,
     canonical_browser_url,
     discover_links,
+    font_awesome_asset,
+    font_awesome_network_failure,
     font_awesome_stylesheet,
     install_navigation_observer,
     load_route_inventory,
@@ -119,6 +121,10 @@ def main() -> int:
         "scope": SCOPE,
         "font_awesome_off": FONT_AWESOME_OFF,
         "font_awesome_css_replaced": 0,
+        "font_awesome_network_expectation": "positive-interception" if FONT_AWESOME_OFF else "zero-requests",
+        "font_awesome_vendor_request_count": 0,
+        "primary_browser_request_count": 0,
+        "font_awesome_vendor_paths": [],
         "max_pages": MAX_PAGES,
         "max_query_variants_per_path": MAX_QUERY_VARIANTS_PER_PATH,
         "crawl_skipped_query_variants": 0,
@@ -147,6 +153,14 @@ def main() -> int:
 
 
     css_replaced = 0
+    observed_requests = 0
+    vendor_requests: list[str] = []
+
+    def record_request(request) -> None:
+        nonlocal observed_requests
+        observed_requests += 1
+        if font_awesome_asset(request.url, BASE_URL):
+            vendor_requests.append(urlparse(request.url).path)
 
     def replace_font_awesome_css(route) -> None:
         nonlocal css_replaced
@@ -163,6 +177,7 @@ def main() -> int:
                 reduced_motion="reduce",
                 service_workers="block" if FONT_AWESOME_OFF else "allow",
             )
+            context.on("request", record_request)
             if FONT_AWESOME_OFF:
                 context.route(lambda url: font_awesome_stylesheet(url, BASE_URL), replace_font_awesome_css)
             install_navigation_observer(context)
@@ -649,8 +664,16 @@ def main() -> int:
         failures.append(f"Fataler Browser-Testfehler: {type(exc).__name__}: {exc}")
 
     summary["font_awesome_css_replaced"] = css_replaced
-    if FONT_AWESOME_OFF and css_replaced == 0:
-        failures.append("Font-Awesome-Off: Es wurde kein passendes Stylesheet angefordert.")
+    summary["font_awesome_vendor_request_count"] = len(vendor_requests)
+    summary["primary_browser_request_count"] = observed_requests
+    if not observed_requests:
+        failures.append("Keine Browser-Anfragen erfasst; der Vendor-Netztest ist ungültig.")
+    summary["font_awesome_vendor_paths"] = sorted(set(vendor_requests))
+    network_failure = font_awesome_network_failure(
+        legacy_off=FONT_AWESOME_OFF, requested=len(vendor_requests), replaced=css_replaced,
+    )
+    if network_failure:
+        failures.append(network_failure)
 
     update_route_coverage(summary)
     if SCOPE == "all-pages":

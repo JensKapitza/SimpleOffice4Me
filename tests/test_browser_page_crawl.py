@@ -15,6 +15,8 @@ from page_crawl import (  # noqa: E402
     CrawlFrontier,
     browser_page_candidate,
     canonical_browser_url,
+    font_awesome_asset,
+    font_awesome_network_failure,
     font_awesome_stylesheet,
     load_route_inventory,
     normalize_discovered_targets,
@@ -42,6 +44,29 @@ class BrowserPageCrawlTests(unittest.TestCase):
         ):
             with self.subTest(path=path):
                 self.assertFalse(font_awesome_stylesheet(path, origin))
+
+    def test_font_awesome_zero_request_guard_detects_local_css_fonts_and_scripts(self):
+        origin = "http://127.0.0.1:8080"
+        for path in (
+            "/static/vendor/fontawesome-7.3.1/css/all.min.css",
+            "/static/vendor/fontawesome-7.3.1/webfonts/fa-solid-900.woff2",
+            "/static/fontawesome-free-5.15.3-web/js/all.js?v=1",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(font_awesome_asset(origin + path, origin))
+        self.assertFalse(font_awesome_asset(origin + "/static/css/app.css", origin))
+        self.assertFalse(font_awesome_asset(
+            "http://127.0.0.1:8081/static/vendor/fontawesome-test/css/all.min.css", origin,
+        ))
+        self.assertEqual("", font_awesome_network_failure(legacy_off=False, requested=0, replaced=0))
+        self.assertTrue(font_awesome_network_failure(legacy_off=False, requested=1, replaced=0))
+        self.assertTrue(font_awesome_network_failure(legacy_off=True, requested=0, replaced=0))
+        self.assertEqual("", font_awesome_network_failure(legacy_off=True, requested=1, replaced=1))
+
+    def test_web_layout_does_not_import_font_awesome_by_default(self):
+        layout = (BROWSER_DIR.parents[1] / "templates" / "layout.html").read_text(encoding="utf-8")
+        self.assertNotIn("fontawesome-", layout.casefold())
+        self.assertIn("bootstrap.min.css", layout)
 
     def test_android_motion_is_not_seeded_in_the_remote_docker_crawl(self):
         self.assertEqual(

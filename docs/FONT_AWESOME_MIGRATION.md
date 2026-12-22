@@ -2,7 +2,7 @@
 
 Sichtbare, lokalisierte Bezeichnungen tragen die Bedienung und den Status. Grafiken können entfallen, sobald ihre Funktion nicht mehr von der Schriftdatei abhängt.
 
-## Reversible Abschaltprobe
+## Historische Abschaltprobe (vor dem Entfernen des Imports)
 
 Nur mit einer frischen lokalen Browser-Testinstanz und synthetischen Konten/Daten ausführen. Das Skript registriert einen Test-Admin, sammelt HTML/Screenshots und führt bestehende Testaktionen aus. Nicht gegen eine produktive Installation ausführen.
 
@@ -12,13 +12,15 @@ BROWSER_SCREENSHOT_DIR=test-results/browser-no-font-awesome \
 python tests/browser/manual_screenshot_smoke.py
 ```
 
-Wird die Variable weggelassen, läuft der unveränderte Standardtest. Nur der primäre Testbrowser ersetzt lokale Font-Awesome-CSS-Antworten durch leeres CSS. Bootstrap, Anwendungs-CSS und Server bleiben unverändert. `summary.json` nennt den Modus und die Zahl der ersetzten Stylesheet-Antworten; null Treffer lassen den Probe-Lauf fehlschlagen. Separate Peer-Browser und native Clients sind durch diese Option nicht abgedeckt.
+Verwenden, wenn die zu prüfende Instanz Font Awesome noch lädt. Nur der primäre Testbrowser ersetzt lokale Font-Awesome-CSS-Antworten durch leeres CSS. Bootstrap, Anwendungs-CSS und Server bleiben unverändert. `summary.json` nennt den Modus und die Zahl der ersetzten Stylesheet-Antworten; null Treffer lassen den Probe-Lauf fehlschlagen. Separate Peer-Browser und native Clients sind durch diese Option nicht abgedeckt.
 
-## Gehostete Abschaltprobe
+## Standard ohne Vendor-Anfragen
 
-PR #1840 aus demselben Repository erhält automatisch einen zusätzlichen Job „Browser all-pages rehearsal without Font Awesome“. Alle anderen PRs behalten den bisherigen einzelnen Browser-Test. Bei manuellem Start des vorhandenen Browser-Workflows kann die zweite Variante über `font_awesome_rehearsal` zugeschaltet werden; der gewöhnliche Test läuft immer weiter.
+Das gemeinsame Layout lädt Font Awesome nicht mehr. Die Vendor-Dateien bleiben unverändert: Bei einer Regression lässt sich der einzelne Layout-Import zurücksetzen. Der normale Crawl arbeitet ohne Netzinterception und erwartet null lokale Font-Awesome-Anfragen (CSS, Skripte und Fonts) im primären Browser-Kontext. `summary.json` protokolliert `font_awesome_network_expectation=zero-requests`, den Zähler `font_awesome_vendor_request_count` und etwaige Pfade. Das ist ein anderes Kriterium als die historische positive Interception.
 
-Der zusätzliche Job prüft exakt den PR-Kopf. Im zusätzlich benannten Artefakt `browser-peer-to-peer-…-without-font-awesome` stehen die geprüfte Revision in `tested-commit.txt` und der Nachweis der deaktivierten CSS in `summary.json` (`font_awesome_off=true`, `font_awesome_css_replaced > 0`). Erst die Kombination mit Crawl-Ergebnis und Layoutprüfung belegt die Abschaltprobe. Keine Änderung an der Auslieferung, an Berechtigungen oder am Branch-Schutz.
+PR #1840 aus demselben Repository erhält zusätzlich einen separaten Job „Browser all-pages without Font Awesome requests“ auf dem exakten PR-Kopf. Er protokolliert die geprüfte Revision in `tested-commit.txt`; der gewöhnliche Test läuft unverändert auf dem normalen Checkout. Andere PRs behalten nur den normalen Job. Manuelle Starts können den separaten Job über `font_awesome_verify_no_requests` zuschalten.
+
+Nachweis vor dem Entfernen des Imports: PR-Kopf `7cd033280e4d450084e7b610de3f8034fc68e397` lieferte 278 geprüfte Seiten, 327 erfolgreich ersetzte Stylesheet-Antworten, keine HTTP-5xx-, JavaScript- oder Browser-Konsolenfehler. Echte Oberflächen für synthetische Wiki-/Issue-Aktivität und Router-/Server-/sonstige Grundriss-Pins wurden mit realen Browser-Aktionen durchlaufen; 78 dynamische Routen blieben unbesucht und werden nicht als bestanden gewertet.
 
 ## Reihenfolge vor dem Entfernen
 
@@ -27,4 +29,4 @@ Der zusätzliche Job prüft exakt den PR-Kopf. Im zusätzlich benannten Artefakt
 3. Standard-Crawl und Abschaltprobe gegeneinander prüfen. Repräsentative schmale und breite Seiten, Tastaturpfade und Screenshots sichten; Browser-Routen allein decken keine fachlichen Zustände ab. Erst dann das gemeinsam geladene Stylesheet deaktivieren.
 4. Nicht mehr benötigte Vendor-Dateien erst in einem separaten Schritt löschen. Packaging, SBOM, Lizenzen und Benchmarks prüfen: Die alten Font-Awesome-5.15.3-Metadaten werden als PhasePack-Testeingabe verwendet und sind kein Nachweis eines aktiven Browser-Imports.
 
-Ausgangsmessung in diesem PR: 380 wörtliche Stil-/Icon-Paare in 78 Templates und drei JS-Dateien nach diesem Teilpaket. Dynamisch zusammengesetzte Klassen sind nicht in dieser Zahl enthalten. Der komplette Crawl im Abschaltmodus ist noch nicht bestätigt.
+Ausgangsmessung in diesem PR: 380 wörtliche Stil-/Icon-Paare in 78 Templates und drei JS-Dateien nach diesem Teilpaket. Dynamisch zusammengesetzte Klassen sind nicht in dieser Zahl enthalten. Diese Zahl ist eine historische Bestandsaufnahme, kein aktueller Funktionsnachweis.

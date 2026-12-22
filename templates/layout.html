@@ -22,7 +22,6 @@
   <link rel="manifest" href="{{ url_for('static', filename=pwa_manifests.get(pwa_variant, 'manifest.webmanifest')) }}">
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='icons/simpleoffice.svg') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-5.3.8/css/bootstrap.min.css') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/fontawesome-7.3.1/css/all.min.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/quality-wins.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile-viewport.css') }}">
@@ -60,7 +59,7 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="target" value="{{ request.full_path if request.query_string else request.path }}">
       <div class="input-group input-group-sm w-auto">
-        <span class="input-group-text"><i class="fa-solid fa-display" aria-hidden="true"></i><span class="visually-hidden">{{ 'Export view' if g.language|default('de') == 'en' else 'Exportansicht' }}</span></span>
+        <span class="input-group-text" aria-hidden="true">{{ 'View' if g.language|default('de') == 'en' else 'Ansicht' }}</span>
         <select {% if not export_available %}disabled{% endif %} class="form-select" name="media" aria-label="{{ 'Export view' if g.language|default('de') == 'en' else 'Exportansicht' }}">
           <option value="print">{{ 'Print' if g.language|default('de') == 'en' else 'Druckansicht' }}</option>
           <option value="screen">{{ 'Screen' if g.language|default('de') == 'en' else 'Bildschirmansicht' }}</option>
