@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from tools import pillow_audit_exception as policy
+from tools import pip_audit_pillow_exception as policy
 
 
 def dependency(name="pillow", version="13.0.0", advisory=policy.ADVISORY):
