@@ -22,7 +22,7 @@ from typing import Any, Iterable
 
 from defusedxml import ElementTree as ET
 
-from .finance_schema import normalize_iban, text
+from .finance_schema import iso_date, normalize_iban, text
 from .finance_store import FinanceStore
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
 
@@ -124,7 +124,7 @@ def _date_value(value: Any) -> str:
         else:
             day, month, year = map(int, parts)
         try:
-            return date(year, month, day).isoformat()
+            return iso_date(date(year, month, day).isoformat(), "statement date")
         except ValueError as exc:
             raise ValueError(f"Ungültiges Datum: {raw}") from exc
     raise ValueError(f"Nicht unterstütztes Datum: {raw}")

@@ -919,5 +919,42 @@ class FinanceStatementTests(unittest.TestCase):
                          len(self.store.bank_transactions(account_id, "jens")))
 
 
+    def test_import_rejects_dates_outside_store_range_before_writes(self):
+        csv_prefix = (
+            "IBAN: DE89370400440532013000\n"
+            "Buchungstag;Valuta;Betrag\n"
+            "2026-09-01;2026-09-01;10,00\n"
+        )
+        xml_prefix = (
+            '<Document><Stmt><Acct><Id><IBAN>DE89370400440532013000</IBAN></Id></Acct>'
+            '<Ntry><Amt>10.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+            '<BookgDt><Dt>2026-09-01</Dt></BookgDt></Ntry>'
+        )
+        for invalid in ("1899-12-31", "2201-01-01"):
+            for booking, value in ((invalid, "2026-09-02"), ("2026-09-02", invalid)):
+                xml = (xml_prefix + '<Ntry><Amt>20.00</Amt><CdtDbtInd>CRDT</CdtDbtInd>'
+                       f'<BookgDt><Dt>{booking}</Dt></BookgDt><ValDt><Dt>{value}</Dt></ValDt>'
+                       '</Ntry></Stmt></Document>')
+                csv = csv_prefix + f"{booking};{value};20,00\n"
+                for name, raw in (("range.csv", csv), ("range.xml", xml)):
+                    with self.subTest(name=name, booking=booking, value=value):
+                        with self.assertRaisesRegex(ValueError, "Datum"):
+                            self.importer.preview(raw.encode(), name, "jens")
+                        with self.assertRaisesRegex(ValueError, "Datum"):
+                            self.importer.commit(raw.encode(), name, "jens")
+                        account_id = self.account["account_id"]
+                        self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+                        self.assertEqual([], self.store.statement_imports(account_id, "jens"))
+
+    def test_csv_accepts_store_date_boundaries(self):
+        raw = ("Buchungstag;Valuta;Betrag\n"
+               "01.01.1900;31/12/2200;10,00\n"
+               "2200-12-31;1900-01-01;20,00\n").encode()
+        parsed = parse_statement_bytes(raw, "bounds.csv")[0]
+        self.assertEqual([("1900-01-01", "2200-12-31"), ("2200-12-31", "1900-01-01")],
+                         [(row["booking_date"], row["value_date"]) for row in parsed.transactions])
+        self.assertEqual(2, self.importer.commit(
+            raw, "bounds.csv", "jens", account_id=self.account["account_id"])["created"])
+
 if __name__ == "__main__":
     unittest.main()
