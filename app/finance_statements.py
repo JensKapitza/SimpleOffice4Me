@@ -542,13 +542,14 @@ def _mt940_purpose(raw: str) -> tuple[str, str, str]:
         elif part:
             fields.setdefault(current, []).append(part.strip())
     name = " ".join(fields.get("32", []) + fields.get("33", []))
-    iban = ""
+    ibans: set[str] = set()
     for candidate in re.findall(r"\b[A-Z]{2}[0-9A-Z]{13,32}\b", raw.replace(" ", "").upper()):
         try:
-            iban = normalize_iban(candidate)
-            break
+            ibans.add(normalize_iban(candidate))
         except ValueError:
             pass
+    # An ambiguous optional account must not suppress a duplicate warning.
+    iban = next(iter(ibans)) if len(ibans) == 1 else ""
     purpose = " ".join(fields.get("20", []) + fields.get("21", []) + fields.get("22", []) + fields.get("23", []) + fields.get("24", []) + fields.get("25", []) + fields.get("26", []) + fields.get("27", []) + fields.get("28", []) + fields.get("29", []))
     return text(name, 300), iban, text(purpose or raw, 2000)
 
