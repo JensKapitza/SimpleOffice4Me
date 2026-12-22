@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from werkzeug.security import generate_password_hash
 
@@ -257,6 +258,20 @@ class AdminSecurityTest(unittest.TestCase):
         self.assertEqual(200, report.status_code)
         self.assertIn("osm-diagnostic-report", report.get_data(as_text=True))
         self.assertEqual(403, self.worker.post("/admin/osm-addresses/check").status_code)
+
+    def test_osm_initial_progress_preserves_unknown_and_known_zero(self):
+        for downloaded, value, label in ((None, None, "Fortschritt unbekannt"), (0, "0.0", "0.0%")):
+            with self.subTest(downloaded=downloaded), patch("app.admin.LocalAddressIndex.status", return_value={
+                "state": "retrying", "expected_bytes": 1000, "expected_size": "1000 B",
+                "downloaded_bytes": downloaded,
+            }):
+                response = self.admin.get("/admin/osm-addresses")
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                bar = page.select_one("#osm-progress-bar")
+                self.assertIsNotNone(bar)
+                self.assertEqual(value, bar.get("value"))
+                self.assertEqual(label, page.select_one("#osm-progress-label").get_text(strip=True))
 
     def test_osm_diagnostics_available_when_no_index_is_ready(self):
         from app.osm_address import LocalAddressIndex
