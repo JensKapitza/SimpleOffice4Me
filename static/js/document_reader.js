@@ -4,6 +4,7 @@
   if (!root) return;
   const format = root.dataset.format;
   const version = root.dataset.documentVersion;
+  const inspectionOnly = root.dataset.documentSearchEntry === 'true';
   const status = root.querySelector('[data-reader-status]');
   const position = root.querySelector('[data-reader-position]');
   const errorBox = root.querySelector('[data-reader-error]');
@@ -63,7 +64,9 @@
       // A login page or proxy HTML response can have HTTP 200 after a redirect.
       if (response.ok) throw new Error('Ungültige Reader-Antwort. Bitte prüfe die Anmeldung und versuche es erneut.');
     }
-    if (!response.ok) throw new Error(body?.error || ('HTTP ' + response.status));
+    if (!response.ok) {
+      throw Object.assign(new Error(body?.error || ('HTTP ' + response.status)), {status: response.status});
+    }
     return body;
   };
   const locator = () => format === 'pdf'
@@ -92,7 +95,7 @@
       if (saveNewProgress && !acceptingProgress) saveNewProgress.disabled = false;
       return;
     }
-    if (!persist) return;
+    if (inspectionOnly || !persist) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       if (!positionReady || progressPaused || (format === 'pdf' && !pdfNeedsSave)) return;
@@ -301,6 +304,7 @@
     if (waitingForPdfBridge && typeof window.SimpleOfficePdf?.render === 'function') loadPdf(current);
   });
 
+  let startInspectionSearch;
   const findForm = root.querySelector('[data-reader-find]');
   if (format === 'pdf' && findForm) {
     const queryInput = findForm.querySelector('[data-reader-find-query]');
@@ -313,6 +317,7 @@
     const labels = findForm.dataset;
     findForm.hidden = false;
     let pending = 0, nextPage = null, activeQuery = '', previewSerial = 0;
+    let chooseCount = 0, onlyHit = null, allText = true;
     const clearPreview = () => {
       previewSerial += 1;
       if (!preview || !previewStatus) return;
@@ -323,6 +328,9 @@
     const clear = () => {
       clearPreview();
       nextPage = null;
+      chooseCount = 0;
+      onlyHit = null;
+      allText = true;
       results.replaceChildren();
       moreButton.hidden = true;
     };
@@ -352,7 +360,7 @@
         && boxes.every(box => Array.isArray(box) && box.length === 4 &&
           box.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && box[0] < box[2] && box[1] < box[3]);
     };
-    const showPreview = async (hit, query, item, trigger) => {
+    const showPreview = async (hit, query, item, trigger, focusTitle = true) => {
       clearPreview();
       const serial = previewSerial;
       previewStatus.textContent = preview.dataset.loading;
@@ -406,7 +414,7 @@
         preview.hidden = false;
         previewStatus.textContent = title.textContent;
         // Don't reclaim focus if the user moved on while the raster arrived.
-        if (document.activeElement === trigger) title.focus();
+        if (focusTitle && document.activeElement === trigger) title.focus();
       } catch (_) {
         if (serial === previewSerial) previewStatus.textContent = preview.dataset.unavailable;
       }
@@ -428,8 +436,9 @@
       match.textContent = hit.match;
       excerpt.append(document.createTextNode(hit.before), match, document.createTextNode(hit.after));
       item.append(link, excerpt);
+      let show;
       if (preview && previewStatus) {
-        const show = document.createElement('button');
+        show = document.createElement('button');
         show.type = 'button';
         show.className = 'btn btn-sm btn-outline-secondary ms-2';
         show.textContent = preview.dataset.button;
@@ -438,6 +447,7 @@
         item.append(show);
       }
       results.append(item);
+      return {hit, item, trigger: show};
     };
     const search = async (startPage, query) => {
       const serial = ++pending;
@@ -445,24 +455,58 @@
       startButton.disabled = true;
       info.textContent = labels.searching;
       try {
-        const body = await request(findForm.action, {method: 'POST',
-          body: JSON.stringify({query, start_page: startPage, document_version: version})});
-        if (serial !== pending) return;
-        if (!validWindow(body, startPage)) throw new Error("Invalid PDF search response");
-        nextPage = body.next_page;
-        moreButton.hidden = nextPage === null;
-        body.hits.forEach(hit => showHit(hit, query));
-        const summary = body.hits.length ? labels.hitsLabel + ' ' + body.hits.length
-          : (body.has_text ? labels.noHits : labels.noText);
-        info.textContent = labels.rangeLabel + ' ' + body.first_page + '–' + body.last_page + ' / ' +
-          body.total_pages + '. ' + summary;
-        const firstHit = autoOpenPdfHit && body.hits.find(isValidHit);
-        if (firstHit) {
-          autoOpenPdfHit = false;
-          loadPdf(firstHit.page);
+        let start = startPage;
+        // A click is bounded even for very long PDFs. Continue via the existing
+        // button without treating the first few windows as the whole document.
+        for (let batch = 0; batch < (inspectionOnly ? 4 : 1); batch++) {
+          const body = await request(findForm.action, {method: 'POST',
+            body: JSON.stringify({query, start_page: start, document_version: version})});
+          if (serial !== pending) return;
+          if (!validWindow(body, start) || (inspectionOnly && body.total_pages !== pageCount)) {
+            throw new Error("Invalid PDF search response");
+          }
+          nextPage = body.next_page;
+          moreButton.hidden = nextPage === null;
+          body.hits.forEach(hit => {
+            const result = showHit(hit, query);
+            if (inspectionOnly) {
+              chooseCount++;
+              onlyHit = chooseCount === 1 ? result : null;
+            }
+          });
+          const summary = body.hits.length ? labels.hitsLabel + ' ' + body.hits.length
+            : (body.has_text ? labels.noHits : labels.noText);
+          const range = labels.rangeLabel + ' ' + (inspectionOnly ? 1 : body.first_page) + '–' +
+            body.last_page + ' / ' + body.total_pages + '. ';
+          if (!inspectionOnly) {
+            info.textContent = range + summary;
+            const firstHit = autoOpenPdfHit && body.hits.find(isValidHit);
+            if (firstHit) {
+              autoOpenPdfHit = false;
+              loadPdf(firstHit.page);
+            }
+            break;
+          }
+          allText = allText && body.all_pages_have_text === true;
+          const status = chooseCount ? labels.hitsLabel + ' ' + chooseCount : summary;
+          info.textContent = range + status;
+          if (chooseCount > 1) info.textContent += ' ' + labels.moreMatches;
+          else if (!allText || nextPage !== null) info.textContent += ' ' + labels.incomplete;
+          if (nextPage === null && allText && onlyHit && autoOpenPdfHit) {
+            autoOpenPdfHit = false;
+            const {hit, item, trigger} = onlyHit;
+            loadPdf(hit.page);
+            if (trigger) showPreview(hit, query, item, trigger, false);
+          }
+          if (nextPage === null || chooseCount > 1 || !autoOpenPdfHit) break;
+          start = nextPage;
         }
       } catch (error) {
         if (serial !== pending) return;
+        if (inspectionOnly && [401, 403, 404, 409].includes(error.status)) {
+          autoOpenPdfHit = false;
+          clear();
+        }
         info.textContent = error.message === 'pdf_extractor_unavailable' ? labels.unavailable : labels.failed;
       } finally {
         if (serial === pending) {
@@ -480,15 +524,19 @@
       startButton.disabled = false;
       moreButton.disabled = false;
     });
-    findForm.addEventListener('submit', event => {
-      event.preventDefault();
+    const startFind = () => {
       const query = queryInput.value.trim();
       if (query.length < 2) return;
       activeQuery = query;
       autoOpenPdfHit = true;
       clear();
       search(1, activeQuery);
+    };
+    findForm.addEventListener('submit', event => {
+      event.preventDefault();
+      startFind();
     });
+    if (inspectionOnly) startInspectionSearch = startFind;
     moreButton.addEventListener('click', () => {
       if (!moreButton.disabled && Number.isSafeInteger(nextPage) && nextPage > 0 && activeQuery) {
         search(nextPage, activeQuery);
@@ -591,5 +639,6 @@
     loadEpub(resumeEpubIndex);
   } else {
     loadPdf(current);
+    startInspectionSearch?.();
   }
 })();

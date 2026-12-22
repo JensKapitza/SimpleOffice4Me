@@ -19,7 +19,7 @@ from reportlab.pdfgen import canvas
 from app import android_pdf_ocr, app
 from app import db as database
 from app.document_store import DocumentStore
-from app.reading_store import reader_version
+from app.reading_store import ReadingStateStore, reader_version
 
 
 class ReaderPdfFindTests(unittest.TestCase):
@@ -95,6 +95,167 @@ class ReaderPdfFindTests(unittest.TestCase):
                                                headers=headers).status_code)
         self.login("limited")
         self.assertEqual(403, self.client.post(endpoint, json=body, headers=headers).status_code)
+
+    def test_document_search_posts_current_pdf_phrase_and_keeps_saved_position(self):
+        from bs4 import BeautifulSoup
+        from reportlab.pdfgen.canvas import Canvas
+
+        output = io.BytesIO()
+        pdf = Canvas(output)
+        for text in ("Cover with text", "An ordinary page", "Kranichmerkmal at the end"):
+            pdf.drawString(50, 650, text)
+            pdf.showPage()
+        pdf.save()
+        store = self.store
+        book = store.import_upload(io.BytesIO(output.getvalue()), "Literal.pdf", "admin")
+        book_id = book["document_id"]
+        headers = {"X-CSRF-Token": self.csrf}
+        # The document index can publish text asynchronously; bind this synthetic
+        # fixture to the same original without relying on scan-worker timing.
+        book = store.get_document(book_id)
+        book["extracted_text"] = "Cover with text An ordinary page Kranichmerkmal at the end"
+        book["text_extraction"] = {"source_sha256": book["sha256"], "status": "completed"}
+        store._save_document(book)
+        store._refresh_search_index(book)
+        version = reader_version(book)
+        ReadingStateStore(self.root).save_progress(book_id, "admin", {"page": 2}, 67, version)
+
+        source = self.client.get("/documents/search", query_string={"q": "text:Kranichmerkmal"})
+        self.assertEqual(200, source.status_code)
+        self.assertEqual("no-referrer", source.headers["Referrer-Policy"])
+        markup = BeautifulSoup(source.data, "html.parser")
+        form = markup.select_one("[data-document-search-reader]").find_parent("form")
+        endpoint = f"/documents/reader/{book_id}"
+        self.assertEqual(endpoint, form["action"])
+        self.assertEqual("post", form["method"])
+        fields = {node["name"]: node["value"] for node in form.select("input")}
+        self.assertEqual("Kranichmerkmal", fields["phrase"])
+        self.assertEqual(version, fields["document_version"])
+        self.assertIn(b"<mark>Kranichmerkmal</mark>", source.data)
+        self.assertNotIn(b"data-document-search-reader", self.client.get(
+            "/documents/search", query_string={"q": "text:Kranich*"}
+        ).data)
+        opened = self.client.post(endpoint, data=fields)
+        self.assertEqual(200, opened.status_code)
+        self.assertEqual("private, no-store", opened.headers["Cache-Control"])
+        self.assertEqual("no-referrer", opened.headers["Referrer-Policy"])
+        self.assertIn(b'data-document-search-entry="true"', opened.data)
+        reader_root = BeautifulSoup(opened.data, "html.parser").select_one("#reader-root")
+        source_url = reader_root["data-pdf-url"]
+        self.assertNotIn("Kranichmerkmal", source_url)
+        file_response = self.client.get(source_url)
+        self.assertEqual(200, file_response.status_code)
+        self.assertEqual(output.getvalue(), file_response.data)
+        self.assertEqual("private, no-store", file_response.headers["Cache-Control"])
+        file_response.close()
+        self.assertEqual(409, self.client.get(f"/documents/{book_id}/preview",
+            query_string={"reader_version": "sha256:stale:v1"}).status_code)
+        self.assertEqual("Kranichmerkmal", BeautifulSoup(
+            opened.data, "html.parser").select_one("[data-reader-find-query]")["value"])
+        self.assertEqual(403, self.client.post(endpoint, data={
+            key: value for key, value in fields.items() if key != "_csrf_token"
+        }).status_code)
+        find_payload = {"query": fields["phrase"], "start_page": 1, "document_version": version}
+        found = self.client.post(endpoint + "/pdf/find", json=find_payload, headers=headers)
+        self.assertEqual(200, found.status_code)
+        self.assertEqual([3], [hit["page"] for hit in found.get_json()["hits"]])
+        self.assertIsNone(found.get_json()["next_page"])
+        self.assertTrue(found.get_json()["all_pages_have_text"])
+        state = ReadingStateStore(self.root).state(book_id, "admin")
+        self.assertEqual({"page": 2}, state["locator"])
+
+        changed = dict(fields, document_version="sha256:stale:v1")
+        self.assertEqual(409, self.client.post(endpoint, data=changed).status_code)
+        self.login("member")
+        self.assertEqual(200, self.client.get(endpoint).status_code)
+        self.store.update_metadata(book_id, author="admin", attributes={
+            "chat_attachment": {"visibility": "chat", "allowed_local_users": ["admin"]},
+        })
+        self.assertEqual(404, self.client.post(endpoint, data=fields).status_code)
+        self.assertEqual(404, self.client.post(endpoint + "/pdf/find", json=find_payload,
+                                               headers=headers).status_code)
+        self.assertEqual(404, self.client.get(source_url).status_code)
+        self.login("limited")
+        self.assertEqual(403, self.client.post(endpoint, data=fields).status_code)
+        self.assertIn(self.client.get(source_url).status_code, {403, 404})
+        self.assertEqual(403, self.client.post(endpoint + "/pdf/find", json=find_payload,
+                                               headers=headers).status_code)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_READER_MARK_BROWSER") == "1", "Reader browser CI only")
+    def test_document_search_to_reader_keyboard_unique_page_and_two_page_choice(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        documents = {}
+        for label, marks in (("Einmalig", {3}), ("Mehrdeutig", {2, 33})):
+            output = io.BytesIO()
+            pdf = canvas.Canvas(output)
+            terms = []
+            for number in range(1, max(marks) + 2):
+                text = label if number in marks else f"Ordinary text on page {number}"
+                terms.append(text)
+                pdf.drawString(40, 650, text)
+                pdf.showPage()
+            pdf.save()
+            item = self.document(f"{label}.pdf", output.getvalue())
+            book_id = item["document_id"]
+            item = self.store.get_document(book_id)
+            item["extracted_text"] = " ".join(terms)
+            item["text_extraction"] = {"source_sha256": item["sha256"], "status": "completed"}
+            self.store._save_document(item)
+            self.store._refresh_search_index(item)
+            ReadingStateStore(self.root).save_progress(book_id, "admin", {"page": 1}, 25, reader_version(item))
+            documents[label] = book_id
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    chromium = pw.chromium.launch()
+                    for width, language in ((390, "de"), (1280, "en")):
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name).value
+                        for term, book_id in documents.items():
+                            with self.subTest(width=width, term=term), chromium.new_context(
+                                viewport={"width": width, "height": 850}
+                            ) as context:
+                                context.add_cookies([{"name": cookie_name, "value": cookie, "url": origin}])
+                                page = context.new_page()
+                                writes = []
+                                page.on("request", lambda req: writes.append(req.url)
+                                        if req.method == "POST" and req.url.endswith("/progress") else None)
+                                page.goto(origin + f"/documents/search?q=text%3A{term}")
+                                target = page.locator("[data-document-search-reader]")
+                                expect(target).to_have_text("Im Reader suchen" if language == "de" else "Find in Reader")
+                                expect(page.locator("[data-document-search-excerpt] mark")).to_have_text(term)
+                                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                                target.focus()
+                                target.press("Enter")
+                                expect(page).to_have_url(origin + f"/documents/reader/{book_id}")
+                                hits = page.locator("[data-reader-find-results] li")
+                                page_field = page.locator("[data-reader-position]")
+                                if term == "Einmalig":
+                                    expect(hits).to_have_count(1)
+                                    expect(page_field).to_have_value("3")
+                                    expect(page.locator("[data-reader-find-preview] figcaption")).to_have_text(
+                                        "Seite 3" if language == "de" else "Page 3")
+                                else:
+                                    expect(hits).to_have_count(2)
+                                    expect(page_field).to_have_value("1")
+                                    hits.nth(1).locator("button").first.press("Enter")
+                                    expect(page_field).to_have_value("33")
+                                self.assertFalse(writes)
+                                page.go_back()
+                                expect(page.locator("[data-document-search-excerpt] mark")).to_have_text(term)
+                                self.assertEqual({"page": 1}, ReadingStateStore(self.root).state(
+                                    book_id, "admin")["locator"])
+                    chromium.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def highlight_pdf(self, extra_pages=0):
         output = io.BytesIO()
