@@ -248,8 +248,19 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
             page.goto(f"{self.base_url}/documents/{unknown_document['document_id']}")
             unknown_panel = page.locator("#document-preview")
             self.assertEqual(0, unknown_panel.locator("img, video, audio, iframe").count())
-            self.assertTrue(unknown_panel.locator("i.fa-file").is_visible())
-            self.assertTrue(unknown_panel.locator("a[download]").is_visible())
+            fallback = unknown_panel.get_by_role("status").filter(
+                has_text=re.compile(r"No image preview is available|keine Bildvorschau verfügbar"),
+            )
+            self.assertTrue(fallback.is_visible())
+            self.assertRegex(fallback.inner_text(), r"The original remains unchanged|Das Original bleibt unverändert")
+            download = unknown_panel.get_by_role(
+                "link", name=re.compile(r"^(Download original|Original herunterladen)$"),
+            )
+            self.assertTrue(download.is_visible())
+            self.assertIsNotNone(download.get_attribute("download"))
+            saved = context.request.get(download.evaluate("node => node.href"))
+            self.assertEqual(200, saved.status)
+            self.assertEqual(b"opaque payload", saved.body())
 
             archive_document = self.documents["archive"]
             page.goto(f"{self.base_url}/documents/{archive_document['document_id']}")

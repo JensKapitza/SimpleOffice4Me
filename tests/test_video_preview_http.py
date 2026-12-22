@@ -238,7 +238,7 @@ class VideoPreviewHttpTests(unittest.TestCase):
         fixtures = (
             ("voice.m4a", b"audio-placeholder", "<audio", "audio/mp4"),
             ("scan.pdf", b"%PDF-1.7-placeholder", "<iframe", "Download PDF"),
-            ("unknown.bin", b"unknown", "fa-file", "download=1"),
+            ("unknown.bin", b"unknown", "No image preview is available for this file type.", "download=1"),
         )
         for filename, payload, expected_markup, expected_link in fixtures:
             with self.subTest(filename=filename):
@@ -304,7 +304,9 @@ class VideoPreviewHttpTests(unittest.TestCase):
             # This fixture is added after migration and therefore has no object
             # in the V2 stores. The detail page must keep its safe pending state.
             self.assertNotIn("<img", pending_html)
-            self.assertIn("fa-file-image", pending_html)
+            self.assertIn('role="status"', pending_html)
+            self.assertRegex(pending_html, r"The preview is still being generated|No image preview is available")
+            self.assertIn("The original remains unchanged.", pending_html)
         self.assertIn("download=1", pending_html)
 
         from app.preview_service import PreviewService

@@ -159,8 +159,7 @@
     <p class="text-secondary mb-0" role="status">{{ 'Archive metadata could not be safely read. The original remains available.' if g.language == 'en' else 'Die Archivmetadaten konnten nicht sicher gelesen werden. Das Original bleibt verfügbar.' }}</p>
     {% endif %}
     {% else %}
-    <div class="d-flex align-items-center gap-3 text-secondary" role="status">
-      <i class="fas {{ preview.icon }} fa-3x" aria-hidden="true"></i>
+    <div class="text-secondary" role="status">
       <span>{% if preview.preview_status in ['pending', 'processing'] %}{{ 'The preview is still being generated.' if g.language == 'en' else 'Die Vorschau wird noch erstellt.' }}{% else %}{{ 'No image preview is available for this file type.' if g.language == 'en' else 'Für diesen Dateityp ist keine Bildvorschau verfügbar.' }}{% endif %} {{ 'The original remains unchanged.' if g.language == 'en' else 'Das Original bleibt unverändert.' }}</span>
     </div>
     {% endif %}
