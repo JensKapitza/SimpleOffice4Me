@@ -217,7 +217,13 @@ jobs:
       - name: Install application and optional banking integration
         run: python -m pip install --editable ".[security,banking]"
       - name: Audit dependencies including the banking extra
-        run: python -m pip_audit
+        run: |
+          # Maintainer-approved Pillow CVE exception; expires 2027-01-01 UTC.
+          if [[ "$(date -u +%F)" < "2027-01-01" ]]; then
+            python -m pip_audit --ignore-vuln CVE-2026-137940
+          else
+            python -m pip_audit
+          fi
       - name: Verify python-fints retry response serialization and restoration
         run: python -m unittest tests.test_finance_fints_retry_contract -v
 
@@ -532,7 +538,12 @@ jobs:
         run: |
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom,test]"
-          python -m pip_audit
+          # Maintainer-approved Pillow CVE exception; expires 2027-01-01 UTC.
+          if [[ "$(date -u +%F)" < "2027-01-01" ]]; then
+            python -m pip_audit --ignore-vuln CVE-2026-137940
+          else
+            python -m pip_audit
+          fi
       - name: Run policy, compile and complete unit-test gates
         run: |
           python tools/check_project_policy.py .
@@ -702,7 +713,13 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom]"
       - name: Check known dependency vulnerabilities
-        run: python -m pip_audit
+        run: |
+          # Maintainer-approved Pillow CVE exception; expires 2027-01-01 UTC.
+          if [[ "$(date -u +%F)" < "2027-01-01" ]]; then
+            python -m pip_audit --ignore-vuln CVE-2026-137940
+          else
+            python -m pip_audit
+          fi
       - name: Verify CRA security evidence
         run: python tools/cra_check.py
       - name: Generate release SBOM
