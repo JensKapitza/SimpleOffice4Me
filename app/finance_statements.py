@@ -240,6 +240,13 @@ def _csv_counterparty(source, columns, amount, account_iban):
 
 
 def parse_csv(raw: bytes) -> list[ParsedStatement]:
+    try:
+        return _parse_csv(raw)
+    except csv.Error as exc:
+        raise ValueError("CSV-Format ist ungültig") from exc
+
+
+def _parse_csv(raw: bytes) -> list[ParsedStatement]:
     text_value = _decode_text(raw)
     preamble, body = _csv_preamble_and_body(text_value)
     sample = body[:8192]
@@ -249,7 +256,7 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
         class Semi(csv.excel):
             delimiter = ";"
         dialect = Semi
-    reader = csv.DictReader(io.StringIO(body), dialect=dialect)
+    reader = csv.DictReader(io.StringIO(body), dialect=dialect, strict=True)
     if not reader.fieldnames:
         raise ValueError("CSV enthält keine Kopfzeile")
     columns = _csv_column_map(reader.fieldnames)

@@ -956,5 +956,33 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual(2, self.importer.commit(
             raw, "bounds.csv", "jens", account_id=self.account["account_id"])["created"])
 
+    def test_csv_rejects_unclosed_quoted_field_before_writes(self):
+        raw = (
+            "IBAN: DE89370400440532013000\n"
+            "Buchungstag;Betrag;Verwendungszweck\n"
+            "2026-09-01;10,00;Valid\n"
+            '2026-09-02;20,00;"open\n'
+            "2026-09-03;30,00;Third\n"
+        ).encode()
+        with self.assertRaisesRegex(ValueError, "CSV-Format"):
+            self.importer.preview(raw, "unclosed.csv", "jens")
+        with self.assertRaisesRegex(ValueError, "CSV-Format"):
+            self.importer.commit(raw, "unclosed.csv", "jens")
+        account_id = self.account["account_id"]
+        self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+        self.assertEqual([], self.store.statement_imports(account_id, "jens"))
+
+    def test_csv_preserves_valid_multiline_and_escaped_quotes(self):
+        raw = (
+            "Buchungstag;Betrag;Verwendungszweck\n"
+            '2026-09-01;10,00;"first\nsecond"\n'
+            '2026-09-02;20,00;"A ""B""; C"\n'
+        ).encode()
+        rows = parse_statement_bytes(raw, "quoted.csv")[0].transactions
+        self.assertEqual(["first second", 'A "B"; C'], [row["purpose"] for row in rows])
+        self.assertEqual(2, self.importer.commit(
+            raw, "quoted.csv", "jens", account_id=self.account["account_id"])["created"])
+
+
 if __name__ == "__main__":
     unittest.main()
