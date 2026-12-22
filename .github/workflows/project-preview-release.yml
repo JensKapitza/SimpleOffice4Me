@@ -161,6 +161,9 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable '.[security,sbom]'
           python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python tools/generate_sbom.py --browser-revision "$GITHUB_SHA" \
+            --output artifacts/browser-js-sbom.cdx.json --xml-output artifacts/browser-js-sbom.cdx.xml
           python -m json.tool artifacts/sbom.cdx.json >/dev/null
           validator="$RUNNER_TEMP/cyclonedx"
           curl --fail --location --retry 3 \
@@ -173,6 +176,10 @@ jobs:
             "$validator" validate --input-file "artifacts/sbom.cdx.$kind" --input-format "$kind" \
               --input-version v1_6 --fail-on-errors
             cp "artifacts/sbom.cdx.$kind" "release-files/SimpleOffice4Me-Preview-sbom.cdx.$kind"
+            test -s "artifacts/browser-js-sbom.cdx.$kind"
+            "$validator" validate --input-file "artifacts/browser-js-sbom.cdx.$kind" --input-format "$kind" \
+              --input-version v1_6 --fail-on-errors
+            cp "artifacts/browser-js-sbom.cdx.$kind" "release-files/SimpleOffice4Me-Preview-browser-js-sbom.cdx.$kind"
           done
 
       - name: Record the immutable container digest and file checksums
