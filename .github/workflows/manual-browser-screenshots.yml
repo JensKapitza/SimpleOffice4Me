@@ -276,7 +276,8 @@ jobs:
         run: |
           set -euo pipefail
           # Waitress runs as simpleoffice; the post-start fixtures must use that same owner.
-          fixture_ids="$(docker exec --user simpleoffice:simpleoffice simpleoffice-browser-peer-a python -c '
+          fixture_ids="$(docker exec --user simpleoffice:simpleoffice \
+            --env SIMPLEOFFICE_LOG_STDERR_ONLY=1 simpleoffice-browser-peer-a python -c '
           import os
           import pwd
           from app import app
