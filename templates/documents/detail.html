@@ -309,6 +309,7 @@
 <input type="hidden" name="folder" value="{{ folder }}">
 <button type="submit" class="btn btn-sm btn-outline-secondary" aria-label="{{ ('Remove assignment to ' + folder) if g.language == 'en' else ('Zuordnung zu ' + folder + ' entfernen') }}">{{ 'Remove' if g.language == 'en' else 'Entfernen' }}</button>
 </form></span>{% endfor %}</p>{% endif %}
+{% if feature_enabled('documents') %}<a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('documents.case_files', document=document.document_id) }}">{{ 'Link to a case' if g.language == 'en' else 'Einer Akte zuordnen' }}</a>{% endif %}
 <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('documents.smart_folders', assign_document_id=document.document_id) }}">{{ 'Assign folder / smart view logically (without moving)' if g.language == 'en' else 'Ordner / Smart View logisch zuordnen (ohne Verschieben)' }}</a>
 <a class="btn btn-sm btn-outline-secondary mt-2" href="{{ url_for('documents.smart_folders', move_document_id=document.document_id) }}">{{ 'Choose physical move destination' if g.language == 'en' else 'Physisches Verschiebeziel auswählen' }}</a>
 </div>
