@@ -4,6 +4,11 @@
   const IDLE_MS = 30000;
   const RESUME_TIMEOUT_MS = 5000;
   const WINDOW_MS = 32;
+  // A hint only after a sustained level condition while listening, so normal
+  // pauses between syllables never trigger guidance.
+  const HINT_QUIET_MS = 5000;
+  const HINT_LOUD_MS = 5000;
+  const LOUD_LEVEL = 70;
 
   // A relative display scale, not a calibrated sound pressure measurement.
   function levelPercent(rms) {
@@ -12,13 +17,19 @@
   }
 
   function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {},
-    scheduleTimeout = (callback, delay) => setTimeout(callback, delay), cancelTimeout = (id) => clearTimeout(id)}) {
-    let generation = 0, owned = null;
+    onHint = () => {}, scheduleTimeout = (callback, delay) => setTimeout(callback, delay), cancelTimeout = (id) => clearTimeout(id)}) {
+    let generation = 0, owned = null, hint = null;
     const stopTracks = (stream) => stream?.getTracks().forEach(track => track.stop());
+    function clearHint() {
+      if (hint === null) return;
+      hint = null;
+      onHint(null);
+    }
     function stop(reason = 'paused') {
       generation += 1;
       const session = owned;
       owned = null;
+      clearHint();
       if (!session) return false;
       session.cancelResume?.();
       session.cancelResume = null;
@@ -80,7 +91,7 @@
         // Deliberately no connection to context.destination or an audio element.
         source.connect(analyser);
         const filter = detector(mode, context.sampleRate);
-        let lastHit = clock(), lastRead = null, level = 0;
+        let lastHit = clock(), lastRead = null, level = 0, lastAudible = null, lastCalm = null;
         session.state = 'calibrating';
         onState(session.state);
 
@@ -95,10 +106,29 @@
               analyser.getFloatTimeDomainData(samples);
               const outcome = filter.process(samples, now);
               if (outcome.state === 'noisy') { stop('noisy'); return; }
-              if (outcome.state !== session.state) { session.state = outcome.state; onState(outcome.state); }
+              if (outcome.state !== session.state) {
+                session.state = outcome.state;
+                if (outcome.state === 'listening') {
+                  lastAudible = now;
+                  lastCalm = now;
+                  clearHint();
+                }
+                onState(outcome.state);
+              }
               if (measure && fresh()) {
                 const next = Math.max(levelPercent(measure(samples).rms), level - 4);
                 if (next !== level) { level = next; onLevel(level); }
+              }
+              if (measure && session.state === 'listening' && fresh()) {
+                if (level > 0) { lastAudible = now; if (hint === 'quiet') clearHint(); }
+                if (level < LOUD_LEVEL) { lastCalm = now; if (hint === 'loud') clearHint(); }
+                if (hint === null && lastAudible !== null && now - lastAudible >= HINT_QUIET_MS) {
+                  hint = 'quiet';
+                  onHint(hint);
+                } else if (hint === null && lastCalm !== null && now - lastCalm >= HINT_LOUD_MS) {
+                  hint = 'loud';
+                  onHint(hint);
+                }
               }
               if (outcome.hit && fresh()) { lastHit = now; onHit(); }
             } catch {
@@ -122,7 +152,7 @@
     const find = (name) => panel.querySelector(`[data-syll-mic-${name}]`);
     const controls = [...panel.querySelectorAll('[data-syll-mic-mode]')];
     const status = find('status'), review = find('review'), countLabel = find('count'), targetLabel = find('target');
-    const levelBox = find('level-box'), meter = find('level');
+    const levelBox = find('level-box'), meter = find('level'), hintEl = find('hint');
     const add = find('add'), subtract = find('subtract'), use = find('use'), pause = find('pause');
     const reasons = {
       permission: text('Bitte erlaube nur das Mikrofon.', 'Please allow the microphone only.'),
@@ -135,6 +165,11 @@
       noisy: text('Zu laut zum Starten. Mikrofon aus. Versuche es in einem ruhigen Moment oder tippe auf die Hände.', 'Too noisy to start. Microphone off. Try when it is quiet or tap the hands.'),
       idle: text('■ Mikrofon nach einer Pause aus. Du kannst es wieder einschalten.', '■ Microphone turned off after a pause. You can turn it on again.'),
       wrong: text('Die Zahl passt noch nicht. Du kannst sie ändern oder nochmal hören.', 'That count does not match yet. Change it or listen again.'),
+    };
+    // Guidance only, never an error: the child did nothing wrong.
+    const hints = {
+      quiet: text('Noch ganz leise hier. Sprich ein bisschen lauter – dann bewegt sich der Balken.', 'Still very quiet here. Speak a little louder – then the bar will move.'),
+      loud: text('Hier ist es gerade sehr laut. Versuch es in einem ruhigeren Moment – oder tippe einfach auf die Hände.', 'It is very loud here right now. Try again in a quieter moment – or just tap the hands.'),
     };
     let task = null, mode = '', value = 0;
     const supported = () => scope.isSecureContext && !!scope.navigator.mediaDevices?.getUserMedia &&
@@ -154,6 +189,7 @@
     function message(reason) {
       status.textContent = reasons[reason] || '';
       levelBox.hidden = !['calibrating', 'listening'].includes(reason);
+      if (hintEl) { hintEl.textContent = ''; hintEl.hidden = true; }
       render();
     }
     function change(by) {
@@ -172,6 +208,11 @@
       detector: scope.KidsSyllableSignal.createDetector,
       measure: scope.KidsSyllableSignal.frameFeatures,
       onLevel: (level) => { meter.value = level; },
+      onHint: (name) => {
+        if (!hintEl) return;
+        hintEl.textContent = name ? hints[name] : '';
+        hintEl.hidden = !name;
+      },
     });
 
     function setTask(replacement) {
