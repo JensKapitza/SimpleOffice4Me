@@ -50,6 +50,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends patchelf
           patchelf --version
+      - name: Install checked host build helpers for cryptography
+        if: matrix.package == 'cryptography'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: \
+            -r requirements-ci-android-cryptography-host.txt
+          python -c 'from cffi import FFI; FFI()'
       - name: Attempt Android ARM64 wheel build
         env:
           CIBW_PLATFORM: android

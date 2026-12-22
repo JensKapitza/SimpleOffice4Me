@@ -42,6 +42,19 @@ class AndroidNativeWheelsWorkflowTests(unittest.TestCase):
         self.assertIn("AArch64", link)
         self.assertLess(link.index("readelf -h"), link.index("patchelf --add-needed"))
 
+    def test_native_host_import_is_hash_locked_and_scoped(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-native-wheels.yml").read_text(encoding="utf-8")
+        install = workflow.split("- name: Install checked host build helpers for cryptography", 1)[1].split("- name:", 1)[0]
+        self.assertIn("if: matrix.package == 'cryptography'", install)
+        self.assertIn("--require-hashes --only-binary=:all:", install)
+        self.assertIn("from cffi import FFI; FFI()", install)
+        lock = (root / "requirements-ci-android-cryptography-host.txt").read_text(encoding="utf-8")
+        requirements = [line for line in lock.splitlines() if not line.startswith("#")]
+        self.assertEqual(len(requirements), 2)
+        for name, line in zip(("cffi", "pycparser"), requirements, strict=True):
+            self.assertRegex(line, rf"^{name}==[0-9.]+ --hash=sha256:[0-9a-f]{{64}}$")
+
 
 if __name__ == "__main__":
     unittest.main()
