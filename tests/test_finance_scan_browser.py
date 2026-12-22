@@ -140,7 +140,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         own_second = store.create_account({"name": "Konto B (Demo)"}, "owner")["account_id"]
         other = store.create_account({"name": "Fremdkonto (Demo)"}, "other")["account_id"]
         store.create_import_batch(own_second, {"source_name": "Nur-Konto-B.csv"}, "owner")
-        first, _ = store.create_import_batch(own, {"source_name": "Auszug-A.csv", "row_count": 1}, "owner")
+        first, _ = store.create_import_batch(own, {"source_type": "csv", "source_name": "Auszug-A.csv", "row_count": 1}, "owner")
         second, _ = store.create_import_batch(own, {"source_name": "Auszug-B.csv", "row_count": 1}, "owner")
         foreign, _ = store.create_import_batch(other, {"source_name": "Privat-Fremd.csv"}, "other")
         repeat, _ = store.create_import_batch(own, {"source_name": "Ueberlappend.csv", "row_count": 1}, "owner")
@@ -216,6 +216,12 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             )
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(1)
                             expect(bookings.locator("input[name=booking_import]")).to_have_value(first["batch_id"])
+                            detail = bookings.locator("#bank-booking-" + saved_rows[0]).locator("details")
+                            expect(detail.locator("[data-booking-origin]")).to_be_hidden()
+                            detail.locator("summary").press("Enter")
+                            expect(detail.locator("[data-booking-origin]")).to_be_visible()
+                            expect(detail.locator("[data-booking-origin]")).to_contain_text("Dateiimport (CSV)")
+                            expect(detail.locator("[data-booking-origin]")).to_contain_text("Auszug-A.csv")
                             page.goto(base + "?account_id=" + own + "&booking_import=" + repeat["batch_id"])
                             expect(bookings).to_contain_text("Keine in diesem Import neu gespeicherten Buchungen")
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)

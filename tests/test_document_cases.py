@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import re
 from pathlib import Path
 import tempfile
 import threading
@@ -334,6 +335,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                 with ZipFile(download.path()) as archive:
                                     self.assertEqual(["rechnung-a.txt"], archive.namelist())
                                     self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+                                self._verify_keyboard_upload_shared_between_cases(
+                                    page, expect, language, download_button,
+                                )
                                 self.assertLessEqual(page.locator("body").evaluate("(body) => body.scrollWidth"),
                                                      width + 2)
                             finally:
@@ -342,3 +346,82 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
+
+    def _verify_keyboard_upload_shared_between_cases(self, page, expect, language, download_button):
+        """Upload once through the actual case form and export that same original twice."""
+        de = language == "de"
+        filename = f"synthetic-case-upload-{language}.txt"
+        payload = f"one synthetic case original: {language}\n".encode()
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        before = {item["document_id"] for item in store.list_documents()}
+
+        file_input = page.get_by_label("Datei zum Importieren" if de else "File to import", exact=True)
+        expect(file_input).to_have_attribute("type", "file")
+        file_input.focus()
+        expect(file_input).to_be_focused()
+        with page.expect_file_chooser() as picker:
+            page.keyboard.press("Enter")
+        picker.value.set_files({"name": filename, "mimeType": "text/plain", "buffer": payload})
+        submit = page.get_by_role("button", name=(
+            "Datei in diese Akte hochladen" if de else "Upload file to this case"
+        ), exact=True)
+        file_input.focus()
+        # Field help may add one focus stop, without changing the order of the form controls.
+        for _ in range(3):
+            page.keyboard.press("Tab")
+            if submit.evaluate("(element) => document.activeElement === element"):
+                break
+        expect(submit).to_be_focused()
+        page.keyboard.press("Enter")
+
+        first = page.locator("[data-case-member]").filter(has_text=filename)
+        expect(first).to_have_count(1)
+        expect(first.get_by_role("link", name=re.compile(re.escape(filename)))).to_be_visible()
+        saved_id = first.locator('input[name="document_ids"]').input_value()
+        self.assertTrue(saved_id)
+        self.assertNotIn(saved_id, before)
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), store.get_document(saved_id)["sha256"])
+        with page.expect_download() as downloaded:
+            download_button.press("Enter")
+        self.assertEqual(f"Testakte {language}.zip", downloaded.value.suggested_filename)
+        with ZipFile(downloaded.value.path()) as archive:
+            self.assertCountEqual(["rechnung-a.txt", filename], archive.namelist())
+            self.assertEqual(payload, archive.read(filename))
+            self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+
+        second_title = f"Zweite Testakte {language}"
+        name = page.locator("#case-title")
+        name.fill(second_title)
+        name.press("Tab")
+        page.keyboard.press("Enter")
+        expect(page.locator("#case-file-heading")).to_have_text(second_title)
+        find = page.locator("#case-filter")
+        find.fill(filename)
+        find.press("Enter")
+        row = page.locator("[data-case-candidate]")
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text(filename)
+        checkbox = row.get_by_role("checkbox")
+        expect(checkbox).to_have_value(saved_id)
+        checkbox.press("Space")
+        expect(checkbox).to_be_checked()
+        checkbox.press("Tab")
+        # Same field help tab stop as the existing case-link keyboard test.
+        page.keyboard.press("Tab")
+        link = page.get_by_role("button", name=(
+            "Ausgewählte Dokumente verknüpfen" if de else "Link selected documents"
+        ), exact=True)
+        expect(link).to_be_focused()
+        page.keyboard.press("Enter")
+        second = page.locator("[data-case-member]")
+        expect(second).to_have_count(1)
+        expect(second).to_contain_text(filename)
+        self.assertEqual(saved_id, second.locator('input[name="document_ids"]').input_value())
+        with page.expect_download() as downloaded:
+            download_button.press("Enter")
+        self.assertEqual(second_title + ".zip", downloaded.value.suggested_filename)
+        with ZipFile(downloaded.value.path()) as archive:
+            self.assertEqual([filename], archive.namelist())
+            self.assertEqual(payload, archive.read(filename))
+        after = {item["document_id"] for item in store.list_documents()}
+        self.assertEqual(before | {saved_id}, after)
