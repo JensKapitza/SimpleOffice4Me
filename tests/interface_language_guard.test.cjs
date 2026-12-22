@@ -148,3 +148,31 @@ test("language choice waits for an already active inventory save", async () => {
   assert.equal(view.posts.length, 1);
   assert.equal(view.reloads, 1);
 });
+
+test("a late failed language change preserves edits and offers a retry without a reload", async () => {
+  const template = fs.readFileSync(path.join(__dirname, "../templates/documents/nav.html"), "utf8");
+  const hint = template.split("\n").find(line => line.includes("data-interface-language-error"));
+  assert.ok(hint);
+  assert.match(hint, /Finish any unsaved edits, then try changing the language again/);
+  assert.match(hint, /Schließe erst offene Änderungen ab und versuche dann erneut/);
+  assert.doesNotMatch(hint, /reload|lade die seite neu/i);
+
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  const view = exercise(bundle, {response});
+  const attempt = view.submit([]);
+  assert.equal(view.posts.length, 1);
+  const draft = {amount: "24.90", file: "synthetic.pdf"};
+  view.setDirty([draft]);
+  finish({status: 503});
+
+  assert.equal(await attempt, true);
+  assert.equal(view.reloads, 0);
+  assert.equal(view.error.hidden, false);
+  assert.equal(view.saved.hidden, true);
+  assert.deepEqual(draft, {amount: "24.90", file: "synthetic.pdf"});
+  assert.equal(view.form.getAttribute("aria-busy"), undefined);
+  assert.equal(await view.submit([draft]), true);
+  assert.equal(view.posts.length, 1);
+  assert.equal(view.pending.hidden, false);
+});
