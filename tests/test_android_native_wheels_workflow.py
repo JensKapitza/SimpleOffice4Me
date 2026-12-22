@@ -27,6 +27,19 @@ class AndroidNativeWheelsWorkflowTests(unittest.TestCase):
         self.assertIn("command -v patchelf", link_step)
         self.assertNotIn("apt-get", link_step)
 
+    def test_android_target_reaches_maturin_and_is_verified(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-native-wheels.yml").read_text(
+            encoding="utf-8",
+        )
+        crypto = workflow.split('if [[ "$PACKAGE_NAME" == cryptography ]]; then', 1)[1].split("            fi", 1)[0]
+        link = workflow.split("- name: Link cryptography extension to Android libpython", 1)[1].split("- name:", 1)[0]
+        self.assertIn("CIBW_CONFIG_SETTINGS_ANDROID", crypto)
+        self.assertIn('build-args="--target aarch64-linux-android"', crypto)
+        self.assertIn('readelf -h "$extension"', link)
+        self.assertIn("AArch64", link)
+        self.assertLess(link.index("readelf -h"), link.index("patchelf --add-needed"))
+
 
 if __name__ == "__main__":
     unittest.main()

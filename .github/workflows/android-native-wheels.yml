@@ -149,6 +149,9 @@ jobs:
               export CIBW_ENVIRONMENT_ANDROID="ARGON2_CFFI_USE_SSE2=0"
             fi
             if [[ "$PACKAGE_NAME" == cryptography ]]; then
+              # Pass the target directly to maturin; its PEP 517 backend can
+              # otherwise use the Linux runner even with CARGO_BUILD_TARGET.
+              export CIBW_CONFIG_SETTINGS_ANDROID='build-args="--target aarch64-linux-android"'
               # cibuildwheel exposes the Android CPython headers under
               # prefix/include/python3.14. Rust's cc crate reads the target-
               # specific CFLAGS variable, not the general CFLAGS setting.
@@ -248,6 +251,41 @@ jobs:
             exit 1
           fi
           extension="${extensions[0]}"
+          LC_ALL=C readelf -h "$extension" | grep -Eq 'Machine:[[:space:]]+AArch64[[:space:]]*          patchelf --add-needed libpython3.14.so "$extension"
+          readelf -d "$extension" | grep -F 'Shared library: [libpython3.14.so]'
+          rm "$wheel_file"
+          wheel_root="$(find unpacked-wheel -mindepth 1 -maxdepth 1 -type d -print -quit)"
+          python -m wheel pack "$wheel_root" --dest-dir wheelhouse
+          test -n "$(find wheelhouse -name 'cryptography-*.whl' -print -quit)"
+
+      - name: Verify resulting Android wheels
+        env:
+          PACKAGE_SPEC: ${{ matrix.package }}==${{ matrix.version }}
+          PACKAGE_NAME: ${{ matrix.package }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$(find wheelhouse -name '*.whl' -print -quit)"
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from tools.check_chaquopy_wheels import compatible_wheels
+          package, version = os.environ["PACKAGE_SPEC"].split("==", 1)
+          html = "".join(f'<a href="{wheel.name}">wheel</a>' for wheel in Path("wheelhouse").glob("*.whl"))
+          if not compatible_wheels(html, package, version, "3.14", "arm64-v8a"):
+              raise SystemExit(f"No compatible Android ARM64 Python 3.14 wheel built for {package}=={version}")
+          PY
+          (cd wheelhouse && sha256sum *.whl > "${PACKAGE_NAME}-SHA256SUMS")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-cp314-arm64-${{ matrix.package }}-wheel
+          path: |
+            wheelhouse/*.whl
+            wheelhouse/${{ matrix.package }}-SHA256SUMS
+          if-no-files-found: ignore
+          retention-days: 7
+
           patchelf --add-needed libpython3.14.so "$extension"
           readelf -d "$extension" | grep -F 'Shared library: [libpython3.14.so]'
           rm "$wheel_file"
