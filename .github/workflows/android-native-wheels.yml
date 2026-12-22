@@ -149,9 +149,11 @@ jobs:
               export CIBW_ENVIRONMENT_ANDROID="ARGON2_CFFI_USE_SSE2=0"
             fi
             if [[ "$PACKAGE_NAME" == cryptography ]]; then
-              # Pass the target directly to maturin; its PEP 517 backend can
-              # otherwise use the Linux runner even with CARGO_BUILD_TARGET.
-              export CIBW_CONFIG_SETTINGS_ANDROID='build-args="--target aarch64-linux-android"'
+              # The Android crossenv reports Android even though it runs on
+              # the host. Maturin separately probes a real runner interpreter
+              # and reads the target CPython ABI from PYO3_CROSS_LIB_DIR.
+              maturin_host_python="$(python -c 'import platform, sys; assert platform.system() == "Linux"; print(sys.executable)')"
+              export CIBW_CONFIG_SETTINGS_ANDROID="build-args=\"--target aarch64-linux-android --interpreter $maturin_host_python\""
               # cibuildwheel exposes the Android CPython headers under
               # prefix/include/python3.14. Rust's cc crate reads the target-
               # specific CFLAGS variable, not the general CFLAGS setting.

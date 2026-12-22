@@ -35,7 +35,9 @@ class AndroidNativeWheelsWorkflowTests(unittest.TestCase):
         crypto = workflow.split('if [[ "$PACKAGE_NAME" == cryptography ]]; then', 1)[1].split("            fi", 1)[0]
         link = workflow.split("- name: Link cryptography extension to Android libpython", 1)[1].split("- name:", 1)[0]
         self.assertIn("CIBW_CONFIG_SETTINGS_ANDROID", crypto)
-        self.assertIn('build-args="--target aarch64-linux-android"', crypto)
+        self.assertIn("sys.executable", crypto)
+        self.assertIn('--target aarch64-linux-android --interpreter $maturin_host_python', crypto)
+        self.assertIn('platform.system() == "Linux"', crypto)
         self.assertIn('readelf -h "$extension"', link)
         self.assertIn("AArch64", link)
         self.assertLess(link.index("readelf -h"), link.index("patchelf --add-needed"))
