@@ -235,6 +235,110 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertEqual([1000], [row['allocated_cents'] for row in matches])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
 
+    def test_read_only_partial_receipt_keeps_filtered_page_and_current_document_access(self):
+        from bs4 import BeautifulSoup
+        from io import BytesIO
+        from urllib.parse import parse_qs, urlencode, urlsplit
+
+        from app.document_store import DocumentStore
+        from app.eur_store import EurReceiptStore
+        from tests.finance_scan_fixtures import sample_pdf
+
+        owner = "match-user"  # setUp creates an ordinary, non-admin account.
+        account_id = self.account["account_id"]
+        finance = "/documents/business/bookkeeping/finances"
+        batch, _ = self.store.create_import_batch(
+            account_id, {"source_name": "Auszug-Nur-Lesen.csv", "row_count": 101}, owner,
+        )
+        common = {
+            "account_id": account_id, "import_batch_id": batch["batch_id"],
+            "counterparty_name": "Synthetische Sammelzahlung",
+        }
+        target, _ = self.store.import_bank_transaction({
+            **common, "booking_date": "2026-10-02", "amount_cents": -2490,
+            "bank_transaction_id": "read-only-target",
+        }, owner)
+        for i in range(100):
+            self.store.import_bank_transaction({
+                **common, "booking_date": "2026-10-03", "amount_cents": -(100 + i),
+                "bank_transaction_id": f"read-only-filler-{i}",
+            }, owner)
+
+        payload = sample_pdf()
+        receipt, created = EurReceiptStore(self.root).create_from_upload({
+            "direction": "expense", "party": "Nur-Lesen Demo", "receipt_date": "2026-10-02",
+            "receipt_number": "READONLY-10", "payment_method": "card", "category": "Test",
+            "business_purpose": "Synthetischer Teilbeleg", "gross": "10.00", "vat_rate": "0",
+        }, BytesIO(payload), "Demo-Nur-Lesen.pdf", owner, max_bytes=1024 * 1024)
+        self.assertTrue(created)
+        tx_id = target["transaction_id"]
+        self.store.confirm_transaction_match(tx_id, "eur_receipt", receipt["receipt_id"], owner,
+                                             allocated_cents=1000)
+        matches_before = self.store.transaction_matches(tx_id, owner)
+        booking_before = self.store.bank_transaction(tx_id, owner)
+        allocation_before = self.store.transaction_match_allocation(tx_id, owner)
+
+        def get_page(href):
+            response = self.client.get(href)
+            self.assertEqual(200, response.status_code)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            return BeautifulSoup(response.data, "html.parser")
+
+        overview = get_page(finance)
+        account_link = overview.select_one("#finance-accounts a[href*='show_statements=1']")
+        statements = get_page(account_link["href"])
+        imports = statements.select_one("#statement-imports[open]")
+        self.assertIn("Auszug-Nur-Lesen.csv", imports.get_text(" ", strip=True))
+        import_url = urlsplit(imports.select_one("a[href*='booking_import=']")["href"])
+        self.assertEqual([batch["batch_id"]], parse_qs(import_url.query)["booking_import"])
+        period = {"booking_from": "2026-10-01", "booking_to": "2026-10-31"}
+        first_page = get_page(import_url.path + "?" + import_url.query + "&" + urlencode(period))
+        second_page_url = first_page.select_one("#bank-bookings a[rel=next]")["href"]
+        row_id = "bank-booking-" + tx_id
+        row = get_page(second_page_url).find(id=row_id)
+        match_url = row.find("a", string="Zuordnen")["href"]
+        page = get_page(match_url)
+        allocation_text = "Zahlungsbetrag: 24,90 · bereits zugeordnet: 10,00 · offen: 14,90"
+        self.assertEqual(allocation_text, page.select_one("[data-allocation-summary]").get_text(" ", strip=True))
+        confirmed = page.select_one("[data-confirmed-match]")
+        self.assertIn("READONLY-10", confirmed.get_text(" ", strip=True))
+        self.assertIn("10,00 EUR", confirmed.get_text(" ", strip=True))
+        download = confirmed.find("a", string="Originalbeleg herunterladen")["href"]
+        with self.client.get(download) as allowed:
+            self.assertEqual(200, allowed.status_code)
+            self.assertEqual(payload, allowed.data)
+            self.assertIn("Demo-Nur-Lesen.pdf", allowed.headers["Content-Disposition"])
+        back = page.find("a", string=lambda text: text and "Zurück zu den Buchungen" in text)["href"]
+        parsed = urlsplit(back)
+        self.assertEqual(row_id, parsed.fragment)
+        self.assertEqual({key: [value] for key, value in {
+            **period, "account_id": account_id, "booking_import": batch["batch_id"], "booking_page": "2",
+        }.items()}, parse_qs(parsed.query))
+        self.assertIsNotNone(get_page(back).find(id=row_id))
+
+        # Change only the test original's canonical visibility, not the receipt or allocation.
+        DocumentStore(self.root).set_attribute(receipt["document_id"], "chat_attachment", {
+            "visibility": "chat", "allowed_local_users": ["other-test-user"],
+        }, owner)
+        denied_page = get_page(match_url)
+        self.assertEqual(allocation_text, denied_page.select_one("[data-allocation-summary]").get_text(" ", strip=True))
+        denied_confirmed = denied_page.select_one("[data-confirmed-match]")
+        self.assertIn("Belegdetails nicht verfügbar", denied_confirmed.get_text(" ", strip=True))
+        self.assertIsNone(denied_confirmed.find("a"))
+        for hidden in ("Demo-Nur-Lesen.pdf", "READONLY-10", "Nur-Lesen Demo",
+                       receipt["document_id"], receipt["receipt_id"]):
+            self.assertNotIn(hidden, str(denied_page))
+        with self.client.get(download) as denied:
+            self.assertEqual(404, denied.status_code)
+            self.assertNotIn("Content-Disposition", denied.headers)
+            self.assertNotEqual(payload, denied.data)
+        self.assertEqual(back, denied_page.find(
+            "a", string=lambda text: text and "Zurück zu den Buchungen" in text)["href"])
+        self.assertIsNotNone(get_page(back).find(id=row_id))
+        self.assertEqual(booking_before, self.store.bank_transaction(tx_id, owner))
+        self.assertEqual(matches_before, self.store.transaction_matches(tx_id, owner))
+        self.assertEqual(allocation_before, self.store.transaction_match_allocation(tx_id, owner))
+
     def test_receipt_choices_keep_original_gross_distinct_from_capped_amount(self):
         from bs4 import BeautifulSoup
         from io import BytesIO
