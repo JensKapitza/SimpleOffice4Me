@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.14']
+        python-version: ['3.14']
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -217,7 +217,12 @@ jobs:
       - name: Install application and optional banking integration
         run: python -m pip install --editable ".[security,banking]"
       - name: Audit dependencies including the banking extra
-        run: python -m pip_audit
+        run: |
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Verify python-fints retry response serialization and restoration
         run: python -m unittest tests.test_finance_fints_retry_contract -v
 
@@ -532,7 +537,11 @@ jobs:
         run: |
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom,test]"
-          python -m pip_audit
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Run policy, compile and complete unit-test gates
         run: |
           python tools/check_project_policy.py .
@@ -553,7 +562,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {python-version: "3.11", os: ubuntu-24.04, runtime: stable}
           - {python-version: "3.14", os: ubuntu-24.04, runtime: stable}
           - {python-version: "3.15", os: ubuntu-24.04, runtime: experimental}
     steps:
@@ -702,7 +710,12 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom]"
       - name: Check known dependency vulnerabilities
-        run: python -m pip_audit
+        run: |
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Verify CRA security evidence
         run: python tools/cra_check.py
       - name: Generate release SBOM

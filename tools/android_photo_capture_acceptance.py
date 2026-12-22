@@ -15,6 +15,7 @@ ORIGIN = "http://127.0.0.1:8765"
 CAPTURE = ORIGIN + "/inventory/capture"
 SNAPSHOT = ORIGIN + "/documents/images"
 PHOTO_UPLOAD = ORIGIN + "/documents/photos/upload"
+STATEMENT_SAMPLE = ORIGIN + "/documents/business/bookkeeping/finances/statements/scan-sample"
 COMPONENT = re.compile(r"\b([\w.]+)/([\w.$]+)\b")
 FOREGROUND = re.compile(r"\b(?:mResumedActivity|topResumedActivity)\b")
 GALLERY_PACKAGES = {
@@ -180,6 +181,8 @@ def verify_snapshot_save(page, serial, cameras, requests):
 
 
 def verify(page, serial):
+    if not re.fullmatch(r"emulator-\d+", serial or ""):
+        raise AssertionError("The camera probe requires a disposable Android emulator")
     handlers = _adb("shell", "cmd", "package", "query-activities", "--brief", "-a",
                     "android.media.action.IMAGE_CAPTURE", serial=serial, timeout=5)
     cameras = {match[1] for match in COMPONENT.finditer(handlers)} - (GALLERY_PACKAGES | {APP, "android"})
@@ -193,7 +196,7 @@ def verify(page, serial):
     requests = []
 
     def record(request):
-        if request.method == "POST" and request.url.startswith((CAPTURE, PHOTO_UPLOAD)):
+        if request.method == "POST" and request.url.startswith((CAPTURE, PHOTO_UPLOAD, STATEMENT_SAMPLE)):
             requests.append(True)
 
     page.on("request", record)
@@ -219,6 +222,40 @@ def verify(page, serial):
             wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the snapshot")
         assert page.url == SNAPSHOT and not requests, "Cancel uploaded a photo or changed the image page"
         assert not page.locator("#photo-snapshot-submit").is_enabled(), "Cancel enabled save without a still"
+        page.goto(STATEMENT_SAMPLE, wait_until="load")
+        page.wait_for_url(STATEMENT_SAMPLE)
+        page.locator("#scan-camera-open").click(timeout=15000)
+        wait_for_foreground(serial, cameras, "its camera app from the statement sample page")
+        _adb("shell", "input", "keyevent", "KEYCODE_BACK", serial=serial, timeout=5)
+        wait_for_foreground(serial, {APP}, "SimpleOffice after cancelling the statement photo")
+        assert page.url == STATEMENT_SAMPLE and not requests, "Cancel uploaded a statement photo"
+        assert not page.locator("#scan-camera-preview").is_enabled(), "Cancel enabled statement analysis without a photo"
+
+        def focused_statement_camera():
+            return focused_package(_adb("shell", "dumpsys", "window", "displays", serial=serial, timeout=5))
+
+        # Confirm a real virtual-camera still, but leave analysis to an explicit
+        # separate action. The browser test exercises that submit with a known JPEG.
+        from playwright.sync_api import expect
+
+        page.locator("#scan-camera-open").click(timeout=15000)
+        wait_for_foreground(serial, cameras, "its camera app for a statement still")
+        tap_camera_control(serial, focused_statement_camera, cameras, SHUTTER_IDS)
+        tap_camera_control(serial, focused_statement_camera, cameras, CONFIRM_IDS)
+        wait_for_foreground(serial, {APP}, "SimpleOffice after statement camera confirmation")
+        expect(page.locator("#scan-camera-image")).to_be_visible(timeout=15000)
+        expect(page.locator("#scan-camera-preview")).to_be_enabled()
+        assert page.locator("#scan-camera-photo").evaluate(
+            "e => e.files.length === 1 && e.files[0].size > 0"
+        ), "Statement camera returned no usable still"
+        assert not requests, "Selecting a statement photo uploaded before Analyse"
+        print("simpleoffice_android_statement_snapshot_preview=pass", flush=True)
+        page.goto(SNAPSHOT, wait_until="load")
+        page.wait_for_url(SNAPSHOT)
         verify_snapshot_save(page, serial, cameras, requests)
     finally:
         page.remove_listener("request", record)
+        try:
+            _adb("shell", "rm", "-f", CAMERA_UI_DUMP, serial=serial, timeout=5)
+        except (CalledProcessError, TimeoutExpired):
+            pass  # The disposable emulator is removed irrespective of the result.

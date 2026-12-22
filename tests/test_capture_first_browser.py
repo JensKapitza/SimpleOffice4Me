@@ -73,6 +73,71 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                 with self.subTest(platform=label):
                     self._exercise_capture(browser_type, device_options, index)
 
+    def test_statement_photo_waits_for_explicit_preview_at_phone_width(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.finance_scan_sample import ScanSample
+
+        path = "/documents/business/bookkeeping/finances/statements/scan-sample"
+        url = self.base_url + path
+        jpeg = self._jpeg_bytes(45)
+        with patch("app.finance_scan_sample.render_scan_photo") as reader, sync_playwright() as playwright:
+            reader.return_value = ScanSample(1, "", 12, 12, (), ())
+            browser = playwright.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_TEST_CHROMIUM") or None)
+            try:
+                with browser.new_context(viewport={"width": 390, "height": 850}) as context:
+                    context.add_cookies([{
+                        "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                        "value": self.cookie, "url": self.base_url,
+                    }])
+                    page = context.new_page()
+                    requests = []
+                    page.on("request", lambda request: requests.append(request.url)
+                            if request.method == "POST" and request.url == url else None)
+                    page.goto(url)
+                    camera = page.locator("#scan-camera-open")
+                    submit = page.locator("#scan-camera-preview")
+                    still = page.locator("#scan-camera-image")
+                    expect(camera).to_be_visible()
+                    expect(submit).to_be_disabled()
+                    expect(still).to_be_hidden()
+                    self.assertEqual("CANVAS", still.evaluate("e => e.tagName"))
+                    # Reject an ordinary non-image even if the chooser reports image/jpeg.
+                    page.locator("#scan-camera-photo").set_input_files({
+                        "name": "unreadable.jpg", "mimeType": "image/jpeg", "buffer": b"not a photo",
+                    })
+                    expect(page.locator("#scan-camera-status")).not_to_have_text("")
+                    expect(still).to_be_hidden()
+                    expect(submit).to_be_disabled()
+                    self.assertEqual([], requests)
+                    # Inject a still through the browser chooser, not via a live camera.
+                    with page.expect_file_chooser() as requested:
+                        camera.press("Enter")
+                    requested.value.set_files({
+                        "name": "synthetic-statement.jpg", "mimeType": "image/jpeg", "buffer": jpeg,
+                    })
+                    expect(still).to_be_visible()
+                    expect(submit).to_be_enabled()
+                    self.assertEqual([], requests)
+                    reader.assert_not_called()
+                    with page.expect_response(lambda response: response.url == url
+                                              and response.request.method == "POST") as submitted:
+                        submit.press("Enter")
+                    result = submitted.value
+                    self.assertEqual(200, result.status)
+                    cache_directives = {
+                        field.strip().split("=", 1)[0].lower()
+                        for field in result.headers.get("cache-control", "").split(",")
+                    }
+                    self.assertIn("no-store", cache_directives)
+                    self.assertNotIn("public", cache_directives)
+                    expect(page.get_by_text(re.compile(r"Quelle: Foto|Source: photo"))).to_be_visible()
+                    self.assertEqual([url], requests)
+                    reader.assert_called_once()
+                    self.assertEqual(jpeg, reader.call_args.args[0])
+                    self.assertFalse(any(self.root.rglob("synthetic-statement.jpg")))
+            finally:
+                browser.close()
+
     def test_dashboard_book_entry_opens_the_matching_capture_workflows(self):
         from playwright.sync_api import expect, sync_playwright
 
