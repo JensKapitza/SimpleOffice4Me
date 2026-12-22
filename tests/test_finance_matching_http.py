@@ -103,6 +103,78 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
                                              headers={'X-CSRF-Token': 'm' * 40}).status_code)
         self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
 
+    def test_bank_booking_shows_only_verified_saved_origin_on_selected_page(self):
+        from bs4 import BeautifulSoup
+        from app.finance_fints import normalize_transaction
+
+        owner = "match-user"
+        account_id = self.account["account_id"]
+        dates = {"booking_from": "2026-10-01", "booking_to": "2026-10-31"}
+        overview = "/documents/business/bookkeeping/finances"
+        old, _ = self.store.create_import_batch(
+            account_id, {"source_type": "csv", "source_name": "Aelterer-Auszug.csv"}, owner,
+        )
+        with self.store._db() as db:
+            db.execute("UPDATE finance_import_batch SET imported_at=1 WHERE batch_id=?", (old["batch_id"],))
+        for i in range(25):
+            self.store.create_import_batch(account_id, {"source_name": f"Neuer-Auszug-{i}"}, owner)
+        unknown, _ = self.store.create_import_batch(
+            account_id, {"source_type": "unrecognized", "source_name": "Kein-Beweis.xml"}, owner,
+        )
+        foreign_account = self.store.create_account({"name": "Fremdes Konto"}, "other")["account_id"]
+        foreign, _ = self.store.create_import_batch(
+            foreign_account, {"source_type": "mt940", "source_name": "Privat-Fremd.mt940"}, "other",
+        )
+
+        def transaction(key, amount, batch="", raw=None):
+            row, _ = self.store.import_bank_transaction({
+                "account_id": account_id, "booking_date": "2026-10-03", "amount_cents": amount,
+                "import_batch_id": batch, "raw": raw or {}, "bank_transaction_id": key,
+            }, owner)
+            return row["transaction_id"]
+
+        csv_id = transaction("demo-csv", -111, old["batch_id"], {"source": "fints"})
+        normalized = normalize_transaction({
+            "amount": "2.22", "currency": "EUR", "date": "2026-10-04", "transaction_id": "demo-fints",
+        })
+        digital, _ = self.store.import_bank_transaction({**normalized, "account_id": account_id}, owner)
+        unknown_id = transaction("demo-unknown-batch", -333, unknown["batch_id"], normalized["raw"])
+        missing_id = transaction("demo-no-origin", -444, raw={"source": "fints"})
+
+        def get_page(query):
+            response = self.client.get(overview, query_string=query)
+            self.assertEqual(200, response.status_code)
+            self.assertIn("no-store", response.headers["Cache-Control"])
+            return BeautifulSoup(response.data, "html.parser")
+
+        def origin(page, tx_id):
+            element = page.select_one(f"#bank-booking-{tx_id} [data-booking-origin]")
+            self.assertIsNotNone(element)
+            self.assertIsNone(element.find("a"))
+            return " ".join(element.get_text(" ", strip=True).split())
+
+        self.assertNotIn(old["batch_id"], {
+            row["batch_id"] for row in self.store.statement_imports(account_id, owner)
+        })
+        page = get_page({"account_id": account_id, **dates})
+        self.assertEqual("Dateiimport (CSV) · Aelterer-Auszug.csv", origin(page, csv_id))
+        self.assertEqual("Digitaler Bankabruf (FinTS)", origin(page, digital["transaction_id"]))
+        for tx_id in (unknown_id, missing_id):
+            self.assertEqual("Quelle nicht hinterlegt", origin(page, tx_id))
+        self.assertNotIn("Privat-Fremd.mt940", str(page))
+        filtered = get_page({"account_id": account_id, "booking_import": old["batch_id"], **dates})
+        self.assertEqual("Dateiimport (CSV) · Aelterer-Auszug.csv", origin(filtered, csv_id))
+        self.assertIsNone(filtered.select_one(f"#bank-booking-{digital['transaction_id']}"))
+        denied = get_page({"account_id": account_id, "booking_import": foreign["batch_id"], **dates})
+        self.assertEqual([], denied.select("[data-booking-origin]"))
+        self.assertNotIn("Privat-Fremd.mt940", str(denied))
+        foreign_page = get_page({"account_id": foreign_account})
+        self.assertEqual([], foreign_page.select("[data-booking-origin]"))
+        self.assertNotIn("Privat-Fremd.mt940", str(foreign_page))
+        # Binding only candidate IDs must still enforce account and owner scope.
+        self.assertEqual({}, self.store.booking_import_origins(account_id, owner, {foreign["batch_id"]}))
+        self.assertEqual({}, self.store.booking_import_origins(foreign_account, owner, {foreign["batch_id"]}))
+
     def test_return_preserves_date_filters_when_the_booking_moves_to_another_page(self):
         from bs4 import BeautifulSoup
         from urllib.parse import parse_qs, urlsplit
