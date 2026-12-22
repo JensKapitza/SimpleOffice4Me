@@ -280,6 +280,20 @@ def main() -> int:
                 if page.url != current_view or page.locator("html").get_attribute("lang") != code:
                     raise AssertionError("Language switch did not reload the same URL with the selected language")
 
+            activity_id = os.environ.get("BROWSER_ACTIVITY_FIXTURE_ID", "")
+            if activity_id:
+                activity_url = f"{BASE_URL}/documents/projects/{activity_id}/activity"
+                page.set_viewport_size({"width": 320, "height": 700})
+                page.goto(activity_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(activity_url)
+                for title, label in (("Browser fixture issue", "Issue"), ("Browser fixture wiki", "Wiki")):
+                    row = page.locator(".project-activity-row").filter(has_text=title)
+                    expect(row.locator("[data-activity-kind]")).to_be_visible()
+                    expect(row.locator("[data-activity-kind]")).to_have_text(label)
+                    expect(row.get_by_role("link", name="Öffnen")).to_be_visible()
+                write_html_snapshot(page, "Project activity fixture", "fixture", summary, failures)
+                frontier.enqueue({"href": activity_url, "label": "Project activity fixture", "source": "fixture"})
+
             # A paused language change must not submit or clear an unsaved receipt.
             page.set_viewport_size({"width": 390, "height": 844})
             receipt_url = f"{BASE_URL}/documents/accounting/receipts?language-guard-smoke=1"

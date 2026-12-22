@@ -336,3 +336,66 @@ class FontAwesomeFallbackBrowserTests(unittest.TestCase):
                     ))
                     saved.press("Enter")
                     expect(page).to_have_url(f"{origin}/vault/fixture/saved")
+
+    def test_project_activity_types_and_links_stay_visible_without_font_awesome(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        renderer = Environment(
+            loader=ChoiceLoader([
+                DictLoader({
+                    "layout.html": "{% block body %}{% endblock %}",
+                    "documents/nav.html": "",
+                }),
+                FileSystemLoader(ROOT / "templates"),
+            ]),
+            autoescape=True,
+        )
+        def activity_url(endpoint, **kwargs):
+            if endpoint == "documents.project_issue_detail":
+                return f"/documents/projects/fixture/issues/{kwargs['issue_number']}"
+            if endpoint == "documents.project_wiki" and "page" in kwargs:
+                return f"/documents/projects/fixture/wiki?page={kwargs['page']}"
+            return "/fixture"
+
+        renderer.globals["url_for"] = activity_url
+        origin = "https://simpleoffice-fixture.test"
+        events = [
+            {"kind": "git_commit", "reference": "commit:abc", "short_sha": "abc"},
+            {"kind": "wiki_updated", "reference": "wiki:home"},
+            {"kind": "issue_created", "reference": "issue:1"},
+            {"kind": "other", "reference": ""},
+        ]
+        for event in events:
+            event.update(summary="Same title for all types", actor="Fixture user", at="2026-12-22")
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=os.getenv("CHROME_BIN")) as browser:
+            for width, language, commit, generic, open_label in (
+                (320, "de", "Git-Commit", "Aktivität", "Öffnen"),
+                (1280, "en", "Git commit", "Activity", "Open"),
+            ):
+                with self.subTest(width=width), browser.new_context(
+                    viewport={"width": width, "height": 700}, forced_colors="active",
+                ) as context:
+                    page = context.new_page()
+                    page.route(f"{origin}/**", lambda route: route.fulfill(body=""))
+                    page.goto(f"{origin}/fixture")
+                    content = renderer.get_template("documents/project_activity.html").render(
+                        g=SimpleNamespace(language=language),
+                        project={"project_id": "fixture", "title": "Synthetic project"},
+                        events=events,
+                    )
+                    page.set_content(f"""<!doctype html><html lang="{language}">
+                        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+                        <body>{content}</body></html>""")
+                    page.add_style_tag(path=ROOT / "static/vendor/bootstrap-5.3.8/css/bootstrap.min.css")
+                    page.add_style_tag(path=ROOT / "static/css/project_tracker.css")
+                    rows = page.locator(".project-activity-row")
+                    labels = rows.locator("[data-activity-kind]")
+                    expect(labels).to_have_text([commit, "Wiki", "Issue", generic], use_inner_text=True)
+                    for item in labels.all():
+                        expect(item).to_be_visible()
+                    expect(rows.nth(1).get_by_role("link", name=open_label)).to_have_attribute(
+                        "href", "/documents/projects/fixture/wiki?page=home",
+                    )
+                    self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+                    rows.nth(2).get_by_role("link", name=open_label).press("Enter")
+                    expect(page).to_have_url(f"{origin}/documents/projects/fixture/issues/1")

@@ -266,6 +266,31 @@ jobs:
           aws --version
           python tests/browser/aws_cli_s3_smoke.py
 
+      - name: Seed synthetic Project Activity
+        if: >-
+          ${{ (github.event_name == 'pull_request'
+              && github.event.pull_request.number == 1840
+              && github.event.pull_request.head.repo.full_name == github.repository)
+             || (github.event_name == 'workflow_dispatch' && inputs.font_awesome_rehearsal) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture_id="$(docker exec simpleoffice-browser-peer-a python -c '
+          import os
+          from app.project_store import ProjectStore
+          from app.project_tracker import ProjectTrackerStore
+          root = os.environ["SIMPLEOFFICE_DOCUMENT_ROOT"]
+          actor = "browser-test-admin"
+          fixture = ProjectStore(root).create_project({"title": "Browser activity fixture"}, actor)
+          project_id = fixture["project_id"]
+          tracker = ProjectTrackerStore(root)
+          tracker.create_issue(project_id, {"title": "Browser fixture issue"}, actor)
+          tracker.save_wiki_page(project_id, {"title": "Browser fixture wiki", "slug": "home"}, actor)
+          print(project_id)
+          ' | tail -n 1)"
+          [[ "$fixture_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          printf 'BROWSER_ACTIVITY_FIXTURE_ID=%s\n' "$fixture_id" >> "$GITHUB_ENV"
+
       - name: Export live Flask route inventory
         id: route_inventory
         shell: bash
