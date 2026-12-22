@@ -14,6 +14,12 @@ python tests/browser/manual_screenshot_smoke.py
 
 Wird die Variable weggelassen, läuft der unveränderte Standardtest. Nur der primäre Testbrowser ersetzt lokale Font-Awesome-CSS-Antworten durch leeres CSS. Bootstrap, Anwendungs-CSS und Server bleiben unverändert. `summary.json` nennt den Modus und die Zahl der ersetzten Stylesheet-Antworten; null Treffer lassen den Probe-Lauf fehlschlagen. Separate Peer-Browser und native Clients sind durch diese Option nicht abgedeckt.
 
+## Gehostete Abschaltprobe
+
+PR #1840 aus demselben Repository erhält automatisch einen zusätzlichen Job „Browser all-pages rehearsal without Font Awesome“. Alle anderen PRs behalten den bisherigen einzelnen Browser-Test. Bei manuellem Start des vorhandenen Browser-Workflows kann die zweite Variante über `font_awesome_rehearsal` zugeschaltet werden; der gewöhnliche Test läuft immer weiter.
+
+Der zusätzliche Job prüft exakt den PR-Kopf. Im zusätzlich benannten Artefakt `browser-peer-to-peer-…-without-font-awesome` stehen die geprüfte Revision in `tested-commit.txt` und der Nachweis der deaktivierten CSS in `summary.json` (`font_awesome_off=true`, `font_awesome_css_replaced > 0`). Erst die Kombination mit Crawl-Ergebnis und Layoutprüfung belegt die Abschaltprobe. Keine Änderung an der Auslieferung, an Berechtigungen oder am Branch-Schutz.
+
 ## Reihenfolge vor dem Entfernen
 
 1. Semantische Markierungen, dynamische Aktionen und kompakte/mobile Darstellungen zuerst prüfen. In normaler Darstellung und mit erzwungenen Farben muss der Zustand eindeutig und das Bedienelement sichtbar/benannt sein.

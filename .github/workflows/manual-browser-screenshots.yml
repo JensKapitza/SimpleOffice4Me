@@ -71,6 +71,11 @@ on:
         required: true
         default: false
         type: boolean
+      font_awesome_rehearsal:
+        description: Run an additional browser crawl without Font Awesome
+        required: false
+        default: false
+        type: boolean
       fail_on_console_errors:
         description: Browser-Console-Errors als Testfehler behandeln
         required: true
@@ -97,13 +102,29 @@ env:
 
 jobs:
   browser-screenshot:
-    name: Browser all-pages smoke, P2P and HTML5 validation
+    name: >-
+      ${{ matrix.font_awesome == 'rehearsal'
+      && 'Browser all-pages rehearsal without Font Awesome'
+      || 'Browser all-pages smoke, P2P and HTML5 validation' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        font_awesome: >-
+          ${{ fromJSON(
+            ((github.event_name == 'pull_request'
+              && github.event.pull_request.number == 1840
+              && github.event.pull_request.head.repo.full_name == github.repository)
+             || (github.event_name == 'workflow_dispatch' && inputs.font_awesome_rehearsal))
+            && '["baseline","rehearsal"]' || '["baseline"]'
+          ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.font_awesome == 'rehearsal' && github.event_name == 'pull_request' && github.event.pull_request.head.sha || '' }}
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -263,10 +284,17 @@ jobs:
           BROWSER_MAX_QUERY_VARIANTS_PER_PATH: ${{ github.event_name == 'workflow_dispatch' && inputs.max_query_variants_per_path || '50' }}
           BROWSER_ROUTE_INVENTORY: test-results/browser/route-inventory.json
           BROWSER_EXPECT_NON_LOOPBACK: "1"
+          BROWSER_FONT_AWESOME_OFF: ${{ matrix.font_awesome == 'rehearsal' && '1' || '0' }}
+          BROWSER_REHEARSAL_EXPECTED_SHA: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.sha) || github.sha }}
           BROWSER_FAIL_ON_CONSOLE_ERRORS: ${{ github.event_name == 'workflow_dispatch' && inputs.fail_on_console_errors || true }}
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$BROWSER_FONT_AWESOME_OFF" == "1" ]]; then
+            tested_sha="$(git rev-parse HEAD)"
+            test "$tested_sha" = "$BROWSER_REHEARSAL_EXPECTED_SHA"
+            printf '%s\n' "$tested_sha" > test-results/browser/tested-commit.txt
+          fi
           python tests/browser/manual_screenshot_smoke.py
 
       - name: Validate rendered HTML5 with Nu Html Checker
@@ -313,7 +341,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-peer-to-peer-${{ github.run_id }}
+          name: browser-peer-to-peer-${{ github.run_id }}${{ matrix.font_awesome == 'rehearsal' && '-without-font-awesome' || '' }}
           path: test-results/browser/
           if-no-files-found: warn
           retention-days: 14
