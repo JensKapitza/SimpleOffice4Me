@@ -26,7 +26,7 @@
 
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
 
-  <div class="project-task-filters" aria-label="{{ 'Filter by task status' if g.language == 'en' else 'Aufgabenstatus filtern' }}">
+  <div class="project-task-filters" role="group" aria-label="{{ 'Filter by task status' if g.language == 'en' else 'Aufgabenstatus filtern' }}">
     <button type="button" class="project-filter-chip active" data-task-status-filter="" aria-pressed="true">{{ 'All' if g.language == 'en' else 'Alle' }} ({{ project.tasks|length }})</button>
     <button type="button" class="project-filter-chip" data-task-status-filter="open" aria-pressed="false"><span class="me-1 text-secondary">●</span>{{ 'Open' if g.language == 'en' else 'Offen' }} ({{ counts.open }})</button>
     <button type="button" class="project-filter-chip" data-task-status-filter="in_progress" aria-pressed="false"><span class="me-1 text-primary">●</span>{{ 'In progress' if g.language == 'en' else 'In Arbeit' }} ({{ counts.active }})</button>

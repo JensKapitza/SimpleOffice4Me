@@ -296,6 +296,25 @@ def main() -> int:
 
             floorplan_id = os.environ.get("BROWSER_FLOORPLAN_FIXTURE_ID", "")
             if floorplan_id:
+                # The disposable Site Visit fixture also renders linked QR labels.
+                # Configure the same allowed loopback origin through the regular admin form.
+                fixture_origin = urlparse(BASE_URL)
+                if (fixture_origin.hostname not in {"127.0.0.1", "localhost", "::1"}
+                        or fixture_origin.scheme not in {"http", "https"} or fixture_origin.path):
+                    raise AssertionError("The floor-plan fixture must use a loopback origin")
+                settings_url = f"{BASE_URL}/admin/federation/peer-discovery"
+                page.goto(settings_url, wait_until="domcontentloaded")
+                validate_same_origin_target(base_url=BASE_URL, target_url=page.url)
+                network_form = page.locator('#network-settings form[action="/admin/federation/network/settings"]')
+                validate_same_origin_target(
+                    base_url=BASE_URL, target_url=network_form.evaluate("form => form.action"),
+                )
+                server_url = network_form.locator('[name="server_public_url"]')
+                server_url.fill(BASE_URL)
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    network_form.locator('button[type="submit"]').press("Enter")
+                expect(server_url).to_have_value(BASE_URL)
+
                 floorplan_url = f"{BASE_URL}/site-visits/{floorplan_id}"
                 page.set_viewport_size({"width": 320, "height": 700})
                 page.goto(floorplan_url, wait_until="domcontentloaded")
@@ -312,6 +331,11 @@ def main() -> int:
                 )
                 expect(server_pin.locator(".site-map-asset-name")).to_be_visible()
                 expect(page).to_have_url(floorplan_url)
+                expect(page.get_by_role("button", name="Barcode scannen", exact=True)).to_be_visible()
+                asset_id = server_pin.get_attribute("data-asset-marker")
+                qr = page.request.get(f"{floorplan_url}/labels/{asset_id}.svg")
+                expect(qr).to_be_ok()
+                assert qr.headers.get("content-type", "").split(";", 1)[0] == "image/svg+xml"
                 write_html_snapshot(page, "Site visit floor plan fixture", "fixture", summary, failures)
                 frontier.enqueue({"href": floorplan_url, "label": "Site visit floor plan fixture", "source": "fixture"})
 
