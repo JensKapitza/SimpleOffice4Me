@@ -40,6 +40,26 @@ class PhaseGridBenchmarkWorkflowTests(unittest.TestCase):
                 self.assertEqual(result.returncode, producer_status, result.stderr)
 
 
+class PhasePackStructuredCorpusTests(unittest.TestCase):
+    def test_v2_is_deterministic_structured_and_satisfies_benchmark_limits(self):
+        import hashlib
+        import json
+
+        from tools.phasepack_benchmark_json import CORPUS_VERSION, RECORD_COUNT, corpus_bytes
+
+        payload = corpus_bytes()
+        self.assertEqual(CORPUS_VERSION, "phasepack-structured-json-v2")
+        self.assertEqual(3106538, len(payload))
+        self.assertEqual(
+            "bde41d7ba1ced74dae294c1db88b9a1b66c1392948f80dab74c6b90bc06bcc6b",
+            hashlib.sha256(payload).hexdigest(),
+        )
+        parsed = json.loads(payload)
+        self.assertEqual(CORPUS_VERSION, parsed["schema"])
+        self.assertEqual(RECORD_COUNT, len(parsed["records"]))
+        self.assertEqual(RECORD_COUNT, len({row["id"] for row in parsed["records"]}))
+
+
 class PhaseGridBenchmarkInputsTests(unittest.TestCase):
     def test_default_and_explicit_large_single_file_reach_the_benchmark(self):
         from tempfile import TemporaryDirectory

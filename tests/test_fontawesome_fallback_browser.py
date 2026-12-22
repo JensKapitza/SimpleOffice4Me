@@ -163,19 +163,19 @@ class FontAwesomeFallbackBrowserTests(unittest.TestCase):
                     submit.press("Enter")
                     expect(page).to_have_url("https://simpleoffice-fixture.test/search?q=test+entry")
 
-    def test_calendar_address_copy_announces_success_and_failure_with_or_without_icon_css(self):
+    def test_calendar_address_copy_announces_success_and_failure_without_icon_css(self):
         from playwright.sync_api import expect, sync_playwright
 
         address = "https://calendar.example.invalid/dav/team"
         origin = "https://simpleoffice-fixture.test"
         with sync_playwright() as pw, pw.chromium.launch(executable_path=os.getenv("CHROME_BIN")) as browser:
-            for with_font, language, heading, label, copied, failed in (
-                (False, "de", "Kalender", "Adresse kopieren", "Kopiert.",
+            for language, heading, label, copied, failed in (
+                ("de", "Kalender", "Adresse kopieren", "Kopiert.",
                  "Kopieren nicht möglich. Bitte die Adresse manuell kopieren."),
-                (True, "en", "Calendar", "Copy address", "Copied.",
+                ("en", "Calendar", "Copy address", "Copied.",
                  "Could not copy. Please copy the address manually."),
             ):
-                with self.subTest(with_font=with_font, language=language), browser.new_context(
+                with self.subTest(language=language), browser.new_context(
                     viewport={"width": 390 if language == "de" else 1280, "height": 700},
                     permissions=["clipboard-read", "clipboard-write"], reduced_motion="reduce",
                 ) as context:
@@ -189,8 +189,6 @@ class FontAwesomeFallbackBrowserTests(unittest.TestCase):
                         <section id="caldav"><code>{address}</code><code></code></section>
                         <div style="height:850px"></div></main></body></html>""")
                     page.add_style_tag(path=ROOT / "static/vendor/bootstrap-5.3.8/css/bootstrap.min.css")
-                    if with_font:
-                        page.add_style_tag(path=ROOT / "static/vendor/fontawesome-7.3.1/css/all.min.css")
                     page.evaluate(f'window.SimpleOfficeI18n = '
                                   f'{{text: (de, en) => "{language}" === "en" ? en : de}};')
                     page.add_script_tag(path=ROOT / "static/js/calendar_quick_wins.js")

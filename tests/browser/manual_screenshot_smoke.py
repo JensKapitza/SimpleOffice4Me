@@ -309,6 +309,24 @@ def main() -> int:
                 write_html_snapshot(page, "Project activity fixture", "fixture", summary, failures)
                 frontier.enqueue({"href": activity_url, "label": "Project activity fixture", "source": "fixture"})
 
+                details_url = f"{BASE_URL}/documents/projects/{activity_id}"
+                page.goto(details_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(details_url)
+                for section_id, label in (("akte", "Projektakte"), ("abrechnung", "Zeitgruppen")):
+                    section = page.locator(f"details#{section_id}")
+                    toggle = section.locator("summary")
+                    expect(toggle).to_contain_text(label)
+                    expect(toggle).to_have_css("display", "list-item")
+                    assert not section.evaluate("node => node.open")
+                    toggle.focus()
+                    page.keyboard.press("Enter")
+                    assert section.evaluate("node => node.open")
+                    expect(toggle).to_be_focused()
+                    page.keyboard.press("Space")
+                    assert not section.evaluate("node => node.open")
+                write_html_snapshot(page, "Project native disclosures", "fixture", summary, failures)
+                frontier.enqueue({"href": details_url, "label": "Project native disclosures", "source": "fixture"})
+
             floorplan_id = os.environ.get("BROWSER_FLOORPLAN_FIXTURE_ID", "")
             if floorplan_id:
                 # The disposable Site Visit fixture also renders linked QR labels.
