@@ -260,7 +260,7 @@
       <div class="table-responsive" style="max-height:70vh;overflow:auto">
         <table class="table table-sm table-hover align-middle mb-0 mail-message-table" data-account="{{ selected.id }}" aria-label="Nachrichten in {{ folder or 'Postfach' }}">
           <thead class="table-light sticky-top"><tr>
-            <th scope="col" data-mail-col="status" title="Gelesen/Ungelesen">●</th>
+            <th scope="col" data-mail-col="status">Status</th>
             <th scope="col" data-mail-col="subject">Betreff</th>
             <th scope="col" data-mail-col="from">Von</th>
             <th scope="col" data-mail-col="to">An</th>
@@ -270,7 +270,10 @@
           </tr></thead>
           <tbody>{% for mail in messages %}
             <tr data-mail-uid="{{ mail.uid }}" class="{{ 'table-active' if preview and preview.uid == mail.uid else '' }} {{ 'fw-semibold' if not mail.seen else '' }}">
-              <td data-mail-col="status">{% if not mail.seen %}<i class="fas fa-circle fa-2xs text-primary" aria-label="Ungelesen" title="Ungelesen"></i>{% else %}<span class="visually-hidden">Gelesen</span>{% endif %}</td>
+              <td data-mail-col="status">
+                {% if mail.seen %}<span class="small text-body-secondary">{{ 'Read' if g.language == 'en' else 'Gelesen' }}</span>
+                {% else %}<strong class="small">{{ 'Unread' if g.language == 'en' else 'Ungelesen' }}</strong>{% endif %}
+              </td>
               <td data-mail-col="subject"><a class="d-block text-reset text-decoration-none mail-subject-link" href="{{ url_for('mail_reader.index', account=selected.id, folder=folder, uid=mail.uid, q=query, page=mailbox.page) }}" title="{{ mail.subject }}">{{ mail.subject or '(Ohne Betreff)' }}</a>{% for keyword in mail.keywords or [] %}<span class="badge text-bg-info me-1">{{ keyword }}</span>{% endfor %}</td>
               <td data-mail-col="from" title="{{ mail.from }}">{{ mail.from }}</td>
               <td data-mail-col="to" title="{{ mail.to }}">{{ mail.to }}</td>

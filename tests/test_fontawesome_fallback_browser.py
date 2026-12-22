@@ -219,3 +219,61 @@ class FontAwesomeFallbackBrowserTests(unittest.TestCase):
                     expect(button).to_be_focused()
                     self.assertEqual(scroll_top, page.evaluate("window.scrollY"))
                     self.assertFalse(any(address in message for message in messages))
+
+    def test_mail_reader_status_stays_readable_and_can_be_hidden_without_font_awesome(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        template = (ROOT / "templates/documents/mail_reader.html").read_text(encoding="utf-8")
+        table_start = template.index('<table class="table table-sm table-hover align-middle mb-0 mail-message-table"')
+        table_end = template.index("</table>", table_start) + len("</table>")
+        renderer = Environment(autoescape=True)
+        renderer.globals["url_for"] = lambda endpoint, **kwargs: "/mail/view?uid=" + str(kwargs["uid"])
+        mail_table = renderer.from_string(template[table_start:table_end])
+        messages = [
+            {"uid": 1, "seen": False, "subject": "Upcoming fixture appointment", "from": "First sender"},
+            {"uid": 2, "seen": True, "subject": "Previous fixture appointment", "from": "Second sender"},
+        ]
+        origin = "https://simpleoffice-fixture.test"
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=os.getenv("CHROME_BIN")) as browser:
+            for width, language, unread, read in (
+                (320, "de", "Ungelesen", "Gelesen"),
+                (1280, "en", "Unread", "Read"),
+            ):
+                with self.subTest(width=width), browser.new_context(
+                    viewport={"width": width, "height": 700}, forced_colors="active",
+                ) as context:
+                    page = context.new_page()
+                    page.route(f"{origin}/**", lambda route: route.fulfill(body=""))
+                    page.goto(f"{origin}/mail")
+                    markup = mail_table.render(
+                        g=SimpleNamespace(language=language),
+                        messages=messages,
+                        selected={"id": "test-account"},
+                        mailbox={"page": 1},
+                    )
+                    page.set_content(f"""<!doctype html><html lang="{language}">
+                        <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+                        <body><label><input type="checkbox" data-mail-column-toggle="status">Status</label>
+                        <main style="width:min(100%, 350px)"><div class="table-responsive">{markup}</div></main>
+                        </body></html>""")
+                    page.add_style_tag(path=ROOT / "static/vendor/bootstrap-5.3.8/css/bootstrap.min.css")
+                    page.add_style_tag(path=ROOT / "static/css/mail_list.css")
+                    page.add_script_tag(path=ROOT / "static/js/mail_list.js")
+                    statuses = page.locator("tbody [data-mail-col='status']")
+                    expect(statuses).to_have_text([unread, read], use_inner_text=True)
+                    expect(statuses.first.locator("strong")).to_have_text(unread)
+                    self.assertTrue(statuses.evaluate_all(
+                        "cells => cells.every(cell => cell.clientWidth >= cell.scrollWidth)",
+                    ))
+                    toggle = page.get_by_role("checkbox", name="Status")
+                    toggle.press("Space")
+                    expect(statuses.first).to_be_hidden()
+                    expect(statuses.last).to_be_hidden()
+                    toggle.press("Space")
+                    expect(statuses.first).to_be_visible()
+                    expect(statuses.last).to_be_visible()
+                    subject = page.get_by_role("link", name=messages[0]["subject"])
+                    expect(subject).to_be_visible()
+                    self.assertGreater(subject.bounding_box()["width"], 100)
+                    subject.press("Enter")
+                    expect(page).to_have_url(f"{origin}/mail/view?uid=1")
