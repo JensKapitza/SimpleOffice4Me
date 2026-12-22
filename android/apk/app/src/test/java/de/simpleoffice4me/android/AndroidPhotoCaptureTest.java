@@ -25,6 +25,10 @@ public final class AndroidPhotoCaptureTest {
         assertFalse(AndroidPhotoCapture.requestedForCapturePage(images, true, true, new String[]{"application/pdf"}));
         assertFalse(AndroidPhotoCapture.isPhotoCapturePage("http://127.0.0.1:8765/documents/images/other"));
         assertFalse(AndroidPhotoCapture.isPhotoCapturePage("https://127.0.0.1:8765/documents/images"));
+        String sample = "http://127.0.0.1:8765/documents/business/bookkeeping/finances/statements/scan-sample";
+        assertTrue(AndroidPhotoCapture.requestedForCapturePage(sample, true, true, new String[]{"image/jpeg"}));
+        assertFalse(AndroidPhotoCapture.requestedForCapturePage(sample, true, true, new String[]{"application/pdf"}));
+        assertFalse(AndroidPhotoCapture.isPhotoCapturePage(sample + "/from-document/example"));
     }
 
     @Test

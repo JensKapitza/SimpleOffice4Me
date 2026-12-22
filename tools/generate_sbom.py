@@ -489,8 +489,6 @@ ET.register_namespace("", CYCLONEDX_NAMESPACE)
 _BROWSER_ASSET_SUFFIXES = {".js", ".mjs", ".cjs"}
 _BROWSER_UPSTREAM = (
     ("static/bootstrap-5.0.1-dist/js/", "Bootstrap", "5.0.1", "https://github.com/twbs/bootstrap/tree/v5.0.1"),
-    ("static/fontawesome-free-5.15.3-web/", "Font Awesome Free", "5.15.3",
-     "https://github.com/FortAwesome/Font-Awesome/tree/5.15.3"),
     ("static/vendor/bootstrap-5.3.8/js/", "Bootstrap", "5.3.8", "https://github.com/twbs/bootstrap/tree/v5.3.8"),
     ("static/vendor/jsqr/jsQR.js", "jsQR", None, "https://github.com/cozmo/jsQR"),
 )

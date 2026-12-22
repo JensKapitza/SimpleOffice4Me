@@ -62,7 +62,6 @@ class BrowserSbomTests(unittest.TestCase):
     def test_json_and_xml_keep_vendor_versions_optional_and_preserve_provenance(self):
         paths = {
             "static/bootstrap-5.0.1-dist/js/bootstrap.min.js": "5.0.1",
-            "static/fontawesome-free-5.15.3-web/js/all.js": "5.15.3",
             "static/vendor/bootstrap-5.3.8/js/bootstrap.bundle.min.js": "5.3.8",
             "static/vendor/jsqr/jsQR.js": None,
         }
