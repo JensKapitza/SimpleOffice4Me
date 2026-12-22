@@ -302,7 +302,16 @@
                   <dt>{{ 'Purpose / bank reference' if g.language == 'en' else 'Verwendungszweck / Bankreferenz' }}</dt>
                   <dd>{% if row.purpose or row.bank_transaction_id %}<span translate="no">{{ row.purpose or row.bank_transaction_id }}</span>{% else %}{{ 'No description' if g.language == 'en' else 'Keine Beschreibung' }}{% endif %}</dd>
                   <dt>{{ 'Value date' if g.language == 'en' else 'Wertstellung' }}</dt>
-                  <dd class="mb-0">{{ row.value_date or '—' }}</dd>
+                  <dd>{{ row.value_date or '—' }}</dd>
+                  <dt>{{ 'Origin' if g.language == 'en' else 'Quelle' }}</dt>
+                  {% set origin, origin_name = booking_origins.get(row.transaction_id, ('', '')) %}
+                  <dd class="mb-0" data-booking-origin>
+                    {% if origin == 'fints' %}{{ 'Digital bank retrieval (FinTS)' if g.language == 'en' else 'Digitaler Bankabruf (FinTS)' }}
+                    {% elif origin %}
+                      {{ 'File import' if g.language == 'en' else 'Dateiimport' }}{% if origin != 'file' %} ({{ origin|upper }}){% endif %}
+                      {% if origin_name %} · <span translate="no">{{ origin_name }}</span>{% endif %}
+                    {% else %}{{ 'Origin not recorded' if g.language == 'en' else 'Quelle nicht hinterlegt' }}{% endif %}
+                  </dd>
                 </dl>
               </details></td><td>{% if row.duplicate_state == 'distinct' %}<span class="badge text-bg-success">{{ 'distinct' if g.language == 'en' else 'eindeutig' }}</span>{% else %}<span class="badge text-bg-warning">{{ row.duplicate_state }}</span>{% endif %}</td><td class="text-end"><div class="fw-semibold {% if row.amount_cents > 0 %}text-success{% else %}text-danger{% endif %}">{{ '%.2f'|format(row.amount_cents / 100) }} {{ row.currency }}</div><a class="btn btn-sm btn-outline-primary mt-1" aria-describedby="{{ context }}-position {{ context }}-party {{ context }}-date" href="{{ url_for('.transaction_matches', transaction_id=row.transaction_id, booking_from=booking_view.start or none, booking_to=booking_view.end or none, booking_import=booking_view.batch.batch_id if booking_view.batch else none, booking_page=booking_view.page if booking_view.start or booking_view.end or booking_view.batch or booking_view.page > 1 else none) }}">{{ 'Assign' if g.language == 'en' else 'Zuordnen' }}</a></td></tr>{% else %}<tr><td colspan="4" class="text-secondary">{% if booking_view.batch %}{{ 'No bookings first saved in this import match this view.' if g.language == 'en' else 'Keine in diesem Import neu gespeicherten Buchungen für diese Auswahl.' }}{% else %}{{ 'No bookings for these filters or on this page.' if g.language == 'en' else 'Keine Buchungen für diese Auswahl oder auf dieser Seite.' }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% if not booking_view.invalid and (booking_view.page > 1 or booking_view.more) %}
