@@ -92,6 +92,54 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             self.assertEqual(response.status_code, 413)
             sample.assert_not_called()
 
+    def test_single_jpeg_uses_private_photo_preview_without_booking_or_storage(self):
+        from PIL import Image
+        from app.finance_scan_sample import ScanSample
+
+        stream = io.BytesIO()
+        Image.new("RGB", (240, 160), "white").save(stream, format="JPEG")
+        contents = stream.getvalue()
+        headers = {"X-CSRF-Token": "m" * 40}
+
+        def submit(payload, **extra):
+            return self.client.post(self.url, data={"photo": (io.BytesIO(payload), "sample.jpg"), **extra},
+                                    headers=headers)
+
+        response = self.client.get(self.url)
+        self.assertIn(b'id="scan-camera-open"', response.data)
+        self.assertIn(b'capture="environment"', response.data)
+        with patch("app.finance_scan_sample.render_scan_photo") as reader:
+            reader.return_value = ScanSample(1, "", 240, 160, (), ())
+            self.assertEqual(submit(contents, page="2").status_code, 400)
+            self.assertEqual(submit(b"%PDF- fake photo").status_code, 400)
+            self.assertEqual(submit(contents, sample=(io.BytesIO(b"%PDF- fake"), "file.pdf")).status_code, 400)
+            reader.assert_not_called()
+            result = submit(contents)
+            reader.assert_called_once_with(contents, language="de")
+            self.assertEqual(result.status_code, 200)
+            cache_directives = {
+                field.strip().split("=", 1)[0].lower()
+                for field in result.headers["Cache-Control"].split(",")
+            }
+            self.assertIn("no-store", cache_directives)
+            self.assertNotIn("public", cache_directives)
+            self.assertIn("Quelle: Foto".encode(), result.data)
+        self.assertFalse(any(self.root.rglob("sample.jpg")))
+        self.assertFalse(any(self.root.rglob("photo-work.pdf")))
+        with patch("app.finance_web._finance_controls", return_value=(32, 60)):
+            too_many_bytes = submit(contents)
+        with patch("app.finance_scan_sample.SCAN_PHOTO_MAX_PIXELS", 10_000):
+            too_many_pixels = submit(contents)
+        for response in (too_many_bytes, too_many_pixels):
+            self.assertEqual(response.status_code, 413)
+            self.assertIn("kleinerer Auflösung".encode(), response.data)
+            cache_directives = {
+                field.strip().split("=", 1)[0].lower()
+                for field in response.headers["Cache-Control"].split(",")
+            }
+            self.assertIn("no-store", cache_directives)
+            self.assertNotIn("public", cache_directives)
+
     def test_valid_large_pdf_reaches_sample_handler(self):
         from reportlab.pdfgen import canvas
 
