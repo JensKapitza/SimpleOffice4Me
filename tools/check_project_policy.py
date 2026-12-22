@@ -23,8 +23,6 @@ REQUIRED_AGENT_MARKERS = (
 )
 
 REQUIRED_CI_MARKERS = (
-    '"3.11"',
-    '"3.14"',
     "python simpleoffice_runtime_support.py",
     "python tools/check_project_policy.py .",
     "python tools/check_file_size.py . --limit 1000",
@@ -76,12 +74,49 @@ def validate_python_requirement(root: Path, errors: list[str]) -> None:
             f"found {match.group(1)!r}"
         )
 
+def _ci_job(text: str, name: str) -> str:
+    match = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  [\w-]+:|\Z)", text)
+    return match.group(1) if match else ""
+
+def validate_ci_runtime_matrix(text: str, errors: list[str]) -> None:
+    pull_requests = _ci_job(text, "pr-regression")
+    if (
+        "    if: github.event_name == 'pull_request'\n" not in pull_requests
+        or re.findall(r"(?m)^        python-version: \[(.*)\]$", pull_requests) != ["'3.14'"]
+        or re.search(r"(?m)^    continue-on-error:", pull_requests)
+    ):
+        errors.append("ci.yml PR regression must run Python 3.14 only, as a blocking job")
+
+    full_ci = _ci_job(text, "tests")
+    include = re.search(r"(?ms)^        include:\n(.*?)(?=^    steps:|\Z)", full_ci)
+    rows = (line.strip() for line in include.group(1).splitlines()) if include else ()
+    matrix_rows = [
+        re.fullmatch(r'- \{python-version: "([^"]+)", os: [^,]+, runtime: ([^}]+)\}', row)
+        for row in rows
+        if row and not row.startswith("#")
+    ]
+    if (
+        "    if: github.event_name != 'pull_request'\n" not in full_ci
+        or [row.groups() if row else None for row in matrix_rows] != [("3.14", "stable"), ("3.15", "experimental")]
+        or "    continue-on-error: ${{ matrix.runtime == 'experimental' }}\n" not in full_ci
+    ):
+        errors.append("ci.yml full CI must keep Python 3.14 blocking and Python 3.15 experimental")
+
+    experimental_pr = _ci_job(text, "python315-pr")
+    if (
+        "    if: github.event_name == 'pull_request'\n" not in experimental_pr
+        or "    continue-on-error: true\n" not in experimental_pr
+        or "          python-version: '3.15'\n" not in experimental_pr
+    ):
+        errors.append("ci.yml Python 3.15 pull-request job must remain experimental and non-blocking")
+
 def validate_ci(root: Path, errors: list[str]) -> None:
     text = _read(root / ".github" / "workflows" / "ci.yml", errors)
     if not text:
         return
     for marker in _missing_markers(text, REQUIRED_CI_MARKERS):
         errors.append(f"ci.yml is missing required quality gate: {marker}")
+    validate_ci_runtime_matrix(text, errors)
 
 def policy_errors(root: Path) -> list[str]:
     root = root.resolve()
