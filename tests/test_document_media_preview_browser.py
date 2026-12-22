@@ -114,6 +114,9 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
         pending_photo_payload = io.BytesIO()
         Image.new("RGB", (7, 5), "lime").save(pending_photo_payload, format="PNG")
         pending_photo = self._add_document("imports/pending-photo.png", pending_photo_payload.getvalue())
+        # The scanner normally computes verified dimensions immediately. Clear only
+        # this synthetic row's analysis for the state before bounded inline display.
+        pending_photo.pop("image_analysis", None)
         pending_photo["preview"] = {"status": "pending"}
         self.store._save_document(pending_photo)
         unknown = self._add_document("imports/archive.unknown", b"opaque payload")
@@ -250,15 +253,6 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
                 f"photo detail content overflows horizontally at {label}",
             )
 
-            pending_document = self.documents["pending_photo"]
-            page.goto(f"{self.base_url}/documents/{pending_document['document_id']}")
-            pending_panel = page.locator("#document-preview")
-            self.assertEqual("image", pending_panel.get_attribute("data-preview-kind"))
-            self.assertEqual(0, pending_panel.locator("img").count())
-            pending_status = pending_panel.locator("[data-preview-fallback]")
-            self.assertTrue(pending_status.is_visible())
-            self.assertRegex(pending_status.inner_text(), r"still being generated|noch erstellt")
-
             unknown_document = self.documents["unknown"]
             page.goto(f"{self.base_url}/documents/{unknown_document['document_id']}")
             unknown_panel = page.locator("#document-preview")
@@ -279,6 +273,15 @@ class DocumentMediaPreviewBrowserTests(unittest.TestCase):
             saved = context.request.get(download.evaluate("node => node.href"))
             self.assertEqual(200, saved.status)
             self.assertEqual(b"opaque payload", saved.body())
+
+            pending_document = self.documents["pending_photo"]
+            page.goto(f"{self.base_url}/documents/{pending_document['document_id']}")
+            pending_panel = page.locator("#document-preview")
+            self.assertEqual("image", pending_panel.get_attribute("data-preview-kind"))
+            self.assertEqual(0, pending_panel.locator("img").count())
+            pending_status = pending_panel.locator("[data-preview-fallback]")
+            self.assertTrue(pending_status.is_visible())
+            self.assertRegex(pending_status.inner_text(), r"still being generated|noch erstellt")
 
             archive_document = self.documents["archive"]
             page.goto(f"{self.base_url}/documents/{archive_document['document_id']}")
