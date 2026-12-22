@@ -12,15 +12,16 @@
   const resume = get('resume'), discard = get('discard'), retained = get('retained');
   const budget = get('budget'), status = get('status'), progress = get('progress');
   const save = get('save'), image = get('preview'), audio = get('audio');
+  const emptyPreview = image.src, emptyOutgoing = outgoing.src;
   const profileSelect = get('profile'), modeSelect = get('mode');
   const probeSend = get('probe-send'), probeListen = get('probe');
-  const resumeInput = get('resume-block');
   const envChecks = [...panel.querySelectorAll('[data-media-env]')];
   const hintFast = get('hint-fast'), hintSlow = get('hint-slow');
   const german = document.documentElement.lang !== 'en';
   const msg = (de, en) => german ? de : en;
   let active = null, objectUrl = null, previewFile = null, preparing = false, verified = null;
   let partial = null, partialExpiry = null, previewUrl = null, previewDimensions = '';
+  let preparationRevision = 0;
   const contextType = window.AudioContext || window.webkitAudioContext;
 
   const isFast = () => Boolean(fast) && profileSelect?.value === 'fast';
@@ -55,7 +56,6 @@
     if (modeSelect) modeSelect.disabled = Boolean(active) || preparing || !isFast();
     if (probeSend) probeSend.disabled = Boolean(active) || preparing || !isFast();
     if (probeListen) probeListen.disabled = Boolean(active) || preparing || !isFast();
-    if (resumeInput) resumeInput.disabled = Boolean(active) || preparing || !isFast();
     const source = file.files[0];
     prepare.disabled = Boolean(active) || preparing || isFast() || !source || source.size > 24 * 1024 * 1024
       || !['image/jpeg', 'image/png', 'image/webp'].includes(source.type);
@@ -80,8 +80,9 @@
 
   function clearResult() {
     for (const element of [save, image, audio]) element.hidden = true;
+    save.removeAttribute('download');
     save.removeAttribute('href');
-    image.removeAttribute('src'); audio.removeAttribute('src');
+    image.src = emptyPreview; audio.removeAttribute('src');
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = null;
     verified = null;
@@ -111,7 +112,10 @@
       source.disconnect();
     }
     op.sources.clear();
-    op.stream?.getTracks().forEach(track => track.stop());
+    op.stream?.getTracks().forEach(track => {
+      if (op.trackEnded) track.removeEventListener('ended', op.trackEnded);
+      track.stop();
+    });
     if (op.sink) op.sink.close().catch(() => {});
     if (op.ctx && op.ctx.state !== 'closed') op.ctx.close().catch(() => {});
     status.textContent = result;
@@ -130,7 +134,7 @@
     return op;
   }
 
-  function failure(op, error) {
+  function failure(op, error, keepPartial = false) {
     const key = error?.message;
     finish(op, key === 'format'
       ? msg('JPEG, PNG, WebP, MP3 oder Ogg auswählen.', 'Choose JPEG, PNG, WebP, MP3 or Ogg.')
@@ -140,7 +144,7 @@
         : error?.name === 'NotAllowedError'
           ? msg('Mikrofonzugriff wurde nicht erlaubt.', 'Microphone access was not allowed.')
           : msg('Übertragung fehlgeschlagen. Keine ungeprüfte Datei wurde gespeichert.',
-              'Transfer failed. No unverified file was saved.'));
+              'Transfer failed. No unverified file was saved.'), keepPartial);
   }
 
   function supported() {
@@ -183,7 +187,11 @@
         nextAt += seconds;
       }
     }
-    op.clock = setInterval(schedule, 150);
+    // Later timer callbacks run outside the send handler's try/catch.
+    op.clock = setInterval(() => {
+      try { schedule(); }
+      catch (error) { failure(op, error); }
+    }, 150);
     op.deadline = setTimeout(() => failure(op), Math.ceil(total * seconds * 1000) + 6000);
     schedule();
   }
@@ -207,18 +215,19 @@
     return [start, len];
   }
 
-  async function sendFast(op, chosen, mode, resumeChunk) {
+  /* No resume: every fast transfer starts at block 0 and sends the
+   * whole file. A partial fast receive is never offered as a
+   * download and cannot be continued from a later block. */
+  async function sendFast(op, chosen, mode) {
     status.textContent = msg('Datei wird geprüft (SHA-256) …', 'Checking the file (SHA-256) …');
     const hash = await hashFile(chosen);
     if (active !== op) return;
     const session = fast.createSession(hash, chosen.size, mode);
     const profile = fast.profile(op.ctx.sampleRate, mode);
     const encoder = fast.createEncoder(session, profile);
-    const startChunk = Math.max(0, Math.min(resumeChunk || 0, session.count - 1));
     const queue = [];
-    let nextChunk = startChunk, producing = false, sentBytes = 0, sentChunks = 0;
+    let nextChunk = 0, producing = false, sentBytes = 0, sentChunks = 0;
     const startedAt = Date.now();
-    const baseBytes = startChunk === 0 ? 0 : startChunk * fast.CHUNK - fast.META_FAST;
     function kickProduce() {
       if (producing || active !== op || nextChunk >= session.count || queue.length >= 8) return;
       producing = true;
@@ -236,21 +245,21 @@
       }
     }
     function report() {
-      const total = chosen.size - baseBytes, done = sentBytes;
+      const total = chosen.size, done = sentBytes;
       const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
       const rate = done / elapsed;
       const remain = rate > 0 && done < total ? Math.round((total - done) / rate / 60) : null;
-      progress.value = baseBytes + done;
+      progress.value = done;
       status.textContent = msg(
-        `${baseBytes + done} / ${chosen.size} Byte (${Math.round((baseBytes + done) / chosen.size * 100)} %) · ${Math.round(elapsed / 60)} Min. · Rest ${remain === null ? '–' : `ca. ${remain} Min.`}`,
-        `${baseBytes + done} / ${chosen.size} bytes (${Math.round((baseBytes + done) / chosen.size * 100)}%) · ${Math.round(elapsed / 60)} min elapsed · remaining ${remain === null ? '–' : `about ${remain} min`}`);
+        `${done} / ${chosen.size} Byte (${Math.round(done / chosen.size * 100)} %) · ${Math.round(elapsed / 60)} Min. · Rest ${remain === null ? '–' : `ca. ${remain} Min.`}`,
+        `${done} / ${chosen.size} bytes (${Math.round(done / chosen.size * 100)}%) · ${Math.round(elapsed / 60)} min elapsed · remaining ${remain === null ? '–' : `about ${remain} min`}`);
     }
     progress.hidden = false;
     progress.max = chosen.size;
-    progress.value = baseBytes;
+    progress.value = 0;
     status.textContent = msg('Datei wird per Ton gesendet …', 'Sending the file by sound …');
     kickProduce();
-    let nextAt = null, cursor = startChunk;
+    let nextAt = null, cursor = 0;
     function interrupted() {
       finish(op, msg('Audio wurde unterbrochen. Bitte App geöffnet lassen und erneut senden.',
         'Audio was interrupted. Leave the app open and send again.'));
@@ -259,7 +268,7 @@
       if (active !== op || cursor >= session.count) return;
       if (nextAt === null) {
         // Prebuffer before anchoring the first frame to the live audio clock.
-        if (queue.length < Math.min(3, session.count - startChunk)) { kickProduce(); return; }
+        if (queue.length < Math.min(3, session.count)) { kickProduce(); return; }
         nextAt = op.ctx.currentTime + .12;
       }
       if (op.ctx.currentTime > nextAt) { interrupted(); return; }
@@ -290,6 +299,7 @@
       }
       kickProduce();
     }
+    // Later timer callbacks run outside the send handler's try/catch.
     function scheduleSafely() {
       try { schedule(); } catch (error) { failure(op, error); }
     }
@@ -309,8 +319,7 @@
         op.ctx = new contextType();
         await op.ctx.resume();
         if (active !== op) return;
-        const resumeChunk = Number.parseInt(resumeInput?.value || '0', 10) || 0;
-        await sendFast(op, chosen, mode, resumeChunk);
+        await sendFast(op, chosen, mode);
       } catch (error) { failure(op, error); }
       return;
     }
@@ -388,7 +397,7 @@
     op.processor.onaudioprocess = event => {
       if (active !== op || op.finishing) return;
       try { decoder.push(event.inputBuffer.getChannelData(0), onPacket); }
-      catch (error) { failure(op, error); }
+      catch (error) { failure(op, error, true); }
     };
     op.input.connect(op.processor);
     op.processor.connect(op.silent);
@@ -401,7 +410,8 @@
 
   /* Fast profile: persistent sink (OPFS, then IndexedDB, then memory)
    * so a 100 MB file never sits in RAM. Only verified file bytes are
-   * stored; the session meta is kept for a later resume. */
+   * stored. There is no resume: an interrupted fast transfer
+   * restarts from block 0, and a partial file is never offered. */
   const hexId = id => [...id].map(b => b.toString(16).padStart(2, '0')).join('');
 
   async function openSink(meta) {
@@ -507,7 +517,7 @@
         clearTimeout(op.deadline);
         const seconds = fast.duration(meta.size, meta.mode, profile.rate) + 900;
         op.deadline = setTimeout(() => finish(op,
-          msg('Datei unvollständig. Bitte ab dem fehlenden Block erneut senden.', 'File incomplete. Please send again from the missing block.')), seconds * 1000);
+          msg('Datei unvollständig. Bitte vollständig von vorne erneut senden.', 'File incomplete. Please send the whole file again from the start.')), seconds * 1000);
         progress.hidden = false;
         progress.max = meta.size;
         status.textContent = msg('Datei wird empfangen …', 'Receiving the file …');
@@ -524,12 +534,10 @@
       const elapsed = Math.max(1, (Date.now() - startedAt) / 1000);
       const rate = receivedBytes / elapsed;
       const remain = rate > 0 && receivedBytes < meta.size ? Math.round((meta.size - receivedBytes) / rate / 60) : null;
-      const missing = [];
-      for (let i = 0; i < meta.count && missing.length < 5; i++) if (!received.has(i)) missing.push(i);
       progress.value = receivedBytes;
       status.textContent = msg(
-        `${receivedBytes} / ${meta.size} Byte (${Math.round(receivedBytes / meta.size * 100)} %) · Rest ${remain === null ? '–' : `ca. ${remain} Min.`}${received.size < meta.count ? ` · fehlt u. a. Block ${missing.join(', ')}` : ''}`,
-        `${receivedBytes} / ${meta.size} bytes (${Math.round(receivedBytes / meta.size * 100)}%) · remaining ${remain === null ? '–' : `about ${remain} min`}${received.size < meta.count ? ` · missing e.g. block ${missing.join(', ')}` : ''}`);
+        `${receivedBytes} / ${meta.size} Byte (${Math.round(receivedBytes / meta.size * 100)} %) · Rest ${remain === null ? '–' : `ca. ${remain} Min.`}`,
+        `${receivedBytes} / ${meta.size} bytes (${Math.round(receivedBytes / meta.size * 100)}%) · remaining ${remain === null ? '–' : `about ${remain} min`}`);
       if (received.size === meta.count) {
         op.finishing = true;
         const ok = await sink.verify(meta.hash);
@@ -584,6 +592,11 @@
         audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
       });
       if (active !== op) { op.stream.getTracks().forEach(track => track.stop()); return; }
+      const tracks = op.stream.getTracks();
+      op.trackEnded = () => finish(op,
+        msg('Mikrofonverbindung unterbrochen. Starte den Empfang erneut.', 'Microphone disconnected. Start receiving again.'), true);
+      for (const track of tracks) track.addEventListener('ended', op.trackEnded, {once: true});
+      if (!tracks.length || tracks.some(track => track.readyState === 'ended')) { op.trackEnded(); return; }
       await resumed;
       if (active === op) listen(op, codec.profile(op.ctx.sampleRate, selectedBand));
     } catch (error) {
@@ -609,6 +622,11 @@
         audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
       });
       if (active !== op) { op.stream.getTracks().forEach(track => track.stop()); return; }
+      const tracks = op.stream.getTracks();
+      op.trackEnded = () => finish(op,
+        msg('Mikrofonverbindung unterbrochen. Starte den Empfang erneut.', 'Microphone disconnected. Start receiving again.'));
+      for (const track of tracks) track.addEventListener('ended', op.trackEnded, {once: true});
+      if (!tracks.length || tracks.some(track => track.readyState === 'ended')) { op.trackEnded(); return; }
       await resumed;
       if (active === op) listenFast(op, fast.profile(op.ctx.sampleRate, fastMode()));
     } catch (error) { failure(op, error); }
@@ -757,7 +775,7 @@
 
   function clearOutgoing() {
     outgoing.hidden = true;
-    outgoing.removeAttribute('src');
+    outgoing.src = emptyOutgoing;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = null;
     previewFile = null;
@@ -767,12 +785,14 @@
   prepare.addEventListener('click', async () => {
     if (prepare.disabled) return;
     const source = file.files[0];
+    const revision = ++preparationRevision;
     preparing = true;
     update();
     try {
       const selected = budgetTarget.value;
       const limit = selected === 'quality' ? codec.LIMIT : codec.sizeForSeconds(Number(selected), Number(repeat.value));
       const prepared = await reduceImage(source, limit);
+      if (revision !== preparationRevision) return;
       clearOutgoing();
       previewFile = prepared.file;
       previewDimensions = prepared.dimensions;
@@ -782,24 +802,29 @@
       status.textContent = msg('Verkleinerte Kopie bereit. Das Original bleibt unverändert.',
         'Reduced copy ready. The original is unchanged.');
     } catch {
+      if (revision !== preparationRevision) return;
       status.textContent = previewFile
         ? msg('Keine neue Vorschau passt in das Zeitlimit. Die bisherige Kopie bleibt ausgewählt.',
             'No new preview fits the time budget. The previous copy stays selected.')
         : msg('Keine Vorschau passt in das gewählte Zeitlimit. Längeres Ziel wählen.',
             'No preview fits the selected time budget. Choose a longer target.');
-    } finally { preparing = false; update(); }
+    } finally {
+      if (revision === preparationRevision) { preparing = false; update(); }
+    }
   });
   file.addEventListener('change', () => { clearOutgoing(); update(); });
   repeat.addEventListener('change', update);
   profileSelect?.addEventListener('change', () => { previewFile = null; update(); });
   modeSelect?.addEventListener('change', update);
-  resumeInput?.addEventListener('change', update);
   for (const box of envChecks) box.addEventListener('change', update);
   window.addEventListener('pagehide', () => {
+    preparationRevision++;
+    preparing = false;
     if (active) finish(active, '');
     forgetPartial();
     clearResult();
     clearOutgoing();
+    update();
   });
   update();
 })();

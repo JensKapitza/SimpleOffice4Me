@@ -234,3 +234,33 @@ test('fast path sends no uploads or network requests', () => {
   assert.equal(codec.LIMIT_FAST, 100 * 1024 * 1024);
   assert.deepEqual(codec.MAGIC, [0x53, 0x4d, 0x03]);
 });
+
+test('SHA-256 known-answer vectors (FIPS 180-4 examples)', () => {
+  const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  const enc = new TextEncoder();
+  assert.equal(hex(codec.sha256(enc.encode(''))),
+    'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+  assert.equal(hex(codec.sha256(enc.encode('abc'))),
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  assert.equal(hex(codec.sha256(enc.encode('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'))),
+    '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
+  const streamed = new codec.Sha256();
+  streamed.update(enc.encode('a')).update(enc.encode('bc'));
+  assert.equal(hex(streamed.digest()),
+    'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    'streamed updates match the one-shot known answer');
+});
+
+test('fast UI offers no resume-from-block and no full-volume requirement', () => {
+  const template = readFileSync(new URL('../templates/quick_share/_acoustic_media.html', import.meta.url), 'utf8');
+  const share = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(template, /resume-block|Resume from block|Ab Block fortsetzen/);
+  assert.doesNotMatch(share, /resumeInput|resumeChunk|startChunk/);
+  assert.match(share, /async function sendFast\(op, chosen, mode\)/,
+    'fast send takes no start block and always begins at block 0');
+  assert.doesNotMatch(template, /env-volume|Full volume on the sender|Volle Lautstärke am Sender/);
+  assert.match(template, /moderate volume, not full volume/);
+  assert.match(template, /Mäßige Lautstärke verwenden, nicht volle Lautstärke/);
+  assert.match(template, /no resume: after an interruption, send the whole file again from the start/i);
+  assert.match(template, /Keine Fortsetzung: Nach einer Unterbrechung die Datei vollständig von vorne senden/);
+});
