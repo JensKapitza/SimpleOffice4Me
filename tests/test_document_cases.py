@@ -1,0 +1,284 @@
+"""Private document grouping and dynamic tag views using synthetic originals."""
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import PropertyMock, patch
+from zipfile import ZipFile
+
+from app import app
+from app.db import ensure_auth_database, get_db
+from app.document_case_archive import _member_names
+from app.document_cases import DocumentCases, tag_cloud
+from app.document_store import DocumentStore
+from tests.http_api_fixture import PublicHttpTestCase
+
+URL = "/documents/case-files"
+
+
+class DocumentCasesTests(unittest.TestCase):
+    def test_many_to_many_is_idempotent_and_removes_only_one_link(self):
+        with tempfile.TemporaryDirectory() as root:
+            views = DocumentCases(root, "first")
+            one = views.create("Projekt")
+            two = views.create("Belege")
+            visible = {"doc-a", "doc-b"}.__contains__
+            self.assertEqual(2, views.add(one, ["doc-a", "doc-b"], visible))
+            self.assertEqual(0, views.add(one, ["doc-a", "doc-a"], visible))
+            self.assertEqual(1, views.add(two, ["doc-a"], visible))
+            with self.assertRaises(PermissionError):
+                views.add(two, ["doc-b", "invisible"], visible)
+            self.assertEqual(["doc-a"], views.get(two)["members"])
+            views.remove(one, "doc-a", visible)
+            self.assertEqual(["doc-b"], DocumentCases(root, "first").get(one)["members"])
+            self.assertEqual(["doc-a"], views.get(two)["members"])
+            with self.assertRaises(KeyError):
+                DocumentCases(root, "other").get(one)
+
+    def test_zip_names_keep_original_spelling_without_paths_or_collisions(self):
+        names = list(_member_names([
+            {"last_path": "private-folder/Rechnung.pdf"},
+            {"last_path": "other-folder/rechnung.PDF"},
+            {"last_path": "another-folder/Dokument-2.pdf"},
+        ]))
+        self.assertEqual(["Rechnung.pdf", "Dokument-3.PDF", "Dokument-2.pdf"], names)
+
+    def test_cloud_counts_each_case_insensitive_tag_once_per_document(self):
+        self.assertEqual(
+            [("Buch", 2, "buch"), ("Konto", 1, "konto")],
+            tag_cloud([{"tags": ["Buch", "buch", "Konto"]}, {"tags": ["buch"]}, {"tags": None}]),
+        )
+
+
+class DocumentCasesHttpTests(PublicHttpTestCase):
+    def _owner_key(self):
+        with app.app_context():
+            row = get_db().execute("SELECT id FROM user WHERE username = ?", ("owner",)).fetchone()
+            namespace = get_db().execute("SELECT namespace FROM document_case_identity WHERE id=1").fetchone()
+            return f"{namespace['namespace']}:user:{row['id']}"
+
+    def _create(self, title):
+        r = self.client.post(URL, data={"title": title}, headers=self._csrf_headers(self.client, URL))
+        self.assertEqual(303, r.status_code)
+        self.assertRegex(r.location, r"/documents/case-files/[0-9a-f]{32}$")
+        return r.location
+
+    def _assign(self, url, selected, action="add"):
+        return self.client.post(url + "/documents", data={"document_ids": selected, "action": action},
+                                headers=self._csrf_headers(self.client, url))
+
+    def _documents(self):
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        first = store.import_upload(io.BytesIO(b"first original"), "rechnung-a.txt", "owner")
+        second = store.import_upload(io.BytesIO(b"second original"), "beleg-b.txt", "owner")
+        store.set_tags(first["document_id"], ["Projekt", "Finanzen"], "owner")
+        store.set_tags(second["document_id"], ["Finanzen"], "owner")
+        return store, first, second
+
+    def test_multiple_cases_keep_original_and_dynamic_tags_separate(self):
+        store, first, second = self._documents()
+        first_id, second_id = first["document_id"], second["document_id"]
+        one, two = self._create("Projektakte"), self._create("Rechnungsakte")
+        self.assertEqual(303, self._assign(one, [first_id, second_id]).status_code)
+        self.assertEqual(303, self._assign(two, [first_id]).status_code)
+        self.assertEqual(400, self._assign(two, []).status_code)
+        self.assertEqual(303, self._assign(one, [first_id], action="remove").status_code)
+        self.assertEqual([second_id], DocumentCases(store.root, self._owner_key()).get(one.rsplit("/", 1)[-1])["members"])
+        self.assertEqual([first_id], DocumentCases(store.root, self._owner_key()).get(two.rsplit("/", 1)[-1])["members"])
+        original = store.get_document(first_id)
+        self.assertEqual((first["last_path"], first["sha256"]), (original["last_path"], original["sha256"]))
+        self.assertEqual(b"first original", (Path(store.root) / original["last_path"]).read_bytes())
+        tags = self.client.get(URL, query_string={"tag": "projekt"})
+        self.assertEqual("private, no-store", tags.headers["Cache-Control"])
+        self.assertIn("rechnung-a.txt", tags.get_data(as_text=True))
+        self.assertNotIn("beleg-b.txt", tags.get_data(as_text=True))
+        store.set_tags(first_id, [], "owner")
+        self.assertIn("rechnung-a.txt", self.client.get(two).get_data(as_text=True))
+        self.assertNotIn("rechnung-a.txt", self.client.get(URL, query_string={"tag": "projekt"}).get_data(as_text=True))
+
+    def test_tag_cloud_scope_notice_does_not_depend_on_global_index_size(self):
+        _, first, _ = self._documents()
+        for language, scope in (
+            ("de", "Die Tag-Wolke zeigt eine Auswahl neuerer Dokumente."),
+            ("en", "The tag cloud shows a selection of recent documents."),
+        ):
+            with self.client.session_transaction() as session:
+                session["simpleoffice_language"] = language
+            for has_next in (True, False):
+                with self.subTest(language=language, has_next=has_next), patch.object(
+                    DocumentStore, "document_page",
+                    return_value={"documents": [{"document_id": first["document_id"]}], "has_next": has_next},
+                ):
+                    response = self.client.get(URL)
+                    self.assertEqual(200, response.status_code)
+                    self.assertIn(scope, response.get_data(as_text=True))
+
+    def test_case_stays_with_same_account_after_username_change(self):
+        case = self._create("Kontoeigene Akte")
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET username = ? WHERE username = ?", ("renamed-owner", "owner"))
+            db.commit()
+        self._login(self.client, "renamed-owner")
+        response = self.client.get(case)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Kontoeigene Akte", response.get_data(as_text=True))
+
+    def test_document_only_restore_does_not_assign_cases_to_a_new_auth_database(self):
+        case = self._create("Kontoeigene Testakte")
+        prior_key = self._owner_key()
+        replacement = str(Path(app.config["DATABASE"]).with_name("separate-auth.sqlite3"))
+        with patch.dict(app.config, {"DATABASE": replacement}):
+            with app.app_context():
+                ensure_auth_database()
+            new_installation = app.test_client()
+            self._register(new_installation, "owner")
+            self._login(new_installation, "owner")
+            current_key = self._owner_key()
+            self.assertEqual(prior_key.rsplit(":", 1)[-1], current_key.rsplit(":", 1)[-1])
+            self.assertNotEqual(prior_key, current_key)
+            self.assertEqual(404, new_installation.get(case).status_code)
+            self.assertNotIn("Kontoeigene Testakte", new_installation.get(URL).get_data(as_text=True))
+        self.assertIn("Kontoeigene Testakte", self.client.get(case).get_data(as_text=True))
+
+    def test_form_envelope_is_rejected_without_parsing_by_csrf_or_audit(self):
+        for url in (URL, URL + "/" + "a" * 32 + "/documents"):
+            with (
+                self.subTest(url=url),
+                patch.object(app.request_class, "form", new_callable=PropertyMock) as form,
+                patch.object(app.request_class, "files", new_callable=PropertyMock) as files,
+            ):
+                response = self.client.post(url, content_type="multipart/form-data", data=b"")
+                self.assertEqual(400, response.status_code)
+                form.assert_not_called()
+                files.assert_not_called()
+
+    def test_case_download_contains_only_its_readable_originals(self):
+        store, first, second = self._documents()
+        case = self._create("Projektakte")
+        self.assertEqual(303, self._assign(case, [first["document_id"], second["document_id"]]).status_code)
+        url = case + "/archive"
+        self.assertEqual(403, self.client.post(url, data={"download": "1"}).status_code)
+        response = self.client.post(url, data={"download": "1"}, headers=self._csrf_headers(self.client, case))
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Projektakte.zip", response.headers["Content-Disposition"])
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        with ZipFile(io.BytesIO(response.data)) as archive:
+            self.assertEqual(["rechnung-a.txt", "beleg-b.txt"], archive.namelist())
+            self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+            self.assertEqual(b"second original", archive.read("beleg-b.txt"))
+        response.close()
+        # Only the existing administrator can create a second active account.
+        self._register(self.client, "archive-other")
+        store.update_metadata(first["document_id"], attributes={"chat_attachment": {
+            "visibility": "chat", "allowed_local_users": ["other"],
+        }}, author="owner")
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin = 0 WHERE username = ?", ("owner",))
+            db.commit()
+        response = self.client.post(url, data={"download": "1"}, headers=self._csrf_headers(self.client, case))
+        self.assertEqual(200, response.status_code)
+        with ZipFile(io.BytesIO(response.data)) as archive:
+            self.assertEqual(["beleg-b.txt"], archive.namelist())
+        response.close()
+        stranger = app.test_client()
+        self._login(stranger, "archive-other")
+        self.assertEqual(404, stranger.post(url, data={"download": "1"}, headers=self._csrf_headers(stranger, URL)).status_code)
+
+    def test_hidden_documents_and_other_users_never_gain_access(self):
+        store, first, second = self._documents()
+        first_id = first["document_id"]
+        case = self._create("Privater Vorgang")
+        self.assertEqual(303, self._assign(case, [first_id]).status_code)
+        stranger = app.test_client()
+        self.assertEqual(302, stranger.get(URL).status_code)
+        self._register(self.client, "other")
+        self._login(stranger, "other")
+        self.assertEqual(404, stranger.get(case).status_code)
+        self.assertNotIn("Privater Vorgang", stranger.get(URL).get_data(as_text=True))
+        self.assertEqual(403, self.client.post(case + "/documents", data={"action": "remove", "document_ids": first_id}).status_code)
+        store.set_tags(first_id, ["NurPrivat"], "owner")
+        store.update_metadata(first_id, attributes={"chat_attachment": {
+            "visibility": "chat", "allowed_local_users": ["other"],
+        }}, author="owner")
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin = 0 WHERE username = ?", ("owner",))
+            db.commit()
+        self.assertEqual(404, self._assign(case, [second["document_id"], first_id]).status_code)
+        response = self.client.get(case)
+        self.assertEqual(200, response.status_code)
+        html = response.get_data(as_text=True)
+        self.assertNotIn("rechnung-a.txt", html)
+        self.assertNotIn("NurPrivat", html)
+        self.assertNotIn(first_id, html)
+        self.assertEqual([first_id], DocumentCases(store.root, self._owner_key()).get(case.rsplit("/", 1)[-1])["members"])
+        self.assertEqual(404, self.client.get(URL, query_string={"document": first_id}).status_code)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_DOCUMENT_CASES_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_mobile_and_desktop_keyboard_create_and_link_document(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        self._documents()
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    for width, language in ((390, "de"), (1280, "en")):
+                        with self.subTest(width=width, language=language):
+                            with self.client.session_transaction() as session:
+                                session["simpleoffice_language"] = language
+                            cookie = self.client.get_cookie(cookie_name)
+                            context = browser.new_context(viewport={"width": width, "height": 900})
+                            try:
+                                context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                page = context.new_page()
+                                page.goto(origin + URL, wait_until="domcontentloaded")
+                                name = page.locator("#case-title")
+                                name.fill("Testakte " + language)
+                                name.press("Tab")
+                                page.keyboard.press("Enter")
+                                expect(page.locator("#case-file-heading")).to_have_text("Testakte " + language)
+                                tag = page.locator("[data-case-tag]").filter(has_text="Projekt")
+                                tag.press("Enter")
+                                document = page.locator("[data-case-candidate] input")
+                                expect(document).to_have_count(1)
+                                document.press("Space")
+                                document.press("Tab")
+                                # The layout inserts a keyboard-reachable help button after each checkbox.
+                                page.keyboard.press("Tab")
+                                expect(page.get_by_role("button", name=(
+                                    "Ausgewählte Dokumente verknüpfen" if language == "de"
+                                    else "Link selected documents"
+                                ))).to_be_focused()
+                                page.keyboard.press("Enter")
+                                expect(page.locator("[data-case-member]")).to_contain_text("rechnung-a.txt")
+                                download_button = page.get_by_role("button", name=(
+                                    "Akte als ZIP herunterladen" if language == "de" else "Download case as ZIP"
+                                ))
+                                with page.expect_download() as downloaded:
+                                    download_button.press("Enter")
+                                download = downloaded.value
+                                self.assertEqual(f"Testakte {language}.zip", download.suggested_filename)
+                                with ZipFile(download.path()) as archive:
+                                    self.assertEqual(["rechnung-a.txt"], archive.namelist())
+                                    self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+                                self.assertLessEqual(page.locator("body").evaluate("(body) => body.scrollWidth"),
+                                                     width + 2)
+                            finally:
+                                context.close()
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
