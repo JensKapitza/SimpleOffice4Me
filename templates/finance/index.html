@@ -236,12 +236,23 @@
   </section>
 
   <section class="card mb-4"><div class="card-header d-flex justify-content-between align-items-center"><strong>{{ 'Accounts' if g.language == 'en' else 'Konten' }}</strong><span class="badge text-bg-secondary">{{ accounts|length }}</span></div>
-    <div class="list-group list-group-flush">{% for account in accounts %}<a class="list-group-item list-group-item-action {% if account.account_id == selected_account_id %}active{% endif %}" href="{{ url_for('.index', account_id=account.account_id) }}"><div class="d-flex justify-content-between gap-3"><span><strong>{{ account.name }}</strong><br><small>{{ account.institution or account.kind }}{% if account.iban %} · {{ account.iban[:4] }}…{{ account.iban[-4:] }}{% endif %}</small></span><span>{{ account.currency }}</span></div></a>{% else %}<div class="list-group-item text-secondary">{{ 'No account created yet. An import with IBAN can only be assigned after creating one, or later after the bank account discovery.' if g.language == 'en' else 'Noch kein Konto angelegt. Ein Import mit IBAN kann erst nach dem Anlegen bzw. später nach der Bank-Kontodiscovery zugeordnet werden.' }}</div>{% endfor %}</div>
+    <div class="list-group list-group-flush" id="finance-accounts">
+      {% for account in accounts %}
+      <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2{% if account.account_id == selected_account_id %} list-group-item-primary{% endif %}">
+        <a class="text-reset text-break" href="{{ url_for('.index', account_id=account.account_id) }}"{% if account.account_id == selected_account_id %} aria-current="true"{% endif %}>
+          <strong id="finance-account-name-{{ loop.index }}">{{ account.name }}</strong><br>
+          <small>{{ account.institution or account.kind }}{% if account.iban %} · {{ account.iban[:4] }}…{{ account.iban[-4:] }}{% endif %} · {{ account.currency }}</small>
+        </a>
+        <a class="btn btn-sm btn-outline-primary"
+           href="{{ url_for('.index', account_id=account.account_id, show_statements='1', _anchor='statement-imports-heading') }}"
+           aria-describedby="finance-account-name-{{ loop.index }}">{{ 'Statements' if g.language == 'en' else 'Auszüge' }}</a>
+      </div>
+      {% else %}<div class="list-group-item text-secondary">{{ 'No account created yet. An import with IBAN can only be assigned after creating one, or later after the bank account discovery.' if g.language == 'en' else 'Noch kein Konto angelegt. Ein Import mit IBAN kann erst nach dem Anlegen bzw. später nach der Bank-Kontodiscovery zugeordnet werden.' }}</div>{% endfor %}</div>
   </section>
 
   {% if selected_account_id %}
-  <details class="card mb-4" id="statement-imports"{% if booking_view.batch %} open{% endif %}>
-    <summary class="card-header">{{ 'Statement imports for this account' if g.language == 'en' else 'Auszugsimporte für dieses Konto' }}</summary>
+  <details class="card mb-4" id="statement-imports"{% if show_statement_imports or booking_view.batch %} open{% endif %}>
+    <summary class="card-header" id="statement-imports-heading">{{ 'Statement imports for this account' if g.language == 'en' else 'Auszugsimporte für dieses Konto' }}</summary>
     <div class="card-body">
       {% if statement_imports %}<p class="small text-secondary">{{ 'Up to 25 recent imports. Only bookings saved for the first time in each import are shown. The source name is not an original download.' if g.language == 'en' else 'Bis zu 25 letzte Importe. Angezeigt werden nur Buchungen, die in diesem Import erstmals gespeichert wurden. Der Quellenname ist kein Link zur Originaldatei.' }}</p>{% endif %}
       <ul class="list-group list-group-flush">
