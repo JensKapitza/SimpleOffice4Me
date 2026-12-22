@@ -1,6 +1,8 @@
 """Period navigation uses the existing authorization and agenda filters."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from bs4 import BeautifulSoup
 
 from app import app
@@ -8,6 +10,7 @@ from app.calendar_store import CalendarStore
 from app.contact_store import ContactStore
 from app.settings_store import SettingsStore
 from app.todo_store import TodoStore
+from app.v3_workboard import WorkboardService
 from tests.http_api_fixture import PublicHttpTestCase
 
 
@@ -77,3 +80,57 @@ class WorkboardPeriodHttpTests(PublicHttpTestCase):
                           "Offene Aufgabe von A"}, set(titles(unfiltered)))
         for path, before in records.items():
             self.assertEqual(before, path.read_bytes())
+
+    def test_calendar_time_change_orders_offsets_without_rewriting_display(self):
+        root = app.config["DOCUMENT_ROOT"]
+        SettingsStore(root).save({"v3": {"v3.workboard": True}}, "owner")
+        contacts, calendar = ContactStore(root), CalendarStore(root)
+        contact = contacts.upsert({"display_name": "Musterkunde"}, "owner")["contact_id"]
+        other = contacts.upsert({"display_name": "Anderer Musterkunde"}, "owner")["contact_id"]
+
+        def add(title, start, end, customer=contact, actor="owner"):
+            return calendar.add(title, "synthetic appointment", start, end, customer, actor,
+                                metadata={"project_id": "projekt-a"})["event_id"]
+
+        # Start and end are the original source values, not normalized fixture
+        # offsets. A and Z represent one instant; B is 45 minutes later.
+        originals = {
+            "B, nach der Zeitumstellung": ("2026-10-25T02:15+01:00", "2026-10-25T02:35+01:00"),
+            "Z, gleicher Zeitpunkt in UTC": ("2026-10-25T00:30+00:00", "2026-10-25T00:50+00:00"),
+            "A, vor der Zeitumstellung": ("2026-10-25T02:30+02:00", "2026-10-25T02:50+02:00"),
+            "Ganztägiger Kontrolltermin": ("2026-10-25", "2026-10-26"),
+            "Kontrolltermin ohne Offset": ("2026-10-25T10:00", "2026-10-25T10:30"),
+        }
+        ids = {title: add(title, *bounds) for title, bounds in originals.items()}
+        add("Termin eines anderen Kunden", "2026-10-25T03:00+01:00", "2026-10-25T03:15+01:00", other)
+        add("Nicht freigegebener Termin", "2026-10-25T03:15+01:00", "2026-10-25T03:30+01:00",
+            actor="outsider")
+        before = {path: path.read_bytes() for path in (calendar.path, contacts.contacts_path)}
+        expected = ["Ganztägiger Kontrolltermin", "A, vor der Zeitumstellung",
+                    "Z, gleicher Zeitpunkt in UTC", "B, nach der Zeitumstellung", "Kontrolltermin ohne Offset"]
+        filters = {"contact_id": contact, "project_id": "projekt-a", "status": "active"}
+
+        rows = WorkboardService(root).agenda(
+            "owner", datetime(2026, 10, 25), datetime(2026, 10, 26), **filters,
+        )
+        self.assertEqual(expected, [row["title"] for row in rows])
+        response = self.client.get("/workboard-v3", query_string={"date": "2026-10-25", "days": 1, **filters})
+        self.assertEqual(200, response.status_code)
+        page = BeautifulSoup(response.data, "html.parser")
+        cards = page.select("article .card-body")
+        self.assertEqual(expected, [card.select_one("strong").get_text(strip=True) for card in cards])
+        for card, row in zip(cards, rows, strict=True):
+            with self.subTest(event=row["title"]):
+                title = row["title"]
+                start, end = originals[title]
+                # Date-only values use the existing midnight projection.
+                projected = (start + "T00:00", end + "T00:00") if len(start) == 10 else (start, end)
+                self.assertEqual(projected, (row["start"], row["end"]))
+                self.assertIn(start, card.select_one(".small.text-secondary").get_text())
+                self.assertEqual(projected, tuple(card.select_one(f'input[name="{key}"]')["value"]
+                                                  for key in ("start", "end")))
+                self.assertIn(ids[title], card.select_one('form[method="post"]')["action"])
+                stored = calendar.get(ids[title], "owner")
+                self.assertEqual((start, end), (stored["start"], stored["end"]))
+        for path, content in before.items():
+            self.assertEqual(content, path.read_bytes())

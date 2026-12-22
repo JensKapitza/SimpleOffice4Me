@@ -75,8 +75,12 @@ def _event_row(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def _sort_key(row: dict[str, Any]):
-    marker = str(row.get("start") or row.get("end") or "9999")
-    return marker, 0 if row.get("kind") == "event" else 1, str(row.get("title", "")).casefold()
+    # Compare offset-aware timestamps by instant. Floating times and DATE-only
+    # values use the same UTC comparison axis as the agenda window, without
+    # assigning that offset to the displayed or stored value.
+    marker = _parsed(str(row.get("start") or row.get("end") or ""), timezone.utc)
+    return (marker is None, marker or datetime.max.replace(tzinfo=timezone.utc),
+            0 if row.get("kind") == "event" else 1, str(row.get("title", "")).casefold())
 
 
 class WorkboardService:
