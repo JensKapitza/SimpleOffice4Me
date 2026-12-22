@@ -177,14 +177,15 @@ def _csv_column_map(fieldnames: Iterable[str]) -> dict[str, str]:
 
 
 def _csv_preamble_and_body(text_value: str) -> tuple[list[str], str]:
-    lines = text_value.splitlines()
+    # Only CR/LF delimit physical CSV lines; preserve the original body verbatim.
+    lines = io.StringIO(text_value, newline="").readlines()
     for index, line in enumerate(lines[:50]):
         if not line.strip():
             continue
         for delimiter in (";", ",", "\t"):
             cells = [_header(cell) for cell in line.split(delimiter)]
             if any(cell in _CSV_ALIASES["booking_date"] for cell in cells) and any(cell in _CSV_ALIASES["amount"] for cell in cells):
-                return lines[:index], "\n".join(lines[index:])
+                return [item.rstrip("\r\n") for item in lines[:index]], "".join(lines[index:])
     return [], text_value
 
 
@@ -249,14 +250,15 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
 def _parse_csv(raw: bytes) -> list[ParsedStatement]:
     text_value = _decode_text(raw)
     preamble, body = _csv_preamble_and_body(text_value)
-    sample = body[:8192]
+    # Sniffer expects LF-separated lines; normalize only its sample, not the data.
+    sample = body[:8192].replace("\r\n", "\n").replace("\r", "\n")
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=";,\t,")
     except csv.Error:
         class Semi(csv.excel):
             delimiter = ";"
         dialect = Semi
-    reader = csv.DictReader(io.StringIO(body), dialect=dialect, strict=True)
+    reader = csv.DictReader(io.StringIO(body, newline=""), dialect=dialect, strict=True)
     if not reader.fieldnames:
         raise ValueError("CSV enthält keine Kopfzeile")
     columns = _csv_column_map(reader.fieldnames)
