@@ -107,8 +107,8 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
 
     def test_case_upload_refuses_foreign_case_without_importing(self):
         case = self._create("Eigene Testakte")
+        self._register(self.client, "other")
         other = app.test_client()
-        self._register(other, "other")
         self._login(other, "other")
         self.assertEqual(404, self._upload_to_case(other, case, b"not imported").status_code)
         self.assertEqual([], DocumentStore(app.config["DOCUMENT_ROOT"]).list_documents())
