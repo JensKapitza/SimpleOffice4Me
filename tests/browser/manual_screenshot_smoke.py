@@ -294,6 +294,27 @@ def main() -> int:
                 write_html_snapshot(page, "Project activity fixture", "fixture", summary, failures)
                 frontier.enqueue({"href": activity_url, "label": "Project activity fixture", "source": "fixture"})
 
+            floorplan_id = os.environ.get("BROWSER_FLOORPLAN_FIXTURE_ID", "")
+            if floorplan_id:
+                floorplan_url = f"{BASE_URL}/site-visits/{floorplan_id}"
+                page.set_viewport_size({"width": 320, "height": 700})
+                page.goto(floorplan_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(floorplan_url)
+                for name, kind in (("Fixture router", "Router"), ("Fixture host", "Server"),
+                                   ("Fixture equipment", "Gerät")):
+                    pin = page.get_by_role("button", name=f"{kind}: {name}", exact=True)
+                    expect(pin.locator(".site-map-asset-kind")).to_have_text(kind)
+                    expect(pin.locator(".site-map-asset-kind")).to_be_visible()
+                server_pin = page.get_by_role("button", name="Server: Fixture host", exact=True)
+                server_pin.press("Enter")
+                expect(page.locator("[data-asset-marker].is-selected")).to_have_attribute(
+                    "data-asset-marker", server_pin.get_attribute("data-asset-marker"),
+                )
+                expect(server_pin.locator(".site-map-asset-name")).to_be_visible()
+                expect(page).to_have_url(floorplan_url)
+                write_html_snapshot(page, "Site visit floor plan fixture", "fixture", summary, failures)
+                frontier.enqueue({"href": floorplan_url, "label": "Site visit floor plan fixture", "source": "fixture"})
+
             # A paused language change must not submit or clear an unsaved receipt.
             page.set_viewport_size({"width": 390, "height": 844})
             receipt_url = f"{BASE_URL}/documents/accounting/receipts?language-guard-smoke=1"

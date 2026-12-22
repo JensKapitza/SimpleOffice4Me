@@ -399,3 +399,64 @@ class FontAwesomeFallbackBrowserTests(unittest.TestCase):
                     self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
                     rows.nth(2).get_by_role("link", name=open_label).press("Enter")
                     expect(page).to_have_url(f"{origin}/documents/projects/fixture/issues/1")
+
+    def test_floorplan_pin_types_stay_visible_and_tapping_selects_the_same_asset(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        renderer = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=True)
+        layout = renderer.from_string("""<!doctype html><html lang="{{ g.language }}">
+            <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+            {% from "site_visits/_floorplan_pin.html" import floorplan_pin with context %}
+            <body><main data-site-visit><select data-room-select>
+            <option value="">Unassigned</option><option value="room">Fixture room</option></select>
+            <div class="site-map" data-map>
+            <div class="site-room" style="left:0;top:0;width:100%;height:100%">
+              {{ floorplan_pin(assets[0], "room") }}{{ floorplan_pin(assets[1], "room") }}
+            </div><div class="site-unassigned">{{ floorplan_pin(assets[2]) }}</div>
+            </div></main></body></html>""")
+        assets = [
+            {"asset_id": "router", "name": "Fixture router", "kind": "Broadband Router", "x": 0, "y": 0},
+            {"asset_id": "server", "name": "Fixture host", "kind": "Backup server", "x": 100, "y": 35},
+            {"asset_id": "other", "name": "Fixture equipment", "kind": "Equipment"},
+        ]
+        origin = "https://simpleoffice-fixture.test"
+        with sync_playwright() as pw, pw.chromium.launch(executable_path=os.getenv("CHROME_BIN")) as browser:
+            for width, language, other in ((320, "de", "Gerät"), (1280, "en", "Device")):
+                with self.subTest(width=width), browser.new_context(
+                    viewport={"width": width, "height": 700}, has_touch=True, forced_colors="active",
+                ) as context:
+                    page = context.new_page()
+                    page.route(f"{origin}/**", lambda route: route.fulfill(body=""))
+                    page.goto(f"{origin}/site-visits/fixture")
+                    page.set_content(layout.render(g=SimpleNamespace(language=language), assets=assets))
+                    page.add_style_tag(path=ROOT / "static/vendor/bootstrap-5.3.8/css/bootstrap.min.css")
+                    page.add_style_tag(path=ROOT / "static/css/app.css")
+                    page.add_script_tag(path=ROOT / "static/js/site_visits.js")
+                    router = page.get_by_role("button", name="Router: Fixture router")
+                    host = page.get_by_role("button", name="Server: Fixture host")
+                    rest = page.get_by_role("button", name=f"{other}: Fixture equipment")
+                    for pin, kind in ((router, "Router"), (host, "Server"), (rest, other)):
+                        label = pin.locator(".site-map-asset-kind")
+                        expect(label).to_have_text(kind, use_inner_text=True)
+                        expect(label).to_be_in_viewport(ratio=1)
+                        self.assertTrue(label.evaluate("""label => {
+                            const a = label.getBoundingClientRect();
+                            const map = label.closest('[data-map]').getBoundingClientRect();
+                            return a.left >= map.left && a.right <= map.right && a.top >= map.top;
+                        }"""))
+                        expect(pin.locator(".site-map-asset-name")).to_be_hidden()
+                    expect(router).to_have_attribute("data-room", "room")
+                    expect(host).to_have_attribute("title", "Fixture host · Backup server")
+                    host.locator(".site-map-asset-kind").tap()
+                    expect(page.locator("[data-asset-marker].is-selected")).to_have_attribute(
+                        "data-asset-marker", "server",
+                    )
+                    expect(host.locator(".site-map-asset-name")).to_have_text("Fixture host")
+                    expect(host.locator(".site-map-asset-name")).to_be_visible()
+                    expect(page.locator("[data-room-select]")).to_have_value("room")
+                    expect(page).to_have_url(f"{origin}/site-visits/fixture")
+                    rest.press("Enter")
+                    expect(page.locator("[data-asset-marker].is-selected")).to_have_attribute(
+                        "data-asset-marker", "other",
+                    )
+                    expect(page.locator("[data-room-select]")).to_have_value("")

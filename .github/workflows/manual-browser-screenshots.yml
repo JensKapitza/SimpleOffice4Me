@@ -266,7 +266,7 @@ jobs:
           aws --version
           python tests/browser/aws_cli_s3_smoke.py
 
-      - name: Seed synthetic Project Activity
+      - name: Seed synthetic project activity and floor-plan pins
         if: >-
           ${{ (github.event_name == 'pull_request'
               && github.event.pull_request.number == 1840
@@ -275,21 +275,32 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          fixture_id="$(docker exec simpleoffice-browser-peer-a python -c '
+          fixture_ids="$(docker exec simpleoffice-browser-peer-a python -c '
           import os
+          from app import app
           from app.project_store import ProjectStore
           from app.project_tracker import ProjectTrackerStore
+          from app.site_visit_store import SiteVisitStore
           root = os.environ["SIMPLEOFFICE_DOCUMENT_ROOT"]
-          actor = "browser-test-admin"
-          fixture = ProjectStore(root).create_project({"title": "Browser activity fixture"}, actor)
-          project_id = fixture["project_id"]
-          tracker = ProjectTrackerStore(root)
-          tracker.create_issue(project_id, {"title": "Browser fixture issue"}, actor)
-          tracker.save_wiki_page(project_id, {"title": "Browser fixture wiki", "slug": "home"}, actor)
-          print(project_id)
+          actor = os.environ.get("BROWSER_TEST_USERNAME", "browser-test-admin")
+          with app.app_context():
+              fixture = ProjectStore(root).create_project({"title": "Browser activity fixture"}, actor)
+              project_id = fixture["project_id"]
+              tracker = ProjectTrackerStore(root)
+              tracker.create_issue(project_id, {"title": "Browser fixture issue"}, actor)
+              tracker.save_wiki_page(project_id, {"title": "Browser fixture wiki", "slug": "home"}, actor)
+              visits = SiteVisitStore(root)
+              visit_id = visits.create(actor, {"title": "Browser floor-plan fixture"})["visit_id"]
+              room_id = visits.add_room(visit_id, actor, {"name": "Browser fixture room"})["room_id"]
+              visits.add_asset(visit_id, actor, {"name": "Fixture router", "kind": "Broadband Router", "room_id": room_id})
+              visits.add_asset(visit_id, actor, {"name": "Fixture host", "kind": "Backup server", "room_id": room_id})
+              visits.add_asset(visit_id, actor, {"name": "Fixture equipment", "kind": "Equipment"})
+          print(project_id, visit_id)
           ' | tail -n 1)"
+          read -r fixture_id visit_id <<< "$fixture_ids"
           [[ "$fixture_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
-          printf 'BROWSER_ACTIVITY_FIXTURE_ID=%s\n' "$fixture_id" >> "$GITHUB_ENV"
+          [[ "$visit_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          printf 'BROWSER_ACTIVITY_FIXTURE_ID=%s\nBROWSER_FLOORPLAN_FIXTURE_ID=%s\n' "$fixture_id" "$visit_id" >> "$GITHUB_ENV"
 
       - name: Export live Flask route inventory
         id: route_inventory
