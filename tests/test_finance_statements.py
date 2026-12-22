@@ -197,6 +197,40 @@ class FinanceStatementTests(unittest.TestCase):
 
         self.assertEqual("".join(iban.split()), statement.account_iban)
 
+    def test_csv_rejects_conflicting_preamble_accounts_before_import(self):
+        own, other = "DE89370400440532013000", "DE12500105170648489890"
+        other_account = self.store.create_account({
+            "name": "Zweites Testkonto", "kind": "bank", "institution": "Testbank",
+            "iban": other, "currency": "EUR",
+        }, "jens")
+        account_ids = (self.account["account_id"], other_account["account_id"])
+        for first, second in ((own, other), (other, own)):
+            raw = (
+                f"IBAN: {first}\nIBAN: {second}\n"
+                "Buchungstag;Betrag;Verwendungszweck\n"
+                "2026-09-01;10,00;Test\n"
+            ).encode()
+            for selected in ("", *account_ids):
+                with self.subTest(first=first, selected=selected):
+                    with self.assertRaisesRegex(ValueError, "widerspruechliche Konto-IBANs"):
+                        self.importer.preview(raw, "conflict.csv", "jens", account_id=selected)
+                    with self.assertRaisesRegex(ValueError, "widerspruechliche Konto-IBANs"):
+                        self.importer.commit(raw, "conflict.csv", "jens", account_id=selected)
+                    for account_id in account_ids:
+                        self.assertEqual([], self.store.bank_transactions(account_id, "jens"))
+                        self.assertEqual([], self.store.statement_imports(account_id, "jens"))
+
+    def test_csv_accepts_repeated_identical_normalized_preamble_account(self):
+        raw = (
+            "IBAN: DE89370400440532013000\n"
+            "IBAN: de89 3704 0044 0532 0130 00\n"
+            "Buchungstag;Betrag;Verwendungszweck\n"
+            "2026-09-01;10,00;Test\n"
+        ).encode()
+        parsed = parse_statement_bytes(raw, "repeated.csv")[0]
+        self.assertEqual("DE89370400440532013000", parsed.account_iban)
+        self.assertEqual(1, self.importer.commit(raw, "repeated.csv", "jens")["created"])
+
     def test_csv_requires_explicit_account_when_statement_has_no_iban(self):
         raw = b"Buchungsdatum;Betrag;Verwendungszweck\n2026-09-01;-10,00;Test\n"
         preview = self.importer.preview(raw, "export.csv", "jens")

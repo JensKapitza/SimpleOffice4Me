@@ -259,9 +259,13 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
         candidate_iban = _preamble_iban(line)
         if candidate_iban:
             try:
-                account_iban = normalize_iban(candidate_iban)
+                candidate_iban = normalize_iban(candidate_iban)
             except ValueError:
-                pass
+                candidate_iban = ""
+            if candidate_iban:
+                if account_iban and account_iban != candidate_iban:
+                    raise ValueError("CSV enthaelt widerspruechliche Konto-IBANs")
+                account_iban = candidate_iban
         if not account_reference and re.search(r"konto|account", line, re.IGNORECASE):
             account_reference = text(line.split(":", 1)[-1], 100)
     rows: list[dict[str, Any]] = []
