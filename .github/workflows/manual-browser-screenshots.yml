@@ -275,12 +275,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          fixture_ids="$(docker exec simpleoffice-browser-peer-a python -c '
+          # Waitress runs as simpleoffice; the post-start fixtures must use that same owner.
+          fixture_ids="$(docker exec --user simpleoffice:simpleoffice simpleoffice-browser-peer-a python -c '
           import os
+          import pwd
           from app import app
           from app.project_store import ProjectStore
           from app.project_tracker import ProjectTrackerStore
           from app.site_visit_store import SiteVisitStore
+          if os.geteuid() != pwd.getpwnam("simpleoffice").pw_uid or os.geteuid() == 0:
+              raise RuntimeError("Browser fixtures must use the unprivileged web service account")
           root = os.environ["SIMPLEOFFICE_DOCUMENT_ROOT"]
           actor = os.environ.get("BROWSER_TEST_USERNAME", "browser-test-admin")
           with app.app_context():
