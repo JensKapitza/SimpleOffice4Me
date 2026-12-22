@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
-CUTOFF = datetime(2027, 1, 1, tzinfo=timezone.utc)
+CUTOFF = datetime(2026, 12, 31, 23, tzinfo=timezone.utc)  # 2027-01-01 00:00 CET
 ADVISORY = "CVE-2026-137940"
 
 
@@ -37,32 +37,31 @@ def is_only_accepted_finding(payload: object) -> bool:
     return matches == 1
 
 
-def main(args: list[str], *, now: datetime | None = None) -> int:
-    if args not in ([], ["."]):
-        print("Unexpected dependency audit scope", file=sys.stderr)
-        return 2
-    command = [sys.executable, "-m", "pip_audit", *args]
+def check_audit(returncode: int, report: str, *, now: datetime | None = None) -> int:
+    if returncode != 1:
+        return returncode
     try:
         current = now if now is not None else datetime.now(timezone.utc)
         in_window = current.tzinfo is not None and current < CUTOFF
-    except (OSError, ValueError, OverflowError):
-        in_window = False
-    if not in_window:
-        return subprocess.run(command, check=False).returncode
-    result = subprocess.run([*command, "--format=json", "--aliases=on", "--desc=off"],
-                            stdout=subprocess.PIPE, text=True, check=False)
-    sys.stdout.write(result.stdout)
-    if result.returncode != 1:
-        return result.returncode
-    try:
-        accepted = is_only_accepted_finding(json.loads(result.stdout))
-    except (ValueError, RecursionError):
+        accepted = in_window and is_only_accepted_finding(json.loads(report))
+    except (OSError, ValueError, OverflowError, RecursionError):
         accepted = False
     if not accepted:
-        return result.returncode
+        return returncode
     print(f"Temporarily accepted: Pillow 13.0.0 / {ADVISORY}, until {CUTOFF.isoformat()}. "
           "The dependency is still affected.", file=sys.stderr)
     return 0
+
+
+def main(args: list[str]) -> int:
+    if len(args) != 2 or not args[0].isascii() or not args[0].isdecimal() or len(args[0]) > 3:
+        return 2
+    returncode = int(args[0])
+    if returncode > 255:
+        return 2
+    report = Path(args[1]).read_text(encoding="utf-8")
+    sys.stdout.write(report)
+    return check_audit(returncode, report)
 
 
 if __name__ == "__main__":
