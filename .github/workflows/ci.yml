@@ -153,6 +153,7 @@ jobs:
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendNavigationSmokeTests.test_all_parameterless_template_linked_get_endpoints_render
+          python -m unittest -v tests.test_document_cases
           python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http tests.test_lot_labor tests.test_lot_labor_http tests.test_lot_invoice_evidence_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendRouteContractTests.test_main_navigation_dropdowns_stay_within_ten_entries
           python -m unittest -v tests.test_inventory_work_hub tests.test_location_code_registry tests.test_library.LibraryStoreTest tests.test_location_code_http tests.test_location_code_labels tests.test_library_location_move_http
@@ -316,6 +317,10 @@ jobs:
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'
         run: python -m unittest -v tests.test_finance_original_text_browser.FinanceOriginalTextBrowserTests.test_bank_and_receipt_values_are_not_translated
+      - name: Verify document case and tag navigation with keyboard
+        env:
+          SIMPLEOFFICE_DOCUMENT_CASES_BROWSER: '1'
+        run: python -m unittest -v tests.test_document_cases.DocumentCasesHttpTests.test_mobile_and_desktop_keyboard_create_and_link_document
       - name: Verify literal document search excerpts in Chromium
         env:
           SIMPLEOFFICE_DOCUMENT_EXCERPT_BROWSER: '1'
