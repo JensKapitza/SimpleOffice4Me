@@ -423,6 +423,18 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != len(required) or result.skipped:
               raise SystemExit("Required scan template browser acceptance did not pass")
           PYTHON
+      - name: Verify latest known period on the finance account rows in Chromium
+        env:
+          SIMPLEOFFICE_STATEMENT_PERIOD_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+
+          name = "tests.test_finance_statement_summary_http.FinanceStatementSummaryHTTPTests.test_mobile_and_desktop_period_and_existing_statement_link"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required account import period browser acceptance did not pass")
+          PYTHON
       - name: Verify full bank statement purposes can be opened by keyboard
         env:
           SIMPLEOFFICE_FINANCE_SCAN_BROWSER: '1'
