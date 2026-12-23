@@ -439,6 +439,84 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_DOCUMENT_CASES_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_archive_error_keyboard_returns_to_same_case_without_retry(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        _, first, _ = self._documents()
+        case = self._create("Archiv-Testakte")
+        self.assertEqual(303, self._assign(case, [first["document_id"]]).status_code)
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    for width, language in ((390, "de"), (1280, "en")):
+                        with self.client.session_transaction() as session:
+                            session["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name)
+                        context = browser.new_context(viewport={"width": width, "height": 900})
+                        try:
+                            context.add_cookies([{"name": cookie_name, "value": cookie.value,
+                                                  "url": origin}])
+                            page = context.new_page()
+                            submitted = []
+                            page.on("request", lambda req: submitted.append(req.url)
+                                    if req.method == "POST" and req.url == origin + case + "/archive"
+                                    else None)
+                            for status, target, replacement in (
+                                (413, "app.documents_routes_cases.ZIP_INPUT_LIMIT", 1),
+                                (503, "app.documents_routes_cases.ZIP_SLOT.acquire", lambda **_: False),
+                            ):
+                                with self.subTest(width=width, language=language, status=status):
+                                    page.goto(origin + case, wait_until="domcontentloaded")
+                                    before = len(submitted)
+                                    button = page.get_by_role("button", name=(
+                                        "Akte als ZIP herunterladen" if language == "de"
+                                        else "Download case as ZIP"
+                                    ), exact=True)
+                                    with patch(target, replacement):
+                                        with page.expect_response(
+                                            lambda response: response.url == origin + case + "/archive"
+                                            and response.request.method == "POST",
+                                        ) as error:
+                                            button.press("Enter")
+                                        self.assertEqual(status, error.value.status)
+                                        self.assertEqual("private, no-store",
+                                                         error.value.headers["cache-control"])
+                                        back = page.get_by_role("link", name=(
+                                            "Zurück zur Akte" if language == "de" else "Back to case"
+                                        ), exact=True)
+                                        expect(back).to_have_attribute("href", case)
+                                        # Navigate by actual sequential focus, not a programmatic click.
+                                        for _ in range(120):
+                                            page.keyboard.press("Tab")
+                                            if back.evaluate("(element) => document.activeElement === element"):
+                                                break
+                                        expect(back).to_be_focused()
+                                        with page.expect_response(
+                                            lambda response: response.url == origin + case
+                                            and response.request.method == "GET",
+                                        ) as returned:
+                                            page.keyboard.press("Enter")
+                                        self.assertEqual(200, returned.value.status)
+                                        expect(page).to_have_url(origin + case)
+                                        expect(page.locator("#case-file-heading")).to_have_text("Archiv-Testakte")
+                                        expect(page.locator("[data-case-member]")).to_contain_text("rechnung-a.txt")
+                                        self.assertEqual(before + 1, len(submitted))
+                        finally:
+                            context.close()
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
     def _verify_keyboard_upload_shared_between_cases(self, page, expect, language, download_button):
         """Upload once through the actual case form and export that same original twice."""
         de = language == "de"

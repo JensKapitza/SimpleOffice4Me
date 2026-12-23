@@ -198,7 +198,8 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             page.goto(base + "?" + urlencode({"account_id": other, "show_statements": "1"}))
                             expect(bucket).to_have_count(0)
                             expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
-                            reply = page.goto(base + "?account_id=" + own)
+                            period = {"booking_from": "2026-12-01", "booking_to": "2026-12-31"}
+                            reply = page.goto(base + "?" + urlencode({"account_id": own, "booking_page": "2", **period}))
                             self.assertIn("no-store", reply.headers["cache-control"])
                             expect(bucket).not_to_have_attribute("open", "")
                             expect(page.get_by_text("Privat-Fremd.csv", exact=True)).to_have_count(0)
@@ -208,6 +209,9 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             first_link = row.get_by_role("link", name="Neue Buchungen aus diesem Import anzeigen")
                             expect(first_link).to_have_accessible_description(re.compile(r"^\d+\. Auszug-A\.csv$"))
                             first_link.press("Enter")
+                            expect(page).to_have_url(base + "?" + urlencode({
+                                "account_id": own, "booking_import": first["batch_id"], **period,
+                            }) + "#bank-bookings")
                             bookings = page.locator("#bank-bookings")
                             expect(bookings.get_by_text("Händler Demo", exact=True)).to_be_visible()
                             expect(bookings.get_by_text("Zweck Händler Zwei", exact=True)).to_have_count(0)
