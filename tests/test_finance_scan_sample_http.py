@@ -346,6 +346,67 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertEqual(3, profiles.read(scope, target.folder_id, target.folder_id).version)
 
     @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_upload_profile_rechecks_at_render_and_rejects_repeated_token(self):
+        from bs4 import BeautifulSoup
+        from werkzeug.datastructures import MultiDict
+        from app.finance_scan_profiles import FolderScanProfiles
+        from app.finance_scan_sample import render_scan_sample
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        target = profiles.create_target(scope, "Fiktiver Eingang")
+        first = next(group for group in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if group.kind == "booking_group")
+        layout = {"version": 1, "groups": [{"kind": "booking_group", "bounds": list(first.bounds),
+                                            "lines": [list(line) for line in first.line_bounds]}]}
+        rev = profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
+        token = f"{target.folder_id}:{rev.version}:{rev.digest}"
+        headers = {"X-CSRF-Token": "m" * 40}
+        with patch("app.finance_scan_sample.render_scan_sample") as extract:
+            response = self.client.post(self.url, data=MultiDict([
+                ("sample", (io.BytesIO(sample_pdf()), "fixture.pdf")), ("page", "1"),
+                ("compare_folder", token), ("compare_folder", token),
+            ]), headers=headers)
+            self.assertEqual(400, response.status_code)
+            extract.assert_not_called()
+
+        original_read = FolderScanProfiles.read
+        reads = 0
+
+        def change_before_render(store, owner, folder_id, profile_id, **kwargs):
+            nonlocal reads
+            reads += 1
+            if reads == 3:
+                profiles.save(scope, target.folder_id, target.folder_id, {
+                    **layout, "regions": [{"kind": "folio", "bounds": [.02, .02, .2, .15]}],
+                }, expected_version=1)
+            return original_read(store, owner, folder_id, profile_id, **kwargs)
+
+        with patch.object(FolderScanProfiles, "read", change_before_render):
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = "en"
+            response = self.client.post(self.url, data={"sample": (io.BytesIO(sample_pdf()), "fixture.pdf"),
+                                                        "page": "1", "compare_folder": token}, headers=headers)
+        self.assertEqual(3, reads)
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(b"data:image/png", response.data)
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertIsNone(page.select_one("#scan-compare-folder option[selected]"))
+        self.assertIn("The folder template changed", page.select_one("[role=alert]").get_text())
+        self.assertIn("Fiktiver Eingang · v2", page.select_one("#scan-compare-folder").get_text(" ", strip=True))
+        self.assertEqual(2, profiles.read(scope, target.folder_id, target.folder_id).version)
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "de"
+        response = self.client.post(self.url, data={"sample": (io.BytesIO(sample_pdf()), "fixture.pdf"),
+                                                    "page": "1", "compare_folder": token}, headers=headers)
+        self.assertEqual(409, response.status_code)
+        self.assertIn("Die Ordnervorlage wurde geändert", response.get_data(as_text=True))
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
     def test_uploaded_preview_rechecks_finance_access_without_archive_access(self):
         from app.finance_scan_sample import render_scan_sample
         from tests.finance_scan_fixtures import sample_pdf
