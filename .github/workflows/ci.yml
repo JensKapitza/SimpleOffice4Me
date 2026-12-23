@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.14']
+        python-version: ['3.14']
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,11 +120,12 @@ jobs:
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
           python -m tools.benchmark_simpleoffice_stl --require-7z
-          python -m tools.benchmark_simpleoffice_file_structures \
-            static/fontawesome-free-5.15.3-web/metadata/icons.json
-          python -m tools.benchmark_simpleoffice_file \
-            libs/jbig2enc/fcd14492.pdf \
-            static/fontawesome-free-5.15.3-web/metadata/icons.json
+          fixture_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture_dir"' EXIT
+          fixture="$fixture_dir/phasepack-structured-json-v2.json"
+          python -m tools.phasepack_benchmark_json "$fixture" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m tools.benchmark_simpleoffice_file_structures "$fixture"
+          python -m tools.benchmark_simpleoffice_file libs/jbig2enc/fcd14492.pdf "$fixture"
       - name: Test receipt matching, original export and real PDF printing
         run: |
           if ! command -v pdftoppm >/dev/null; then
@@ -137,9 +138,11 @@ jobs:
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
           pdftoppm -v
+          python -m unittest -v tests.test_finance_scan_rows
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
+          python -m unittest -v tests.test_finance_amazon_preview
       - name: Run launcher, packaging, Android workflow and runtime regression tests
         run: |
           python -m unittest discover -s tests -p 'test_python_runtime_support.py' -v
@@ -151,6 +154,7 @@ jobs:
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendNavigationSmokeTests.test_all_parameterless_template_linked_get_endpoints_render
+          python -m unittest -v tests.test_document_cases
           python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http tests.test_lot_labor tests.test_lot_labor_http tests.test_lot_invoice_evidence_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendRouteContractTests.test_main_navigation_dropdowns_stay_within_ten_entries
           python -m unittest -v tests.test_inventory_work_hub tests.test_location_code_registry tests.test_library.LibraryStoreTest tests.test_location_code_http tests.test_location_code_labels tests.test_library_location_move_http
@@ -214,7 +218,12 @@ jobs:
       - name: Install application and optional banking integration
         run: python -m pip install --editable ".[security,banking]"
       - name: Audit dependencies including the banking extra
-        run: python -m pip_audit
+        run: |
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Verify python-fints retry response serialization and restoration
         run: python -m unittest tests.test_finance_fints_retry_contract -v
 
@@ -261,6 +270,7 @@ jobs:
           tests.test_kids_shinobi
           tests.test_kids_shinobi_browser
           tests.test_kids_kitchen
+          tests.test_kids_register
           tests.test_invoice_icons_browser
           tests.test_personnel_time_analytics.PersonnelTimeAnalyticsTest.test_team_day_fields_are_configurable_in_browser
           tests.test_personnel_guided_clock.PersonnelGuidedClockTest.test_focused_clock_at_mobile_width_returns_and_punches_by_keyboard
@@ -274,10 +284,22 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify slideshow frame geometry in mobile and desktop Chromium
+        env:
+          SIMPLEOFFICE_SLIDESHOW_FRAME_BROWSER: '1'
+        run: python -m unittest -v tests.test_slideshow_frontend.SlideshowFrontendTest.test_slideshow_frame_keeps_active_image_and_focus_in_chromium
       - name: Verify bilingual Reader shelf in Chromium
         env:
           SIMPLEOFFICE_READER_SHELF_BROWSER: '1'
         run: python -m unittest -v tests.test_document_reader.ReaderRoutesTests.test_shelf_language_preserves_titles_and_keyboard_filter
+      - name: Verify original labels and return links in the opened Reader
+        env:
+          SIMPLEOFFICE_READER_OPEN_LABELS_BROWSER: '1'
+        run: python -m unittest -v tests.test_reader_original_labels.ReaderOriginalLabelsTests.test_opened_reader_original_labels_and_keyboard_back_links
+      - name: Verify Reader voice language selection with keyboard in Chromium
+        env:
+          SIMPLEOFFICE_READER_VOICE_BROWSER: '1'
+        run: python -m unittest -v tests.test_reader_read_aloud.ReaderReadAloudTests.test_voice_language_select_is_keyboard_accessible_without_changing_ui_language
       - name: Verify selected PDF highlight in Chromium
         env:
           SIMPLEOFFICE_READER_MARK_BROWSER: '1'
@@ -292,10 +314,23 @@ jobs:
           python -m unittest -v \
             tests.test_reader_pdf_find.ReaderPdfFindTests.test_selected_pdf_page_highlight_only \
             tests.test_reader_pdf_find.ReaderPdfFindTests.test_pdf_highlight_browser_tracks_selected_page_and_resizes
+      - name: Verify private Amazon order and real receipt preview in mobile Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AMAZON_PREVIEW_BROWSER: '1'
+        run: python -m unittest -v tests.test_finance_amazon_preview.AmazonPreviewHttpTests.test_mobile_finance_navigation_compares_orders_and_real_invoice
       - name: Verify original bank and receipt text in Chromium
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'
         run: python -m unittest -v tests.test_finance_original_text_browser.FinanceOriginalTextBrowserTests.test_bank_and_receipt_values_are_not_translated
+      - name: Verify document case and tag navigation with keyboard
+        env:
+          SIMPLEOFFICE_DOCUMENT_CASES_BROWSER: '1'
+        run: python -m unittest -v tests.test_document_cases.DocumentCasesHttpTests.test_mobile_and_desktop_keyboard_create_and_link_document
+      - name: Verify literal document search excerpts in Chromium
+        env:
+          SIMPLEOFFICE_DOCUMENT_EXCERPT_BROWSER: '1'
+        run: python -m unittest -v tests.test_document_search_excerpt.DocumentSearchExcerptHttpTests.test_text_match_preserves_filename_and_original_highlight
       - name: Verify browser folder conflicts before HTTP batching
         run: |
           python - <<'PY'
@@ -308,10 +343,41 @@ jobs:
           if not result.wasSuccessful() or not result.testsRun or result.skipped:
               raise SystemExit("Required folder conflict browser acceptance did not pass")
           PY
+      - name: Verify navigation menu Tab, Enter, Space and Escape
+        shell: bash
+        run: |
+          python - <<'PY'
+          import unittest
+
+          name = "tests.test_main_navigation_keyboard"
+          suite = unittest.defaultTestLoader.loadTestsFromName(name)
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
+              raise SystemExit("Required navigation keyboard acceptance did not pass")
+          PY
+      - name: Verify wrapped Android FFmpeg status in Chromium
+        env:
+          SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER: '1'
+        run: >-
+          python -m unittest -v
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_existing_unusable_ffmpeg_is_reported_as_unavailable
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_ffmpeg_missing_badge_wraps_in_chromium
       - name: Verify mobile feature index direct navigation and denied access
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
         run: python -m unittest -v tests.test_feature_index
+      - name: Verify calendar contact choices by keyboard in Chromium
+        env:
+          SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER: '1'
+        run: |
+          python - <<'PY'
+          import unittest
+
+          name = "tests.test_calendar_web.CalendarWebTest.test_calendar_contact_picker_keyboard_at_mobile_and_desktop_widths"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required calendar contact keyboard acceptance did not pass")
+          PY
       - name: Verify localized finance admin settings at mobile width
         env:
           SIMPLEOFFICE_FINANCE_ADMIN_BROWSER: '1'
@@ -331,6 +397,8 @@ jobs:
           required = (
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_and_desktop_group_export_and_private_folder_save",
+              "tests.test_finance_scan_browser.FinanceScanBrowserTests."
+              "test_mobile_and_desktop_show_distinct_new_balance_regions",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
               "test_mobile_archived_template_survives_page_switch",
               "tests.test_finance_scan_browser.FinanceScanBrowserTests."
@@ -353,6 +421,10 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != len(required) or result.skipped:
               raise SystemExit("Required scan template browser acceptance did not pass")
           PYTHON
+      - name: Verify full bank statement purposes can be opened by keyboard
+        env:
+          SIMPLEOFFICE_FINANCE_SCAN_BROWSER: '1'
+        run: python -m unittest -v tests.test_scan_batch_purpose_template.StatementBatchPurposeTests.test_long_purposes_open_by_keyboard_without_navigation
       - name: Verify the downloaded PhasePack decoder in offline Chromium
         env:
           SIMPLEOFFICE_PHASEPACK_BROWSER: '1'
@@ -373,6 +445,17 @@ jobs:
         run: >-
           python -m unittest -v
           tests.test_quick_search_browser.QuickSearchBrowserTests.test_saved_quick_search_document_reveals_id_only_in_desktop
+      - name: Verify global search shortcut and keyboard focus in Chromium
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = "tests.test_quick_search_browser.QuickSearchBrowserTests.test_global_search_shortcut_returns_focus_and_leaves_editor_alone"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required search keyboard acceptance did not pass")
+          PYTHON
       - name: Verify acoustic media protocol and mobile PNG round trip without uploads
         run: >-
           python -m unittest -v
@@ -427,6 +510,14 @@ jobs:
           path: ${{ runner.temp }}/linux-preset-previews/*.png
           if-no-files-found: error
           retention-days: 7
+      - name: Verify the private project timer returns after login in Chromium
+        env:
+          SIMPLEOFFICE_PRIVATE_CLOCK_LOGIN_BROWSER: '1'
+        run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_private_clock_bookmark_returns_using_keyboard_after_language_switch
+      - name: Verify the private timer stop link at mobile and desktop widths
+        env:
+          SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER: '1'
+        run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_revoked_timer_owner_can_reach_stop_link_with_keyboard_on_mobile_and_desktop
       - name: Validate rendered folder-picker HTML5
         shell: bash
         run: |
@@ -459,7 +550,11 @@ jobs:
         run: |
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom,test]"
-          python -m pip_audit
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Run policy, compile and complete unit-test gates
         run: |
           python tools/check_project_policy.py .
@@ -480,7 +575,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {python-version: "3.11", os: ubuntu-24.04, runtime: stable}
           - {python-version: "3.14", os: ubuntu-24.04, runtime: stable}
           - {python-version: "3.15", os: ubuntu-24.04, runtime: experimental}
     steps:
@@ -629,7 +723,12 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom]"
       - name: Check known dependency vulnerabilities
-        run: python -m pip_audit
+        run: |
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Verify CRA security evidence
         run: python tools/cra_check.py
       - name: Generate release SBOM

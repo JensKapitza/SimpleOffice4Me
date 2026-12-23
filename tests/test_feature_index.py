@@ -48,11 +48,41 @@ class FeatureIndexTest(unittest.TestCase):
         self.assertIn("no-store", response.headers["Cache-Control"])
         return BeautifulSoup(response.data, "html.parser").find("main")
 
+    def test_keyboard_help_matches_the_users_language_and_search_availability(self):
+        self.login("index-reader")
+        for english, label in ((False, "Tastenkürzel"), (True, "Keyboard shortcuts")):
+            with self.subTest(english=english):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = "en" if english else "de"
+                for enabled in (False, True):
+                    with patch("app.v3_search_routes.enabled", return_value=enabled):
+                        help_panel = self.read_index().select_one("#feature-keyboard-help")
+                        self.assertEqual(label, help_panel.select_one("summary").get_text(strip=True))
+                        self.assertFalse(help_panel.has_attr("open"))
+                        self.assertIn("Tab", help_panel.get_text(" ", strip=True))
+                        self.assertEqual(enabled, bool(help_panel.select_one("[data-feature-search-shortcut]")))
+
     def test_requires_login_and_dashboard_links_to_index(self):
         self.assertEqual("/auth/login", urlsplit(self.client.get("/funktionen").location).path)
         self.login("index-admin")
         page = BeautifulSoup(self.client.get("/documents/dashboard").data, "html.parser")
         self.assertIsNotNone(page.select_one('main a[href="/funktionen"]'))
+
+    def test_kids_register_has_a_localized_direct_link_without_new_permissions(self):
+        target = "/kids/lernen/kasse"
+        self.assertEqual("/auth/login", urlsplit(self.client.get(target).location).path)
+        self.login("index-reader")
+        for language, label in (("de", "Lernkasse"), ("en", "Play shop")):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                links = self.read_index().select(f'a[href="{target}"]')
+                self.assertEqual(1, len(links))
+                self.assertEqual(label, links[0].get_text(" ", strip=True))
+                response = self.client.get(links[0]["href"])
+                self.assertEqual(200, response.status_code)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                self.assertIsNotNone(BeautifulSoup(response.data, "html.parser").select_one("main[data-kids-register]"))
 
     def test_catalogue_targets_are_buildable_local_get_pages(self):
         with app.test_request_context("/funktionen"):
@@ -142,6 +172,68 @@ class FeatureIndexTest(unittest.TestCase):
                 self.assertIn("Kein Zugriff", row.get_text(" ", strip=True))
                 self.assertIsNone(row.find("a"))
                 self.assertEqual(403, self.client.get(target).status_code)
+
+    def test_accounts_and_sources_link_reuses_finance_destination_and_owner_scope(self):
+        from app.finance_source_profiles import add_source_profile
+
+        finance = "/documents/business/bookkeeping/finances/"
+        target = finance + "source-profiles"
+        self.assertEqual(
+            ("contact_audit.euer.finance.source_profiles_view", {}),
+            app.url_map.bind("localhost").match(target, method="GET"),
+        )
+        guest = self.client.get(target)
+        self.assertEqual((302, "/auth/login"), (guest.status_code, urlsplit(guest.location).path))
+        names = {"index-reader": "Nur-Quelle-Reader", "index-admin": "Nur-Quelle-Admin"}
+        with app.app_context():
+            db = database.get_db()
+            ids = {user: add_source_profile(db, self.users[user], "amazon", "private", name)
+                   for user, name in names.items()}
+        for user, group, label, lang in (
+            ("index-reader", "Finanzen", "Konten und Quellen", "de"),
+            ("index-admin", "Finance", "Accounts and sources", "en"),
+        ):
+            with self.subTest(user=user, lang=lang):
+                self.login(user)
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                with patch("app.finance_source_profiles.list_source_profiles") as load_profiles:
+                    index = self.read_index()
+                    load_profiles.assert_not_called()
+                section = next(section for section in index.select("section")
+                               if section.find("h2").get_text(strip=True) == group)
+                links = section.select(f'a[href="{target}"]')
+                self.assertEqual(1, len(links))
+                self.assertEqual(label, links[0].get_text(" ", strip=True))
+                for marker in (*names.values(), *ids.values()):
+                    self.assertNotIn(marker, str(index))
+                overview = self.client.get(finance.rstrip("/"))
+                self.assertEqual(200, overview.status_code)
+                dashboard = BeautifulSoup(overview.data, "html.parser")
+                self.assertIsNotNone(dashboard.select_one(f'main a[href="{target}"]'))
+                result = self.client.get(links[0]["href"])
+                self.assertEqual(200, result.status_code)
+                self.assertEqual("GET", result.request.method)
+                self.assertEqual("private, no-store", result.headers["Cache-Control"])
+                main = BeautifulSoup(result.data, "html.parser").find("main")
+                self.assertEqual(label, main.find("h1").get_text(strip=True))
+                self.assertEqual([names[user]], [node.get_text(strip=True) for node in main.select(".list-group strong")])
+                self.assertEqual([finance + "amazon-preview?source=" + ids[user]],
+                                 [link["href"] for link in main.select('a[href*="amazon-preview?source="]')])
+        self.login("index-reader")
+        with app.app_context():
+            db = database.get_db()
+            self.assertEqual(2, db.execute("SELECT COUNT(*) FROM finance_source_profile").fetchone()[0])
+            db.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                (self.users["index-reader"], "contacts"),
+            )
+            db.commit()
+        index = self.read_index()
+        entry = next(item for item in index.select("li") if item.get_text(" ", strip=True).startswith("Konten und Quellen"))
+        self.assertIn("Kein Zugriff", entry.get_text(" ", strip=True))
+        self.assertIsNone(entry.find("a"))
+        self.assertEqual(403, self.client.get(target).status_code)
 
     def test_denied_function_is_marked_but_not_linked_and_direct_access_is_denied(self):
         self.login("index-reader")
@@ -294,6 +386,12 @@ class FeatureIndexTest(unittest.TestCase):
                                 terminal.press("Enter")
                                 expect(page).to_have_url(origin + "/datalogger/serial")
                                 expect(page.get_by_role("heading", name="Serielles Terminal", exact=True)).to_be_visible()
+                                page.goto(origin + "/funktionen")
+                                register = page.get_by_role("main").get_by_role("link", name="Lernkasse", exact=True)
+                                expect(register).to_have_attribute("href", "/kids/lernen/kasse")
+                                register.press("Enter")
+                                expect(page).to_have_url(origin + "/kids/lernen/kasse")
+                                expect(page.get_by_role("main").get_by_role("heading", name="Lernkasse")).to_be_visible()
                                 for label, target_id in (("Buch erfassen", "capture-new-book"),
                                                          ("Buchseiten scannen", "book-scan-heading")):
                                     page.goto(origin + "/funktionen")
@@ -303,15 +401,92 @@ class FeatureIndexTest(unittest.TestCase):
                                     expect(page).to_have_url(origin + target)
                                     expect(page.locator("#" + target_id)).to_be_visible()
                                 for width in (390, 1280):
-                                    page.set_viewport_size({"width": width, "height": 850})
-                                    page.goto(origin + "/funktionen")
-                                    page.get_by_role("main").get_by_role(
-                                        "link", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
-                                    ).press("Enter")
-                                    expect(page.get_by_role(
-                                        "heading", name="Gespeicherte Auszugs-PDFs prüfen", exact=True,
-                                    )).to_be_visible()
-                                    expect(page.locator("#batch-review-title")).to_have_count(0)
+                                    with browser.new_context(
+                                        viewport={"width": width, "height": 850},
+                                        locale="de-DE", is_mobile=width == 390, has_touch=width == 390,
+                                        service_workers="block", storage_state=context.storage_state(),
+                                    ) as keyboard_context:
+                                        keyboard_context.route("**/*", lambda route: route.continue_()
+                                                               if route.request.url.startswith(origin + "/")
+                                                               else route.abort())
+                                        keyboard_context.add_init_script("""
+                                            (() => {
+                                              const trace = [];
+                                              window.featureKeyboardTestTrace = trace;
+                                              const label = el => el?.id || el?.tagName || "";
+                                              for (const type of ["focusin", "focusout", "keydown", "click", "toggle", "hashchange"]) {
+                                                window.addEventListener(type, ev => {
+                                                  trace.push([type, label(ev.target), label(document.activeElement)]);
+                                                  if (trace.length > 24) trace.shift();
+                                                }, true);
+                                              }
+                                            })();
+                                        """)
+                                        keyboard_page = keyboard_context.new_page()
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        self.assertEqual(
+                                            width == 390, keyboard_page.evaluate("navigator.maxTouchPoints > 0"),
+                                        )
+                                        help_panel = keyboard_page.locator("#feature-keyboard-help")
+                                        summary = help_panel.locator("summary")
+                                        expect(summary).to_have_text("Tastenkürzel")
+                                        expect(help_panel.locator("dl")).to_be_hidden()
+                                        # The real skip link, not programmatic focus, starts this path.
+                                        keyboard_page.keyboard.press("Tab")
+                                        skip_link = keyboard_page.get_by_role("link", name="Zum Inhalt springen")
+                                        expect(skip_link).to_be_focused()
+                                        keyboard_page.keyboard.press("Enter")
+                                        expect(keyboard_page).to_have_url(origin + "/funktionen#main-content")
+                                        main = keyboard_page.locator("#main-content")
+                                        # Wait for the production hashchange handler, not just the URL update.
+                                        expect(main).to_have_attribute("tabindex", "-1")
+                                        expect(main).to_be_focused()
+                                        keyboard_page.keyboard.press("Tab")
+                                        expect(summary).to_be_focused()
+                                        keyboard_page.keyboard.press("Enter")
+                                        expect(help_panel.locator("dl")).to_be_visible()
+                                        try:
+                                            expect(summary).to_be_focused()
+                                        except AssertionError as error:
+                                            state = keyboard_page.evaluate("""() => ({
+                                                focused: document.activeElement?.id || document.activeElement?.tagName,
+                                                trace: window.featureKeyboardTestTrace
+                                            })""")
+                                            raise AssertionError(f"{width}px, focus after opening shortcut help: {state}") from error
+                                        self.assertTrue(keyboard_page.evaluate(
+                                            "document.documentElement.scrollWidth <= window.innerWidth",
+                                        ))
+                                        keyboard_page.keyboard.press("Space")
+                                        expect(help_panel.locator("dl")).to_be_hidden()
+                                        if width == 1280:
+                                            hint = keyboard_page.locator("#feature-keyboard-alt-hint")
+                                            expect(hint).to_be_hidden()
+                                            keyboard_page.keyboard.down("Alt")
+                                            try:
+                                                expect(hint).to_be_visible(timeout=2500)
+                                                expect(summary).to_be_focused()
+                                                self.assertIsNone(help_panel.get_attribute("open"))
+                                            finally:
+                                                keyboard_page.keyboard.up("Alt")
+                                            expect(hint).to_be_hidden()
+                                        title = "Gespeicherte Auszugs-PDFs prüfen"
+                                        keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name=title, exact=True,
+                                        ).press("Enter")
+                                        expect(keyboard_page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+                                        expect(keyboard_page.locator("#batch-review-title")).to_have_count(0)
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        sources = keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name="Konten und Quellen", exact=True,
+                                        )
+                                        source_path = "/documents/business/bookkeeping/finances/source-profiles"
+                                        expect(sources).to_have_attribute("href", source_path)
+                                        with keyboard_page.expect_navigation() as navigation:
+                                            sources.press("Enter")
+                                        self.assertEqual("GET", navigation.value.request.method)
+                                        expect(keyboard_page).to_have_url(origin + source_path)
+                                        expect(keyboard_page.get_by_role("heading", name="Konten und Quellen",
+                                                                         exact=True)).to_be_visible()
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")

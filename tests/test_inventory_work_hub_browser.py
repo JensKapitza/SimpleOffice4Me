@@ -66,6 +66,51 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
         for name in ("Desktop Editor", "Mobile Editor"):
             self.assertEqual(["Software"], [row["type"] for row in store.objects(name)])
 
+    def test_mobile_library_keeps_original_title_on_inventory_card(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        title = "Dokumente zur Zeit"
+        entry = ObjectStore(app.config["DOCUMENT_ROOT"]).create(
+            {"name": title, "type": "book", "location": "Shelf Alpha"}, "owner"
+        )
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                for language in ("de", "en"):
+                    with self.subTest(language=language):
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name)
+                        with browser.new_context(viewport={"width": 390, "height": 850}) as context:
+                            context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.goto(origin + "/library#books", wait_until="load")
+                            self.assertEqual(language, page.evaluate("window.SimpleOfficeI18n.language"))
+                            if language == "en":
+                                self.assertEqual("Documents", page.evaluate(
+                                    "window.SimpleOfficeTranslations['Dokumente']"
+                                ))
+                            target = f"/inventory/{entry['object_id']}"
+                            link = page.locator(f'a[href="{target}"]').filter(
+                                has_text=f"#{entry['display_id']}"
+                            )
+                            row = link.locator("xpath=ancestor::tr[1]")
+                            expect(row.locator("summary")).to_have_text(title)
+                            action = "select for label or export" if language == "en" else "für Etikett oder Export auswählen"
+                            choose = row.locator(f'input[type="checkbox"][name="object_id"][value="{entry["object_id"]}"]')
+                            expect(choose).to_be_visible()
+                            expect(choose).to_have_accessible_name(f"{title} {action}")
+                            choose.press("Space")
+                            expect(choose).to_be_checked()
+                            choose.press("Space")
+                            expect(choose).not_to_be_checked()
+                            link.press("Enter")
+                            expect(page).to_have_url(origin + target)
+                            expect(page.locator("main h1")).to_have_text(title)
+            finally:
+                browser.close()
+
     def test_library_reveals_exact_copies_in_the_filtered_table(self):
         if sync_playwright is None:
             self.fail("Work inventory gate requires Playwright")

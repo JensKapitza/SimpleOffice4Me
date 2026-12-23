@@ -33,12 +33,14 @@ on:
       - 'app/federation*.py'
       - 'app/lan_proxy*.py'
       - 'app/v2/**'
+      - 'templates/documents/images.html'
       - 'templates/library/**'
       - 'templates/inventory/**'
       - 'templates/layout.html'
       - 'templates/admin/**'
       - 'static/js/library_book_scanner.js'
       - 'static/js/inventory_intake.js'
+      - 'static/js/inventory_intake_filter.js'
       - 'static/js/inventory_intake_native_scan.js'
       - 'static/js/inventory.js'
       - 'static/js/inventory_nfc.js'
@@ -112,7 +114,7 @@ jobs:
             tests.test_s3_overlay.S3OverlayTests.test_book_scan_leases_stay_local_and_are_not_s3_objects
           node --test tests/library_book_scanner.test.cjs tests/inventory_intake_js.test.cjs \
             tests/inventory_intake_native_scan.test.cjs tests/inventory_nfc.test.cjs tests/i18n_literal.test.cjs \
-            tests/capture_inbox_preview_url.test.cjs
+            tests/capture_inbox_preview_url.test.cjs tests/inventory_intake_filter.test.cjs
       - name: Verify chosen and unselected peers through normal HTTPS forms
         shell: bash
         timeout-minutes: 8

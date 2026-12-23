@@ -23,6 +23,7 @@ from threading import Event
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .component_runtime import parse_component_manifest
 from .document_store_core import CONTROL_DIR
 from .file_lock import exclusive_file_lock
 
@@ -182,17 +183,32 @@ def _launcher_content(runtime: Path) -> bytes:
     ).encode("utf-8")
 
 
-def managed_launcher_usable(wrapper: Path, components: Path) -> bool:
-    """Do not advertise our old venv after a container Python ABI upgrade."""
+def managed_launcher_usable(wrapper: Path, components: Path, *, recovering: bool = False) -> bool:
+    """Only advertise a compatible, fully published installer runtime."""
     if wrapper.stat().st_size > 4096:
         return True  # A separately managed native binary is not our shell launcher.
     content = wrapper.read_bytes()
     for tag in PYTHON_VERSIONS.values():
         runtime = components / f"piper-{VERSION}-{tag}-linux-x86_64"
         if content == _launcher_content(runtime):
-            return ((not install_supported() or tag == _runtime_tag())
-                    and not runtime.is_symlink() and (runtime / "bin" / "python").is_file()
-                    and (runtime / "bin" / "piper").is_file())
+            python = runtime / "bin" / "python"
+            cli = runtime / "bin" / "piper"
+            if not (install_supported() and tag == _runtime_tag()
+                    and not runtime.is_symlink() and not python.parent.is_symlink()
+                    and not cli.is_symlink() and python.is_file() and cli.is_file()
+                    and python.stat().st_size > 0 and cli.stat().st_size > 0
+                    and os.access(wrapper, os.X_OK) and os.access(python, os.X_OK)
+                    and os.access(cli, os.R_OK)):
+                return False
+            if recovering:
+                return True  # Installer has validated the marker under its lock.
+            try:
+                (runtime / _INCOMPLETE_MARKER).lstat()
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            return False
     return True
 
 
@@ -272,10 +288,7 @@ def _write_manifest(components: Path, wrapper: Path, runtime: Path) -> None:
         if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_MANIFEST_BYTES:
             raise ValueError("Invalid managed component manifest")
         previous_manifest = manifest_path.read_bytes()
-        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if not isinstance(loaded, dict) or loaded.get("schema") != 1 or not isinstance(loaded.get("components"), dict):
-            raise ValueError("Invalid managed component manifest")
-        state = loaded
+        state = parse_component_manifest(previous_manifest.decode("utf-8"))
     entries = state["components"]
     prior = entries.get("piper")
     if prior is not None:
@@ -362,23 +375,25 @@ def _manifest_state(components: Path) -> dict:
         return {"schema": 1, "components": {}}
     if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_MANIFEST_BYTES:
         raise ValueError("Invalid managed component manifest")
-    state = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("components"), dict):
-        raise ValueError("Invalid managed component manifest")
-    return state
+    return parse_component_manifest(manifest_path.read_text(encoding="utf-8"))
 
 
 def _managed_wrapper(components: Path) -> tuple[Path | None, dict | None]:
     wrapper = components / "bin" / "piper"
     try:
+        if not stat.S_ISDIR(wrapper.parent.lstat().st_mode):
+            return None, None
         record = _manifest_state(components)["components"].get("piper")
         if (not isinstance(record, dict) or record.get("filename") != "piper"
                 or record.get("path") != "bin/piper"):
             return None, None
         binary = wrapper.lstat()
         digest = str(record.get("sha256") or "")
-        if (not stat.S_ISREG(binary.st_mode) or len(digest) != 64
-                or hashlib.sha256(wrapper.read_bytes()).hexdigest() != digest):
+        if not stat.S_ISREG(binary.st_mode) or binary.st_size > 4096 or len(digest) != 64:
+            return None, None
+        with wrapper.open("rb") as source:
+            content = source.read(4097)
+        if len(content) > 4096 or hashlib.sha256(content).hexdigest() != digest:
             return None, None
         return wrapper, record
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
@@ -469,6 +484,8 @@ def _recover_interrupted_install(components: Path, runtime: Path) -> str | None:
         elif digest == expected and isinstance(record, dict) and record.get("version") == VERSION and (
             _managed_wrapper(components)[0] is not None
         ):
+            if not managed_launcher_usable(wrapper, components, recovering=True):
+                return "failed"
             marker.unlink()
             return "ready"
         elif not _recover_previous_abi(components, runtime, wrapper, content, record):
@@ -526,7 +543,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     ready = bool(known_wrapper and known_record
                                  and known_record.get("version") == VERSION
                                  and known_wrapper.read_bytes() == _launcher_content(runtime)
-                                 and (runtime / "bin" / "python").is_file())
+                                 and managed_launcher_usable(known_wrapper, components))
                     if ready:
                         marker = runtime / _INCOMPLETE_MARKER
                         try:
@@ -617,6 +634,6 @@ def installed_version(root: str | Path) -> str:
         wrapper, record = _managed_wrapper(components)
         return VERSION if (wrapper and record and record.get("version") == VERSION
                            and wrapper.read_bytes() == _launcher_content(runtime)
-                           and (runtime / "bin" / "python").is_file()) else ""
+                           and managed_launcher_usable(wrapper, components)) else ""
     except (OSError, RuntimeError, ValueError):
         return ""

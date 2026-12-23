@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urldefrag, urljoin, urlparse
 
 
-from route_inventory import NATIVE_ANDROID_PAGES
+from route_inventory import IPXE_MENU_SCRIPT_ROUTES, NATIVE_ANDROID_PAGES
 
 
 CRAWL_SKIP_PREFIXES = (
@@ -106,6 +106,26 @@ def same_primary_origin(url: str, base_url: str) -> bool:
     return candidate.scheme == base.scheme and candidate.netloc == base.netloc
 
 
+def font_awesome_asset(url: str, base_url: str) -> bool:
+    """Recognize requests under the application's current or legacy vendor trees."""
+    return same_primary_origin(url, base_url) and urlparse(url).path.startswith(
+        ("/static/vendor/fontawesome-", "/static/fontawesome-free-")
+    )
+
+
+def font_awesome_stylesheet(url: str, base_url: str) -> bool:
+    """Intercept only this application's vendor CSS in the legacy rehearsal mode."""
+    return font_awesome_asset(url, base_url) and urlparse(url).path.endswith(".css")
+
+
+def font_awesome_network_failure(*, legacy_off: bool, requested: int, replaced: int) -> str:
+    if legacy_off:
+        return "" if replaced else "Font-Awesome-Off: Es wurde kein passendes Stylesheet angefordert."
+    if requested:
+        return f"Font-Awesome-freier Standard: {requested} unerwartete Vendor-Anfrage(n)."
+    return ""
+
+
 def canonical_browser_url(url: str) -> str:
     clean = urldefrag(url)[0]
     parsed = urlparse(clean)
@@ -134,7 +154,7 @@ def browser_page_candidate(url: str, base_url: str) -> bool:
         return False
     if "/api/" in lowered:
         return False
-    if path in NATIVE_ANDROID_PAGES:
+    if path in NATIVE_ANDROID_PAGES or path in IPXE_MENU_SCRIPT_ROUTES:
         return False
     if path in CRAWL_SKIP_EXACT or any(
         path.startswith(prefix) for prefix in CRAWL_SKIP_PREFIXES

@@ -331,3 +331,31 @@ test('macOS smoke preserves the primary failure if cleanup or reporting fails', 
     () => assert.fail('unexpected secondary report')), 42);
   assert.equal(cleaned, true);
 });
+
+const {windowReadinessProbe} = require('../desktop/ci/smoke-macos.cjs');
+
+test('macOS retries one read-only readiness timeout within the existing deadline', async () => {
+  const checks = [];
+  const request = async (timeout) => {
+    checks.push(timeout);
+    if (checks.length === 1) throw new Error('Inspector timeout: Runtime.evaluate');
+    return {windows: ['verified by caller']};
+  };
+  const warnings = [];
+  const probe = windowReadinessProbe(request, error => warnings.push(error.message));
+  assert.equal(await probe(80000), null);
+  assert.deepEqual(await probe(2250), {windows: ['verified by caller']});
+  assert.deepEqual(checks, [10000, 2250]);
+  assert.equal(warnings.length, 1);
+});
+
+test('macOS readiness still fails on repeated timeout, final budget and other errors', async () => {
+  const timeoutError = new Error('Inspector timeout: Runtime.evaluate');
+  const repeated = windowReadinessProbe(async () => { throw timeoutError; }, () => {});
+  assert.equal(await repeated(50000), null);
+  await assert.rejects(repeated(39200), /window readiness evaluation: Inspector timeout/);
+  const final = windowReadinessProbe(async () => { throw timeoutError; }, () => assert.fail('must not retry'));
+  await assert.rejects(final(8000), /window readiness evaluation: Inspector timeout/);
+  const disconnected = windowReadinessProbe(async () => { throw new Error('Inspector disconnected'); }, () => assert.fail('must not retry'));
+  await assert.rejects(disconnected(50000), /window readiness evaluation: Inspector disconnected/);
+});
