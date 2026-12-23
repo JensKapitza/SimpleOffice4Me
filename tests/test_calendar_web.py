@@ -100,6 +100,65 @@ class CalendarWebTest(unittest.TestCase):
         self.assertEqual(beta["contact_id"], saved["contact_id"])
         self.assertEqual((first["start"], first["end"]), (saved["start"], saved["end"]))
 
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER") == "1",
+                         "run the named calendar contact keyboard gate")
+    def test_calendar_contact_picker_keyboard_at_mobile_and_desktop_widths(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        root = app.config["DOCUMENT_ROOT"]
+        contacts = ContactStore(root)
+        alpha = contacts.upsert({"display_name": "Alex Demo", "company": "Alpha"}, "jens")
+        beta = contacts.upsert({"display_name": "Alex Demo", "company": "Beta"}, "jens")
+        event = CalendarStore(root).add("Demo-Termin", "Test", "2026-08-10T10:00", "", alpha["contact_id"], "jens")
+
+        def select_by_keyboard(field, company, value):
+            expect(field.locator(f'option[value="{value}"]')).to_have_text(f"Alex Demo · {company}")
+            values = field.locator("option").evaluate_all("(options) => options.map(option => option.value)")
+            field.focus()
+            expect(field).to_be_focused()
+            field.press("Home")
+            for _ in range(values.index(value)):
+                field.press("ArrowDown")
+            expect(field).to_have_value(value)
+
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+                    for width, language, label in ((390, "de", "Kunde / Kontakt"), (1280, "en", "Customer / contact")):
+                        with self.subTest(width=width, language=language), browser.new_context(
+                            viewport={"width": width, "height": 850}, service_workers="block",
+                        ) as context:
+                            with self.client.session_transaction() as state:
+                                state["simpleoffice_language"] = language
+                            cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+                            cookie = self.client.get_cookie(cookie_name)
+                            context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.goto(origin + "/documents/calendar?month=2026-08")
+                            page.locator('[data-calendar-tab="booking"]').press("Enter")
+                            create = page.locator("#calendar-actions").get_by_label(label, exact=True)
+                            expect(create).to_have_attribute("id", "create-contact")
+                            expect(create).to_have_value("")
+                            select_by_keyboard(create, "Alpha", alpha["contact_id"])
+                            page.locator('[data-calendar-tab="calendar"]').press("Enter")
+                            modal_id = "calendar-event-" + event["event_id"]
+                            page.locator(f'#calendar-event-list [data-bs-target="#{modal_id}"]').press("Enter")
+                            edit = page.locator("#" + modal_id).get_by_label(label, exact=True)
+                            expect(edit).to_have_attribute("id", "edit-contact-" + event["event_id"])
+                            expect(edit).to_have_value(alpha["contact_id"])
+                            select_by_keyboard(edit, "Beta", beta["contact_id"])
+                            expect(create).to_have_value(alpha["contact_id"])
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        self.assertEqual(alpha["contact_id"], CalendarStore(root).get(event["event_id"], "jens")["contact_id"])
+
     def test_calendar_page_exposes_ics_import_and_export(self):
         response = self.client.get("/documents/calendar")
 

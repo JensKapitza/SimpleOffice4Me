@@ -366,6 +366,18 @@ jobs:
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
         run: python -m unittest -v tests.test_feature_index
+      - name: Verify calendar contact choices by keyboard in Chromium
+        env:
+          SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER: '1'
+        run: |
+          python - <<'PY'
+          import unittest
+
+          name = "tests.test_calendar_web.CalendarWebTest.test_calendar_contact_picker_keyboard_at_mobile_and_desktop_widths"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required calendar contact keyboard acceptance did not pass")
+          PY
       - name: Verify localized finance admin settings at mobile width
         env:
           SIMPLEOFFICE_FINANCE_ADMIN_BROWSER: '1'
