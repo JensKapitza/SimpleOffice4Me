@@ -72,6 +72,225 @@ class FinTSTransactionSyncHTTPTests(unittest.TestCase):
             "completed_mappings": [],
         }
 
+    def test_report_labels_and_return_links_are_bound_to_own_accounts(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import parse_qs, urlsplit
+
+        first = self.mapping["account_id"]
+        second = self.store.create_account({"name": "Read-only", "kind": "bank"}, "sync-user")["account_id"]
+        self.store.map_remote_account(self.connection["connection_id"], "second", second, "", "sync-user")
+        foreign = self.store.create_account({"name": "Foreign confidential account", "kind": "bank"}, "other")["account_id"]
+        def summary(identifier, start, end):
+            return {"account_id": identifier, "start_date": start, "end_date": end,
+                    "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                    "transactions": [], "coverage": "not_verified"}
+        own = [summary(first, "2026-10-01", "2026-10-31"),
+               summary(second, "2026-11-01", "2026-11-30")]
+        result = {"connection_id": self.connection["connection_id"], "accounts": own,
+                  "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                  "coverage": "not_verified", "previously_synced_account_ids": []}
+        headers = {"X-CSRF-Token": "f" * 40}
+        for lang in ("de", "en"):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = lang
+                with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=result) as sync:
+                    response = self.client.post(self.url, data={"pin": "synthetic-pin"}, headers=headers)
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("no-store", response.headers["Cache-Control"])
+                sync.assert_called_once()
+                soup = BeautifulSoup(response.data, "html.parser")
+                labels = [tag.get_text(strip=True) for tag in soup.select("[data-sync-account-label]")]
+                self.assertEqual(2, len(labels))
+                self.assertTrue(all("Read-only" in name for name in labels))
+                self.assertNotEqual(labels[0], labels[1])
+                links = soup.select("a[data-sync-account-bookings]")
+                self.assertEqual(2, len(links))
+                names = [link["aria-label"] for link in links]
+                self.assertNotEqual(names[0], names[1])
+                for name, label, link, account in zip(names, labels, links, own):
+                    visible = " ".join(link.get_text().split())
+                    self.assertTrue(name.startswith(visible))
+                    self.assertIn(label, name)
+                    parts = urlsplit(link["href"])
+                    self.assertEqual("bank-bookings", parts.fragment)
+                    self.assertEqual({"account_id": [account["account_id"]],
+                                      "booking_from": [account["start_date"]],
+                                      "booking_to": [account["end_date"]]}, parse_qs(parts.query))
+                    opened = self.client.get(link["href"])
+                    self.assertEqual(200, opened.status_code)
+                    target = BeautifulSoup(opened.data, "html.parser")
+                    self.assertEqual(account["start_date"], target.select_one("#booking-from")["value"])
+                    self.assertEqual(account["end_date"], target.select_one("#booking-to")["value"])
+                    form = target.select_one("#booking-from").find_parent("form")
+                    self.assertEqual(account["account_id"], form.select_one('input[name="account_id"]')["value"])
+                self.assertNotIn("DE02120300000000202051", response.get_data(as_text=True))
+        invalid = {**result, "accounts": [summary(foreign, "2026-10-01", "2026-10-31")]}
+        with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=invalid):
+            rejected = self.client.post(self.url, data={"pin": "synthetic-pin"}, headers=headers)
+        self.assertEqual(409, rejected.status_code)
+        self.assertEqual("no-store", rejected.headers["Cache-Control"])
+        self.assertNotIn(foreign, rejected.get_data(as_text=True))
+        self.assertNotIn("Foreign confidential account", rejected.get_data(as_text=True))
+        self.assertFalse(BeautifulSoup(rejected.data, "html.parser").select("a[data-sync-account-bookings]"))
+
+    def test_report_links_show_only_bookings_in_the_report_account_and_range(self):
+        from bs4 import BeautifulSoup
+        first = self.mapping["account_id"]
+        other = self.store.create_account({"name": "Second account", "kind": "bank"}, "sync-user")["account_id"]
+        def booking(account, date, marker):
+            row, _ = self.store.import_bank_transaction({
+                "account_id": account, "booking_date": date, "amount_cents": -123,
+                "counterparty_name": marker, "bank_transaction_id": marker,
+            }, "sync-user")
+            return row["transaction_id"]
+        included = booking(first, "2026-10-10", "Synthetic included")
+        excluded_date = booking(first, "2026-11-01", "Synthetic wrong date")
+        excluded_account = booking(other, "2026-10-10", "Synthetic wrong account")
+        report = {"connection_id": self.connection["connection_id"], "fetched": 0, "created": 0,
+                  "existing": 0, "possible_duplicates": 0, "previously_synced_account_ids": [],
+                  "coverage": "not_verified", "accounts": [
+                      {"account_id": first, "start_date": "2026-10-01", "end_date": "2026-10-31",
+                       "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                       "transactions": [], "coverage": "not_verified"}]}
+        headers = {"X-CSRF-Token": "f" * 40}
+        with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=report) as sync:
+            response = self.client.post(self.url, data={"pin": "synthetic-pin"}, headers=headers)
+            self.assertEqual(200, response.status_code)
+            link = BeautifulSoup(response.data, "html.parser").select_one("a[data-sync-account-bookings]")
+            self.assertIsNotNone(link)
+            target = BeautifulSoup(self.client.get(link["href"]).data, "html.parser")
+            self.assertIsNotNone(target.select_one(f"#bank-booking-{included}"))
+            for identifier in (excluded_date, excluded_account):
+                self.assertIsNone(target.select_one(f"#bank-booking-{identifier}"))
+            sync.assert_called_once()
+            with self.store._db() as connection:
+                connection.execute("UPDATE finance_account SET active=0 WHERE account_id=?", (first,))
+            unavailable = self.client.post(self.url, data={"pin": "synthetic-pin"}, headers=headers)
+            self.assertEqual(409, unavailable.status_code)
+            self.assertEqual("no-store", unavailable.headers["Cache-Control"])
+            self.assertFalse(BeautifulSoup(unavailable.data, "html.parser").select("a[data-sync-account-bookings]"))
+            self.assertNotIn(first, unavailable.get_data(as_text=True))
+            self.assertEqual(2, sync.call_count)
+
+    def test_report_accessible_link_preserves_account_punctuation_and_locale(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import parse_qs, urlsplit
+
+        name = 'Giro "Rücklage" & Familie'
+        bank = "Musterbank Süd"
+        account = self.store.create_account({"name": name, "institution": bank, "kind": "bank"}, "sync-user")
+        report = {"connection_id": self.connection["connection_id"], "fetched": 0, "created": 0,
+                  "existing": 0, "possible_duplicates": 0, "previously_synced_account_ids": [],
+                  "coverage": "not_verified", "accounts": [
+                      {"account_id": account["account_id"], "start_date": "2026-10-01", "end_date": "2026-10-31",
+                       "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                       "transactions": [], "coverage": "not_verified"}]}
+        for lang, visible in (("de", "Buchungen dieses Kontos"), ("en", "Bookings for this account")):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = lang
+                with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=report):
+                    response = self.client.post(self.url, data={"pin": "synthetic-pin"},
+                                                headers={"X-CSRF-Token": "f" * 40})
+                self.assertEqual(200, response.status_code)
+                dom = BeautifulSoup(response.data, "html.parser")
+                link = dom.select_one("a[data-sync-account-bookings]")
+                expected = f"{name} · {bank}"
+                self.assertEqual(expected, dom.select_one("[data-sync-account-label]").get_text(strip=True))
+                self.assertEqual(visible, link.get_text(strip=True))
+                self.assertEqual(f"{visible}: {expected}", link["aria-label"])
+                self.assertEqual([account["account_id"]], parse_qs(urlsplit(link["href"]).query)["account_id"])
+
+    def test_completed_accounts_are_relabelled_from_current_active_own_accounts(self):
+        from bs4 import BeautifulSoup
+        old_id = self.mapping["account_id"]
+        current_id = self.store.create_account({"name": "Current retrieval", "kind": "bank"}, "sync-user")["account_id"]
+        report = {"connection_id": self.connection["connection_id"], "fetched": 0, "created": 0,
+                  "existing": 0, "possible_duplicates": 0, "previously_synced_account_ids": [old_id],
+                  "coverage": "not_verified", "accounts": [
+                      {"account_id": current_id, "start_date": "2026-10-01", "end_date": "2026-10-31",
+                       "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                       "transactions": [], "coverage": "not_verified"}]}
+        headers = {"X-CSRF-Token": "f" * 40}
+        with self.store._db() as connection:
+            connection.execute("UPDATE finance_account SET name=? WHERE account_id=?", ("Renamed completed account", old_id))
+        with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=report) as sync:
+            response = self.client.post(self.url, data={"pin": "synthetic-pin"}, headers=headers)
+            self.assertEqual(200, response.status_code)
+            self.assertIn("Renamed completed account", response.get_data(as_text=True))
+            self.assertNotIn("Read-only", response.get_data(as_text=True))
+            self.assertNotIn(old_id, response.get_data(as_text=True))
+            with self.store._db() as connection:
+                connection.execute("UPDATE finance_account SET active=0 WHERE account_id=?", (old_id,))
+            unavailable = self.client.post(self.url, data={"pin": "synthetic-pin"}, headers=headers)
+            self.assertEqual(409, unavailable.status_code)
+            self.assertEqual("no-store", unavailable.headers["Cache-Control"])
+            self.assertNotIn("Renamed completed account", unavailable.get_data(as_text=True))
+            self.assertFalse(BeautifulSoup(unavailable.data, "html.parser").select("a[data-sync-account-bookings]"))
+            self.assertEqual(2, sync.call_count)
+
+    def test_report_does_not_render_foreign_completed_account_or_partial_totals(self):
+        foreign = self.store.create_account({"name": "Private foreign test account", "kind": "bank"}, "other")
+        current_id = self.mapping["account_id"]
+        report = {"connection_id": self.connection["connection_id"], "fetched": 0, "created": 0,
+                  "existing": 0, "possible_duplicates": 0,
+                  "previously_synced_account_ids": [foreign["account_id"]], "coverage": "not_verified",
+                  "accounts": [{"account_id": current_id, "start_date": "2026-10-01", "end_date": "2026-10-31",
+                                "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                                "transactions": [], "coverage": "not_verified"}]}
+        with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=report) as sync:
+            response = self.client.post(self.url, data={"pin": "synthetic-pin"},
+                                        headers={"X-CSRF-Token": "f" * 40})
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(foreign["account_id"], response.get_data(as_text=True))
+        self.assertNotIn(foreign["name"], response.get_data(as_text=True))
+        self.assertNotIn("data-sync-account-bookings", response.get_data(as_text=True))
+        sync.assert_called_once()
+
+    def test_report_rechecks_actor_after_long_retrieval(self):
+        account_id = self.mapping["account_id"]
+        report = {"connection_id": self.connection["connection_id"], "fetched": 0, "created": 0,
+                  "existing": 0, "possible_duplicates": 0, "previously_synced_account_ids": [],
+                  "coverage": "not_verified", "accounts": [
+                      {"account_id": account_id, "start_date": "2026-10-01", "end_date": "2026-10-31",
+                       "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                       "transactions": [], "coverage": "not_verified"}]}
+        with app.app_context():
+            actor_id, auth_version = db.get_db().execute("SELECT id, auth_version FROM user WHERE username='sync-user'").fetchone()
+        headers = {"X-CSRF-Token": "f" * 40}
+        for change in ("documents", "contacts", "disabled", "auth_version"):
+            with self.subTest(change=change):
+                def finish(*args, **kwargs):
+                    conn = db.get_db()
+                    if change in ("contacts", "documents"):
+                        conn.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                                     (actor_id, change))
+                    elif change == "disabled":
+                        conn.execute("UPDATE user SET is_disabled=1 WHERE id=?", (actor_id,))
+                    else:
+                        conn.execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+                    conn.commit()
+                    return report
+                try:
+                    with patch("app.finance_web.FinTSSyncService.sync_connection", side_effect=finish) as sync:
+                        response = self.client.post(self.url, data={"pin": "synthetic-pin"}, headers=headers)
+                    self.assertEqual(200 if change == "documents" else 403, response.status_code)
+                    self.assertEqual("no-store", response.headers["Cache-Control"])
+                    if change != "documents":
+                        self.assertNotIn(account_id, response.get_data(as_text=True))
+                        self.assertNotIn("Read-only", response.get_data(as_text=True))
+                    sync.assert_called_once()
+                finally:
+                    with app.app_context():
+                        conn = db.get_db()
+                        conn.execute("DELETE FROM user_permission WHERE user_id=?", (actor_id,))
+                        conn.execute("UPDATE user SET is_disabled=0, auth_version=? WHERE id=?", (auth_version, actor_id))
+                        conn.commit()
+                    with self.client.session_transaction() as state:
+                        state["auth_version"] = auth_version
+
     def test_sync_challenge_is_encrypted_then_resumed_once_with_tan(self):
         challenge = FinTSAuthenticationRequired(
             "TAN required", challenge_state=self.challenge_state,
@@ -105,7 +324,7 @@ class FinTSTransactionSyncHTTPTests(unittest.TestCase):
         result = {
             "connection_id": self.connection["connection_id"], "accounts": [],
             "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
-            "coverage": "not_verified", "previously_synced_accounts": [],
+            "coverage": "not_verified", "previously_synced_account_ids": [],
         }
         with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=result) as resume:
             response = self.client.post(
@@ -129,6 +348,115 @@ class FinTSTransactionSyncHTTPTests(unittest.TestCase):
                     token, self.connection["connection_id"], "sync-user",
                 )
 
+    def test_continuation_rechecks_access_and_does_not_repeat_consumed_token(self):
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='sync-user'").fetchone()[0]
+            token = self.store.create_fints_challenge(
+                self.connection["connection_id"], self.challenge_state, "sync-user")
+        account_id = self.mapping["account_id"]
+        result = {"connection_id": self.connection["connection_id"], "fetched": 0, "created": 0,
+                  "existing": 0, "possible_duplicates": 0, "previously_synced_account_ids": [],
+                  "coverage": "not_verified", "accounts": [
+                      {"account_id": account_id, "start_date": "2026-10-01", "end_date": "2026-10-31",
+                       "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                       "transactions": [], "coverage": "not_verified"}]}
+        def finish(*args, **kwargs):
+            conn = db.get_db()
+            conn.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                         (actor_id, "contacts"))
+            conn.commit()
+            return result
+        data = {"challenge_token": token, "pin": "synthetic-pin", "tan": "123456"}
+        headers = {"X-CSRF-Token": "f" * 40}
+        with patch("app.finance_web.FinTSSyncService.sync_connection", side_effect=finish) as resume:
+            response = self.client.post(self.url + "/challenge", data=data, headers=headers)
+        self.assertEqual(403, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        for value in (account_id, token, "Read-only", "123456"):
+            self.assertNotIn(value, response.get_data(as_text=True))
+        resume.assert_called_once()
+        with app.app_context():
+            conn = db.get_db()
+            conn.execute("DELETE FROM user_permission WHERE user_id=? AND feature='contacts'", (actor_id,))
+            conn.commit()
+        with patch("app.finance_web.FinTSSyncService.sync_connection") as repeat:
+            second = self.client.post(self.url + "/challenge", data=data, headers=headers)
+        self.assertEqual(302, second.status_code)
+        repeat.assert_not_called()
+
+    def test_revoked_actor_does_not_receive_a_new_transaction_challenge(self):
+        headers = {"X-CSRF-Token": "f" * 40}
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='sync-user'").fetchone()[0]
+        for continuing in (False, True):
+            with self.subTest(continuing=continuing):
+                url = self.url
+                data = {"pin": "synthetic-pin"}
+                if continuing:
+                    with app.app_context():
+                        token = self.store.create_fints_challenge(
+                            self.connection["connection_id"], self.challenge_state, "sync-user")
+                    url += "/challenge"
+                    data.update(challenge_token=token, tan="123456")
+                def interrupted(*args, **kwargs):
+                    conn = db.get_db()
+                    conn.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                                 (actor_id, "contacts"))
+                    conn.commit()
+                    raise FinTSAuthenticationRequired("TAN required", challenge_state=dict(self.challenge_state),
+                                                      challenge_text=self.challenge_state["challenge_text"])
+                try:
+                    with patch("app.finance_web.FinTSSyncService.sync_connection", side_effect=interrupted) as sync:
+                        response = self.client.post(url, data=data, headers=headers)
+                    self.assertEqual(403, response.status_code)
+                    self.assertEqual("no-store", response.headers["Cache-Control"])
+                    self.assertNotIn("Freigabe für Umsatzabruf", response.get_data(as_text=True))
+                    self.assertNotIn('name="challenge_token"', response.get_data(as_text=True))
+                    with self.store._db() as conn:
+                        self.assertEqual(0, conn.execute("SELECT COUNT(*) FROM finance_fints_challenge").fetchone()[0])
+                    sync.assert_called_once()
+                finally:
+                    with app.app_context():
+                        conn = db.get_db()
+                        conn.execute("DELETE FROM user_permission WHERE user_id=? AND feature='contacts'", (actor_id,))
+                        conn.commit()
+                    with self.store._db() as conn:
+                        conn.execute("DELETE FROM finance_fints_challenge")
+
+    def test_transaction_challenge_rechecks_access_after_token_storage(self):
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='sync-user'").fetchone()[0]
+        original = FinanceStore.create_fints_challenge
+        captured = []
+        def create_then_revoke(store, *args, **kwargs):
+            token = original(store, *args, **kwargs)
+            captured.append(token)
+            conn = db.get_db()
+            conn.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                         (actor_id, "contacts"))
+            conn.commit()
+            return token
+        challenge = FinTSAuthenticationRequired(
+            "TAN required", challenge_state=dict(self.challenge_state),
+            challenge_text=self.challenge_state["challenge_text"],
+        )
+        with patch("app.finance_web.FinTSSyncService.sync_connection", side_effect=challenge) as sync, \
+                patch.object(FinanceStore, "create_fints_challenge", create_then_revoke):
+            response = self.client.post(self.url, data={"pin": "synthetic-pin"},
+                                        headers={"X-CSRF-Token": "f" * 40})
+        self.assertEqual(403, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertEqual("no-referrer", response.headers["Referrer-Policy"])
+        self.assertEqual(1, len(captured))
+        for value in (captured[0], self.challenge_state["challenge_text"], "Read-only"):
+            self.assertNotIn(value, response.get_data(as_text=True))
+        with self.store._db() as conn:
+            rows = conn.execute("SELECT payload,created_at,expires_at FROM finance_fints_challenge").fetchall()
+        self.assertEqual(1, len(rows))
+        self.assertTrue(rows[0]["payload"].startswith("enc:v1:"))
+        self.assertGreater(rows[0]["expires_at"], rows[0]["created_at"])
+        sync.assert_called_once()
+
     def test_transaction_resume_route_rejects_csrf_and_single_use(self):
         with app.app_context():
             token = self.store.create_fints_challenge(
@@ -145,7 +473,7 @@ class FinTSTransactionSyncHTTPTests(unittest.TestCase):
         result = {
             "connection_id": self.connection["connection_id"], "accounts": [],
             "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
-            "coverage": "not_verified", "previously_synced_accounts": [],
+            "coverage": "not_verified", "previously_synced_account_ids": [],
         }
         with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=result) as sync:
             response = self.client.post(
