@@ -607,6 +607,13 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    if request.method == "POST" and request.endpoint == "reader.open_book":
+        if request.mimetype != "application/x-www-form-urlencoded":
+            abort(415)
+        if not request.content_length or request.content_length > 4096:
+            abort(413)
+        prior = request.max_content_length
+        request.max_content_length = min(prior, 4096) if prior is not None else 4096
     if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.source_profiles_view":
         if request.mimetype != "application/x-www-form-urlencoded":
             abort(415)
