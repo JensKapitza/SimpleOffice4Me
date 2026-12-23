@@ -16,6 +16,9 @@ class PwaNavigationBrowserTest(unittest.TestCase):
         static = Path(__file__).resolve().parents[1] / "static"
         worker = (static / "service-worker.js").read_bytes()
         clock_offline = (static / "offline-clock.html").read_bytes()
+        project_offline = (static / "offline-project-clock.html").read_bytes()
+        project_path = "/documents/projects/private-clock"
+        project_state = {"offline": False, "loads": 0}
         clock_path = "/personnel?pwa=clock"
         clock_online = b'<form action="/personnel/punch/clock_in?pwa=clock" method="post"><button>Kommen</button></form>'
         requests = []
@@ -42,11 +45,16 @@ class PwaNavigationBrowserTest(unittest.TestCase):
                 if self.path in ("/receipt", "/unreachable", "/unavailable", "/fast"):
                     requests.append((self.path, preload))
                 if (self.path == "/unreachable" or (self.path == "/receipt" and preload)
-                        or (self.path == clock_path and clock_state["offline"])):
+                        or (self.path == clock_path and clock_state["offline"])
+                        or (self.path == project_path and project_state["offline"])):
                     self.connection.shutdown(socket.SHUT_RDWR)
                     self.connection.close()
                     return
+                if self.path == project_path:
+                    project_state["loads"] += 1
                 body = {
+                    project_path: b"synthetic project clock online",
+                    "/static/offline-project-clock.html": project_offline,
                     "/service-worker.js": worker,
                     "/static/offline.html": b"offline shell",
                     "/static/offline-clock.html": clock_offline,
@@ -109,6 +117,23 @@ class PwaNavigationBrowserTest(unittest.TestCase):
                 page.get_by_role("button", name="Kommen").click()
                 self.assertIn("synthetic punch accepted", page.locator("body").inner_text())
                 self.assertEqual(1, clock_state["punches"])
+                posted = []
+                page.on("request", lambda request: posted.append(request.url) if request.method == "POST" else None)
+                project_state["offline"] = True
+                page.goto(base + project_path, wait_until="domcontentloaded")
+                self.assertIn("Projektzeit offline", page.locator("h1").inner_text())
+                self.assertIn("lässt sich nicht prüfen", page.locator("main p").first.inner_text())
+                self.assertEqual(0, page.locator("form").count())
+                self.assertEqual(0, project_state["loads"])
+                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                project_state["offline"] = False
+                page.keyboard.press("Tab")
+                retry = page.get_by_role("link", name="Erneut versuchen / Try again")
+                self.assertTrue(retry.evaluate("(link) => document.activeElement === link"))
+                page.keyboard.press("Enter")
+                self.assertEqual("synthetic project clock online", page.locator("body").inner_text())
+                self.assertEqual(1, project_state["loads"])
+                self.assertEqual([], posted)
             finally:
                 browser.close()
                 server.shutdown()
