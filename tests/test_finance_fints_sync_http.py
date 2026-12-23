@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 import tempfile
 import unittest
@@ -71,6 +72,98 @@ class FinTSTransactionSyncHTTPTests(unittest.TestCase):
             "local_account_id": account["account_id"],
             "completed_mappings": [],
         }
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_FINANCE_SCAN_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_finance_report_keyboard_account_links_at_mobile_and_desktop(self):
+        import threading
+        from urllib.parse import parse_qs, urlsplit
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        first = self.mapping["account_id"]
+        second = self.store.create_account({"name": "Second account", "kind": "bank"}, "sync-user")["account_id"]
+        self.store.map_remote_account(self.connection["connection_id"], "second", second, "", "sync-user")
+        foreign = self.store.create_account({"name": "Foreign fixture", "kind": "bank"}, "other")["account_id"]
+
+        def booking(account, date, marker, actor="sync-user"):
+            row, _ = self.store.import_bank_transaction({
+                "account_id": account, "booking_date": date, "amount_cents": -123,
+                "counterparty_name": marker, "bank_transaction_id": marker,
+            }, actor)
+            return row["transaction_id"]
+
+        included = booking(first, "2026-10-10", "Synthetic included")
+        excluded_date = booking(first, "2026-11-01", "Synthetic wrong date")
+        excluded_account = booking(second, "2026-10-10", "Synthetic wrong account")
+        booking(foreign, "2026-10-10", "Synthetic foreign", "other")
+        report = {"connection_id": self.connection["connection_id"], "fetched": 0, "created": 0,
+                  "existing": 0, "possible_duplicates": 0, "previously_synced_account_ids": [],
+                  "coverage": "not_verified", "accounts": [
+                      {"account_id": identifier, "start_date": start, "end_date": end,
+                       "fetched": 0, "created": 0, "existing": 0, "possible_duplicates": 0,
+                       "transactions": [], "coverage": "not_verified"}
+                      for identifier, start, end in ((first, "2026-10-01", "2026-10-31"),
+                                                    (second, "2026-11-01", "2026-11-30"))]}
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop_server():
+            server.shutdown()
+            thread.join(timeout=5)
+            server.server_close()
+
+        self.addCleanup(stop_server)
+        base = f"http://127.0.0.1:{server.server_port}"
+        name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with patch("app.finance_web.FinTSSyncService.sync_connection", return_value=report) as sync:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None)
+                try:
+                    for width, lang, label, action in (
+                        (390, "de", "Buchungen dieses Kontos", "Umsätze abrufen"),
+                        (1280, "en", "Bookings for this account", "Retrieve transactions"),
+                    ):
+                        with self.subTest(width=width, lang=lang):
+                            with self.client.session_transaction() as state:
+                                state["simpleoffice_language"] = lang
+                            cookie = self.client.get_cookie(name)
+                            self.assertIsNotNone(cookie)
+                            context = browser.new_context(viewport={"width": width, "height": 850})
+                            try:
+                                context.add_cookies([{"name": name, "value": cookie.value, "url": base}])
+                                page = context.new_page()
+                                page.goto(base + "/documents/business/bookkeeping/finances")
+                                form = page.locator(f'form[action="{self.url}"]')
+                                form.locator('input[name="pin"]').fill("synthetic-pin")
+                                submit = form.get_by_role("button", name=action, exact=True)
+                                submit.focus()
+                                page.keyboard.press("Enter")
+                                links = page.locator("[data-sync-account-bookings]")
+                                expect(links).to_have_count(2)
+                                expect(page.locator("main")).not_to_contain_text("Foreign fixture")
+                                first_link = page.get_by_role("link", name=f"{label}: Read-only", exact=True)
+                                expect(first_link).to_be_visible()
+                                first_link.focus()
+                                expect(first_link).to_be_focused()
+                                page.keyboard.press("Enter")
+                                expect(page.locator("#booking-from")).to_have_value("2026-10-01")
+                                expect(page.locator("#booking-to")).to_have_value("2026-10-31")
+                                expect(page.locator(f"#bank-booking-{included}")).to_have_count(1)
+                                expect(page.locator(f"#bank-booking-{excluded_date}")).to_have_count(0)
+                                expect(page.locator(f"#bank-booking-{excluded_account}")).to_have_count(0)
+                                expect(page.locator("#bank-bookings")).not_to_contain_text("Synthetic foreign")
+                                self.assertEqual("bank-bookings", urlsplit(page.url).fragment)
+                                self.assertEqual([first], parse_qs(urlsplit(page.url).query)["account_id"])
+                            finally:
+                                context.close()
+                finally:
+                    browser.close()
+            self.assertEqual(2, sync.call_count)
+        self.assertEqual(2, len(self.store.bank_transactions(first, "sync-user")))
+        self.assertEqual(1, len(self.store.bank_transactions(second, "sync-user")))
 
     def test_report_labels_and_return_links_are_bound_to_own_accounts(self):
         from bs4 import BeautifulSoup
