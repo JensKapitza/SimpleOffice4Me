@@ -10,6 +10,7 @@ from .simpleoffice_file import safe_filename
 
 ZIP_INPUT_LIMIT = 128 * 1024 * 1024
 ZIP_SLOT = BoundedSemaphore(1)
+MAX_MEMBER_NAME_BYTES = 255  # Same UTF-8 component limit as safe_filename().
 
 
 class CaseArchiveChanged(ValueError):
@@ -32,19 +33,31 @@ def _member_names(documents):
     names = [safe_filename(PurePosixPath(str(doc["last_path"])).name) for doc in documents]
     reserved = {name.casefold() for name in names}
     used = set()
+    next_index = {}
+    # There are fewer occupied names than candidates, even when originals already use " (n)".
+    last_index = len(reserved) + len(names) + 1
+    max_number_bytes = len(f" ({last_index})")
     for name in names:
         key = name.casefold()
         if key in used:
             suffix = PurePosixPath(name).suffix
-            suffix = suffix if len(suffix) <= 16 else ""
-            index = 2
-            while True:
-                candidate = f"Dokument-{index}{suffix}"
+            stem = name.removesuffix(suffix)
+            suffix_bytes = len(suffix.encode("utf-8"))
+            if suffix_bytes + max_number_bytes + len(stem[0].encode("utf-8")) > MAX_MEMBER_NAME_BYTES:
+                # A pathological extension leaves no room for even the first stem character.
+                stem, suffix, suffix_bytes = name, "", 0
+            stem_bytes = stem.encode("utf-8")
+            for index in range(next_index.get(name, 2), last_index + 1):
+                number = f" ({index})"
+                room = MAX_MEMBER_NAME_BYTES - suffix_bytes - len(number)
+                candidate = stem_bytes[:room].decode("utf-8", "ignore") + number + suffix
                 key = candidate.casefold()
                 if key not in reserved and key not in used:
+                    next_index[name] = index + 1
                     name = candidate
                     break
-                index += 1
+            else:
+                raise OSError("no unique case archive member name")
         used.add(key)
         yield name
 
