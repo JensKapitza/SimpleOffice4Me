@@ -45,7 +45,7 @@
           <p class="form-text">{{ 'Saved in Documents first, then linked to this case.' if en else 'Die Datei wird zuerst in Dokumente importiert und dann mit dieser Akte verknüpft.' }}</p>
         </form>
         {% if members %}
-        <form method="post" class="mb-3" action="{{ url_for('documents.download_case_archive', case_id=case_id) }}">
+        <form method="post" class="mb-3" data-allow-multiple-submit="true" action="{{ url_for('documents.download_case_archive', case_id=case_id) }}">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="btn btn-outline-primary">{{ 'Download case as ZIP' if en else 'Akte als ZIP herunterladen' }}</button>
           <p class="form-text">{{ 'Readable originals only. The case and documents stay unchanged.' if en else 'Nur lesbare Originale. Die Akte und die Dokumente bleiben unverändert.' }}</p>
