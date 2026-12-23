@@ -17,6 +17,7 @@ from app.db import ensure_auth_database, get_db
 from app.document_case_archive import _member_names
 from app.document_cases import DocumentCases, tag_cloud
 from app.document_store import DocumentStore
+from app.simpleoffice_file import safe_filename
 from tests.http_api_fixture import PublicHttpTestCase
 
 URL = "/documents/case-files"
@@ -45,9 +46,40 @@ class DocumentCasesTests(unittest.TestCase):
         names = list(_member_names([
             {"last_path": "private-folder/Rechnung.pdf"},
             {"last_path": "other-folder/rechnung.PDF"},
-            {"last_path": "another-folder/Dokument-2.pdf"},
+            {"last_path": "another-folder/rechnung (2).PDF"},
+            {"last_path": "fourth-folder/rechnung.PDF"},
         ]))
-        self.assertEqual(["Rechnung.pdf", "Dokument-3.PDF", "Dokument-2.pdf"], names)
+        self.assertEqual(["Rechnung.pdf", "rechnung (3).PDF", "rechnung (2).PDF", "rechnung (4).PDF"], names)
+
+    def test_zip_collisions_are_normalized_and_shorten_only_duplicate_multibyte_names(self):
+        def names(*values):
+            return list(_member_names([{"last_path": value} for value in values]))
+
+        self.assertEqual(
+            ["Café.txt", "CAFÉ (3).TXT", "café (2).txt", "_CON.pdf", "_con (2).PDF"],
+            names("private/Cafe\u0301.txt", "CAFÉ.TXT", "café (2).txt", "folder/CON.pdf", "_con.PDF"),
+        )
+        self.assertEqual(["Beleg", "beleg (2)"], names("Beleg", "beleg"))
+        long_name = "ü" * 125 + ".PDF"
+        first, second = names(long_name, long_name)
+        self.assertEqual(long_name, first)
+        self.assertEqual("ü" * 123 + " (2).PDF", second)
+        wide_extension = "x." + "a" * 253
+        first, second = names(wide_extension, wide_extension)
+        self.assertEqual(wide_extension, first)
+        self.assertTrue(second.startswith("x.a"))
+        self.assertTrue(second.endswith(" (2)"))
+        self.assertEqual(255, len(second.encode("utf-8")))
+        self.assertEqual(second, safe_filename(second))
+
+    def test_zip_member_numbering_respects_future_originals_up_to_the_case_limit(self):
+        from app.document_cases import MAX_MEMBERS
+
+        existing = [f"Beleg ({index}).pdf" for index in range(2, MAX_MEMBERS)]
+        paths = ["Beleg.pdf", "beleg.PDF", *existing]
+        names = list(_member_names([{"last_path": path} for path in paths]))
+        self.assertEqual(["Beleg.pdf", f"beleg ({MAX_MEMBERS}).PDF", *existing], names)
+        self.assertEqual(MAX_MEMBERS, len({name.casefold() for name in names}))
 
     def test_cloud_counts_each_case_insensitive_tag_once_per_document(self):
         self.assertEqual(
@@ -250,6 +282,38 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         stranger = app.test_client()
         self._login(stranger, "archive-other")
         self.assertEqual(404, stranger.post(url, data={"download": "1"}, headers=self._csrf_headers(stranger, URL)).status_code)
+
+    def test_case_archive_renames_only_colliding_zip_members_and_preserves_original_bytes(self):
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        fixtures = (
+            ("Rechnung.pdf", b"first receipt"),
+            ("rechnung.PDF", b"second receipt"),
+            ("rechnung (2).PDF", b"already numbered receipt"),
+            ("rechnung.PDF", b"fourth receipt"),
+        )
+        documents = [
+            store.import_upload(io.BytesIO(payload), name, "owner", archive=True)
+            for name, payload in fixtures
+        ]
+        before = [doc["last_path"] for doc in documents]
+        self.assertEqual(len(fixtures), len(set(before)))
+        case = self._create("Kollisionsprüfung")
+        self.assertEqual(303, self._assign(case, [doc["document_id"] for doc in documents]).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        expected = ["Rechnung.pdf", "rechnung (3).PDF", "rechnung (2).PDF", "rechnung (4).PDF"]
+        for _ in range(2):
+            with self.client.post(url, **args) as response:
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                with ZipFile(io.BytesIO(response.data)) as archive:
+                    self.assertEqual(expected, archive.namelist())
+                    self.assertIsNone(archive.testzip())
+                    for member, (_, payload) in zip(expected, fixtures, strict=True):
+                        self.assertEqual(payload, archive.read(member))
+        for doc, original_path, (_, payload) in zip(documents, before, fixtures, strict=True):
+            self.assertEqual(original_path, store.get_document(doc["document_id"])["last_path"])
+            self.assertEqual(payload, (store.root / original_path).read_bytes())
 
     def test_hidden_documents_and_other_users_never_gain_access(self):
         store, first, second = self._documents()
