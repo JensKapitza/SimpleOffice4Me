@@ -416,6 +416,8 @@ jobs:
               "test_mobile_can_choose_a_saved_unranked_partial_receipt",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
+              "tests.test_finance_account_navigation.FinanceAccountNavigationBrowserTest."
+              "test_account_jump_by_keyboard_at_mobile_and_desktop",
           )
           suite = unittest.defaultTestLoader.loadTestsFromNames(required)
           result = unittest.TextTestRunner(verbosity=2).run(suite)
