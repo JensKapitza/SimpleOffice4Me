@@ -301,6 +301,24 @@ test('packaged Windows survives delayed extraction but still requires HTTP readi
   assert.equal(elapsed, 0);
 });
 
+test('Linux desktop loading treats HTTP errors as not ready and retains sign-in redirect', async () => {
+  for (const [status, ready] of [[200, true], [302, true], [403, false], [404, false], [429, false], [500, false], [503, false]]) {
+    let elapsed = 0;
+    const pending = waitForApplicationBackend({
+      getBackend: () => ({exitCode: null}), url: 'http://127.0.0.1:1234',
+      packaged: true, platform: 'linux', now: () => elapsed,
+      delay: async ms => { elapsed += ms; }, request: async () => ({status}),
+    });
+    if (ready) {
+      await pending;
+      assert.equal(elapsed, 0);
+    } else {
+      await assert.rejects(pending, new RegExp(`Startlimits.*HTTP-Antwort: ${status}`));
+      assert.equal(elapsed, 30000);
+    }
+  }
+});
+
 test('macOS smoke distinguishes readiness from quit inspector failures', async () => {
   const {evaluateForStage} = require('../desktop/ci/smoke-macos.cjs');
   const cause = new Error('Inspector timeout: Runtime.evaluate');
