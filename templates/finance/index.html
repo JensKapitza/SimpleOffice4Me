@@ -261,7 +261,7 @@
           <strong class="text-break" id="statement-import-name-{{ loop.index }}"><span class="visually-hidden">{{ loop.index }}. </span>{{ batch.source_name or ('Import without filename' if g.language == 'en' else 'Import ohne Dateinamen') }}</strong>
           <div class="small">{{ batch.period_start or '–' }} – {{ batch.period_end or '–' }}
             · {{ batch.row_count }} {{ 'source rows' if g.language == 'en' else 'Quellzeilen' }}</div>
-          <a href="{{ url_for('.index', account_id=selected_account_id, booking_import=batch.batch_id, _anchor='bank-bookings') }}"
+          <a href="{{ url_for('.index', account_id=selected_account_id, booking_import=batch.batch_id, booking_from=booking_view.start or none, booking_to=booking_view.end or none, _anchor='bank-bookings') }}"
              aria-describedby="statement-import-name-{{ loop.index }}"
              {% if booking_view.batch and booking_view.batch.batch_id == batch.batch_id %}aria-current="true"{% endif %}>{{ 'Show new bookings from this import' if g.language == 'en' else 'Neue Buchungen aus diesem Import anzeigen' }}</a>
         </li>
