@@ -173,6 +173,68 @@ class FeatureIndexTest(unittest.TestCase):
                 self.assertIsNone(row.find("a"))
                 self.assertEqual(403, self.client.get(target).status_code)
 
+    def test_accounts_and_sources_link_reuses_finance_destination_and_owner_scope(self):
+        from app.finance_source_profiles import add_source_profile
+
+        finance = "/documents/business/bookkeeping/finances/"
+        target = finance + "source-profiles"
+        self.assertEqual(
+            ("contact_audit.euer.finance.source_profiles_view", {}),
+            app.url_map.bind("localhost").match(target, method="GET"),
+        )
+        guest = self.client.get(target)
+        self.assertEqual((302, "/auth/login"), (guest.status_code, urlsplit(guest.location).path))
+        names = {"index-reader": "Nur-Quelle-Reader", "index-admin": "Nur-Quelle-Admin"}
+        with app.app_context():
+            db = database.get_db()
+            ids = {user: add_source_profile(db, self.users[user], "amazon", "private", name)
+                   for user, name in names.items()}
+        for user, group, label, lang in (
+            ("index-reader", "Finanzen", "Konten und Quellen", "de"),
+            ("index-admin", "Finance", "Accounts and sources", "en"),
+        ):
+            with self.subTest(user=user, lang=lang):
+                self.login(user)
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                with patch("app.finance_source_profiles.list_source_profiles") as load_profiles:
+                    index = self.read_index()
+                    load_profiles.assert_not_called()
+                section = next(section for section in index.select("section")
+                               if section.find("h2").get_text(strip=True) == group)
+                links = section.select(f'a[href="{target}"]')
+                self.assertEqual(1, len(links))
+                self.assertEqual(label, links[0].get_text(" ", strip=True))
+                for marker in (*names.values(), *ids.values()):
+                    self.assertNotIn(marker, str(index))
+                overview = self.client.get(finance.rstrip("/"))
+                self.assertEqual(200, overview.status_code)
+                dashboard = BeautifulSoup(overview.data, "html.parser")
+                self.assertIsNotNone(dashboard.select_one(f'main a[href="{target}"]'))
+                result = self.client.get(links[0]["href"])
+                self.assertEqual(200, result.status_code)
+                self.assertEqual("GET", result.request.method)
+                self.assertEqual("private, no-store", result.headers["Cache-Control"])
+                main = BeautifulSoup(result.data, "html.parser").find("main")
+                self.assertEqual(label, main.find("h1").get_text(strip=True))
+                self.assertEqual([names[user]], [node.get_text(strip=True) for node in main.select(".list-group strong")])
+                self.assertEqual([finance + "amazon-preview?source=" + ids[user]],
+                                 [link["href"] for link in main.select('a[href*="amazon-preview?source="]')])
+        self.login("index-reader")
+        with app.app_context():
+            db = database.get_db()
+            self.assertEqual(2, db.execute("SELECT COUNT(*) FROM finance_source_profile").fetchone()[0])
+            db.execute(
+                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                (self.users["index-reader"], "contacts"),
+            )
+            db.commit()
+        index = self.read_index()
+        entry = next(item for item in index.select("li") if item.get_text(" ", strip=True).startswith("Konten und Quellen"))
+        self.assertIn("Kein Zugriff", entry.get_text(" ", strip=True))
+        self.assertIsNone(entry.find("a"))
+        self.assertEqual(403, self.client.get(target).status_code)
+
     def test_denied_function_is_marked_but_not_linked_and_direct_access_is_denied(self):
         self.login("index-reader")
         with app.app_context():
@@ -413,6 +475,18 @@ class FeatureIndexTest(unittest.TestCase):
                                         ).press("Enter")
                                         expect(keyboard_page.get_by_role("heading", name=title, exact=True)).to_be_visible()
                                         expect(keyboard_page.locator("#batch-review-title")).to_have_count(0)
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        sources = keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name="Konten und Quellen", exact=True,
+                                        )
+                                        source_path = "/documents/business/bookkeeping/finances/source-profiles"
+                                        expect(sources).to_have_attribute("href", source_path)
+                                        with keyboard_page.expect_navigation() as navigation:
+                                            sources.press("Enter")
+                                        self.assertEqual("GET", navigation.value.request.method)
+                                        expect(keyboard_page).to_have_url(origin + source_path)
+                                        expect(keyboard_page.get_by_role("heading", name="Konten und Quellen",
+                                                                         exact=True)).to_be_visible()
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
