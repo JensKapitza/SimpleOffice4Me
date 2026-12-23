@@ -39,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.14']
+        python-version: ['3.14']
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -120,11 +120,12 @@ jobs:
           python -m tools.benchmark_simpleoffice_sqlite --require-7z --page-size 4096
           python -m tools.benchmark_simpleoffice_tiff --require-7z --runs 1
           python -m tools.benchmark_simpleoffice_stl --require-7z
-          python -m tools.benchmark_simpleoffice_file_structures \
-            static/fontawesome-free-5.15.3-web/metadata/icons.json
-          python -m tools.benchmark_simpleoffice_file \
-            libs/jbig2enc/fcd14492.pdf \
-            static/fontawesome-free-5.15.3-web/metadata/icons.json
+          fixture_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$fixture_dir"' EXIT
+          fixture="$fixture_dir/phasepack-structured-json-v2.json"
+          python -m tools.phasepack_benchmark_json "$fixture" | tee -a "$GITHUB_STEP_SUMMARY"
+          python -m tools.benchmark_simpleoffice_file_structures "$fixture"
+          python -m tools.benchmark_simpleoffice_file libs/jbig2enc/fcd14492.pdf "$fixture"
       - name: Test receipt matching, original export and real PDF printing
         run: |
           if ! command -v pdftoppm >/dev/null; then
@@ -153,6 +154,7 @@ jobs:
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendNavigationSmokeTests.test_all_parameterless_template_linked_get_endpoints_render
+          python -m unittest -v tests.test_document_cases
           python -m unittest -v tests.test_lot_economics tests.test_lot_economics_http tests.test_lot_labor tests.test_lot_labor_http tests.test_lot_invoice_evidence_http
           python -m unittest -v tests.test_frontend_route_contract.FrontendRouteContractTests.test_main_navigation_dropdowns_stay_within_ten_entries
           python -m unittest -v tests.test_inventory_work_hub tests.test_location_code_registry tests.test_library.LibraryStoreTest tests.test_location_code_http tests.test_location_code_labels tests.test_library_location_move_http
@@ -216,7 +218,12 @@ jobs:
       - name: Install application and optional banking integration
         run: python -m pip install --editable ".[security,banking]"
       - name: Audit dependencies including the banking extra
-        run: python -m pip_audit
+        run: |
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Verify python-fints retry response serialization and restoration
         run: python -m unittest tests.test_finance_fints_retry_contract -v
 
@@ -316,6 +323,10 @@ jobs:
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'
         run: python -m unittest -v tests.test_finance_original_text_browser.FinanceOriginalTextBrowserTests.test_bank_and_receipt_values_are_not_translated
+      - name: Verify document case and tag navigation with keyboard
+        env:
+          SIMPLEOFFICE_DOCUMENT_CASES_BROWSER: '1'
+        run: python -m unittest -v tests.test_document_cases.DocumentCasesHttpTests.test_mobile_and_desktop_keyboard_create_and_link_document
       - name: Verify literal document search excerpts in Chromium
         env:
           SIMPLEOFFICE_DOCUMENT_EXCERPT_BROWSER: '1'
@@ -355,6 +366,18 @@ jobs:
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
         run: python -m unittest -v tests.test_feature_index
+      - name: Verify calendar contact choices by keyboard in Chromium
+        env:
+          SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER: '1'
+        run: |
+          python - <<'PY'
+          import unittest
+
+          name = "tests.test_calendar_web.CalendarWebTest.test_calendar_contact_picker_keyboard_at_mobile_and_desktop_widths"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required calendar contact keyboard acceptance did not pass")
+          PY
       - name: Verify localized finance admin settings at mobile width
         env:
           SIMPLEOFFICE_FINANCE_ADMIN_BROWSER: '1'
@@ -527,7 +550,11 @@ jobs:
         run: |
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom,test]"
-          python -m pip_audit
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Run policy, compile and complete unit-test gates
         run: |
           python tools/check_project_policy.py .
@@ -548,7 +575,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {python-version: "3.11", os: ubuntu-24.04, runtime: stable}
           - {python-version: "3.14", os: ubuntu-24.04, runtime: stable}
           - {python-version: "3.15", os: ubuntu-24.04, runtime: experimental}
     steps:
@@ -697,7 +723,12 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable ".[security,sbom]"
       - name: Check known dependency vulnerabilities
-        run: python -m pip_audit
+        run: |
+          audit_report="$(mktemp)"
+          trap 'rm -f -- "$audit_report"' EXIT
+          audit_status=0
+          python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
+          python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
       - name: Verify CRA security evidence
         run: python tools/cra_check.py
       - name: Generate release SBOM

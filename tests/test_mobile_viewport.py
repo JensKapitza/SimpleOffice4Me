@@ -53,7 +53,7 @@ class MobileViewportRegressionTests(unittest.TestCase):
         self.assertIn('window.history.back()', script)
         self.assertIn('window.location.assign("/")', script)
         self.assertIn('SimpleOfficeI18n?.text("Zurück", "Back")', script)
-        self.assertIn("label.textContent = backLabel", script)
+        self.assertIn("button.textContent = backLabel", script)
 
 
 if __name__ == "__main__":

@@ -155,12 +155,17 @@ Der Generatorstrom benutzt dieselben 64/4-KiB-Grenzen, Literal- und Phasenrahmen
 
 Die Offline-HTML aus diesem Stand liest weiterhin Modi 0–5, alte HTML-Entpacker lehnen die neuen Modi 6/7 ab. Für neue Archive gegebenenfalls den aktualisierten Entpacker einmal herunterladen. Die Grenze bleibt 4 MiB. Nur zwei fest eingebaute Rechenregeln, begrenzte Rahmen, streng steigende Korrekturpositionen und CRC-Prüfung vor Ausgabe; kein Kontakt zum Netz und keine Dateiausgabe für ungültige Archive. CRC ist weiterhin keine Authentifizierung.
 
-Die CI führt die synthetischen Kontrollen sowie reale PDF- und JSON-Reposamples mit beiden 7-Zip-Profilen aus. Lokal reproduzierbar:
+Die CI führt die synthetischen Kontrollen sowie reale PDF- und synthetischem JSON-Korpus v2 mit beiden 7-Zip-Profilen aus. Lokal reproduzierbar:
 
 ```sh
+fixture_dir="$(mktemp -d)"
+fixture="$fixture_dir/phasepack-structured-json-v2.json"
+python -m tools.phasepack_benchmark_json "$fixture"
 python -m tools.benchmark_simpleoffice_file --generators-only \
-  libs/jbig2enc/fcd14492.pdf static/fontawesome-free-5.15.3-web/metadata/icons.json
+  libs/jbig2enc/fcd14492.pdf "$fixture"
 ```
+
+Der v2-Korpus ist deterministisch: 3.106.538 Byte, SHA-256 `bde41d7ba1ced74dae294c1db88b9a1b66c1392948f80dab74c6b90bc06bcc6b`. Die früheren Messungen für Font-Awesome-Metadaten gehören zum historischen Korpus v1 und sind nicht direkt mit v2 vergleichbar.
 
 Weitere reale Dateien von 1–4 MiB können als Argumente übergeben werden. Der Vergleich liest sie lokal, druckt Namen und SHA-256, veröffentlicht keine Eingabedateien, und misst auch PhasePack ohne Generator-Suche. Für private Daten ist der Vergleich in SimpleOffice vorgesehen.
 
