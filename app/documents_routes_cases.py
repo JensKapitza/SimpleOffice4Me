@@ -5,6 +5,7 @@ from functools import partial
 import unicodedata
 
 from flask import abort, flash, g, make_response, redirect, render_template, request, send_file, url_for
+from werkzeug.exceptions import HTTPException
 
 from .access_control import has_feature
 from .auth import login_required
@@ -48,6 +49,32 @@ def _visible_document(store, storage, document_id):
         return document if storage.stat(LogicalObjectId(document_id)).ok else None
     except (OSError, ValueError, KeyError):
         return None
+
+
+def require_case_upload_target(case_id):
+    """Check the account and server-bound case before importing a file."""
+    cases, _, _ = _context()
+    try:
+        cases.get(case_id)
+    except KeyError:
+        abort(404)
+    except (OSError, ValueError):
+        abort(503)
+
+
+def link_confirmed_case_upload(case_id, document_id, digest):
+    """Attach the verified canonical document; failure must not undo the import."""
+    try:
+        cases, store, storage = _context()
+
+        def visible(key):
+            document = _visible_document(store, storage, key)
+            return bool(digest and document and document.get("sha256") == digest)
+
+        cases.add(case_id, [document_id], visible)
+    except (HTTPException, KeyError, PermissionError, OSError, RuntimeError, ValueError):
+        return False
+    return True
 
 
 def _filters():
