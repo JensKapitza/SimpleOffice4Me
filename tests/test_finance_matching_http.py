@@ -103,6 +103,54 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
                                              headers={'X-CSRF-Token': 'm' * 40}).status_code)
         self.assertEqual([], self.store.transaction_matches(self.transaction["transaction_id"], "match-user"))
 
+
+    def test_statement_drilldown_keeps_date_filter_but_resets_booking_page(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import parse_qs, urlsplit
+
+        owner = "match-user"
+        account_id = self.account["account_id"]
+        overview = "/documents/business/bookkeeping/finances"
+        dates = {"booking_from": "2026-10-01", "booking_to": "2026-10-31"}
+        batch, _ = self.store.create_import_batch(
+            account_id, {"source_name": "Auszug-Zeitraum.csv"}, owner,
+        )
+        other, _ = self.store.create_import_batch(
+            account_id, {"source_name": "Anderer-Import.csv"}, owner,
+        )
+        foreign_id = self.store.create_account({"name": "Fremdes Konto"}, "other")["account_id"]
+        self.store.create_import_batch(foreign_id, {"source_name": "Fremder-Auszug.csv"}, "other")
+
+        def transaction(key, day, batch_id):
+            row, _ = self.store.import_bank_transaction({
+                "account_id": account_id, "booking_date": day, "amount_cents": -1234,
+                "import_batch_id": batch_id, "bank_transaction_id": key,
+            }, owner)
+            return f"#bank-booking-{row['transaction_id']}"
+
+        keep = transaction("oct-own", "2026-10-12", batch["batch_id"])
+        outside_range = transaction("nov-own", "2026-11-12", batch["batch_id"])
+        outside_batch = transaction("oct-other", "2026-10-12", other["batch_id"])
+        response = self.client.get(overview, query_string={
+            "account_id": account_id, "show_statements": "1", "booking_page": "2", **dates,
+        })
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertNotIn("Fremder-Auszug.csv", response.get_data(as_text=True))
+        href = page.select_one(
+            f"#statement-imports a[href*='booking_import={batch['batch_id']}']"
+        )["href"]
+        self.assertEqual({
+            "account_id": [account_id], "booking_import": [batch["batch_id"]],
+            **{name: [value] for name, value in dates.items()},
+        }, parse_qs(urlsplit(href).query))
+        self.assertEqual("bank-bookings", urlsplit(href).fragment)
+        response = self.client.get(href)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        filtered = BeautifulSoup(response.data, "html.parser")
+        self.assertIsNotNone(filtered.select_one(keep))
+        self.assertIsNone(filtered.select_one(outside_range))
+        self.assertIsNone(filtered.select_one(outside_batch))
+
     def test_bank_booking_shows_only_verified_saved_origin_on_selected_page(self):
         from bs4 import BeautifulSoup
         from app.finance_fints import normalize_transaction
