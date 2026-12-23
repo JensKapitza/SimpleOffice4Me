@@ -48,7 +48,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=chromium)
             try:
-                for width in (390, 1250):
+                for width in (390, 1280):
                     with self.subTest(width=width):
                         context = browser.new_context(viewport={"width": width, "height": 850})
                         try:
@@ -554,11 +554,19 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         self.assertNotIn("K-001", json.dumps(saved.layout))
 
         comparison = page.locator("#scan-compare-folder")
-        comparison.select_option(value=folder.folder_id)
+        token = f"{folder.folder_id}:{saved.version}:{saved.digest}"
+        upload.focus()
+        page.keyboard.press("Tab")
+        expect(page.locator("#scan-page")).to_be_focused()
+        page.keyboard.press("Tab")
+        expect(comparison).to_be_focused()
+        comparison.select_option(value=token)
+        expect(comparison).to_have_value(token)
         upload.set_input_files({"name": "new.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(shift=36)})
         page.locator("form").filter(has=upload).locator("button[type=submit]").click()
         matches = page.locator("[data-scan-template-comparison]")
         expect(matches).to_contain_text(label + " · v1")
+        expect(comparison).to_have_value(token)
         expect(matches.locator("li")).to_have_count(1)
         expect(matches.locator("li")).to_contain_text("4, 5")
         show_match = matches.locator("[data-scan-show-match]")
@@ -571,6 +579,21 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         expect(visible.locator("rect:visible")).to_have_count(2)
         expect(page.locator("[data-scan-selected-overlay] rect")).to_have_count(0)
         self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id), saved)
+        # A newer version after the page was loaded is not a silent fallback.
+        changed_layout = {**saved.layout, "regions": [
+            {"kind": "folio", "bounds": [.02, .02, .2, .15]},
+        ]}
+        newer = profiles.save(scope, folder.folder_id, folder.folder_id, changed_layout,
+                              expected_version=saved.version)
+        self.assertEqual(saved.version + 1, newer.version)
+        upload.set_input_files({"name": "new.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(shift=36)})
+        with page.expect_navigation() as navigation:
+            page.locator("form").filter(has=upload).locator("button[type=submit]").click()
+        self.assertEqual(409, navigation.value.status)
+        expect(page.locator("[role=alert]")).to_contain_text("Ordnervorlage wurde geändert")
+        expect(comparison).to_have_value("")
+        expect(matches).to_have_count(0)
+        expect(page.locator("#scan-page-preview")).to_have_count(0)
 
     def test_mobile_archived_template_survives_page_switch(self):
         from io import BytesIO
