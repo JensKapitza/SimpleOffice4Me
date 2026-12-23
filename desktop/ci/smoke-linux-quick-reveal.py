@@ -156,7 +156,10 @@ def startup_failure_kind(path):
     if re.search(r"error while loading shared libraries", log, re.I):
         library = re.search(r"loading shared libraries: (lib[\w.+-]+\.so[\w.+-]*)", log)
         return "shared-library:" + (library.group(1) if library else "unknown")
-    if re.search(r"Python backend start failed|Python-Backend antwortet nicht", log, re.I):
+    if re.search(
+        r"Python backend start failed|Python-Backend antwortet nicht|"
+        r"Python-Backend wurde nicht innerhalb des Startlimits bereit", log, re.I,
+    ):
         return "backend-start"
     if "Traceback (most recent call last)" in log:
         return "backend-traceback"
