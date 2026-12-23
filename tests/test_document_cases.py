@@ -283,6 +283,34 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         self._login(stranger, "archive-other")
         self.assertEqual(404, stranger.post(url, data={"download": "1"}, headers=self._csrf_headers(stranger, URL)).status_code)
 
+    def test_archive_errors_link_only_back_to_the_owned_case(self):
+        _, first, _ = self._documents()
+        case = self._create("Testakte")
+        self.assertEqual(303, self._assign(case, [first["document_id"]]).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        self._register(self.client, "archive-other")
+        stranger = app.test_client()
+        self._login(stranger, "archive-other")
+        stranger_args = {"data": args["data"], "headers": self._csrf_headers(stranger, URL)}
+        expected_href = f'href="{case}"'
+        for language, label in (("de", "Zurück zur Akte"), ("en", "Back to case")):
+            with self.client.session_transaction() as session:
+                session["simpleoffice_language"] = language
+            for status, target in (
+                (413, "app.documents_routes_cases.ZIP_INPUT_LIMIT"),
+                (503, "app.documents_routes_cases.ZIP_SLOT.acquire"),
+            ):
+                with self.subTest(language=language, status=status), patch(target, 1 if status == 413 else lambda **_: False):
+                    response = self.client.post(url, **args)
+                    self.assertEqual(status, response.status_code)
+                    self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                    self.assertEqual(1, response.get_data(as_text=True).count(f'{expected_href}>{label}</a>'))
+                    self.assertEqual(200, self.client.get(case).status_code)
+                    denied = stranger.post(url, **stranger_args)
+                    self.assertEqual(404, denied.status_code)
+                    self.assertNotIn(expected_href, denied.get_data(as_text=True))
+
     def test_case_archive_renames_only_colliding_zip_members_and_preserves_original_bytes(self):
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
         fixtures = (
