@@ -20,6 +20,14 @@
   <p role="status">{{ 'Project access was removed. You can still stop your own running timer here.' if en else 'Dein Projektzugriff wurde entzogen. Du kannst deine laufende Messung hier noch stoppen.' }}</p>
   {% else %}
   <p role="status">{{ 'Running:' if en else 'Läuft:' }} <strong>{{ running_project }}</strong> · {{ running_start }}</p>
+  {% if other_project_running %}
+  <p id="private-clock-other-active">{{ 'Another project timer is already running. Stop it first. Then choose the project you want and start it.' if en else 'Eine andere Projektzeit läuft bereits. Stoppe sie zuerst. Wähle anschließend das gewünschte Projekt und starte es.' }}</p>
+  {% endif %}
+  <p id="private-clock-elapsed">{{ 'Elapsed at page load' if en else 'Laufzeit zum Abruf' }}:
+    <strong>{{ running_elapsed // 3600 }}:{{ '%02d'|format(running_elapsed // 60 % 60) }}:{{ '%02d'|format(running_elapsed % 60) }}</strong>
+    <span class="text-body-secondary">(h:mm:ss)</span>
+    <a href="{{ url_for('documents.personal_project_clock') }}">{{ 'Refresh time' if en else 'Zeit aktualisieren' }}</a>
+  </p>
   {% endif %}
   <form method="post">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
@@ -34,7 +42,7 @@
     <label for="private-clock-project">{{ 'Project' if en else 'Projekt' }}</label>
     <select class="form-select" id="private-clock-project" name="project_id" required>
       <option value="">{{ 'Choose a project' if en else 'Projekt auswählen' }}</option>
-      {% for project in projects %}<option value="{{ project.project_id }}">{{ project.title }}</option>{% endfor %}
+      {% for project in projects %}<option value="{{ project.project_id }}"{% if project.project_id == preferred_project %} selected{% endif %}>{{ project.title }}</option>{% endfor %}
     </select>
     <button class="btn btn-primary" type="submit">{{ 'Start' if en else 'Starten' }}</button>
   </form>

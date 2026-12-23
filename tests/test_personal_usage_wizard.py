@@ -248,6 +248,110 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(303, self.usage("team").status_code)
         self.assertIn('href="/personnel"', self.client.get("/documents/dashboard").get_data(as_text=True))
 
+    def test_project_detail_opens_clock_with_project_selected_without_starting(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        first = self.project["project_id"]
+        second = ProjectStore(self.root).create_project({"title": "Zweites Demoprojekt"}, "owner")["project_id"]
+        project_page = "/documents/projects/" + first
+        self.assertEqual(303, self.usage("solo").status_code)
+        self.assertIsNone(BeautifulSoup(self.client.get(project_page).data, "html.parser")
+                          .select_one("a[data-private-project-clock]"))
+        self.assertEqual(303, self.usage("solo_projects").status_code)
+        for lang, label in (("de", "Private Projektzeit öffnen"), ("en", "Open private project time")):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = lang
+                page = self.client.get(project_page)
+                self.assertEqual(200, page.status_code)
+                link = BeautifulSoup(page.data, "html.parser").select_one("a[data-private-project-clock]")
+                self.assertIsNotNone(link)
+                self.assertEqual(label, link.get_text(strip=True))
+                self.assertEqual({"project_id": [first]}, parse_qs(urlsplit(link["href"]).query))
+                clock = self.client.get(link["href"])
+                self.assertEqual(200, clock.status_code)
+                self.assertIn("no-store", clock.headers["Cache-Control"])
+                selected = BeautifulSoup(clock.data, "html.parser").select_one("#private-clock-project option[selected]")
+                self.assertEqual(first, selected["value"])
+                self._assert_private_clock_not_started()
+        for query in ({"project_id": "unavailable"}, [("project_id", first), ("project_id", second)]):
+            clock = self.client.get(CLOCK, query_string=query)
+            self.assertEqual(200, clock.status_code)
+            self.assertIsNone(BeautifulSoup(clock.data, "html.parser").select_one("#private-clock-project option[selected]"))
+            self._assert_private_clock_not_started()
+        self.assertEqual(303, self.action(action="start", project_id=second).status_code)
+        for lang, notice in (("de", "Eine andere Projektzeit läuft bereits. Stoppe sie zuerst. Wähle anschließend das gewünschte Projekt und starte es."),
+                             ("en", "Another project timer is already running. Stop it first. Then choose the project you want and start it.")):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = lang
+                running = self.client.get(CLOCK, query_string={"project_id": first})
+                dom = BeautifulSoup(running.data, "html.parser")
+                self.assertIsNone(dom.select_one("#private-clock-project"))
+                self.assertIn("Zweites Demoprojekt", running.get_data(as_text=True))
+                message = dom.select_one("#private-clock-other-active")
+                self.assertIsNotNone(message)
+                self.assertEqual(notice, message.get_text(strip=True))
+                self.assertEqual("no-referrer", running.headers["Referrer-Policy"])
+                for query in ({}, {"project_id": second}, {"project_id": "unavailable"},
+                              [("project_id", first), ("project_id", second)]):
+                    neutral = self.client.get(CLOCK, query_string=query)
+                    self.assertIsNone(BeautifulSoup(neutral.data, "html.parser").select_one("#private-clock-other-active"))
+
+        with app.app_context():
+            rows = db.get_db().execute("SELECT project_id,stopped FROM personal_project_timer").fetchall()
+            self.assertEqual([(second, None)], [tuple(row) for row in rows])
+
+        stop_page = BeautifulSoup(self.client.get(CLOCK, query_string={"project_id": first}).data, "html.parser")
+        timer_id = stop_page.select_one('input[name="timer_id"]')["value"]
+        stopped = self.client.post(CLOCK + "?project_id=" + first,
+                                   data={"action": "stop", "timer_id": timer_id},
+                                   headers=self.csrf)
+        self.assertEqual(303, stopped.status_code)
+        self.assertEqual(CLOCK, stopped.headers["Location"])
+        neutral = BeautifulSoup(self.client.get(stopped.headers["Location"]).data, "html.parser")
+        self.assertIsNone(neutral.select_one("#private-clock-project option[selected]"))
+        self.assertIsNone(neutral.select_one("#private-clock-other-active"))
+        with app.app_context():
+            self.assertEqual(0, db.get_db().execute(
+                "SELECT COUNT(*) FROM personal_project_timer WHERE stopped IS NULL").fetchone()[0])
+        reopened = BeautifulSoup(self.client.get(CLOCK, query_string={"project_id": first}).data, "html.parser")
+        self.assertEqual(first, reopened.select_one("#private-clock-project option[selected]")["value"])
+        with app.app_context():
+            self.assertEqual(0, db.get_db().execute(
+                "SELECT COUNT(*) FROM personal_project_timer WHERE stopped IS NULL").fetchone()[0])
+        self.assertEqual(303, self.action(action="start", project_id=first).status_code)
+        with app.app_context():
+            active = db.get_db().execute("SELECT project_id FROM personal_project_timer WHERE stopped IS NULL").fetchall()
+            self.assertEqual([first], [row["project_id"] for row in active])
+
+    def test_elapsed_snapshot_is_read_only_precise_and_localized(self):
+        self.assertEqual(303, self.usage("solo_projects").status_code)
+        with patch("app.documents_routes_personal_project_clock.time", return_value=1760000000):
+            self.assertEqual(303, self.action(action="start", project_id=self.project["project_id"]).status_code)
+        with app.app_context():
+            before = tuple(db.get_db().execute("SELECT * FROM personal_project_timer").fetchone())
+        for lang, label in (("de", "Laufzeit zum Abruf"), ("en", "Elapsed at page load")):
+            with self.client.session_transaction() as session:
+                session["simpleoffice_language"] = lang
+            for elapsed, expected in ((-1, "0:00:00"), (59, "0:00:59"), (3723, "1:02:03"), (90000, "25:00:00")):
+                with self.subTest(lang=lang, elapsed=elapsed):
+                    with patch("app.documents_routes_personal_project_clock.time", return_value=1760000000 + elapsed):
+                        page = self.client.get(CLOCK)
+                    self.assertEqual(200, page.status_code)
+                    self.assertIn("no-store", page.headers["Cache-Control"])
+                    duration = BeautifulSoup(page.data, "html.parser").select_one("#private-clock-elapsed")
+                    self.assertIsNotNone(duration)
+                    self.assertIn(label, duration.get_text())
+                    self.assertIn(expected, duration.get_text())
+        with app.app_context():
+            self.assertEqual(before, tuple(db.get_db().execute("SELECT * FROM personal_project_timer").fetchone()))
+        with patch("app.documents_routes_personal_project_clock.time", return_value=1760000059):
+            self.assertEqual(303, self.action(action="stop", timer_id=str(before[0])).status_code)
+        page = self.client.get(CLOCK)
+        self.assertIsNone(BeautifulSoup(page.data, "html.parser").select_one("#private-clock-elapsed"))
+        self.assertIn(b"0:00:59", page.data)
+
     def test_timer_is_private_idempotent_and_blocks_hiding_a_running_timer(self):
         self.assertEqual(303, self.usage("solo_projects").status_code)
         start = {"action": "start", "project_id": self.project["project_id"]}
@@ -340,6 +444,11 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertIn("Projektzugriff wurde entzogen".encode(), page.data)
         self.assertNotIn(b"Privates Demoprojekt", page.data)
         self.assertNotIn(b"abgeschlossene Messungen", page.data)
+        self.assertNotIn(b'id="private-clock-elapsed"', page.data)
+        revoked_link = other.get(CLOCK, query_string={"project_id": self.project["project_id"]})
+        self.assertEqual("no-referrer", revoked_link.headers["Referrer-Policy"])
+        self.assertNotIn(b"id=\"private-clock-other-active\"", revoked_link.data)
+        self.assertNotIn(b"Privates Demoprojekt", revoked_link.data)
         self.assertNotIn(PRIVATE_MANIFEST.encode(), page.data)
         self.assertNotIn(b'private-clock-install', page.data)
         self.assertEqual(403, self.action(other, csrf, **data).status_code)
@@ -350,6 +459,162 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(403, other.get(CLOCK).status_code)
         self.assertNotIn(b"Laufende Projektzeit stoppen", other.get("/funktionen").data)
         self.assertEqual(303, self.usage("team", other, csrf).status_code)
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER") == "1",
+                "Run via the named private timer browser acceptance")
+    def test_running_timer_refresh_and_stop_are_separate_keyboard_actions(self):
+        from threading import Thread
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        def tab_to(page, target):
+            expect(target).to_be_visible()
+            for _ in range(120):
+                page.keyboard.press("Tab")
+                if target.evaluate("(element) => element === document.activeElement"):
+                    return
+            self.fail("Target was not reachable through the browser's Tab order")
+
+        self.assertEqual(303, self.usage("solo_projects").status_code)
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    for width, language, refresh_name, stop_name in (
+                        (390, "de", "Zeit aktualisieren", "Stoppen"),
+                        (1280, "en", "Refresh time", "Stop"),
+                    ):
+                        with self.subTest(width=width), browser.new_context(
+                            viewport={"width": width, "height": 850}, service_workers="block",
+                        ) as context:
+                            with self.client.session_transaction() as session:
+                                session["simpleoffice_language"] = language
+                            with patch("app.documents_routes_personal_project_clock.time", return_value=1760000000):
+                                self.assertEqual(303, self.action(action="start", project_id=self.project["project_id"]).status_code)
+                            with app.app_context():
+                                old = tuple(db.get_db().execute(
+                                    "SELECT * FROM personal_project_timer WHERE stopped IS NULL"
+                                ).fetchone())
+                            cookie = self.client.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+                            context.add_cookies([{"name": cookie.key, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            writes = []
+                            page.on("request", lambda request: writes.append(request.url)
+                                    if request.method == "POST" and request.url == origin + CLOCK else None)
+                            with patch("app.documents_routes_personal_project_clock.time", return_value=1760000059):
+                                result = page.goto(origin + CLOCK)
+                                self.assertIn("no-store", result.headers.get("cache-control", ""))
+                                expect(page.locator("#private-clock-elapsed")).to_contain_text("0:00:59")
+                            link = page.get_by_role("link", name=refresh_name, exact=True)
+                            tab_to(page, link)
+                            with patch("app.documents_routes_personal_project_clock.time", return_value=1760000060):
+                                page.keyboard.press("Enter")
+                                expect(page.locator("#private-clock-elapsed")).to_contain_text("0:01:00")
+                            self.assertEqual([], writes)
+                            with app.app_context():
+                                self.assertEqual(old, tuple(db.get_db().execute(
+                                    "SELECT * FROM personal_project_timer WHERE stopped IS NULL"
+                                ).fetchone()))
+                            stop = page.get_by_role("button", name=stop_name, exact=True)
+                            tab_to(page, stop)
+                            with patch("app.documents_routes_personal_project_clock.time", return_value=1760000060):
+                                page.keyboard.press("Enter")
+                                expect(page.locator("#private-clock-elapsed")).to_have_count(0)
+                                expect(page.locator("#main-content")).to_contain_text("0:01:00")
+                            self.assertEqual([origin + CLOCK], writes)
+                            with app.app_context():
+                                row = db.get_db().execute(
+                                    "SELECT stopped FROM personal_project_timer WHERE id=?", (old[0],)
+                                ).fetchone()
+                                self.assertEqual(1760000060, row["stopped"])
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER") == "1",
+                "Run via the named private timer browser acceptance")
+    def test_project_link_preselects_without_starting_or_replacing_timer(self):
+        from threading import Thread
+        from urllib.parse import urlsplit
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        first = self.project["project_id"]
+        second = ProjectStore(self.root).create_project({"title": "Second fixture"}, "owner")["project_id"]
+        project_page = "/documents/projects/" + first
+        self.assertEqual(303, self.usage("solo_projects").status_code)
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    try:
+                        for width, language, link_name, start_name, stop_name in (
+                            (390, "de", "Private Projektzeit öffnen", "Starten", "Stoppen"),
+                            (1280, "en", "Open private project time", "Start", "Stop"),
+                        ):
+                            with self.subTest(width=width), browser.new_context(
+                                viewport={"width": width, "height": 850}, service_workers="block",
+                            ) as context:
+                                with self.client.session_transaction() as state:
+                                    state["simpleoffice_language"] = language
+                                cookie = self.client.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+                                context.add_cookies([{"name": cookie.key, "value": cookie.value, "url": origin}])
+                                page = context.new_page()
+                                writes = []
+                                page.on("request", lambda request: writes.append(request.url)
+                                        if request.method == "POST" and urlsplit(request.url).path == CLOCK else None)
+                                page.goto(origin + project_page)
+                                link = page.get_by_role("link", name=link_name, exact=True)
+                                link.focus()
+                                expect(link).to_be_focused()
+                                page.keyboard.press("Enter")
+                                expect(page.locator("#private-clock-project")).to_have_value(first)
+                                self.assertEqual([], writes)
+                                with app.app_context():
+                                    self.assertEqual(0, db.get_db().execute(
+                                        "SELECT COUNT(*) FROM personal_project_timer WHERE stopped IS NULL").fetchone()[0])
+                                self.assertEqual(303, self.action(action="start", project_id=second).status_code)
+                                page.goto(origin + project_page)
+                                link = page.get_by_role("link", name=link_name, exact=True)
+                                link.focus()
+                                page.keyboard.press("Enter")
+                                expect(page.locator("#private-clock-other-active")).to_be_visible()
+                                expect(page.locator("#private-clock-project")).to_have_count(0)
+                                self.assertEqual([], writes)
+                                with app.app_context():
+                                    active = db.get_db().execute(
+                                        "SELECT project_id FROM personal_project_timer WHERE stopped IS NULL").fetchall()
+                                    self.assertEqual([second], [row["project_id"] for row in active])
+                                stop = page.get_by_role("button", name=stop_name, exact=True)
+                                stop.focus()
+                                page.keyboard.press("Enter")
+                                expect(page).to_have_url(origin + CLOCK)
+                                expect(page.locator("#private-clock-project")).to_have_value("")
+                                self.assertEqual(1, len(writes))
+                                page.goto(origin + project_page)
+                                page.get_by_role("link", name=link_name, exact=True).press("Enter")
+                                expect(page.locator("#private-clock-project")).to_have_value(first)
+                                self.assertEqual(1, len(writes))
+                                page.get_by_role("button", name=start_name, exact=True).press("Enter")
+                                expect(page.locator("#private-clock-elapsed")).to_be_visible()
+                                self.assertEqual(2, len(writes))
+                                with app.app_context():
+                                    active = db.get_db().execute(
+                                        "SELECT project_id FROM personal_project_timer WHERE stopped IS NULL").fetchall()
+                                    self.assertEqual([first], [row["project_id"] for row in active])
+                                page.get_by_role("button", name=stop_name, exact=True).press("Enter")
+                                expect(page.locator("#private-clock-project")).to_have_value("")
+                    finally:
+                        browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def _revoked_timer_browser_identity(self, viewport_width):
         account = app.test_client()
