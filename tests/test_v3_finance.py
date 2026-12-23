@@ -182,6 +182,39 @@ class V3FinanceLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already finalizing"):
             self.store.begin_finalization(row, "bob")
 
+    def test_same_second_attempts_use_audited_start_order_for_recovery(self):
+        row = self._write_invoice()
+        self.store.attach_invoice(row, "alice")
+        with (
+            mock.patch("app.v3_finance._now", return_value=1800000000),
+            mock.patch("app.v3_finance.uuid.uuid4") as uuid4,
+        ):
+            uuid4.return_value.hex = "f" * 32
+            _, first = self.store.begin_finalization(row, "alice")
+            self.store.fail_finalization(first.attempt_id, "alice", error="ValueError")
+            uuid4.return_value.hex = "0" * 32
+            _, second = self.store.begin_finalization(row, "alice")
+            self.assertEqual(first.started_at, second.started_at)
+            self.assertEqual(second.attempt_id, self.store.latest_attempt("invoice-1").attempt_id)
+            with self.assertRaisesRegex(ValueError, "not stale"):
+                self.store.recover_finalization(row, "alice")
+            self.assertEqual("finalizing", self.store.attempt(second.attempt_id).state)
+            recovered = self.store.recover_finalization(row, "alice", force=True)
+            self.assertEqual("draft", recovered.status)
+            self.assertEqual("recovered", self.store.attempt(second.attempt_id).state)
+            self.assertEqual("failed", self.store.attempt(first.attempt_id).state)
+
+    def test_latest_attempt_falls_back_for_legacy_without_start_history(self):
+        legacy = self._write_invoice("legacy-invoice")
+        lifecycle, attempt = self.store.begin_finalization(legacy, "alice")
+        other = self._write_invoice("other-invoice")
+        _, other_attempt = self.store.begin_finalization(other, "alice")
+        with self.store._db() as db:
+            db.execute("DELETE FROM v3_business_history WHERE lifecycle_id=? AND action=?",
+                       (lifecycle.lifecycle_id, "finalization_started"))
+        self.assertEqual(attempt.attempt_id, self.store.latest_attempt("legacy-invoice").attempt_id)
+        self.assertEqual(other_attempt.attempt_id, self.store.latest_attempt("other-invoice").attempt_id)
+
     def test_stale_or_forced_finalization_can_recover_to_draft(self):
         row = self._write_invoice()
         lifecycle, attempt = self.store.begin_finalization(row, "alice")
