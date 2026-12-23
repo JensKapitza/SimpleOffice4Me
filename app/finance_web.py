@@ -164,6 +164,7 @@ def index():
     reply = make_response(render_template(
         "finance/index.html",
         accounts=accounts,
+        statement_period_summaries=store.statement_period_summaries(actor),
         obligations=obligations,
         today_iso=today_iso,
         booking_periods=booking_period_choices(date.fromisoformat(today_iso)) if selected else {},
