@@ -327,6 +327,18 @@ jobs:
         env:
           SIMPLEOFFICE_DOCUMENT_CASES_BROWSER: '1'
         run: python -m unittest -v tests.test_document_cases.DocumentCasesHttpTests.test_mobile_and_desktop_keyboard_create_and_link_document
+      - name: Verify repeat case ZIP download without page reload in Chromium
+        env:
+          SIMPLEOFFICE_CASE_REPEAT_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+
+          name = "tests.test_case_archive_repeat_download.CaseArchiveRepeatDownloadTest.test_same_case_zip_can_be_downloaded_twice_with_keyboard"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required repeat case ZIP browser acceptance did not pass")
+          PYTHON
       - name: Verify literal document search excerpts in Chromium
         env:
           SIMPLEOFFICE_DOCUMENT_EXCERPT_BROWSER: '1'

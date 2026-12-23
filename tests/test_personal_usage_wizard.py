@@ -18,6 +18,14 @@ CLOCK = "/documents/projects/private-clock"
 PRIVATE_MANIFEST = "/static/manifest-private-project-clock.webmanifest"
 
 
+
+def _timer_snapshot(connection):
+    """The read-only clock must even preserve an as-yet uncreated timer table."""
+    if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='personal_project_timer'").fetchone() is None:
+        return None
+    return tuple(tuple(row) for row in connection.execute("SELECT * FROM personal_project_timer ORDER BY id"))
+
+
 class PersonalUsageWizardTest(PublicHttpTestCase):
     def setUp(self):
         super().setUp()
@@ -542,6 +550,24 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         from playwright.sync_api import expect, sync_playwright
         from werkzeug.serving import make_server
 
+        def tab_to(page, target):
+            expect(target).to_be_visible()
+            for _ in range(120):
+                page.keyboard.press("Tab")
+                if target.evaluate("(element) => element === document.activeElement"):
+                    return
+            self.fail("Project timer action is not reachable through sequential keyboard navigation")
+
+        def check_action_width(target, width):
+            expect(target).to_be_visible()
+            box = target.bounding_box()
+            self.assertIsNotNone(box)
+            self.assertGreaterEqual(box["x"], -1)
+            self.assertLessEqual(box["x"] + box["width"], width + 1)
+            self.assertTrue(target.evaluate(
+                "(element) => {const grid = element.closest('.project-quick-actions'); "
+                "return grid !== null && grid.scrollWidth <= grid.clientWidth + 1;}"))
+
         first = self.project["project_id"]
         second = ProjectStore(self.root).create_project({"title": "Second fixture"}, "owner")["project_id"]
         project_page = "/documents/projects/" + first
@@ -569,20 +595,23 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                                 writes = []
                                 page.on("request", lambda request: writes.append(request.url)
                                         if request.method == "POST" and urlsplit(request.url).path == CLOCK else None)
+                                with app.app_context():
+                                    before = _timer_snapshot(db.get_db())
                                 page.goto(origin + project_page)
                                 link = page.get_by_role("link", name=link_name, exact=True)
-                                link.focus()
+                                tab_to(page, link)
+                                check_action_width(link, width)
                                 expect(link).to_be_focused()
                                 page.keyboard.press("Enter")
                                 expect(page.locator("#private-clock-project")).to_have_value(first)
                                 self.assertEqual([], writes)
                                 with app.app_context():
-                                    self.assertEqual(0, db.get_db().execute(
-                                        "SELECT COUNT(*) FROM personal_project_timer WHERE stopped IS NULL").fetchone()[0])
+                                    self.assertEqual(before, _timer_snapshot(db.get_db()))
                                 self.assertEqual(303, self.action(action="start", project_id=second).status_code)
                                 page.goto(origin + project_page)
                                 link = page.get_by_role("link", name=link_name, exact=True)
-                                link.focus()
+                                tab_to(page, link)
+                                check_action_width(link, width)
                                 page.keyboard.press("Enter")
                                 expect(page.locator("#private-clock-other-active")).to_be_visible()
                                 expect(page.locator("#private-clock-project")).to_have_count(0)
@@ -592,23 +621,28 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                                         "SELECT project_id FROM personal_project_timer WHERE stopped IS NULL").fetchall()
                                     self.assertEqual([second], [row["project_id"] for row in active])
                                 stop = page.get_by_role("button", name=stop_name, exact=True)
-                                stop.focus()
+                                tab_to(page, stop)
                                 page.keyboard.press("Enter")
                                 expect(page).to_have_url(origin + CLOCK)
                                 expect(page.locator("#private-clock-project")).to_have_value("")
                                 self.assertEqual(1, len(writes))
                                 page.goto(origin + project_page)
-                                page.get_by_role("link", name=link_name, exact=True).press("Enter")
+                                link = page.get_by_role("link", name=link_name, exact=True)
+                                tab_to(page, link)
+                                check_action_width(link, width)
+                                page.keyboard.press("Enter")
                                 expect(page.locator("#private-clock-project")).to_have_value(first)
                                 self.assertEqual(1, len(writes))
-                                page.get_by_role("button", name=start_name, exact=True).press("Enter")
+                                tab_to(page, page.get_by_role("button", name=start_name, exact=True))
+                                page.keyboard.press("Enter")
                                 expect(page.locator("#private-clock-elapsed")).to_be_visible()
                                 self.assertEqual(2, len(writes))
                                 with app.app_context():
                                     active = db.get_db().execute(
                                         "SELECT project_id FROM personal_project_timer WHERE stopped IS NULL").fetchall()
                                     self.assertEqual([first], [row["project_id"] for row in active])
-                                page.get_by_role("button", name=stop_name, exact=True).press("Enter")
+                                tab_to(page, page.get_by_role("button", name=stop_name, exact=True))
+                                page.keyboard.press("Enter")
                                 expect(page.locator("#private-clock-project")).to_have_value("")
                     finally:
                         browser.close()
