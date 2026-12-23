@@ -422,60 +422,75 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         }, expected_version=0)
         account = FinanceStore(root).create_account({"name": "Geschäftskonto (Demo)"}, "owner")
         store = DocumentStore(root)
-        docs = [store.import_upload(pdf(i, total=3), f"Auszug-{i}.pdf", "owner") for i in (1, 2)]
+        docs = [
+            store.import_upload(pdf(i, total=3, physical_page=physical_page), f"Auszug-{i}.pdf", "owner")
+            for i, physical_page in ((1, 1), (2, 3))
+        ]
         chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=chromium)
             try:
-                context = browser.new_context(viewport={"width": 390, "height": 850})
-                context.add_cookies([self.cookie])
-                page = context.new_page()
-                page.goto(self.base + URL.rsplit("/", 2)[0])
-                entry = page.get_by_role("link", name="Gespeicherte Auszugs-PDFs prüfen")
-                expect(entry).to_be_visible(timeout=10_000)
-                entry.focus()
-                entry.press("Enter")
-                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
-                expect(page.get_by_text("Wähle höchstens vier", exact=False)).to_be_visible()
-                page.locator("#batch-account").select_option(account["account_id"])
-                page.locator("#batch-profile").select_option(f"{folder.folder_id}:{profile.version}:{profile.digest}")
-                page.locator("#batch-number").fill("DEMO-01")
-                page.locator("#batch-month").fill("2026-11")
-                for i, doc in enumerate(reversed(docs)):
-                    page.locator(f"#batch-src-{i}").select_option(f"{doc['document_id']}:{doc['sha256']}")
-                consent = page.locator("#batch-confirmed")
-                consent.focus()
-                consent.press("Space")
-                expect(consent).to_be_checked()
-                action = page.get_by_role("button", name="Vorschau öffnen")
-                action.focus()
-                action.press("Enter")
-                result = page.locator("section[aria-labelledby=batch-review-title]")
-                expect(result).to_be_visible(timeout=20_000)
-                expect(result).to_contain_text("Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden: 3")
-                expect(result).to_contain_text("PDF-Seite 1 · Gedruckt 2/3")
-                expect(result).to_contain_text("Beträge und Salden sind nicht bestätigt")
-                expect(result).to_have_accessible_description(
-                    "Konto, Auszugsnummer und Monat stammen aus deinen Angaben. "
-                    "Sie wurden nicht mit den PDFs abgeglichen. Beträge und Salden sind nicht bestätigt."
-                )
-                expect(result.locator("#batch-identity-note")).to_be_visible()
-                expect(result.get_by_role("link", name="Auszug-1.pdf")).to_have_attribute("href", f"/documents/{docs[0]['document_id']}")
-                for label in ("Auszug-1.pdf", "Auszug-2.pdf"):
-                    expect(result.get_by_role("link", name=label)).to_be_visible()
-                expect(result.locator("tbody tr")).to_have_count(2)
-                link = result.get_by_role("link", name="Auszug-1.pdf")
-                link.focus()
-                link.press("Enter")
-                expect(page).to_have_url(self.base + f"/documents/{docs[0]['document_id']}")
-                pinned_source = page.get_by_role("link", name="PDF-Seiten gemeinsam prüfen")
-                expect(pinned_source).to_be_visible(timeout=10_000)
-                pinned_source.focus()
-                pinned_source.press("Enter")
-                expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
-                expect(page.locator("#batch-src-0")).to_have_value(f"{docs[0]['document_id']}:{docs[0]['sha256']}")
-                expect(page.locator("#batch-src-0 option:checked")).to_have_text(docs[0]["last_path"])
-                expect(page.locator("section[aria-labelledby=batch-review-title]")).to_have_count(0)
+                for width in (390, 1280):
+                    with self.subTest(width=width):
+                        context = browser.new_context(viewport={"width": width, "height": 850})
+                        context.add_cookies([self.cookie])
+                        page = context.new_page()
+                        page.goto(self.base + URL.rsplit("/", 2)[0])
+                        entry = page.get_by_role("link", name="Gespeicherte Auszugs-PDFs prüfen")
+                        expect(entry).to_be_visible(timeout=10_000)
+                        entry.focus()
+                        entry.press("Enter")
+                        expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                        expect(page.get_by_text("Wähle höchstens vier", exact=False)).to_be_visible()
+                        page.locator("#batch-account").select_option(account["account_id"])
+                        page.locator("#batch-profile").select_option(f"{folder.folder_id}:{profile.version}:{profile.digest}")
+                        page.locator("#batch-number").fill("DEMO-01")
+                        page.locator("#batch-month").fill("2026-11")
+                        for i, doc in enumerate(reversed(docs)):
+                            page.locator(f"#batch-src-{i}").select_option(f"{doc['document_id']}:{doc['sha256']}")
+                        page.locator("#batch-pg-0").fill("3")
+                        consent = page.locator("#batch-confirmed")
+                        consent.focus()
+                        consent.press("Space")
+                        expect(consent).to_be_checked()
+                        action = page.get_by_role("button", name="Vorschau öffnen")
+                        action.focus()
+                        action.press("Enter")
+                        result = page.locator("section[aria-labelledby=batch-review-title]")
+                        expect(result).to_be_visible(timeout=20_000)
+                        expect(result).to_contain_text("Gedruckte Seiten, die in dieser Auswahl nicht geprüft wurden: 3")
+                        expect(result).to_contain_text("PDF-Seite 3 · Gedruckt 2/3")
+                        expect(result).to_contain_text("Beträge und Salden sind nicht bestätigt")
+                        expect(result).to_have_accessible_description(
+                            "Konto, Auszugsnummer und Monat stammen aus deinen Angaben. "
+                            "Sie wurden nicht mit den PDFs abgeglichen. Beträge und Salden sind nicht bestätigt."
+                        )
+                        expect(result.locator("#batch-identity-note")).to_be_visible()
+                        expect(result.get_by_role("link", name="Auszug-1.pdf")).to_have_attribute("href", f"/documents/{docs[0]['document_id']}")
+                        for label in ("Auszug-1.pdf", "Auszug-2.pdf"):
+                            expect(result.get_by_role("link", name=label)).to_be_visible()
+                        expect(result.locator("tbody tr")).to_have_count(2)
+                        for label, physical_page in (("Auszug-1.pdf", 1), ("Auszug-2.pdf", 3)):
+                            table = result.get_by_role(
+                                "table", name=f"Erkannte Vorschläge, keine Buchungen · {label} · PDF-Seite {physical_page}",
+                            )
+                            expect(table).to_be_visible()
+                            expect(table.get_by_role("cell", name=re.compile(
+                                rf"^PDF-Seite {physical_page} · PDF-Text · Zeile [0-9]+$",
+                            ))).to_have_count(1)
+                        link = result.get_by_role("link", name="Auszug-1.pdf")
+                        link.focus()
+                        link.press("Enter")
+                        expect(page).to_have_url(self.base + f"/documents/{docs[0]['document_id']}")
+                        pinned_source = page.get_by_role("link", name="PDF-Seiten gemeinsam prüfen")
+                        expect(pinned_source).to_be_visible(timeout=10_000)
+                        pinned_source.focus()
+                        pinned_source.press("Enter")
+                        expect(page.get_by_role("heading", name="Gespeicherte Auszugs-PDFs prüfen")).to_be_visible()
+                        expect(page.locator("#batch-src-0")).to_have_value(f"{docs[0]['document_id']}:{docs[0]['sha256']}")
+                        expect(page.locator("#batch-src-0 option:checked")).to_have_text(docs[0]["last_path"])
+                        expect(page.locator("section[aria-labelledby=batch-review-title]")).to_have_count(0)
+                        context.close()
             finally:
                 browser.close()
 
