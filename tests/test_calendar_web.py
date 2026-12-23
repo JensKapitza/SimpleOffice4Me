@@ -55,6 +55,51 @@ class CalendarWebTest(unittest.TestCase):
         app.config.update(self.saved)
         self.temp.cleanup()
 
+    def test_calendar_contact_selects_have_distinct_labels_and_keep_selected_ids(self):
+        from bs4 import BeautifulSoup
+
+        root = app.config["DOCUMENT_ROOT"]
+        contacts = ContactStore(root)
+        alpha = contacts.upsert({"display_name": "Alex Demo", "company": "Alpha & Co"}, "jens")
+        beta = contacts.upsert({"display_name": "Alex Demo", "company": "Beta"}, "jens")
+        hidden = contacts.upsert({"display_name": "Alex Demo", "company": "Nicht sichtbar"}, "other")
+        store = CalendarStore(root)
+        first = store.add("Termin A", "Test", "2026-08-10T10:00", "", alpha["contact_id"], "jens")
+        second = store.add("Termin B", "Test", "2026-08-11T10:00", "", beta["contact_id"], "jens")
+        expected = {"create-contact": "",
+                    "edit-contact-" + first["event_id"]: alpha["contact_id"],
+                    "edit-contact-" + second["event_id"]: beta["contact_id"]}
+        for language, label, empty in (
+            ("de", "Kunde / Kontakt", "Ohne Kontakt"),
+            ("en", "Customer / contact", "No contact"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get("/documents/calendar?month=2026-08")
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                fields = page.select('select[name="contact_id"]')
+                self.assertCountEqual(expected, [field.get("id") for field in fields])
+                for field in fields:
+                    labels = page.find_all("label", attrs={"for": field["id"]})
+                    self.assertEqual([label], [item.get_text(strip=True) for item in labels])
+                    self.assertIs(field.find_parent("form"), labels[0].find_parent("form"))
+                    options = {item["value"]: item.get_text(strip=True) for item in field.find_all("option")}
+                    self.assertEqual({"": empty, alpha["contact_id"]: "Alex Demo · Alpha & Co",
+                                      beta["contact_id"]: "Alex Demo · Beta"}, options)
+                    self.assertNotIn(hidden["contact_id"], options)
+                    selected = field.select_one("option[selected]") or field.find("option")
+                    self.assertEqual(expected[field["id"]], selected["value"])
+        changed = self.client.post(f"/documents/calendar/{first['event_id']}", data={
+            "title": first["title"], "reason": first["reason"], "start": first["start"], "end": first["end"],
+            "contact_id": beta["contact_id"], "visibility": "private",
+        })
+        self.assertEqual(302, changed.status_code)
+        saved = store.get(first["event_id"], "jens")
+        self.assertEqual(beta["contact_id"], saved["contact_id"])
+        self.assertEqual((first["start"], first["end"]), (saved["start"], saved["end"]))
+
     def test_calendar_page_exposes_ics_import_and_export(self):
         response = self.client.get("/documents/calendar")
 
