@@ -1,4 +1,14 @@
 {% extends "layout.html" %}
+{% block pwa_manifest %}
+  {% if stopping_only %}
+    {{ super() }}
+  {% else %}
+    <link rel="manifest" href="{{ url_for('static', filename='manifest-private-project-clock.webmanifest') }}">
+  {% endif %}
+{% endblock %}
+{% block script %}
+  {% if not stopping_only %}<script defer src="{{ url_for('static', filename='js/private-project-clock-install.js') }}"></script>{% endif %}
+{% endblock %}
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 {% set en = g.language == 'en' %}
@@ -38,6 +48,14 @@
     <li>{{ row.project }} · {{ row.start }} · {{ row.seconds // 3600 }}:{{ '%02d'|format(row.seconds // 60 % 60) }}:{{ '%02d'|format(row.seconds % 60) }}</li>
   {% endfor %}</ul>
   {% else %}<p>{{ 'No finished timers yet.' if en else 'Noch keine abgeschlossene Messung.' }}</p>{% endif %}
+  {% endif %}
+  {% if not stopping_only %}
+  <details id="private-clock-install" class="mt-4 mb-3">
+    <summary>{{ 'Install private project timer' if en else 'Private Projekt-Stempeluhr installieren' }}</summary>
+    <p>{{ 'Add a separate shortcut to this timer. Opening it does not start a timer.' if en else 'Lege eine eigene Kachel für diese Uhr an. Beim Öffnen startet keine Zeitmessung.' }}</p>
+    <button id="private-clock-install-native" type="button" class="btn btn-outline-primary mb-2" hidden>{{ 'Install as an app' if en else 'Als App installieren' }}</button>
+    <p>{{ 'If no install button appears, look for “Install app” or “Add to Home Screen” in your browser menu. This depends on the browser and device.' if en else 'Wenn kein Installationsknopf erscheint, suche im Browsermenü nach „App installieren“ oder „Zum Startbildschirm hinzufügen“. Das hängt vom Browser und Gerät ab.' }}</p>
+  </details>
   {% endif %}
   <p><a href="{{ url_for('documents.first_run_setup') }}#usage-mode">{{ 'Change setup choice' if en else 'Nutzung ändern' }}</a></p>
 </main>
