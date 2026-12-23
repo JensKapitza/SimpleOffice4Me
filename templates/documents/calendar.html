@@ -1,8 +1,8 @@
 {% extends "layout.html" %}
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% macro contact_select(field_id, selected) -%}
-  <label class="form-label" for="{{ field_id }}">{{ 'Customer / contact' if g.language == 'en' else 'Kunde / Kontakt' }}</label>
-  <select class="form-select" id="{{ field_id }}" name="contact_id">
+  <label class="form-label" for="{{ field_id }}"><span id="{{ field_id }}-label">{{ 'Customer / contact' if g.language == 'en' else 'Kunde / Kontakt' }}</span></label>
+  <select class="form-select" id="{{ field_id }}" name="contact_id" aria-labelledby="{{ field_id }}-label">
     <option value="">{{ 'No contact' if g.language == 'en' else 'Ohne Kontakt' }}</option>
     {% for contact in contacts %}
     <option value="{{ contact.contact_id }}"{% if contact.contact_id == selected %} selected{% endif %}>{{ contact.fields.display_name }}{% if contact.fields.company %} · {{ contact.fields.company }}{% endif %}</option>
