@@ -39,6 +39,25 @@ test("unsupported rear-camera constraints retry with the default camera", async 
   ]);
 });
 
+test("cancellation during the first camera request prevents fallback access", async () => {
+  for (const name of ["OverconstrainedError", "TypeError"]) {
+    let rejectFirst;
+    let calls = 0;
+    let current = true;
+    const pending = openCameraStream({
+      getUserMedia() {
+        calls++;
+        if (calls === 1) return new Promise((_, reject) => { rejectFirst = reject; });
+        return Promise.resolve({getTracks: () => []});
+      },
+    }, () => current);
+    current = false;
+    rejectFirst(Object.assign(new Error("unsupported constraint"), {name}));
+    assert.equal(await pending, null);
+    assert.equal(calls, 1, "an ended operation must not request another camera");
+  }
+});
+
 test("a stream returned after cancellation has every track stopped", async () => {
   let completeRequest;
   let current = true;

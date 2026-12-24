@@ -31,7 +31,7 @@
     updateSubmit();
     status.textContent = "";
   };
-  const display = async () => {
+  const display = async (moveFocus = false) => {
     reset();
     const current = revision;
     const photo = activeInput.files?.[0];
@@ -64,6 +64,7 @@
       preview.hidden = false;
       photoReady = true;
       updateSubmit();
+      if (moveFocus) submit.focus();
     } catch (_) {
       if (current !== revision) return;
       reset();
@@ -72,7 +73,7 @@
       bitmap?.close();
     }
   };
-  const selectInput = source => {
+  const selectInput = (source, moveFocus = false) => {
     if (!source.files?.[0]) {
       if (activeInput === source) display();
       return;
@@ -82,7 +83,7 @@
     if (other) { other.removeAttribute("name"); other.value = ""; }
     source.name = "photo";
     activeInput = source;
-    display();
+    display(moveFocus);
   };
   button.addEventListener("click", () => { controller?.cancel(); input.click(); });
   input.addEventListener("change", () => selectInput(input));
@@ -102,6 +103,7 @@
         live.disabled = cameraBusy;
         take.disabled = state !== "ready";
         updateSubmit();
+        if (state === "ready" && (document.activeElement === document.body || document.activeElement === live)) take.focus();
         if (state === "opening" || state === "ready" || state === "capturing") status.textContent = status.dataset[state];
         else if (state === "error") status.textContent = error === "NotAllowedError" ? status.dataset.denied
           : error === "QuotaExceededError" ? status.dataset.tooLarge : status.dataset.cameraError;
@@ -113,7 +115,7 @@
         input.files = transfer.files;
         if (!input.files?.[0]) throw new Error("Camera photo could not be selected");
         // New selection is visible and must still pass the existing JPEG/pixel checks.
-        selectInput(input);
+        selectInput(input, true);
       },
     });
     live.addEventListener("click", () => controller.open());

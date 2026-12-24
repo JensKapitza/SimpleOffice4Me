@@ -18,6 +18,7 @@
       });
     } catch (error) {
       if (!FALLBACK_CONSTRAINT_ERRORS.has(error?.name)) throw error;
+      if (!isCurrent()) return null;
       stream = await mediaDevices.getUserMedia({video: true, audio: false});
     }
 
