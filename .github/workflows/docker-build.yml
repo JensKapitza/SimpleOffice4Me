@@ -155,7 +155,8 @@ jobs:
           syft_archive="$RUNNER_TEMP/syft.tar.gz"
           syft_directory="$RUNNER_TEMP/syft"
           mkdir -p "$syft_directory"
-          curl --fail --location --retry 3 \
+          curl --fail --location --retry 3 --retry-connrefused --retry-max-time 120 \
+            --connect-timeout 10 --max-time 120 \
             https://github.com/anchore/syft/releases/download/v1.55.0/syft_1.55.0_linux_amd64.tar.gz \
             --output "$syft_archive"
           printf '%s  %s\n' \
@@ -171,7 +172,8 @@ jobs:
             --require-debian-package zstd
 
           validator="$RUNNER_TEMP/cyclonedx"
-          curl --fail --location --retry 3 \
+          curl --fail --location --retry 3 --retry-connrefused --retry-max-time 120 \
+            --connect-timeout 10 --max-time 120 \
             https://github.com/CycloneDX/cyclonedx-cli/releases/download/v0.33.1/cyclonedx-linux-x64 \
             --output "$validator"
           printf '%s  %s\n' \

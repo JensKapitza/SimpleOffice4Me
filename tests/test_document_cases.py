@@ -5,6 +5,8 @@ import hashlib
 import io
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import threading
@@ -23,7 +25,87 @@ from tests.http_api_fixture import PublicHttpTestCase
 URL = "/documents/case-files"
 
 
+# Passive diagnostic only. Never activate, refocus or modify a file control.
+_CASE_PICKER_TRACE_SETUP = r"""() => {
+    const events = [];
+    const snapshot = () => {
+        const input = document.querySelector('#case-new-file');
+        const rect = input?.getBoundingClientRect();
+        return {
+            active: document.activeElement === input,
+            focused: document.hasFocus(),
+            visible: document.visibilityState === 'visible',
+            activation: navigator.userActivation?.isActive ?? null,
+            activationEver: navigator.userActivation?.hasBeenActive ?? null,
+            disabled: input?.disabled ?? null,
+            connected: input?.isConnected ?? false,
+            intersectViewport: !!(rect && rect.width > 0 && rect.height > 0 &&
+                rect.top < innerHeight && rect.left < innerWidth && rect.bottom > 0 && rect.right > 0),
+        };
+    };
+    const record = (stage, event) => {
+        if (events.length >= 32) return;
+        events.push({stage, type: event.type,
+            enter: event.key === 'Enter', picker: event.target?.id === 'case-new-file',
+            trusted: event.isTrusted, prevented: event.defaultPrevented, ...snapshot()});
+    };
+    for (const type of ['keydown', 'keyup', 'click', 'invalid', 'submit', 'focusin', 'focusout']) {
+        window.addEventListener(type, event => record('capture', event), true);
+        window.addEventListener(type, event => record('bubble', event));
+    }
+    window.addEventListener('focus', event => record('window', event));
+    window.addEventListener('blur', event => record('window', event));
+    document.addEventListener('visibilitychange', event => record('document', event));
+    window.__casePickerQa = {events, snapshot};
+}"""
+
+
 class DocumentCasesTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for the picker diagnostic check")
+    def test_picker_diagnostic_records_bounded_focus_and_activation_without_acting(self):
+        # The collector itself is verified with synthetic DOM events, not a
+        # substitute for the real file chooser assertion in Chromium.
+        harness = r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const listeners = new Map(), docListeners = new Map();
+const add = target => (type, cb, capture=false) => target.set(type+':'+capture, cb);
+const input = {id:'case-new-file',disabled:false,isConnected:true,
+  getBoundingClientRect:()=>({width:200,height:28,top:50,left:50,bottom:78,right:250}),
+  click(){assert.fail('diagnostic must not click')},
+  focus(){assert.fail('diagnostic must not focus')}};
+const context = {window:{addEventListener:add(listeners)},
+  document:{querySelector:()=>input,activeElement:input,hasFocus:()=>true,
+    visibilityState:'visible',addEventListener:add(docListeners)},
+  navigator:{userActivation:{isActive:true,hasBeenActive:true}},innerWidth:390,innerHeight:900};
+const event = {type:'keydown',key:'Enter',target:input,isTrusted:true,defaultPrevented:false,
+  preventDefault(){assert.fail('diagnostic must not cancel')},
+  stopPropagation(){assert.fail('diagnostic must not stop propagation')}};
+vm.runInNewContext('('+process.argv[1]+')()',context);
+const trace=context.window.__casePickerQa;
+listeners.get('keydown:true')(event);
+event.defaultPrevented=true;
+listeners.get('keydown:false')(event);
+assert.equal(trace.events[0].stage,'capture');
+assert.equal(trace.events[0].prevented,false);
+assert.equal(trace.events[1].stage,'bubble');
+assert.equal(trace.events[1].prevented,true);
+assert.equal(trace.events[1].trusted,true);
+assert.equal(trace.events[1].activation,true);
+assert.equal(trace.events[1].intersectViewport,true);
+assert.equal(trace.events[1].picker,true);
+context.document.activeElement={id:'synthetic-other'};
+context.navigator.userActivation.isActive=false;
+docListeners.get('visibilitychange:false')({type:'visibilitychange',target:context.document,isTrusted:true,defaultPrevented:false});
+assert.equal(trace.events[2].active,false);
+assert.equal(trace.events[2].activation,false);
+for(let index=0;index<50;index++) listeners.get('click:true')({...event,type:'click'});
+assert.equal(trace.events.length,32);
+assert.ok(!JSON.stringify(trace.events).includes('synthetic-other'));
+"""
+        subprocess.run(["node", "-e", harness, _CASE_PICKER_TRACE_SETUP],
+                       check=True, timeout=10)
+
     def test_many_to_many_is_idempotent_and_removes_only_one_link(self):
         with tempfile.TemporaryDirectory() as root:
             views = DocumentCases(root, "first")
@@ -311,6 +393,150 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                     self.assertEqual(404, denied.status_code)
                     self.assertNotIn(expected_href, denied.get_data(as_text=True))
 
+    def test_archive_error_return_and_retry_revalidate_visible_originals(self):
+        from bs4 import BeautifulSoup
+        from app.document_case_archive import ZIP_SLOT, build_case_zip
+
+        store, first, second = self._documents()
+        ids = [first["document_id"], second["document_id"]]
+        originals = {first["document_id"]: b"first original", second["document_id"]: b"second original"}
+        case = self._create("Retry case")
+        self.assertEqual(303, self._assign(case, ids).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        with patch("app.documents_routes_cases.build_case_zip", wraps=build_case_zip) as pack:
+            with patch("app.documents_routes_cases.ZIP_INPUT_LIMIT", 1):
+                limited = self.client.post(url, **args)
+            self.assertEqual(413, limited.status_code)
+            self.assertTrue(ZIP_SLOT.acquire(blocking=False))
+            try:
+                busy = self.client.post(url, **args)
+            finally:
+                ZIP_SLOT.release()
+            self.assertEqual(503, busy.status_code)
+            pack.assert_not_called()  # Neither rejected request reads original archive members.
+        for response in (limited, busy):
+            self.assertEqual("private, no-store", response.headers["Cache-Control"])
+            back = BeautifulSoup(response.data, "html.parser").select_one(f'main a[href="{case}"]')
+            self.assertIsNotNone(back)
+            self.assertNotIn("rechnung-a.txt", response.get_data(as_text=True))
+            self.assertNotIn("beleg-b.txt", response.get_data(as_text=True))
+        # Permission changes after the error, before the user follows the old link.
+        store.update_metadata(ids[0], attributes={"chat_attachment": {
+            "visibility": "chat", "allowed_local_users": ["other"],
+        }}, author="owner")
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin = 0 WHERE username = ?", ("owner",))
+            db.commit()
+        returned = self.client.get(back["href"])
+        self.assertEqual(200, returned.status_code)
+        self.assertEqual("private, no-store", returned.headers["Cache-Control"])
+        html = returned.get_data(as_text=True)
+        self.assertNotIn(ids[0], html)
+        self.assertNotIn("rechnung-a.txt", html)
+        self.assertIn("beleg-b.txt", html)
+        self.assertEqual(404, self.client.get(f"/documents/{ids[0]}/transfer/download").status_code)
+        retry = self.client.post(url, **args)
+        self.assertEqual(200, retry.status_code)
+        self.assertEqual("private, no-store", retry.headers["Cache-Control"])
+        with ZipFile(io.BytesIO(retry.data)) as archive:
+            self.assertEqual(["beleg-b.txt"], archive.namelist())
+            self.assertEqual(originals[ids[1]], archive.read("beleg-b.txt"))
+        retry.close()
+
+        # In a later explicit retry, the one remaining member becomes private
+        # after a genuine ZIP is staged but before the route sends any bytes.
+        staged = []
+        def change_visibility(entries, storage):
+            payload = build_case_zip(entries, storage)
+            try:
+                staged.append(payload)
+                store.update_metadata(ids[1], attributes={"chat_attachment": {
+                    "visibility": "chat", "allowed_local_users": ["other"],
+                }}, author="owner")
+                return payload
+            except BaseException:
+                payload.close()
+                raise
+
+        with patch("app.documents_routes_cases.build_case_zip", side_effect=change_visibility):
+            denied = self.client.post(url, **args)
+        self.assertEqual(404, denied.status_code)
+        self.assertNotIn("Content-Disposition", denied.headers)
+        self.assertNotIn(originals[ids[1]], denied.data)
+        self.assertEqual(1, len(staged))
+        self.assertTrue(staged[0].closed)
+        self.assertTrue(ZIP_SLOT.acquire(blocking=False), "Failed revalidation releases the pack slot")
+        ZIP_SLOT.release()
+        no_readable = self.client.post(url, **args)
+        self.assertEqual(404, no_readable.status_code)
+        self.assertIsNone(BeautifulSoup(no_readable.data, "html.parser").select_one(f'main a[href="{case}"]'))
+        self.assertEqual(404, self.client.get(f"/documents/{ids[1]}/transfer/download").status_code)
+        after = self.client.get(case).get_data(as_text=True)
+        self.assertNotIn(ids[0], after)
+        self.assertNotIn(ids[1], after)
+        self.assertIsNone(BeautifulSoup(after, "html.parser").select_one(f'form[action="{url}"]'))
+        self.assertEqual(ids, DocumentCases(store.root, self._owner_key()).get(case.rsplit("/", 1)[-1])["members"])
+        self.assertEqual(set(ids), {row["document_id"] for row in store.list_documents()})
+        for document_id, original in originals.items():
+            saved = store.get_document(document_id)
+            self.assertEqual(hashlib.sha256(original).hexdigest(), saved["sha256"])
+            self.assertEqual(original, (store.root / saved["last_path"]).read_bytes())
+
+    def test_archive_recovery_link_does_not_authorize_revoked_documents_feature(self):
+        from bs4 import BeautifulSoup
+        from app.document_case_archive import build_case_zip
+
+        store, first, _ = self._documents()
+        case = self._create("Private synthetic recovery case")
+        self.assertEqual(303, self._assign(case, [first["document_id"]]).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        with patch("app.documents_routes_cases.ZIP_INPUT_LIMIT", 1):
+            limited = self.client.post(url, **args)
+        self.assertEqual(413, limited.status_code)
+        link = BeautifulSoup(limited.data, "html.parser").select_one(f'main a[href="{case}"]')
+        self.assertIsNotNone(link)
+
+        # The link is not a capability: an administrator denies Documents
+        # while the original error page remains open in the owner's browser.
+        with app.app_context():
+            con = get_db()
+            uid = con.execute("SELECT id FROM user WHERE username='owner'").fetchone()["id"]
+            con.execute("UPDATE user SET is_admin=0 WHERE id=?", (uid,))
+            con.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES(?, 'documents',0,CURRENT_TIMESTAMP) "
+                        "ON CONFLICT(user_id,feature) DO UPDATE SET enabled=0", (uid,))
+            con.commit()
+        with patch("app.documents_routes_cases.build_case_zip", wraps=build_case_zip) as pack:
+            for denied in (self.client.get(link["href"]), self.client.post(url, **args)):
+                self.assertEqual(403, denied.status_code)
+                self.assertNotIn("Content-Disposition", denied.headers)
+                self.assertNotIn("Private synthetic recovery case", denied.get_data(as_text=True))
+                self.assertNotIn(first["document_id"], denied.get_data(as_text=True))
+                self.assertIsNone(BeautifulSoup(denied.data, "html.parser").select_one(f'main a[href="{case}"]'))
+            pack.assert_not_called()
+            # Restoring the feature makes the same stable case link usable,
+            # but a GET is still just navigation and never retries the ZIP.
+            with app.app_context():
+                con = get_db()
+                con.execute("UPDATE user_permission SET enabled=1 WHERE user_id=? AND feature='documents'", (uid,))
+                con.commit()
+            returned = self.client.get(link["href"])
+            self.assertEqual(200, returned.status_code)
+            self.assertEqual("private, no-store", returned.headers["Cache-Control"])
+            self.assertIn("Private synthetic recovery case", returned.get_data(as_text=True))
+            pack.assert_not_called()
+            retry = self.client.post(url, **args)
+            self.assertEqual(200, retry.status_code)
+            self.assertEqual(1, pack.call_count)
+            with ZipFile(io.BytesIO(retry.data)) as archive:
+                self.assertEqual(["rechnung-a.txt"], archive.namelist())
+                self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+            retry.close()
+        self.assertEqual([first["document_id"]], DocumentCases(
+            store.root, self._owner_key()).get(case.rsplit("/", 1)[-1])["members"])
+
     def test_case_archive_renames_only_colliding_zip_members_and_preserves_original_bytes(self):
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
         fixtures = (
@@ -525,13 +751,32 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
         before = {item["document_id"] for item in store.list_documents()}
 
+        # Returning to the document after downloading a ZIP is part of the
+        # keyboard journey; window activation is distinct from DOM focus.
+        page.bring_to_front()
+        page.wait_for_function("document.hasFocus()")
         file_input = page.locator("#case-new-file")
         expect(file_input).to_have_attribute("type", "file")
         expect(file_input).to_have_accessible_name("Datei zum Importieren" if de else "File to import")
+        expect(file_input).to_be_visible()
+        expect(file_input).to_be_enabled()
+        page.evaluate(_CASE_PICKER_TRACE_SETUP)
         file_input.focus()
         expect(file_input).to_be_focused()
-        with page.expect_file_chooser() as picker:
-            page.keyboard.press("Enter")
+        from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+        try:
+            with page.expect_file_chooser() as picker:
+                page.keyboard.press("Enter")
+        except BrowserTimeout as error:
+            try:
+                diagnostic = page.evaluate("""() => ({
+                    events: window.__casePickerQa?.events,
+                    final: window.__casePickerQa?.snapshot(),
+                })""")
+            except BrowserError:
+                diagnostic = "document unavailable after picker timeout"
+            raise AssertionError(f"Native keyboard file chooser did not open: {diagnostic}") from error
+        self.assertEqual("case-new-file", picker.value.element.get_attribute("id"))
         picker.value.set_files({"name": filename, "mimeType": "text/plain", "buffer": payload})
         submit = page.get_by_role("button", name=(
             "Datei in diese Akte hochladen" if de else "Upload file to this case"
