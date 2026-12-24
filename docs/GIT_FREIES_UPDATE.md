@@ -33,6 +33,8 @@ Die Architektur trennt deshalb jetzt klar:
 
 Git wird für diesen Archivpfad nicht benötigt.
 
+Der lokale Datenbestand bleibt von der Archivaktualisierung getrennt. Der Standardordner `database` wird nicht als Ganzes ersetzt; nur explizit verwaltete Programmhilfen werden einzeln aktualisiert. Bestehende Datenbanken, Dokumente, Metadaten und zusätzliche Benutzerdateien bleiben erhalten. Die Versionsdatei wird vor dem Austausch vorbereitet. Ist die Wiederherstellung nach einem Fehler nicht vollständig möglich, bleibt die Sicherung erhalten und das Update meldet einen Fehler; nicht ungeprüft erneut starten. Eine externe Datensicherung bleibt empfehlenswert.
+
 ### Update in einer bestehenden Git-Arbeitskopie
 
 Während des Updates im selben Worktree keine parallelen Git-Befehle ausführen. Erkennt das Skript einen Wechsel von Branch, Upstream oder Commit, bricht es ab; eine bereits angelegte Sicherung bleibt bei geändertem Kontext erhalten.
