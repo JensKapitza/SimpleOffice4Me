@@ -69,14 +69,20 @@ class GitWorktreeUpdaterTests(unittest.TestCase):
             fixture_tools.mkdir()
             for name in ("release_updater.py", "git_worktree_updater.py"):
                 shutil.copy2(TOOLS / name, fixture_tools / name)
-            # No real application or service is started by this end-to-end fixture.
-            (fixture_tools / "service_control.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+            # Isolated fixture: the managed service is confirmed stopped. Any other
+            # request would be an unexpected lifecycle action, not a valid status.
+            (fixture_tools / "service_control.py").write_text(
+                "import sys\nraise SystemExit(3 if sys.argv[1:] == ['status', '--strict'] else 1)\n",
+                encoding="utf-8",
+            )
             command = ["bash", str(self.local / "update.sh")]
         run = subprocess.run(
             command, check=True, capture_output=True, text=True,
             env={**os.environ, "PYTHON": sys.executable},
         )
         backup, = self.backups()
+        if command[0] == "bash":
+            self.assertIn("war vorher gestoppt und bleibt gestoppt", run.stdout)
         self.assertIn(str(backup), run.stdout)
         for name, old, new in (
             ("MANIFEST.in", b"local manifest", b"upstream manifest"),
@@ -191,3 +197,4 @@ class GitWorktreeUpdaterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
