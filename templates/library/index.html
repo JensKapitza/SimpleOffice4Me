@@ -537,19 +537,26 @@
     if (!locationId) { status.replaceChildren(safeDom.alertNode('Bitte zuerst ein Regal auswählen oder scannen.')); return; }
     if (!code) return;
     const form = new FormData(); form.append('_csrf_token', csrf); form.append('book_code', code); form.append('location_id', locationId);
-    scanController.addRequestFields(form);
-    bulkScanButton.disabled = true;
+    const requestRevision = scanController.addRequestFields(form);
+    if (requestRevision == null) return;
     try {
       const response = await fetch({{ url_for('library.assign_book')|tojson }}, {method:'POST', body:form, headers:{'Accept':'application/json'}});
       const data = await response.json().catch(() => ({}));
-      if (data.scan_session) scanController.accept(data.scan_session);
+      if (!scanController.isCurrent(requestRevision)) {
+        status.replaceChildren(safeDom.alertNode(window.SimpleOfficeI18n?.text(
+          'Die Scan-Antwort gehört zu einem früheren Sitzungsstand. Bitte Sitzungsverlauf prüfen.',
+          'The scan response belongs to an earlier session state. Please check the session history.',
+        ) ?? 'Die Scan-Antwort gehört zu einem früheren Sitzungsstand. Bitte Sitzungsverlauf prüfen.', 'alert alert-info py-2'));
+        return;
+      }
+      if (data.scan_session) scanController.accept(data.scan_session, requestRevision);
       if (data.replayed) {
         status.replaceChildren(safeDom.alertNode('Dieser Scan wurde bereits verarbeitet.', 'alert alert-info py-2'));
-        bookInput.value = ''; bookInput.focus();
+        if (bookInput.value.trim() === code) { bookInput.value = ''; bookInput.focus(); }
       } else if (data.ok) {
         safeDom.renderAssignedBook(status, document.getElementById('bulk-history'), data);
         if (data.duplicate) status.append(safeDom.alertNode('Dublettenhinweis: Dieses Exemplar war bereits diesem Standort zugeordnet.', 'alert alert-warning py-2'));
-        bookInput.value = ''; bookInput.focus();
+        if (bookInput.value.trim() === code) { bookInput.value = ''; bookInput.focus(); }
       } else if (data.not_found) {
         safeDom.renderCaptureLink(status, data);
       } else {
@@ -558,7 +565,7 @@
     } catch (_) {
       status.replaceChildren(safeDom.alertNode('Netzwerkfehler. Der Sitzungsstand kann nach dem Neuladen geprüft werden.', 'alert alert-danger py-2'));
     } finally {
-      if (scanController.requireActive()) bulkScanButton.disabled = false;
+      scanController.finishRequest(requestRevision);
     }
   };
   document.getElementById('bulk-scan-book')?.addEventListener('click', assignBook);
