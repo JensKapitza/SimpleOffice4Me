@@ -30,6 +30,8 @@ jobs:
           python-version: '3.14'
       - name: Verify existing venv selection and rejection before installation
         run: python -m unittest discover -s tests -p test_windows_runtime_start.py -v
+      - name: Verify update wrapper service-state contract
+        run: python -m unittest discover -s tests -p test_update_wrapper_status.py -v
 
   pr-regression:
     name: PR regression (Python ${{ matrix.python-version }})
@@ -149,7 +151,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
-          python -m unittest -v tests.test_release_updater tests.test_git_worktree_updater
+          python -m unittest -v tests.test_release_updater tests.test_git_worktree_updater tests.test_update_wrapper_status
           python -m unittest tests.test_inventory_station_setup -v
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http
