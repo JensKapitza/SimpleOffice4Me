@@ -223,6 +223,107 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         self.assertEqual({}, self.store.booking_import_origins(account_id, owner, {foreign["batch_id"]}))
         self.assertEqual({}, self.store.booking_import_origins(foreign_account, owner, {foreign["batch_id"]}))
 
+    def test_booking_assignment_amounts_are_owner_scoped_and_agree_with_matching_page(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import urlsplit
+
+        owner = "match-user"
+        overview = "/documents/business/bookkeeping/finances"
+        account_id = self.account["account_id"]
+        other_account = self.store.create_account({"name": "Privat-Fremd"}, "other")["account_id"]
+
+        def tx(key, day, cents, account=account_id, actor=owner):
+            row, _ = self.store.import_bank_transaction({
+                "account_id": account, "booking_date": day, "amount_cents": cents,
+                "counterparty_name": "Synthetisch " + key, "bank_transaction_id": key,
+            }, actor)
+            return row["transaction_id"]
+
+        partial = self.transaction["transaction_id"]
+        full = tx("voll", "2026-10-03", 1200)
+        opened = tx("offen", "2026-10-04", -2490)
+        foreign = tx("foreign", "2026-10-04", -12345, other_account, "other")
+        outside = tx("outside", "2026-11-03", -1200)
+        self.store.confirm_transaction_match(partial, "contract", "fixture-1", owner, allocated_cents=1000)
+        self.store.confirm_transaction_match(partial, "invoice", "fixture-2", owner, allocated_cents=2000)
+        self.store.confirm_transaction_match(full, "invoice", "fixture-3", owner, allocated_cents=1200)
+        self.store.confirm_transaction_match(foreign, "invoice", "foreign-match", "other", allocated_cents=12345)
+        # Legacy/inconsistent records must neither count pending nor foreign amounts.
+        with self.store._db() as database:
+            database.execute(
+                """INSERT INTO finance_transaction_match
+                   (match_id,owner,transaction_id,source_type,source_id,allocated_cents,state,created_at)
+                   VALUES ('pending-demo',?,?,'invoice','pending-match',999,'proposed',1),
+                          ('foreign-demo','other',?,'invoice','foreign-attached',999,'confirmed',1)""",
+                (owner, partial, partial),
+            )
+        before = self.store.transaction_matches(partial, owner)
+        query = {"account_id": account_id, "booking_from": "2026-10-01", "booking_to": "2026-10-31"}
+        for language, expectations in (
+            ("de", {partial: ("Teilweise zugeordnet", "30,00 EUR", "93,45 EUR"),
+                    full: ("Vollständig zugeordnet", "12,00 EUR", "0,00 EUR"),
+                    opened: ("Zuordnung offen", "0,00 EUR", "24,90 EUR")}),
+            ("en", {partial: ("Partially assigned", "30.00 EUR", "93.45 EUR"),
+                    full: ("Fully assigned", "12.00 EUR", "0.00 EUR"),
+                    opened: ("Assignment open", "0.00 EUR", "24.90 EUR")}),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get(overview, query_string=query)
+                self.assertEqual(200, response.status_code)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                page = BeautifulSoup(response.data, "html.parser")
+                for tx_id, (summary, amount, remaining) in expectations.items():
+                    row = page.select_one("#bank-booking-" + tx_id)
+                    self.assertIsNotNone(row.select_one("[data-booking-allocation-state]"))
+                    self.assertEqual(summary, row.select_one("[data-booking-allocation-state]").get_text(strip=True))
+                    self.assertEqual(amount, row.select_one("[data-booking-assigned]").get_text(strip=True))
+                    self.assertEqual(remaining, row.select_one("[data-booking-open]").get_text(strip=True))
+                for excluded in (foreign, outside, "fixture-1", "fixture-2", "foreign-match", "foreign-attached"):
+                    self.assertNotIn(excluded, str(page))
+                match_link = page.select_one("#bank-booking-" + partial + " a[href*='/matches']")
+                self.assertIn("/transactions/" + partial + "/matches", urlsplit(match_link["href"]).path)
+                detail = BeautifulSoup(self.client.get(match_link["href"]).data, "html.parser")
+                self.assertIn(expectations[partial][1].split()[0],
+                              detail.select_one("[data-allocation-summary]").get_text(" ", strip=True))
+                self.assertIn(expectations[partial][2].split()[0],
+                              detail.select_one("[data-allocation-summary]").get_text(" ", strip=True))
+        denied = BeautifulSoup(self.client.get(overview, query_string={"account_id": other_account}).data,
+                               "html.parser")
+        self.assertEqual([], denied.select("[data-booking-allocation-state]"))
+        self.assertEqual(before, self.store.transaction_matches(partial, owner))
+        self.assertEqual({partial: 3000}, self.store.booking_match_amounts(account_id, owner, {partial, foreign}))
+        self.assertEqual({}, self.store.booking_match_amounts(other_account, owner, {foreign}))
+        # Finance allocation numbers stay available without document permission;
+        # allocation never discloses an invoice/receipt identifier in this list.
+        with app.app_context():
+            auth_db = db.get_db()
+            auth_db.execute(
+                "INSERT INTO user_permission(user_id, feature, enabled, updated_at) "
+                "SELECT id, 'documents', 0, CURRENT_TIMESTAMP FROM user WHERE username=?",
+                (owner,),
+            )
+            auth_db.commit()
+        response = self.client.get(overview, query_string=query)
+        self.assertEqual(200, response.status_code)
+        row = BeautifulSoup(response.data, "html.parser").select_one("#bank-booking-" + partial)
+        self.assertEqual("Partially assigned", row.select_one("[data-booking-allocation-state]").get_text(strip=True))
+        self.assertNotIn("fixture-1", str(row))
+        self.assertNotIn("fixture-2", str(row))
+
+        # Inconsistent legacy allocation is a review state, not "fully assigned".
+        with self.store._db() as database:
+            database.execute(
+                "UPDATE finance_transaction_match SET allocated_cents=2000 "
+                "WHERE owner=? AND transaction_id=? AND source_id='fixture-3'", (owner, full),
+            )
+        row = BeautifulSoup(self.client.get(overview, query_string=query).data, "html.parser").select_one("#bank-booking-" + full)
+        self.assertEqual("Check assignment amounts", row.select_one("[data-booking-allocation-state]").get_text(strip=True))
+        self.assertIsNone(row.select_one("[data-booking-assigned]"))
+        self.assertIsNone(row.select_one("[data-booking-open]"))
+
+
     def test_return_preserves_date_filters_when_the_booking_moves_to_another_page(self):
         from bs4 import BeautifulSoup
         from urllib.parse import parse_qs, urlsplit
@@ -354,6 +455,13 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         matches = self.store.transaction_matches(bank['transaction_id'], 'match-user')
         self.assertEqual([1000], [row['allocated_cents'] for row in matches])
         self.assertEqual(1490, self.store.transaction_match_allocation(bank['transaction_id'], 'match-user')['remaining_cents'])
+        overview = self.client.get("/documents/business/bookkeeping/finances",
+                                   query_string={"account_id": self.account["account_id"]})
+        booking = BeautifulSoup(overview.data, "html.parser").select_one("#bank-booking-" + bank["transaction_id"])
+        self.assertEqual("Teilweise zugeordnet", booking.select_one("[data-booking-allocation-state]").get_text(strip=True))
+        self.assertEqual("10,00 EUR", booking.select_one("[data-booking-assigned]").get_text(strip=True))
+        self.assertEqual("14,90 EUR", booking.select_one("[data-booking-open]").get_text(strip=True))
+        self.assertNotIn(receipt_id, str(booking))
 
     def test_read_only_partial_receipt_keeps_filtered_page_and_current_document_access(self):
         from bs4 import BeautifulSoup

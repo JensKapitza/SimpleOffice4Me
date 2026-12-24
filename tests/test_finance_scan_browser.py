@@ -158,6 +158,8 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             "bank_transaction_id": "Händler Eins",
         }, "owner")
         self.assertEqual("existing", status)
+        store.confirm_transaction_match(saved_rows[0], "contract", "synthetic-browser-partial", "owner",
+                                        allocated_cents=1000)
         base = self.base + "/documents/business/bookkeeping/finances"
         chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
         with sync_playwright() as pw:
@@ -226,6 +228,10 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(detail.locator("[data-booking-origin]")).to_be_visible()
                             expect(detail.locator("[data-booking-origin]")).to_contain_text("Dateiimport (CSV)")
                             expect(detail.locator("[data-booking-origin]")).to_contain_text("Auszug-A.csv")
+                            expect(bookings.locator("[data-booking-allocation-state]")).to_have_text("Teilweise zugeordnet")
+                            expect(detail.locator("[data-booking-assigned]")).to_be_visible()
+                            expect(detail.locator("[data-booking-assigned]")).to_have_text("10,00 EUR")
+                            expect(detail.locator("[data-booking-open]")).to_have_text("14,90 EUR")
                             page.goto(base + "?account_id=" + own + "&booking_import=" + repeat["batch_id"])
                             expect(bookings).to_contain_text("Keine in diesem Import neu gespeicherten Buchungen")
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
