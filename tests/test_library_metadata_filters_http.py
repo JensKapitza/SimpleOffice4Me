@@ -72,6 +72,32 @@ class LibraryMetadataFiltersHttpTest(unittest.TestCase):
         self.library.assign(self.same_location_other_genre["object_id"], self.history["location_id"], "reader")
         self.library.assign(self.other_location["object_id"], self.fiction["location_id"], "reader")
 
+    def test_bulk_scan_entry_uses_ui_language_without_translating_location(self):
+        from bs4 import BeautifulSoup
+        expected = {
+            "de": ("Sitzung starten", "Pause", "Fortsetzen", "Abschließen",
+                   "Sitzung wird geladen…", "Aktives Regal", "Nächstes Buch", "Scannen", "Mögliche Lagerorte"),
+            "en": ("Start session", "Pause", "Resume", "Finish", "Loading session…",
+                   "Active shelf", "Next book", "Scan", "Possible locations"),
+        }
+        for language, labels in expected.items():
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get("/library", query_string={"location": self.history["location_id"]})
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                selectors = ("#bulk-session-start", "#bulk-session-pause", "#bulk-session-resume",
+                             "#bulk-session-finish", "#bulk-session-status", "label[for=bulk-location]",
+                             "label[for=bulk-book-code]", "#bulk-scan-book")
+                for selector, label in zip(selectors, labels[:-1], strict=True):
+                    self.assertEqual(label, page.select_one(selector).get_text(" ", strip=True))
+                self.assertEqual(labels[-1], page.select_one("#bulk-location-choices")["aria-label"])
+                option = page.select_one("#bulk-location option[selected]")
+                self.assertEqual(self.history["location_id"], option["value"])
+                self.assertIn("History", option.get_text(" ", strip=True))
+                self.assertEqual(self.history["code"], option["data-code"])
+
     def test_combined_author_genre_and_location_filters_limit_visible_and_selectable_books(self):
         response = self.client.get(
             "/library",
