@@ -77,7 +77,7 @@
           <button id="scan-camera-cancel" class="btn btn-outline-secondary" type="button">{{ 'Close camera' if en else 'Kamera schließen' }}</button>
         </div>
         {% else %}
-        <a id="scan-camera-retry" class="btn btn-outline-secondary" aria-describedby="scan-camera-retry-hint" href="{{ url_for('contact_audit.euer.finance.statement_scan_sample', _anchor='scan-camera-title') }}">{{ 'Return to live camera' if en else 'Zur Live-Kamera zurück' }}</a>
+        <a id="scan-camera-retry" class="btn btn-outline-secondary" aria-describedby="scan-camera-retry-hint" href="{{ url_for('contact_audit.euer.finance.statement_scan_sample', camera_retry=('2' if request.args.get('camera_retry') == '1' else '1'), _anchor='scan-camera-title') }}">{{ 'Return to live camera' if en else 'Zur Live-Kamera zurück' }}</a>
         <p id="scan-camera-retry-hint" class="small text-secondary mt-2 mb-0">{{ 'Opens the preview. Start the camera there when ready.' if en else 'Öffnet die Vorschau. Die Kamera startest du erst dort.' }}</p>
         {% endif %}
         <canvas id="scan-camera-image" class="img-fluid rounded my-2" style="max-height:16rem;width:auto" role="img" aria-label="{{ 'Selected statement photo' if en else 'Ausgewähltes Kontoauszugfoto' }}" hidden></canvas>

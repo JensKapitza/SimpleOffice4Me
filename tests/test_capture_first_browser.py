@@ -177,11 +177,13 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                                 break
                             page.keyboard.press("Tab")
                         expect(retry).to_be_focused()
-                        with page.expect_response(lambda response: response.url == url and response.request.method == "GET") as fresh:
+                        retry_url = url + "?camera_retry=1"
+                        expect(retry).to_have_attribute("href", retry_url.removeprefix(self.base_url) + "#scan-camera-title")
+                        with page.expect_response(lambda response: response.url.split("#", 1)[0] == retry_url and response.request.method == "GET") as fresh:
                             page.keyboard.press("Enter")
                         self.assertEqual(200, fresh.value.status)
                         self.assertIn("camera=(self)", fresh.value.headers["permissions-policy"])
-                        expect(page).to_have_url(url + "#scan-camera-title")
+                        expect(page).to_have_url(retry_url + "#scan-camera-title")
                         heading = page.locator("#scan-camera-title")
                         expect(heading).to_be_in_viewport()
                         expect(heading).to_be_focused()

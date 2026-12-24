@@ -127,7 +127,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
                 self.assertIsNotNone(html.select_one("#scan-camera-photo"))
                 self.assertIsNotNone(html.select_one("#scan-camera-file"))
                 retry = html.select_one("#scan-camera-retry")
-                self.assertEqual(self.url + "#scan-camera-title", retry["href"])
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
                 self.assertEqual("scan-camera-retry-hint", retry["aria-describedby"])
                 self.assertEqual("Opens the preview. Start the camera there when ready." if language == "en" else "Öffnet die Vorschau. Die Kamera startest du erst dort.", html.select_one("#scan-camera-retry-hint").get_text(" ", strip=True))
                 self.assertEqual("Return to live camera" if language == "en" else "Zur Live-Kamera zurück", retry.get_text(" ", strip=True))
@@ -137,6 +137,23 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
                 fresh_html = BeautifulSoup(fresh.data, "html.parser")
                 self.assertIsNotNone(fresh_html.select_one("#scan-camera-live"))
                 self.assertEqual("-1", fresh_html.select_one("#scan-camera-title")["tabindex"])
+
+    def test_repeated_error_retry_always_changes_the_navigation_url(self):
+        from bs4 import BeautifulSoup
+
+        for current, expected in (("1", "2"), ("2", "1")):
+            with self.subTest(current=current):
+                current_url = self.url + "?camera_retry=" + current
+                response = self.client.post(current_url, data={"sample": (io.BytesIO(b"not a PDF"), "Muster.pdf"), "page": "1"},
+                                            headers={"X-CSRF-Token": "m" * 40})
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                link = BeautifulSoup(response.data, "html.parser").select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=" + expected + "#scan-camera-title", link["href"])
+                self.assertNotEqual(current_url, link["href"].split("#", 1)[0])
+                fresh = self.client.get(link["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
 
     def test_error_return_remains_read_only_and_respects_revocation(self):
         from app.finance_scan_sample import ScanPreviewError
@@ -153,7 +170,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
                 html = BeautifulSoup(response.data, "html.parser")
                 self.assertIsNone(html.select_one("#scan-camera-live"))
                 retry = html.select_one("#scan-camera-retry")
-                self.assertEqual(self.url + "#scan-camera-title", retry["href"])
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
                 fresh = self.client.get(retry["href"])
                 self.assertEqual(200, fresh.status_code)
                 self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
@@ -163,7 +180,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
             db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
             db.get_db().commit()
-        revoked = self.client.get(self.url + "#scan-camera-title")
+        revoked = self.client.get(self.url + "?camera_retry=1#scan-camera-title")
         self.assertEqual(403, revoked.status_code)
         self.assertIn("camera=()", revoked.headers["Permissions-Policy"])
         self.assertNotIn(b"scan-camera-live", revoked.data)
