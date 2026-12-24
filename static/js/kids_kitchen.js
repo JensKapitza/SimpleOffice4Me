@@ -173,6 +173,7 @@
   }
   if (backButton) {
     backButton.addEventListener('click', () => {
+      window.KidsShared?.stopAudio?.();
       if (play) play.hidden = true;
       if (result) result.hidden = true;
       if (setup) setup.hidden = false;
@@ -187,6 +188,7 @@
   }
   if (resultBackButton) {
     resultBackButton.addEventListener('click', () => {
+      window.KidsShared?.stopAudio?.();
       if (result) result.hidden = true;
       if (play) play.hidden = true;
       if (setup) setup.hidden = false;

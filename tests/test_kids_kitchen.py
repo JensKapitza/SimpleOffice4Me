@@ -85,6 +85,7 @@ class KidsKitchenPageTests(PublicHttpTestCase):
         self.assertIn("Safe in the kitchen", html)
         self.assertIn("Hear again", html)
         self.assertIn("data-speech-status", html)
+        self.assertIn('data-kids-retry-audio hidden>Play', html)
 
     def test_template_carries_german_kid_texts(self):
         template = TEMPLATE.read_text(encoding="utf-8")
@@ -109,6 +110,8 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                 self.assertLess(html.index('data-step="fetch-adult"'), html.index("data-stove"))
                 soup = BeautifulSoup(html, "html.parser")
                 self.assertIsNotNone(soup.select_one('[data-step="fetch-adult"] svg[aria-hidden="true"]'))
+                retry = soup.select_one("[data-kids-retry-audio][hidden]")
+                self.assertEqual("Abspielen" if language == "de" else "Play", retry.get_text(strip=True))
                 self.assertIn("Erwachsene holen" if language == "de" else "Get help from a grown-up",
                               soup.select_one('[data-step="fetch-adult"]').get_text(" ", strip=True))
     def test_dashboard_links_the_kitchen_game(self):
@@ -239,6 +242,91 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                     page.locator('[data-step="cool-down"]').click()
                     expect(page.locator("[data-result]")).to_be_visible()
                     expect(page.locator("[data-hot-plate]")).to_have_class(re.compile("is-cool"))
+            finally:
+                ctx.close()
+                browser.close()
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_KITCHEN_BROWSER") == "1", "requires Chromium")
+    def test_mobile_browser_retries_rendered_speech_without_new_request(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        def serve(route):
+            request_path = "/" + route.request.url.split("/", 3)[-1]
+            response = self.client.get(request_path)
+            route.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            ctx = browser.new_context(viewport={"width": 390, "height": 650}, has_touch=True)
+            try:
+                ctx.route("https://kitchen.test/**", serve)
+                ctx.route(re.compile(r"^https?://(?!kitchen\.test/)"), lambda route: route.abort())
+                page = ctx.new_page()
+                page.add_init_script("""(() => {
+                  const original = window.fetch;
+                  window.fixture = {requests:0, plays:0, players:0, urls:0, revoked:0, unavailable:false};
+                  const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+                  URL.createObjectURL = blob => {window.fixture.urls++;return create(blob);};
+                  URL.revokeObjectURL = url => {window.fixture.revoked++;return revoke(url);};
+                  window.fetch = (url, opts) => {
+                    if (String(url).includes('/kids/lernen/sprache')) {
+                      window.fixture.requests++;
+                      if (window.fixture.unavailable) return Promise.resolve({ok:false,status:503,
+                        json:async()=>({error:'piper_unavailable'})});
+                      return Promise.resolve({ok:true,
+                        headers:{get:()=>'audio/wav'},
+                        blob: async()=>new Blob(['mock fixture only'])});
+                    }
+                    return original(url, opts);
+                  };
+                  window.Audio = class extends EventTarget {
+                    constructor(url) {
+                      super(); this.url=url; this.attempts=0; window.fixture.players++;
+                    }
+                    play() {
+                      window.fixture.plays++;
+                      if (++this.attempts === 1)
+                        return Promise.reject(new DOMException('fixture', 'NotAllowedError'));
+                      queueMicrotask(() => {this.dispatchEvent(new Event('playing'));
+                        this.dispatchEvent(new Event('ended'));});
+                      return Promise.resolve();
+                    }
+                    pause() {}
+                  };
+                })();""")
+                for lang, label, ready in (("de", "Abspielen", "bereit"), ("en", "Play", "ready")):
+                    self.client.post("/auth/language", data={"language": lang},
+                                     headers=self._csrf_headers(self.client, "/kids"))
+                    page.goto("https://kitchen.test/kids/kitchen/")
+                    button = page.locator("[data-kids-retry-audio]")
+                    status = page.locator("[data-speech-status]")
+                    expect(button).to_be_hidden()
+                    page.locator('[data-level="2-3"]').tap()
+                    expect(button).to_be_visible()
+                    expect(button).to_have_text(label)
+                    expect(status).to_contain_text(ready)
+                    self.assertEqual({"requests":1,"plays":1,"players":1,"urls":1,"revoked":0,"unavailable":False},
+                                     page.evaluate("window.fixture"))
+                    button.focus()
+                    page.keyboard.press("Enter")
+                    expect(button).to_be_hidden()
+                    expect(status).to_have_text("")
+                    expect(page.locator("[data-kids-stop-audio]")).to_be_focused()
+                    self.assertEqual({"requests":1,"plays":2,"players":1,"urls":1,"revoked":1,"unavailable":False},
+                                     page.evaluate("window.fixture"))
+                    page.locator("[data-repeat]").tap()
+                    expect(button).to_be_visible()
+                    page.locator("[data-back]").tap()
+                    expect(button).to_be_hidden()
+                    expect(status).to_have_text("")
+                    self.assertEqual({"requests":2,"plays":3,"players":2,"urls":2,"revoked":2,"unavailable":False},
+                                     page.evaluate("window.fixture"))
+                    page.evaluate("window.fixture.unavailable=true")
+                    page.locator('[data-level="2-3"]').tap()
+                    expect(button).to_be_hidden()
+                    expect(status).to_contain_text("Optionale Komponenten" if lang == "de" else "Optional components")
+                    self.assertEqual({"requests":3,"plays":3,"players":2,"urls":2,"revoked":2,"unavailable":True},
+                                     page.evaluate("window.fixture"))
             finally:
                 ctx.close()
                 browser.close()
