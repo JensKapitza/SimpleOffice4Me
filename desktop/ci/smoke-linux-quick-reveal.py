@@ -13,9 +13,6 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import expect, sync_playwright
-
-
 MARKER = "QuickRevealNativeSynthetic.txt"
 PAYLOAD = "QuickRevealNativeSynthetic plain text"
 FILE_MANAGER = "org.freedesktop.FileManager1"
@@ -45,6 +42,8 @@ def setup_environment(root):
 
 
 def establish_login(page, origin):
+    from playwright.sync_api import expect
+
     password = secrets.token_urlsafe(24) + "9a!"
     page.goto(origin + "/auth/register", wait_until="domcontentloaded")
     page.locator("#username").fill("quick-reveal-smoke")
@@ -76,6 +75,8 @@ def create_original(page):
 
 
 def verify_reveal(page, origin, document_home, bus_log):
+    from playwright.sync_api import expect
+
     establish_login(page, origin)
     create_original(page)
     candidates = [p for p in document_home.rglob(MARKER) if p.is_file()]
@@ -176,6 +177,10 @@ def main(binary):
     for command in ("thunar", "dbus-monitor", "xdotool"):
         if not shutil.which(command):
             raise RuntimeError(f"Missing runner dependency: {command}")
+    # Browser tooling is required for the actual packaged smoke, not for
+    # importing the standard-library startup diagnosis in ordinary test jobs.
+    from playwright.sync_api import sync_playwright
+
     with tempfile.TemporaryDirectory(prefix="simpleoffice-native-reveal-") as directory:
         root = Path(directory)
         env = setup_environment(root)
