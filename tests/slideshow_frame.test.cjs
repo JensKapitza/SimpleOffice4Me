@@ -89,3 +89,45 @@ test("filmstrip navigation wraps, supports endpoints and leaves other controls a
   assert.equal(index(key("ArrowRight", thumbnails[0], {altKey: true}), thumbnails), -1);
   assert.equal(index(key("ArrowLeft", thumbnails[0]), thumbnails.slice(0, 1)), -1);
 });
+
+function playbackFixture(count = 3) {
+  const part = source.slice(source.indexOf("    function stopAutoplay("),
+    source.indexOf('    start.addEventListener("click", startAutoplay)'));
+  const document = {activeElement: null};
+  const button = () => ({disabled: false, focus() { document.activeElement = this; }});
+  const start = button(), stop = button(), outside = button();
+  const context = {document, start, stop, outside, timer: null, playing: false,
+    originals: Array.from({length: count}), delay: () => 5000,
+    carousel: {next() {}}, window: {setTimeout() { return 1; }, clearTimeout() {}}};
+  vm.runInNewContext(part + "\n globalThis.playback = {startAutoplay, stopAutoplay};", context);
+  return {...context, playback: context.playback};
+}
+test("focused autoplay action hands focus to its enabled alternative", () => {
+  const f = playbackFixture();
+  f.start.focus();
+  f.playback.startAutoplay();
+  assert.equal(f.start.disabled, true);
+  assert.equal(f.stop.disabled, false);
+  assert.equal(f.document.activeElement, f.stop);
+  f.playback.stopAutoplay();
+  assert.equal(f.stop.disabled, true);
+  assert.equal(f.start.disabled, false);
+  assert.equal(f.document.activeElement, f.start);
+});
+test("autoplay never steals unrelated focus or returns into a closing dialog", () => {
+  const f = playbackFixture();
+  f.outside.focus();
+  f.playback.startAutoplay();
+  assert.equal(f.document.activeElement, f.outside);
+  f.stop.focus();
+  f.playback.stopAutoplay({restoreFocus: false});
+  assert.equal(f.document.activeElement, f.stop);
+  const single = playbackFixture(1);
+  single.outside.focus();
+  single.playback.stopAutoplay();
+  assert.equal(single.start.disabled, true);
+  assert.equal(single.stop.disabled, true);
+  single.playback.startAutoplay();
+  assert.equal(single.start.disabled, true);
+  assert.equal(single.document.activeElement, single.outside);
+});
