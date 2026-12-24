@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from flask import abort, g, make_response, render_template, request
+from flask import abort, g, make_response, render_template, request, session
 
 from .access_control import has_feature
 from .db import get_db
@@ -36,12 +36,16 @@ def preview_uploaded_statement(owner, root, maximum, private_response):
 
     def check_actor():
         actor = get_db().execute(
-            "SELECT id, username, is_admin, is_disabled FROM user WHERE id = ?", (g.user["id"],),
+            "SELECT id, username, is_admin, is_disabled, auth_version FROM user WHERE id = ?", (g.user["id"],),
         ).fetchone()
-        if actor is None or actor["username"] != g.user["username"] or not has_feature(actor, "contacts"):
-            abort(403)
+        if (actor is None or actor["username"] != g.user["username"]
+                or actor["auth_version"] != session.get("auth_version")
+                or not has_feature(actor, "contacts")):
+            message = "Access denied." if g.language == "en" else "Zugriff verweigert."
+            abort(private_response(make_response(message, 403)))
 
     def show(*, result=None, error="", status=200, applied=None, photo_source=False, selection=""):
+        check_actor()
         try:
             folders, choices = options()
         except (OSError, ValueError):
@@ -51,8 +55,7 @@ def preview_uploaded_statement(owner, root, maximum, private_response):
                 result, applied, selection, status = None, None, "", 503
         if selection and not any(token == selection for token, _, _ in choices):
             result, applied, selection, error, status = None, None, "", "profile_changed", 409
-        if result is not None:
-            check_actor()
+        check_actor()
         return private_response(make_response(
             render_template("finance/scan_sample.html", result=result, error=error, folders=folders,
                             upload_profiles=choices, selected_upload_profile=selection,

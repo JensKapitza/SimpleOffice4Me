@@ -428,6 +428,65 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertEqual(403, response.status_code)
         self.assertNotIn(b"data:image/png", response.data)
 
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_upload_preview_rechecks_session_after_processing_and_on_error(self):
+        from app.finance_scan_profiles import FolderScanProfiles
+        from app.finance_scan_sample import render_scan_sample, ScanPreviewError
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        target = profiles.create_target(scope, "Fiktiver Eingang")
+        first = next(group for group in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if group.kind == "booking_group")
+        layout = {"version": 1, "groups": [{"kind": "booking_group", "bounds": list(first.bounds),
+                                            "lines": [list(line) for line in first.line_bounds]}]}
+        profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
+
+        def renew_session():
+            with app.app_context():
+                version = db.get_db().execute("SELECT auth_version FROM user WHERE id=?", (actor_id,)).fetchone()[0]
+            with self.client.session_transaction() as state:
+                state["user_id"] = actor_id
+                state["auth_version"] = version
+
+        for failure, language in ((False, "de"), (True, "en")):
+            with self.subTest(failure=failure, language=language):
+                renew_session()
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+
+                def during_preview(payload, page, *, language):
+                    db.get_db().execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+                    db.get_db().commit()
+                    if failure:
+                        raise ScanPreviewError("unreadable", 422)
+                    return render_scan_sample(payload, page, language=language)
+
+                with patch("app.finance_scan_sample.render_scan_sample", side_effect=during_preview):
+                    response = self.submit(sample_pdf())
+                self.assertEqual(403, response.status_code)
+                self.assertEqual("no-store", response.headers["Cache-Control"])
+                self.assertNotIn(b"data:image/png", response.data)
+                self.assertNotIn(b"Fiktiver Eingang", response.data)
+
+        renew_session()
+        original_read = FolderScanProfiles.read
+
+        def revoke_while_listing(store, owner, folder_id, profile_id, **kwargs):
+            result = original_read(store, owner, folder_id, profile_id, **kwargs)
+            db.get_db().execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+            db.get_db().commit()
+            return result
+
+        with patch.object(FolderScanProfiles, "read", revoke_while_listing):
+            response = self.client.get(self.url)
+        self.assertEqual(403, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(b"Fiktiver Eingang", response.data)
+
     def test_existing_pdf_opens_read_only_without_reupload_or_changed_revision(self):
         import shutil
         from app.document_store import DocumentStore
