@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -104,6 +106,160 @@ class SoftwareDistributionTests(unittest.TestCase):
             apply_release_archive(new, root=target, install_dependencies=False)
             with self.assertRaisesRegex(ValueError, "nicht neuer"):
                 apply_release_archive(old, root=target, install_dependencies=False)
+
+    def test_self_deploy_contains_only_program_helpers_and_preserves_local_database(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = _source(root, revision="a" * 40, epoch=100)
+            (source / "database").mkdir()
+            (source / "database" / "README").write_text("program helper v1")
+            (source / "database" / "local.sqlite").write_bytes(b"synthetic sender state")
+            first = root / "first.zip"
+            built = build_release_archive(first, root=source)
+            self.assertEqual(["database/README"], [item["path"] for item in built["payload"]["files"] if item["path"].startswith("database/")])
+            store = SoftwareDistributionStore(root / "federation-documents")
+            stored = store.releases / (built["archive_sha256"] + ".zip")
+            stored.write_bytes(first.read_bytes())
+            state = store._read()
+            state["releases"] = [built]
+            store._save(state)
+            self.assertEqual(built["archive_sha256"], store.latest()["archive_sha256"])
+            self.assertEqual(stored, store.release_path(built["archive_sha256"]))
+            target = root / "target"
+            clone_release_archive(first, target)
+            self.assertFalse((target / "database/local.sqlite").exists())
+            stage = root / "installer"
+            stage.mkdir()
+            with zipfile.ZipFile(first) as package:
+                for name in ("release.json", "release-package.zip", "INSTALL.py"):
+                    (stage / name).write_bytes(package.read(name))
+            installer_target = root / "installer-target"
+            subprocess.run([sys.executable, str(stage / "INSTALL.py"), str(installer_target)],
+                           check=True, capture_output=True, timeout=10)
+            self.assertEqual("program helper v1", (installer_target / "database/README").read_text())
+            self.assertFalse((installer_target / "database/local.sqlite").exists())
+            (target / "database/local.sqlite").write_bytes(b"synthetic target state")
+            (target / "database/documents").mkdir()
+            (target / "database/documents/example.txt").write_bytes(b"original target document")
+            _advance(source, revision="b" * 40, epoch=200, value="v2")
+            (source / "database/README").write_text("program helper v2")
+            second = root / "second.zip"
+            build_release_archive(second, root=source)
+            apply_release_archive(second, root=target, install_dependencies=False)
+            self.assertEqual(b"synthetic target state", (target / "database/local.sqlite").read_bytes())
+            self.assertEqual(b"original target document", (target / "database/documents/example.txt").read_bytes())
+            self.assertEqual("program helper v2", (target / "database/README").read_text())
+
+    def test_copy_failure_keeps_previous_program_tree(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = _source(root, revision="a" * 40, epoch=100)
+            first = root / "first.zip"
+            build_release_archive(first, root=source)
+            target = root / "target"
+            clone_release_archive(first, target)
+            old_marker = (target / ".simpleoffice-release.json").read_bytes()
+            _advance(source, revision="b" * 40, epoch=200, value="v2")
+            second = root / "second.zip"
+            build_release_archive(second, root=source)
+            with mock.patch("app.software_distribution_core.shutil.copytree", side_effect=OSError("synthetic copy failure")):
+                with self.assertRaises(OSError):
+                    apply_release_archive(second, root=target, install_dependencies=False)
+            self.assertEqual("VALUE = 1\n", (target / "app/module.py").read_text())
+            self.assertEqual(old_marker, (target / ".simpleoffice-release.json").read_bytes())
+
+    def test_old_payload_with_unmanaged_data_is_rejected_before_target_change(self):
+        from app.software_distribution_core import _payload_sources
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = _source(root, revision="a" * 40, epoch=100)
+            first = root / "first.zip"
+            build_release_archive(first, root=source)
+            target = root / "target"
+            clone_release_archive(first, target)
+            old_marker = (target / ".simpleoffice-release.json").read_bytes()
+            _advance(source, revision="b" * 40, epoch=200, value="v2")
+            (source / "database").mkdir()
+            old_fixture = source / "database/local.sqlite"
+            old_fixture.write_bytes(b"synthetic sender state")
+            files = _payload_sources(source) + [old_fixture]
+            legacy = root / "legacy.zip"
+            # Model a previously produced payload, with synthetic-only content.
+            with mock.patch("app.software_distribution_core._payload_sources", return_value=files), \
+                    mock.patch("app.software_distribution_core._check_payload_data_boundary"):
+                old_release = build_release_archive(legacy, root=source)
+            with self.assertRaisesRegex(ValueError, "nicht verwaltete Dateien"):
+                inspect_release_archive(legacy)
+            with self.assertRaisesRegex(ValueError, "nicht verwaltete Dateien"):
+                apply_release_archive(legacy, root=target, install_dependencies=False)
+            self.assertEqual("v1\n", (target / "app.txt").read_text())
+            self.assertEqual(old_marker, (target / ".simpleoffice-release.json").read_bytes())
+            with zipfile.ZipFile(legacy) as package:
+                stage = root / "stage"
+                stage.mkdir()
+                for name in ("release.json", "release-package.zip", "INSTALL.py"):
+                    (stage / name).write_bytes(package.read(name))
+            new_target = root / "installer-target"
+            run = subprocess.run([sys.executable, str(stage / "INSTALL.py"), str(new_target)],
+                                 capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertFalse(new_target.exists())
+            # Previously built software offers must remain non-distributable.
+            store = SoftwareDistributionStore(root / "federation-documents")
+            legacy_copy = store.releases / (old_release["archive_sha256"] + ".zip")
+            legacy_copy.write_bytes(legacy.read_bytes())
+            state = store._read()
+            state["releases"] = [old_release]
+            store._save(state)
+            self.assertIsNone(store.latest())
+            with self.assertRaisesRegex(ValueError, "nicht verwaltete Dateien"):
+                store.release_path(old_release["archive_sha256"])
+
+    def test_metadata_failure_restores_program_and_leaves_existing_data(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = _source(root, revision="a" * 40, epoch=100)
+            first = root / "first.zip"
+            build_release_archive(first, root=source)
+            target = root / "target"
+            clone_release_archive(first, target)
+            (target / "database").mkdir()
+            (target / "database/local.sqlite").write_bytes(b"synthetic data")
+            marker = target / ".simpleoffice-release.json"
+            old_marker = marker.read_bytes()
+            _advance(source, revision="b" * 40, epoch=200, value="v2")
+            second = root / "second.zip"
+            build_release_archive(second, root=source)
+            original = Path.replace
+            def replace(path, new):
+                if Path(new) == marker:
+                    raise OSError("synthetic marker failure")
+                return original(path, new)
+            with mock.patch.object(Path, "replace", replace):
+                with self.assertRaisesRegex(OSError, "marker failure"):
+                    apply_release_archive(second, root=target, install_dependencies=False)
+            self.assertEqual(old_marker, marker.read_bytes())
+            self.assertEqual("v1\n", (target / "app.txt").read_text())
+            self.assertEqual(b"synthetic data", (target / "database/local.sqlite").read_bytes())
+
+    def test_incomplete_rollback_preserves_recovery_directory(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = _source(root, revision="a" * 40, epoch=100)
+            first = root / "first.zip"
+            build_release_archive(first, root=source)
+            target = root / "target"
+            clone_release_archive(first, target)
+            _advance(source, revision="b" * 40, epoch=200, value="v2")
+            second = root / "second.zip"
+            build_release_archive(second, root=source)
+            with mock.patch("app.software_distribution_core.shutil.copytree", side_effect=OSError("synthetic copy failure")), \
+                    mock.patch("app.software_distribution_core._restore", side_effect=OSError("synthetic restore failure")):
+                with self.assertRaisesRegex(RuntimeError, "Sicherung erhalten"):
+                    apply_release_archive(second, root=target, install_dependencies=False)
+            work, = root.glob("simpleoffice-apply-*")
+            self.assertEqual("VALUE = 1\n", (work / "backup/app/module.py").read_text())
 
     def test_outer_archive_rejects_unexpected_paths(self):
         with tempfile.TemporaryDirectory() as temp:
