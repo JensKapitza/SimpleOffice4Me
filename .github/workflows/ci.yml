@@ -140,6 +140,7 @@ jobs:
           fi
           pdftoppm -v
           python -m unittest -v tests.test_finance_scan_rows
+          python -m unittest -v tests.test_finance_scan_sample_http.FinanceScanSampleHTTPTests
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility

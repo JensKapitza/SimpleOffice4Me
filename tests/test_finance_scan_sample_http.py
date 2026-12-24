@@ -112,6 +112,62 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertNotIn(b"scan-camera-photo", response.data)
 
+    def test_error_response_offers_fresh_live_camera_page_without_enabling_camera(self):
+        from bs4 import BeautifulSoup
+
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.submit(b"not a PDF")
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                self.assertIsNotNone(html.select_one("#scan-camera-photo"))
+                self.assertIsNotNone(html.select_one("#scan-camera-file"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "#scan-camera-title", retry["href"])
+                self.assertEqual("scan-camera-retry-hint", retry["aria-describedby"])
+                self.assertEqual("Opens the preview. Start the camera there when ready." if language == "en" else "Öffnet die Vorschau. Die Kamera startest du erst dort.", html.select_one("#scan-camera-retry-hint").get_text(" ", strip=True))
+                self.assertEqual("Return to live camera" if language == "en" else "Zur Live-Kamera zurück", retry.get_text(" ", strip=True))
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                fresh_html = BeautifulSoup(fresh.data, "html.parser")
+                self.assertIsNotNone(fresh_html.select_one("#scan-camera-live"))
+                self.assertEqual("-1", fresh_html.select_one("#scan-camera-title")["tabindex"])
+
+    def test_error_return_remains_read_only_and_respects_revocation(self):
+        from app.finance_scan_sample import ScanPreviewError
+        from bs4 import BeautifulSoup
+
+        for code, status in (("photo_large", 413), ("unreadable", 422), ("busy", 503)):
+            with self.subTest(code=code):
+                with patch("app.finance_scan_upload_web.render_uploaded_scan_sample",
+                           side_effect=ScanPreviewError(code, status)) as reader:
+                    response = self.submit(b"%PDF-1.6")
+                    reader.assert_called_once()
+                self.assertEqual(status, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "#scan-camera-title", retry["href"])
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                self.assertNotIn("public", fresh.headers["Cache-Control"])
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        revoked = self.client.get(self.url + "#scan-camera-title")
+        self.assertEqual(403, revoked.status_code)
+        self.assertIn("camera=()", revoked.headers["Permissions-Policy"])
+        self.assertNotIn(b"scan-camera-live", revoked.data)
+
     def test_requires_login_and_csrf_protection(self):
         self.assertEqual(app.test_client().get(self.url).status_code, 302)
         with patch("app.finance_scan_sample.render_scan_sample") as sample:
