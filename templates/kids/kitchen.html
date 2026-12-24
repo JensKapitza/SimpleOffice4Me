@@ -31,6 +31,13 @@
       <output data-temperature aria-live="polite"></output>
       <p class="kids-kitchen-praise" data-praise role="status" aria-live="polite"></p>
 
+      <div class="kids-kitchen-actions mb-3" role="group" aria-label="{{ 'Stove controls' if g.language == 'en' else 'Herd-Bedienung' }}">
+        <button type="button" class="kids-kitchen-step" data-step="fetch-adult" aria-label="{{ 'Keep back and get help' if g.language == 'en' else 'Abstand halten und Hilfe holen' }}"><svg class="kids-kitchen-help-icon" viewBox="0 0 64 48" aria-hidden="true" focusable="false"><circle cx="18" cy="10" r="7"/><path d="M7 39V28Q7 20 18 20T29 28V39M18 29V45M29 27L39 35"/><circle cx="47" cy="23" r="5"/><path d="M40 43V36Q40 30 47 30T54 36V43"/></svg><span>{{ 'Get help from a grown-up' if g.language == 'en' else 'Erwachsene holen' }}</span></button>
+        <button type="button" class="kids-kitchen-step" data-step="measure" aria-label="{{ 'Game temperature probe' if g.language == 'en' else 'Temperaturfühler im Spiel' }}">{{ 'Game temperature probe' if g.language == 'en' else 'Temperaturfühler im Spiel' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="knob-off" aria-label="{{ 'Grown-up switches off game stove' if g.language == 'en' else 'Erwachsener schaltet Spielherd aus' }}">{{ 'Grown-up switches off game stove' if g.language == 'en' else 'Erwachsener schaltet Spielherd aus' }}</button>
+        <button type="button" class="kids-kitchen-step" data-step="cool-down" aria-label="{{ 'Grown-up checks game burner' if g.language == 'en' else 'Erwachsener prüft Spielplatte' }}">{{ 'Grown-up checks game burner' if g.language == 'en' else 'Erwachsener prüft Spielplatte' }}</button>
+      </div>
+
       <svg class="kids-kitchen-stove" data-stove viewBox="0 0 640 430" role="img" aria-label="{{ 'A game drawing of a stove and a steaming pot' if g.language == 'en' else 'Spielzeichnung eines Herds mit dampfendem Topf' }}">
         <rect class="stove-body" x="20" y="30" width="600" height="380" rx="14" />
         <rect class="cooktop" x="40" y="50" width="560" height="160" rx="8" />
@@ -63,12 +70,6 @@
         <text data-knob-value x="500" y="272" text-anchor="middle" font-size="14">9</text>
       </svg>
 
-      <div class="d-flex flex-wrap gap-2 mt-3" role="group" aria-label="{{ 'Stove controls' if g.language == 'en' else 'Herd-Bedienung' }}">
-        <button type="button" class="kids-kitchen-step" data-step="fetch-adult" aria-label="{{ 'Keep back and get help' if g.language == 'en' else 'Abstand halten und Hilfe holen' }}">{{ 'Keep back and get help' if g.language == 'en' else 'Abstand halten und Hilfe holen' }}</button>
-        <button type="button" class="kids-kitchen-step" data-step="measure" aria-label="{{ 'Game temperature probe' if g.language == 'en' else 'Temperaturfühler im Spiel' }}">{{ 'Game temperature probe' if g.language == 'en' else 'Temperaturfühler im Spiel' }}</button>
-        <button type="button" class="kids-kitchen-step" data-step="knob-off" aria-label="{{ 'Grown-up switches off game stove' if g.language == 'en' else 'Erwachsener schaltet Spielherd aus' }}">{{ 'Grown-up switches off game stove' if g.language == 'en' else 'Erwachsener schaltet Spielherd aus' }}</button>
-        <button type="button" class="kids-kitchen-step" data-step="cool-down" aria-label="{{ 'Grown-up checks game burner' if g.language == 'en' else 'Erwachsener prüft Spielplatte' }}">{{ 'Grown-up checks game burner' if g.language == 'en' else 'Erwachsener prüft Spielplatte' }}</button>
-      </div>
       <div class="d-flex flex-wrap gap-2 mt-3">
         <button class="btn btn-outline-secondary btn-lg" type="button" data-back>{{ 'Choose age' if g.language == 'en' else 'Alter wählen' }}</button>
       </div>

@@ -71,7 +71,17 @@
         body: JSON.stringify({text, lang, purpose: part.purpose === 'instructions' ? 'instructions' : ''}),
         signal: run.controller.signal,
       });
-      if (active !== run || !response.ok || !/^audio\/(?:wav|x-wav)(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '')) return false;
+      if (active !== run) return false;
+      if (!response.ok) {
+        try {
+          const error = await response.json();
+          if (active === run && ['speech_disabled', 'piper_unavailable', 'android_speech_unavailable'].includes(error?.error)) {
+            run.failureCode = error.error;
+          }
+        } catch { /* Do not show arbitrary server errors. */ }
+        return false;
+      }
+      if (!/^audio\/(?:wav|x-wav)(?:\s*;|$)/i.test(response.headers.get('Content-Type') || '')) return false;
       const blob = await response.blob();
       if (active !== run || !blob.size) return false;
       url = window.URL.createObjectURL(blob);
@@ -87,11 +97,20 @@
     }
   }
 
-  function unavailable(status, language) {
+  function unavailable(status, language, code) {
     if (!status) return;
-    status.textContent = language === 'en-US'
+    const english = language === 'en-US';
+    const hints = {
+      speech_disabled: english ? 'Reading aloud is turned off. Ask a grown-up to check speech settings.'
+        : 'Vorlesen ist ausgeschaltet. Bitte einen Erwachsenen, die Sprachausgabe zu prüfen.',
+      piper_unavailable: english ? 'Ask a grown-up to set up a local voice in Settings → Optional components.'
+        : 'Bitte einen Erwachsenen, unter Einstellungen → Optionale Komponenten eine lokale Stimme einzurichten.',
+      android_speech_unavailable: english ? 'Ask a grown-up to install or select an offline voice in Android speech settings.'
+        : 'Bitte einen Erwachsenen, in den Android-Sprachausgabe-Einstellungen eine Offline-Stimme einzurichten.',
+    };
+    status.textContent = hints[code] || (english
       ? 'Read-aloud is unavailable. Read the question or tap Hear again.'
-      : 'Vorlesen gerade nicht möglich. Lies die Aufgabe oder tippe auf Nochmal hören.';
+      : 'Vorlesen gerade nicht möglich. Lies die Aufgabe oder tippe auf Nochmal hören.');
   }
 
   function playSequence(parts, statusElement) {
@@ -135,7 +154,7 @@
           } else if (!ok && active === run) ok = await speakPart(part, lang, run, statusElement);
           if (!ok) failedLang ||= lang;
         }
-        if (active === run && failedLang) unavailable(statusElement, failedLang);
+        if (active === run && failedLang) unavailable(statusElement, failedLang, run.failureCode);
         run.finish(!failedLang);
       })().catch(() => {
         if (active === run) unavailable(statusElement, normalizeLanguage(parts[0].lang));

@@ -110,3 +110,37 @@
 
 .kids-kitchen-stove.is-off .steam { animation: none; }
 .kids-kitchen-stove.is-off:has(.is-cool) .steam { visibility: hidden; }
+
+/* Put the action before the illustration so a small display never hides the task. */
+.kids-kitchen-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: .75rem;
+}
+.kids-kitchen-step[hidden] { display: none !important; }
+.kids-kitchen-step[data-step="fetch-adult"] {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .65rem;
+}
+.kids-kitchen-help-icon {
+  width: 3.5rem;
+  height: 2.8rem;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.kids-kitchen-page[data-active-level="2-3"] .kids-kitchen-step {
+  min-height: 84px;
+  font-size: 1.3rem;
+}
+.kids-kitchen-praise:empty { min-height: 0; margin: 0; }
+@media (max-width: 576px) {
+  .kids-kitchen-stove { max-height: 36vh; }
+  .kids-kitchen-page .kids-kitchen-play { margin-top: .75rem !important; }
+  .kids-kitchen-page .kids-kitchen-play .card-body { padding: .8rem !important; }
+}
