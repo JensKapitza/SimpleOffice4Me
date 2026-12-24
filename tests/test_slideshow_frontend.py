@@ -162,6 +162,9 @@ class SlideshowFrontendTest(unittest.TestCase):
                                     modal.locator("summary").press("Enter")
                                     stop = modal.locator("#slide-autoplay-stop")
                                     start = modal.locator("#slide-autoplay-start")
+                                    # The modal is visible during its transition, but
+                                    # autoplay is started only by shown.bs.modal.
+                                    expect(stop).to_be_enabled()
                                     stop.press("Enter")
                                     expect(start).to_be_focused()
                                     expect(stop).to_be_disabled()

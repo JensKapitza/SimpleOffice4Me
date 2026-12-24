@@ -108,8 +108,8 @@
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
       start.disabled = originals.length < 2;
-      stop.disabled = true;
       if (transferFocus && !start.disabled) start.focus({preventScroll: true});
+      stop.disabled = true;
     }
 
     function schedule() {
@@ -124,9 +124,9 @@
       if (originals.length < 2) return;
       const transferFocus = document.activeElement === start;
       playing = true;
-      start.disabled = true;
       stop.disabled = false;
       if (transferFocus) stop.focus({preventScroll: true});
+      start.disabled = true;
       schedule();
     }
 
