@@ -403,6 +403,19 @@ class RoleReviewTests(unittest.TestCase):
         self.assertEqual(2, workflow.count("ref: ${{ github.workflow_sha }}"))
         self.assertEqual(2, workflow.count("persist-credentials: false"))
 
+    def test_scanner_context_explicitly_includes_role_gate_workflow_fixture(self):
+        root = Path(__file__).resolve().parents[1]
+        ignore = (root / ".oss-scanner/Dockerfile.dockerignore").read_text().splitlines()
+        fixture = "!.github/workflows/agent-role-review.yml"
+        self.assertIn(fixture, ignore)
+        self.assertLess(ignore.index("!.github/"), ignore.index(".github/*"))
+        self.assertLess(ignore.index(".github/*"), ignore.index("!.github/workflows/"))
+        self.assertLess(ignore.index("!.github/workflows/"), ignore.index(".github/workflows/*"))
+        self.assertLess(ignore.index(".github/workflows/*"), ignore.index(fixture))
+        self.assertNotIn("!.github/workflows/*", ignore)
+        self.assertNotIn("!.github/**", ignore)
+        self.assertTrue((root / ".github/workflows/agent-role-review.yml").is_file())
+
     def test_comment_pagination_does_not_discard_pages_or_ignore_scan_limit(self):
         api = gate.Github("synthetic-no-network")
         with patch.object(api, "request", side_effect=[[{}] * 100, [{"last": True}]]):
