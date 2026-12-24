@@ -115,6 +115,34 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 detail={"error_type": "CompanionProcessProbeError"},
             )
 
+    def test_android_admin_shows_local_services_not_desktop_process_or_exe_form(self) -> None:
+        self._promote_test_admin()
+        with patch("app.companion_agent.platform_name", return_value="android"), patch(
+            "app.remote_admin._linux_preset_host", return_value=False
+        ), patch("app.remote_admin.start") as start_worker, patch(
+            "app.remote_admin.install"
+        ) as install_worker, patch("app.remote_admin.RemoteAppCatalog.publish") as publish:
+            response = self.client.get("/admin/remote")
+            self.assertEqual(200, response.status_code)
+            self.assertIn(b"data-android-local-status", response.data)
+            self.assertIn(b"data-android-local-catalog", response.data)
+            self.assertNotIn(b'id="remote-app-executable"', response.data)
+            self.assertNotIn(b'action="/admin/remote/agent/start"', response.data)
+            for path in ("/admin/remote/agent/start", "/admin/remote/agent/install", "/admin/remote/apps"):
+                self.assertEqual(409, self.client.post(path, data={"_csrf_token": self.csrf}).status_code)
+            start_worker.assert_not_called()
+            install_worker.assert_not_called()
+            publish.assert_not_called()
+            local = self.client.get("/remote/apps?agent=local")
+            self.assertEqual(200, local.status_code)
+            self.assertIn(b"data-local-clock", local.data)
+        with patch("app.companion_agent.platform_name", return_value="windows"), patch(
+            "app.remote_admin._linux_preset_host", return_value=False
+        ):
+            windows = self.client.get("/admin/remote")
+            self.assertIn(b'id="remote-app-executable"', windows.data)
+            self.assertNotIn(b"data-android-local-catalog", windows.data)
+
     def test_linux_worker_report_is_admin_only_and_expires(self) -> None:
         import json
         import time
@@ -452,6 +480,21 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 catalog.assert_not_called()
         self.assertEqual(302, app.test_client().get(endpoint + "?agent=remote").status_code)
         self.assertEqual("local", self.client.get(endpoint).get_json()["source"])
+
+    def test_html_catalog_rejects_wrong_agent_without_substituting_local(self) -> None:
+        endpoint = "/remote/apps"
+        for query in ("agent=peer-fixture", "agent=", "agent=LOCAL",
+                      "agent=local&agent=peer-fixture", "agent=local&agent=local"):
+            with self.subTest(query=query), patch("app.remote_apps._render_catalog", return_value="unexpected local catalog") as render:
+                response = self.client.get(endpoint + "?" + query)
+                self.assertEqual(404, response.status_code)
+                self.assertTrue(response.cache_control.no_store)
+                self.assertNotIn(b"unexpected local catalog", response.data)
+                render.assert_not_called()
+        for query in ("", "?agent=local"):
+            valid = self.client.get(endpoint + query)
+            self.assertEqual(200, valid.status_code)
+            self.assertIn(b"data-local-clock", valid.data)
 
     def test_admin_catalog_and_user_view_preserve_distinct_scope(self) -> None:
         catalog = RemoteAppCatalog(self.root)

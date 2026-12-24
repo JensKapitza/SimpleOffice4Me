@@ -8,6 +8,11 @@
     <div class="card-header"><strong>Agent</strong></div>
     <div class="card-body">
       <p class="mb-2">{{ 'Platform' if g.language == 'en' else 'Plattform' }}: {{ agent.platform }}</p>
+      {% if agent.platform == 'android' %}
+      <p class="mb-2" data-android-local-status>{{ 'This Android instance is running.' if g.language == 'en' else 'Diese Android-Instanz läuft.' }}</p>
+      <p class="small text-secondary">{{ 'Use the local services and paired-peer catalog. The separate desktop companion is not yet integrated into the Android app.' if g.language == 'en' else 'Nutze die lokalen Dienste und den Katalog gekoppelter Peers. Der separate Desktop-Begleitagent ist noch nicht in die Android-App eingebunden.' }}</p>
+      <a class="btn btn-primary" data-android-local-catalog href="{{ url_for('remote_apps.index', agent='local') }}">{{ 'Open local services and peers' if g.language == 'en' else 'Lokale Dienste und Gegenstellen öffnen' }}</a>
+      {% else %}
       <p class="mb-3">Status: {{ ('Active' if agent.running else ('Installed' if agent.installed else 'Not installed')) if g.language == 'en' else ('Aktiv' if agent.running else ('Installiert' if agent.installed else 'Nicht installiert')) }}</p>
       <p class="small text-secondary">{{ 'Remote applications are entries in an allowlist. The executable remains on this host; publishing does not upload or install it.' if g.language == 'en' else 'Remote-Anwendungen sind Einträge in einer Freigabeliste. Die EXE bleibt auf diesem Host; das Veröffentlichen lädt sie weder hoch noch installiert es sie.' }}</p>
       {% if not agent.installed %}
@@ -17,6 +22,7 @@
       {% else %}
       <form method="post" action="{{ url_for('remote_admin.start_agent') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="btn btn-success" type="submit">{{ 'Start' if g.language == 'en' else 'Starten' }}</button></form>
       {% endif %}
+      {% endif %}
     </div>
   </div>
 
@@ -24,13 +30,11 @@
     {% include 'admin/_linux_remote_presets.html' %}
   {% endif %}
 
+  {% if agent.platform == 'windows' %}
   <section class="card shadow-sm mb-4" aria-labelledby="remote-publish-heading">
     <div class="card-header"><h2 class="h5 mb-0" id="remote-publish-heading">{{ 'Publish a Windows application' if g.language == 'en' else 'Windows-Anwendung freigeben' }}</h2></div>
     <div class="card-body">
       <p class="text-secondary">{{ 'Add a Windows application by its full path on the SimpleOffice host. Only existing .exe files can be published; shell and script interpreters are blocked.' if g.language == 'en' else 'Füge eine Windows-Anwendung über ihren vollständigen Pfad auf dem SimpleOffice-Host hinzu. Nur vorhandene .exe-Dateien können freigegeben werden; Shell- und Skript-Interpreter sind gesperrt.' }}</p>
-      {% if agent.platform != 'windows' %}
-      <div class="alert alert-warning" role="status">{{ 'This host currently runs on ' ~ agent.platform ~ '. Windows RemoteApps require the SimpleOffice host to be Windows and the executable to exist there.' if g.language == 'en' else 'Dieser Host läuft aktuell unter ' ~ agent.platform ~ '. Windows-RemoteApps benötigen einen Windows-SimpleOffice-Host und eine dort vorhandene EXE-Datei.' }}</div>
-      {% endif %}
       <form method="post" action="{{ url_for('remote_admin.publish_app') }}" class="row g-3">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
         <div class="col-md-4">
@@ -60,7 +64,9 @@
       </form>
     </div>
   </section>
+  {% endif %}
 
+  {% if agent.platform == 'windows' or apps %}
   <div class="card shadow-sm">
     <div class="card-header"><strong>{{ 'Published applications' if g.language == 'en' else 'Veröffentlichte Anwendungen' }}</strong></div>
     <div class="card-body">
@@ -71,5 +77,6 @@
       {% else %}<p class="text-secondary mb-0">{{ 'No applications published yet.' if g.language == 'en' else 'Noch keine Anwendungen veröffentlicht.' }}</p>{% endif %}
     </div>
   </div>
+  {% endif %}
 </main>
 {% endblock %}
