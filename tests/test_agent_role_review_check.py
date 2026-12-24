@@ -1,6 +1,7 @@
 """Defensive regressions for the PR-head role review check."""
 
 import json
+from pathlib import Path
 import unittest
 from unittest.mock import Mock, mock_open, patch
 
@@ -282,7 +283,7 @@ class RoleReviewTests(unittest.TestCase):
         payload["comment"] = comment("qa", 2, author=345)
         self.assertIsNone(gate.get_number("issue_comment", payload))
 
-    def test_manual_recheck_is_exact_owner_command_without_parameters(self):
+    def test_owner_comment_is_trigger_only_never_manual_evidence(self):
         payload = {
             "action": "created", "issue": {"pull_request": {"url": "fixture"}, "number": 12},
             "comment": comment("qa", 1, body=gate.RECHECK),
@@ -291,11 +292,116 @@ class RoleReviewTests(unittest.TestCase):
         payload["comment"] = comment("qa", 1, author=345, body=gate.RECHECK)
         self.assertIsNone(gate.get_number("issue_comment", payload))
         payload["comment"] = comment("qa", 1, body=gate.RECHECK + " 13")
-        self.assertIsNone(gate.get_number("issue_comment", payload))
+        self.assertEqual(gate.get_number("issue_comment", payload), 12)
+        self.assertEqual(gate.evaluate([payload["comment"]], HEAD)["qa"], "missing")
         payload["comment"] = comment("qa", 1, body=gate.RECHECK)
         payload["issue"].pop("pull_request")
         self.assertIsNone(gate.get_number("issue_comment", payload))
         self.assertIsNone(gate.get_number("workflow_dispatch", {}))
+
+    def _issue_event(self, number=1, action="created", body="ordinary", author=OWNER):
+        return {
+            "action": action,
+            "issue": {"pull_request": {"url": "fixture"}, "number": number},
+            "comment": comment("qa", 40, body=body, author=author),
+            "sender": {"id": 345},
+        }
+
+    def test_every_owner_pr_comment_rechecks_live_head_without_becoming_evidence(self):
+        for body in ("ordinary", "/ROLE-REVIEW-RECHECK", "<!-- SIMPLEOFFICE-ROLE-REVIEW:v1 ",
+                     "<!-- simpleoffice-role-review:v1 ", gate.RECHECK):
+            for action in ("created", "edited", "deleted"):
+                with self.subTest(body=body, action=action):
+                    event = self._issue_event(action=action, body=body)
+                    api = self._api(states=[pull(1, OLD)])
+                    self.assertEqual(gate.affected_heads(api, "issue_comment", event), [OLD])
+                    api.request.assert_called_once_with("pulls/1")
+                    self.assertEqual(gate.evaluate([event["comment"]], HEAD)["qa"], "missing")
+        api = self._api()
+        for action in ("created", "edited", "deleted"):
+            event = self._issue_event(action=action, author=345)
+            event["sender"] = {"id": OWNER}  # sender cannot confer ownership
+            self.assertEqual(gate.affected_heads(api, "issue_comment", event), [])
+        event = self._issue_event()
+        event["issue"].pop("pull_request")
+        self.assertEqual(gate.affected_heads(api, "issue_comment", event), [])
+        api.request.assert_not_called()
+
+    def test_replacement_pending_comment_run_observes_latest_live_block_or_deleted_evidence(self):
+        # Model only replacement of queued comment runs, not GitHub scheduling.
+        # All three events select the same PR's fresh live head.
+        live = review_set() + [comment("qa", 80, result="blocked")]
+        api = self._api()
+        api.request.side_effect = lambda path, data=None: pull(1) if path == "pulls/1" else {}
+        api.pages.side_effect = lambda path: [pull(1)] if path.startswith("pulls?") else list(live)
+        # Ordinary later comment replaces a queued marker event; still sees blocker.
+        replacement = self._issue_event(body="ordinary later comment")
+        self.assertEqual(gate.affected_heads(api, "issue_comment", replacement), [HEAD])
+        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/1"), 0)
+        self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
+        # A later edit invalidates recognizable proof, regardless of earlier pass.
+        live[-1] = dict(comment("qa", 81), updated_at="2026-12-15T00:01:00Z")
+        replacement = self._issue_event(action="edited", body="ordinary edit")
+        self.assertEqual(gate.affected_heads(api, "issue_comment", replacement), [HEAD])
+        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/2"), 0)
+        self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
+        # Deletion removes the blocker from visible comments, including old-pass
+        # fallback as documented; this is not a permanent revocation ledger.
+        live.pop()
+        replacement = self._issue_event(action="deleted", body="ordinary deletion")
+        self.assertEqual(gate.affected_heads(api, "issue_comment", replacement), [HEAD])
+        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/3"), 0)
+        self.assertEqual(self._writes(api)[-1][1]["state"], "success")
+
+    def test_independent_synchronize_events_preserve_all_three_heads_despite_delayed_comments(self):
+        final = "c" * 40
+        api = Mock()
+        api.request.return_value = pull(1, final)
+        for before, after in ((HEAD, OLD), (OLD, final)):
+            event = {"number": 1, "action": "synchronize", "before": before,
+                     "pull_request": pull(1, after)}
+            self.assertEqual(gate.affected_heads(api, "pull_request_target", event),
+                             sorted({before, after, final}))
+        self.assertEqual(gate.affected_heads(api, "issue_comment", self._issue_event()),
+                         [final])
+        api.request.return_value = pull(1, final, state="closed")
+        event = {"number": 1, "action": "closed", "pull_request": pull(1, final, state="closed")}
+        self.assertEqual(gate.affected_heads(api, "pull_request_target", event), [final])
+        self.assertEqual(gate.affected_heads(api, "issue_comment", self._issue_event()), [])
+        api.pages.return_value = []
+        self.assertEqual(gate.run(api, final, "https://example.test/run/4"), 0)
+        self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
+
+    def test_replacement_shared_head_still_checks_other_open_pr_and_fails_closed(self):
+        api = self._api(candidate=pull(2))
+        self.assertEqual(gate.affected_heads(api, "issue_comment", self._issue_event()), [HEAD])
+        self.assertEqual(gate.run(api, HEAD, "https://example.test/run/5"), 0)
+        api.pages.assert_any_call("issues/2/comments")
+        self.assertEqual(self._writes(api)[-1][1]["state"], "failure")
+        api.pages.side_effect = RuntimeError("API unavailable")
+        with self.assertRaises(RuntimeError):
+            gate.run(api, HEAD, "https://example.test/run/6")
+        self.assertEqual(self._writes(api)[-1][1]["state"], "error")
+
+    def test_workflow_groups_only_eligible_comments_and_keeps_sha_lock(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/agent-role-review.yml").read_text()
+        # Static expression contract, not an emulation of Actions concurrency.
+        group = workflow.split("\nconcurrency:\n", 1)[1].split("\npermissions:", 1)[0].split()
+        self.assertEqual(" ".join(group),
+            "group: >- ${{ github.repository == 'JensKapitza/SimpleOffice4Me' && "
+            "github.ref == 'refs/heads/main' && github.event_name == 'issue_comment' && "
+            "github.event.issue.pull_request && github.event.comment.user.id == 1228189 && "
+            "format('role-reviews-comment-pr-{0}', github.event.issue.number) || "
+            "format('role-reviews-uncoalesced-{0}', github.run_id) }} cancel-in-progress: false")
+        selector = workflow.split("  select-heads:\n", 1)[1].split("    runs-on:", 1)[0]
+        self.assertIn("github.event.issue.pull_request", selector)
+        self.assertIn("github.event.comment.user.id == 1228189", selector)
+        self.assertNotIn("comment.body", selector)
+        self.assertIn("types: [created, edited, deleted]", workflow)
+        self.assertIn("types: [opened, reopened, synchronize, ready_for_review, edited, closed]", workflow)
+        self.assertIn("group: role-reviews-head-${{ matrix.head }}\n      cancel-in-progress: false", workflow)
+        self.assertEqual(2, workflow.count("ref: ${{ github.workflow_sha }}"))
+        self.assertEqual(2, workflow.count("persist-credentials: false"))
 
     def test_comment_pagination_does_not_discard_pages_or_ignore_scan_limit(self):
         api = gate.Github("synthetic-no-network")
