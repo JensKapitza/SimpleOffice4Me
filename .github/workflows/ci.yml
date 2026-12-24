@@ -104,8 +104,8 @@ jobs:
             tests.test_simpleoffice_file_structures tests.test_simpleoffice_file_csv tests.test_simpleoffice_file_pcm \
             tests.test_simpleoffice_file_sqlite tests.test_simpleoffice_file_tiff tests.test_simpleoffice_file_perf \
             tests.test_simpleoffice_file_stl tests.test_simpleoffice_file_ply tests.test_simpleoffice_file_hybrid
-          python -m unittest -v tests.test_phase_archive tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline
-          node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
+          python -m unittest -v tests.test_phase_archive tests.test_phasegrid_codec tests.test_phasegrid_documents tests.test_phasegrid_logger tests.test_phasegrid_canvas tests.test_phasegrid_canvas_offline tests.test_phase_archive_stream tests.test_phase_archive_large_http tests.test_phase_archive_language
+          node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs tests/test_phase_archive_stream_offline.cjs
           node --test tests/documents_bulk_frontend.test.cjs
           node --test tests/inventory_intake_js.test.cjs
           node --test tests/camera_capture.test.cjs tests/finance_scan_camera_form.test.cjs tests/finance_scan_live_camera.test.cjs
@@ -466,7 +466,7 @@ jobs:
       - name: Verify PhaseGrid archives in offline Chromium
         env:
           SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
-        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_large_measured_archive_downloads_in_browser_and_reopens_offline
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_large_measured_archive_downloads_in_browser_and_reopens_offline tests.test_phase_archive_large_http.LargePhaseArchiveHttpTests.test_large_measured_raw_archive_downloads_and_reopens_in_actual_offline_browser
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

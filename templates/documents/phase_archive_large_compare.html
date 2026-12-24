@@ -1,0 +1,32 @@
+{% extends "layout.html" %}
+{% block title %}PhaseGrid · SimpleOffice4Me{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main class="container-xl py-4" id="main-content">
+  <h1 class="h3">{{ 'PhaseGrid comparison' if g.language == 'en' else 'PhaseGrid-Vergleich' }}</h1>
+  <p class="text-break">{{ info.filename }}</p>
+  <div class="alert alert-info" role="status">
+    {{ 'For single files over 16 MiB and up to 150 MiB the server uses RAW in the same PhaseGrid format. This preserves the original bytes with checksums, but does not compress them. No other methods or competitors were measured for this file.' if g.language == 'en' else 'Bei Einzeldateien über 16 MiB bis 150 MiB verwendet der Server RAW im selben PhaseGrid-Format. Die Originaldaten bleiben mit Prüfsummen erhalten, werden aber nicht komprimiert. Andere Verfahren oder Konkurrenzformate wurden für diese Datei nicht gemessen.' }}
+  </div>
+  <dl class="row">
+    <dt class="col-sm-4">Original</dt><dd class="col-sm-8">{{ info.original_size }} Byte</dd>
+    <dt class="col-sm-4">{{ 'Final archive' if g.language == 'en' else 'Abschlussgröße' }}</dt><dd class="col-sm-8" id="phase-archive-size">{{ info.archive_size }} Byte</dd>
+    <dt class="col-sm-4">{{ 'Archive overhead' if g.language == 'en' else 'Archiv-Overhead' }}</dt><dd class="col-sm-8">{{ info.archive_size - info.original_size }} Byte</dd>
+    <dt class="col-sm-4">{{ 'Method' if g.language == 'en' else 'Verfahren' }}</dt><dd class="col-sm-8">PhaseGrid · RAW ({{ 'no compression' if g.language == 'en' else 'keine Kompression' }})</dd>
+    <dt class="col-sm-4">{{ 'Staging and verification' if g.language == 'en' else 'Bereitstellung und Prüfung' }}</dt><dd class="col-sm-8">{{ '%.2f'|format(milliseconds) }} ms</dd>
+    <dt class="col-sm-4">{{ 'Original SHA-256' if g.language == 'en' else 'Original-SHA-256' }}</dt><dd class="col-sm-8 text-break"><code>{{ info.original_sha256 }}</code></dd>
+    <dt class="col-sm-4">{{ 'Archive SHA-256' if g.language == 'en' else 'Archiv-SHA-256' }}</dt><dd class="col-sm-8 text-break"><code>{{ info.archive_sha256 }}</code></dd>
+  </dl>
+  <p>{{ 'The original is smaller and can be downloaded directly. Choose the measured archive only if you need the PhaseGrid container.' if g.language == 'en' else 'Das Original ist kleiner und kann direkt heruntergeladen werden. Wähle das gemessene Archiv nur, wenn du den PhaseGrid-Container benötigst.' }}</p>
+  <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-primary" href="{{ url_for('documents.transfer_download', document_id=document_id) }}">{{ 'Download original' if g.language == 'en' else 'Original herunterladen' }}</a>
+    <form method="post" action="{{ url_for('documents.phasegrid_download_measured', document_id=document_id) }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="archive_sha256" value="{{ info.archive_sha256 }}">
+      <input type="hidden" name="format" value="unified">
+      <button class="btn btn-outline-primary" type="submit">{{ 'Download measured PhaseGrid archive' if g.language == 'en' else 'Gemessenes PhaseGrid-Archiv herunterladen' }}</button>
+    </form>
+    <a class="btn btn-outline-secondary" href="{{ url_for('documents.phase_archive_decoder') }}">{{ 'Download offline decoder' if g.language == 'en' else 'Offline-Entpacker herunterladen' }}</a>
+  </div>
+</main>
+{% endblock %}
