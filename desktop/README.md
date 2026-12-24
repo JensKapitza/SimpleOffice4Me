@@ -123,3 +123,24 @@ ist damit kein Laufzeiterfolg nachgewiesen.
 `node --test tests/desktop_start_smoke.test.cjs` prüft den Testtreiber mit
 Positiv-/Negativfällen und echten Node-Kindprozessen/Inspector-Verbindungen.
 Diese Tests sind ausdrücklich kein Windows-Electron-Paketnachweis.
+
+## Kamera und Mikrofon unter macOS
+
+Die App fragt macOS erst beim Start einer lokalen Aufnahme oder eines Scans
+nach dem jeweils benötigten Gerät. Bildschirmfreigabe bleibt separat. Das
+DMG-Smoke prüft die Zwecktexte und bei aktivem Hardened Runtime die beiden
+Geräte-Entitlements in der installierbaren App, öffnet aber keinen
+Systemdialog und nutzt keine reale Kamera. Wird die Hauptseite während der
+Anfrage neu geladen oder der Renderer beendet, muss die Aufnahme auf der
+neuen Seite erneut angefordert werden. Die macOS-Systemfreigabe selbst wird
+nicht widerrufen. Wurde der Zugriff abgelehnt,
+kannst du ihn unter Systemeinstellungen → Datenschutz & Sicherheit →
+Mikrofon bzw. Kamera für SimpleOffice4Me erlauben und die App neu starten.
+
+Nach einem erkannten Absturz des Browserfensters kannst du die lokale Startseite
+auf Wunsch einmal neu öffnen. Nicht gespeicherte Eingaben werden nicht
+wiederhergestellt; eine Absturzschleife wird nicht automatisch neu geladen.
+Andere Abstürze sind damit nicht automatisch erklärt. Für die Eingrenzung
+helfen macOS-Version, Intel/Apple Silicon, die Aktion unmittelbar vor dem
+Absturz und, sofern vorhanden, der SimpleOffice4Me-Absturzbericht aus
+„Konsole“ → „Absturzberichte“. Keine privaten Pfade oder Nutzdaten mitsenden.

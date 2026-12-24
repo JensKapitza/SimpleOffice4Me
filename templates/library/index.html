@@ -32,7 +32,7 @@
   {% endif %}
 
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
-  {% if captured_item %}<div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" aria-live="polite"><span>Buch <strong>#{{ captured_item.display_id }} · {{ captured_item.name }}</strong> ist im Inventar gespeichert und {{ captured_item.library_location_path }} zugeordnet.</span><a class="btn btn-sm btn-success" href="{{ url_for('inventory.item_detail', object_id=captured_item.object_id) }}">Inventareintrag öffnen</a></div>{% endif %}
+  {% if captured_item %}<div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2" role="status" aria-live="polite"><span>Buch <strong>#{{ captured_item.display_id }} · <span translate="no">{{ captured_item.name }}</span></strong> ist im Inventar gespeichert und {{ captured_item.library_location_path }} zugeordnet.</span><a class="btn btn-sm btn-success" href="{{ url_for('inventory.item_detail', object_id=captured_item.object_id) }}">Inventareintrag öffnen</a></div>{% endif %}
   {% if duplicate_suggestions %}
   <div class="alert alert-info" role="status" aria-live="polite">
     <strong>{{ 'Possible duplicates' if g.language == 'en' else 'Mögliche Dubletten' }} ({{ 'proposal only, nothing changed' if g.language == 'en' else 'nur Vorschlag, nichts geändert' }}):</strong>
@@ -125,7 +125,7 @@
       <div class="row g-2 align-items-end">
         <div class="col-md-6"><label class="form-label" for="bulk-location">Aktives Regal</label><select class="form-select form-select-lg" id="bulk-location"><option value="">– Regal auswählen –</option>{% for location in locations %}<option value="{{ location.location_id }}" data-code="{{ location.code }}" {% if selected_location == location.location_id %}selected{% endif %}>{{ location.name }} · {{ location.code }}</option>{% endfor %}</select></div>
         <div class="col-md-4"><label class="form-label" for="location-scan-code">Regalcode scannen</label><input class="form-control form-control-lg" id="location-scan-code" data-resolve-url="{{ url_for('library.resolve_location') }}" autocomplete="off" placeholder="LIB-L…"></div>
-        <div class="col-md-2 d-grid"><button type="button" class="btn btn-outline-primary btn-lg" data-scan-target="location-scan-code"><i class="fa-solid fa-camera" aria-hidden="true"></i><span class="visually-hidden">Regalcode scannen</span></button></div>
+        <div class="col-md-2 d-grid"><button type="button" class="btn btn-outline-primary btn-lg" data-scan-target="location-scan-code">{{ 'Scan shelf code' if g.language == 'en' else 'Regalcode scannen' }}</button></div>
         <div class="col-md-9"><label class="form-label" for="bulk-book-code">Nächstes Buch</label><input class="form-control form-control-lg" id="bulk-book-code" autocomplete="off" inputmode="text" placeholder="ISBN/Barcode scannen"></div>
         <div class="col-md-3 d-grid"><button type="button" class="btn btn-primary btn-lg" id="bulk-scan-book">Scannen</button></div>
       </div>
@@ -215,10 +215,14 @@
         <div class="table-responsive"><table class="table table-sm mb-0">
           <thead><tr><th scope="col">Auswahl</th><th scope="col">Nr.</th><th scope="col">Buch</th><th scope="col">Standort</th><th scope="col">Aktion</th></tr></thead>
           <tbody>{% for book in books %}<tr>
-            <td><input class="form-check-input" type="checkbox" name="object_id" value="{{ book.object_id }}" aria-label="{{ book.name }} für Etikett oder Export auswählen"></td>
+            <td><label class="mb-0">
+              <input class="form-check-input" type="checkbox" name="object_id" value="{{ book.object_id }}"
+                     aria-labelledby="book-select-title-{{ loop.index }} book-select-action-{{ loop.index }}">
+              <span class="visually-hidden"><span id="book-select-title-{{ loop.index }}" translate="no">{{ book.name }}</span> <span id="book-select-action-{{ loop.index }}">{{ 'select for label or export' if en else 'für Etikett oder Export auswählen' }}</span></span>
+            </label></td>
             <td><a href="{{ url_for('inventory.item_detail', object_id=book.object_id) }}">#{{ book.display_id }}</a></td>
             <td>
-              {% call disclosure(book.name, lazy=true) %}
+              {% call disclosure(book.name, lazy=true, original_label=true) %}
                 {% for key, label in book_fields %}
                 {% set value = book.fields.get(key) or (book.fields.get('publication_year') if key == 'year' else '') %}
                 {% if value %}<p class="mb-1" data-record-field="{{ key }}">{{ label }}: {{ value }}</p>{% endif %}
@@ -236,7 +240,7 @@
               <div class="small text-secondary">{{ book.fields.get('authors','') }} · {{ book.identifier }}</div>
             </td>
             <td>{{ book.library_location_path or 'nicht zugeordnet' }}{% if book.library_location.code %}<br><code>{{ book.library_location.code }}</code>{% endif %}</td>
-            <td><div class="d-flex gap-1"><button class="btn btn-sm btn-outline-secondary create-book-copy" type="button" data-url="{{ url_for('library.create_book_copy', object_id=book.object_id) }}" data-title="{{ book.name }}" title="Weiteres Exemplar derselben Ausgabe anlegen"><i class="fa-solid fa-copy" aria-hidden="true"></i><span class="visually-hidden">Weiteres Exemplar derselben Ausgabe von {{ book.name }} anlegen</span></button><button class="btn btn-sm btn-outline-secondary create-book-edition" type="button" data-url="{{ url_for('library.create_book_edition', object_id=book.object_id) }}" data-title="{{ book.name }}" title="Neue Ausgabe anlegen"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span class="visually-hidden">Neue Ausgabe von {{ book.name }} anlegen</span></button></div></td>
+            <td><div class="d-flex flex-wrap gap-1"><button class="btn btn-sm btn-outline-secondary create-book-copy" type="button" data-url="{{ url_for('library.create_book_copy', object_id=book.object_id) }}" data-title="{{ book.name }}" aria-label="{{ 'Add another copy' if g.language == 'en' else 'Weiteres Exemplar' }}: {{ book.name }}">{{ 'Add another copy' if g.language == 'en' else 'Weiteres Exemplar' }}</button><button class="btn btn-sm btn-outline-secondary create-book-edition" type="button" data-url="{{ url_for('library.create_book_edition', object_id=book.object_id) }}" data-title="{{ book.name }}" aria-label="{{ 'Add edition' if g.language == 'en' else 'Neue Ausgabe' }}: {{ book.name }}">{{ 'Add edition' if g.language == 'en' else 'Neue Ausgabe' }}</button></div></td>
           </tr>{% else %}<tr><td colspan="5" class="text-secondary">Noch keine Bücher gefunden.</td></tr>{% endfor %}</tbody>
         </table></div>
         <div class="p-2 d-flex flex-wrap gap-2 align-items-center">

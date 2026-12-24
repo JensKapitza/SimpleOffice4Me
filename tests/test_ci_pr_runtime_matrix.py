@@ -1,4 +1,4 @@
-"""Guard the blocking pull-request checks for supported Python runtimes."""
+"""Guard the blocking stable CI check and the separate experimental runtime."""
 from pathlib import Path
 import re
 import unittest
@@ -10,19 +10,36 @@ ROOT = Path(__file__).resolve().parents[1]
 class PullRequestRuntimeMatrixTests(unittest.TestCase):
     def setUp(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        match = re.search(r"(?ms)^  pr-regression:\n(.*?)(?=^  \w[\w-]*:|\Z)", workflow)
-        self.assertIsNotNone(match, "PR regression job is missing")
-        self.job = match.group(1)
+        self.job = self.workflow_job(workflow, "pr-regression")
+        self.full_job = self.workflow_job(workflow, "tests")
 
-    def test_both_stable_runtimes_are_blocking_on_pull_requests(self):
+    def workflow_job(self, workflow, name):
+        match = re.search(rf"(?ms)^  {name}:\n(.*?)(?=^  \w[\w-]*:|\Z)", workflow)
+        self.assertIsNotNone(match, f"{name} job is missing")
+        return match.group(1)
+
+    def test_python_314_is_the_only_blocking_pull_request_runtime(self):
         self.assertIn("if: github.event_name == 'pull_request'", self.job)
         self.assertRegex(self.job, r"(?m)^      fail-fast: false$")
-        self.assertRegex(self.job, r"(?m)^        python-version: \['3\.11', '3\.14'\]$")
+        self.assertRegex(self.job, r"(?m)^        python-version: \['3\.14'\]$")
         self.assertNotIn("continue-on-error:", self.job)
         self.assertIn("name: PR regression (Python ${{ matrix.python-version }})", self.job)
         self.assertIn("python-version: ${{ matrix.python-version }}", self.job)
 
-    def test_datalogger_regressions_run_on_both_runtimes(self):
+    def test_full_ci_keeps_314_blocking_and_315_experimental(self):
+        self.assertIn("if: github.event_name != 'pull_request'", self.full_job)
+        self.assertIn("name: Python ${{ matrix.python-version }} (${{ matrix.runtime }})", self.full_job)
+        self.assertIn("continue-on-error: ${{ matrix.runtime == 'experimental' }}", self.full_job)
+        self.assertEqual(
+            re.findall(
+                r'(?m)^          - \{python-version: "([^"]+)", os: ubuntu-24\.04, runtime: ([^}]+)\}$',
+                self.full_job,
+            ),
+            [("3.14", "stable"), ("3.15", "experimental")],
+        )
+        self.assertIn("python -m unittest discover -s tests -v", self.full_job)
+
+    def test_datalogger_regressions_remain_enabled(self):
         step = re.search(r"(?m)^      - name: Run data logger regressions\n(.*)$", self.job)
         self.assertIsNotNone(step, "Sensor regression step is missing")
         self.assertIn("run: python -m unittest -v tests.test_datalogger "
@@ -41,7 +58,7 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
         self.assertIn("python tools/check_project_policy.py .", self.job)
         self.assertIn("python -m compileall -q app tools", self.job)
 
-    def test_onvif_regressions_run_on_both_runtimes(self):
+    def test_onvif_regressions_remain_enabled(self):
         step = re.search(
             r"(?ms)^      - name: Verify offline ONVIF setup export and camera TLS handling\n"
             r"(.*?)(?=^      - |\Z)", self.job)
@@ -51,7 +68,7 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
             "tests.test_onvif_setup_http", "tests.test_onvif_setup_plan", "tests.test_onvif_media_probe",
         ])
 
-    def test_osm_download_regressions_run_on_both_runtimes(self):
+    def test_osm_download_regressions_remain_enabled(self):
         step = re.search(
             r"(?ms)^      - name: Verify Geofabrik download and resumption\n"
             r"(.*?)(?=^      - |\Z)", self.job)
@@ -61,7 +78,7 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
             "tests.test_osm_redirect_vendor", "tests.test_osm_resume_range", "tests.test_osm_resume_identity",
         ])
 
-    def test_library_catalog_import_regressions_run_on_both_runtimes(self):
+    def test_library_catalog_import_regressions_remain_enabled(self):
         step = re.search(
             r"(?ms)^      - name: Verify library catalog import identity and confirmation\n"
             r"(.*?)(?=^      - |\Z)", self.job)

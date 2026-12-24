@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from browser_artifacts import make_html_snapshot_writer, slug
 from layout_checks import check_readable_layout
@@ -31,6 +31,9 @@ from page_crawl import (
     browser_page_candidate,
     canonical_browser_url,
     discover_links,
+    font_awesome_asset,
+    font_awesome_network_failure,
+    font_awesome_stylesheet,
     install_navigation_observer,
     load_route_inventory,
     same_primary_origin,
@@ -56,6 +59,7 @@ PEER_B_DOCKER_URL = os.environ.get(
 ).rstrip("/")
 PEER_A_TOKEN = os.environ.get("BROWSER_PEER_A_TOKEN", "browser-peer-a-not-a-secret")
 PEER_B_TOKEN = os.environ.get("BROWSER_PEER_B_TOKEN", "browser-peer-b-not-a-secret")
+FONT_AWESOME_OFF = os.environ.get("BROWSER_FONT_AWESOME_OFF", "0") == "1"
 SCOPE = os.environ.get("BROWSER_SCREENSHOT_SCOPE", "all-pages").strip().lower()
 ROUTE_INVENTORY_PATH = Path(os.environ.get("BROWSER_ROUTE_INVENTORY", "test-results/browser/route-inventory.json"))
 MAX_PAGES = max(1, int(os.environ.get("BROWSER_MAX_PAGES", "2500")))
@@ -115,6 +119,12 @@ def main() -> int:
         "base_url": BASE_URL,
         "peer_base_url": PEER_BASE_URL,
         "scope": SCOPE,
+        "font_awesome_off": FONT_AWESOME_OFF,
+        "font_awesome_css_replaced": 0,
+        "font_awesome_network_expectation": "positive-interception" if FONT_AWESOME_OFF else "zero-requests",
+        "font_awesome_vendor_request_count": 0,
+        "primary_browser_request_count": 0,
+        "font_awesome_vendor_paths": [],
         "max_pages": MAX_PAGES,
         "max_query_variants_per_path": MAX_QUERY_VARIANTS_PER_PATH,
         "crawl_skipped_query_variants": 0,
@@ -141,6 +151,22 @@ def main() -> int:
     failures: list[str] = summary["failures"]  # type: ignore[assignment]
     pages: list[dict[str, object]] = summary["pages"]  # type: ignore[assignment]
 
+
+    css_replaced = 0
+    observed_requests = 0
+    vendor_requests: list[str] = []
+
+    def record_request(request) -> None:
+        nonlocal observed_requests
+        observed_requests += 1
+        if font_awesome_asset(request.url, BASE_URL):
+            vendor_requests.append(urlparse(request.url).path)
+
+    def replace_font_awesome_css(route) -> None:
+        nonlocal css_replaced
+        css_replaced += 1
+        route.fulfill(status=200, content_type="text/css", body="")
+
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -149,7 +175,11 @@ def main() -> int:
                 locale="de-DE",
                 timezone_id="Europe/Berlin",
                 reduced_motion="reduce",
+                service_workers="block" if FONT_AWESOME_OFF else "allow",
             )
+            context.on("request", record_request)
+            if FONT_AWESOME_OFF:
+                context.route(lambda url: font_awesome_stylesheet(url, BASE_URL), replace_font_awesome_css)
             install_navigation_observer(context)
             page = context.new_page()
             page.set_default_timeout(20_000)
@@ -264,6 +294,189 @@ def main() -> int:
                     langform.get_by_role("button", name=button_text, exact=True).press("Enter")
                 if page.url != current_view or page.locator("html").get_attribute("lang") != code:
                     raise AssertionError("Language switch did not reload the same URL with the selected language")
+
+            activity_id = os.environ.get("BROWSER_ACTIVITY_FIXTURE_ID", "")
+            if activity_id:
+                activity_url = f"{BASE_URL}/documents/projects/{activity_id}/activity"
+                page.set_viewport_size({"width": 320, "height": 700})
+                page.goto(activity_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(activity_url)
+                for title, label in (("Browser fixture issue", "Issue"), ("Browser fixture wiki", "Wiki")):
+                    row = page.locator(".project-activity-row").filter(has_text=title)
+                    expect(row.locator("[data-activity-kind]")).to_be_visible()
+                    expect(row.locator("[data-activity-kind]")).to_have_text(label)
+                    expect(row.get_by_role("link", name="Öffnen")).to_be_visible()
+                write_html_snapshot(page, "Project activity fixture", "fixture", summary, failures)
+                frontier.enqueue({"href": activity_url, "label": "Project activity fixture", "source": "fixture"})
+
+                details_url = f"{BASE_URL}/documents/projects/{activity_id}"
+                page.goto(details_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(details_url)
+                for section_id, label in (("akte", "Projektakte"), ("abrechnung", "Zeitgruppen")):
+                    section = page.locator(f"details#{section_id}")
+                    toggle = section.locator("summary")
+                    expect(toggle).to_contain_text(label)
+                    expect(toggle).to_have_css("display", "list-item")
+                    assert not section.evaluate("node => node.open")
+                    toggle.focus()
+                    page.keyboard.press("Enter")
+                    assert section.evaluate("node => node.open")
+                    expect(toggle).to_be_focused()
+                    page.keyboard.press("Space")
+                    assert not section.evaluate("node => node.open")
+                write_html_snapshot(page, "Project native disclosures", "fixture", summary, failures)
+                frontier.enqueue({"href": details_url, "label": "Project native disclosures", "source": "fixture"})
+
+            floorplan_id = os.environ.get("BROWSER_FLOORPLAN_FIXTURE_ID", "")
+            if floorplan_id:
+                # The disposable Site Visit fixture also renders linked QR labels.
+                # Configure the same allowed loopback origin through the regular admin form.
+                fixture_origin = urlparse(BASE_URL)
+                if (fixture_origin.hostname not in {"127.0.0.1", "localhost", "::1"}
+                        or fixture_origin.scheme not in {"http", "https"} or fixture_origin.path):
+                    raise AssertionError("The floor-plan fixture must use a loopback origin")
+                settings_url = f"{BASE_URL}/admin/federation/peer-discovery"
+                page.goto(settings_url, wait_until="domcontentloaded")
+                validate_same_origin_target(base_url=BASE_URL, target_url=page.url)
+                network_form = page.locator('#network-settings form[action="/admin/federation/network/settings"]')
+                validate_same_origin_target(
+                    base_url=BASE_URL, target_url=network_form.evaluate("form => form.action"),
+                )
+                server_url = network_form.locator('[name="server_public_url"]')
+                server_url.fill(BASE_URL)
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    network_form.locator('button[type="submit"]').press("Enter")
+                expect(server_url).to_have_value(BASE_URL)
+
+                floorplan_url = f"{BASE_URL}/site-visits/{floorplan_id}"
+                page.set_viewport_size({"width": 320, "height": 700})
+                page.goto(floorplan_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(floorplan_url)
+                for name, kind in (("Fixture router", "Router"), ("Fixture host", "Server"),
+                                   ("Fixture equipment", "Gerät")):
+                    pin = page.get_by_role("button", name=f"{kind}: {name}", exact=True)
+                    expect(pin.locator(".site-map-asset-kind")).to_have_text(kind)
+                    expect(pin.locator(".site-map-asset-kind")).to_be_visible()
+                server_pin = page.get_by_role("button", name="Server: Fixture host", exact=True)
+                server_pin.press("Enter")
+                expect(page.locator("[data-asset-marker].is-selected")).to_have_attribute(
+                    "data-asset-marker", server_pin.get_attribute("data-asset-marker"),
+                )
+                expect(server_pin.locator(".site-map-asset-name")).to_be_visible()
+                expect(page).to_have_url(floorplan_url)
+                expect(page.get_by_role("button", name="Barcode scannen", exact=True)).to_be_visible()
+                asset_id = server_pin.get_attribute("data-asset-marker")
+                qr = page.request.get(f"{floorplan_url}/labels/{asset_id}.svg")
+                expect(qr).to_be_ok()
+                assert qr.headers.get("content-type", "").split(";", 1)[0] == "image/svg+xml"
+                write_html_snapshot(page, "Site visit floor plan fixture", "fixture", summary, failures)
+                frontier.enqueue({"href": floorplan_url, "label": "Site visit floor plan fixture", "source": "fixture"})
+
+            # A paused language change must not submit or clear an unsaved receipt.
+            page.set_viewport_size({"width": 390, "height": 844})
+            receipt_url = f"{BASE_URL}/documents/accounting/receipts?language-guard-smoke=1"
+            page.goto(receipt_url, wait_until="load")
+            receipt_file = page.locator("#receipt-file")
+            receipt_file.set_input_files({
+                "name": "language-guard.txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
+            })
+            gross = page.locator("#gross")
+            gross.fill("24.90")
+            toggle = page.locator('button[aria-controls="main-navigation"]')
+            toggle.press("Enter")
+            langform = page.locator("form[data-interface-language-change]")
+            langform.locator('select[name="language"]').select_option("en")
+            guard_posts = []
+
+            def record_guard_post(req):
+                if req.method == "POST":
+                    guard_posts.append(req.url)
+
+            page.on("request", record_guard_post)
+            try:
+                langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+                langform.locator("[data-interface-language-pending]").wait_for(state="visible")
+                if (guard_posts or page.url != receipt_url or page.locator("html").get_attribute("lang") != "de"
+                        or gross.input_value() != "24.90"
+                        or receipt_file.evaluate("element => element.files[0]?.name") != "language-guard.txt"):
+                    raise AssertionError("Blocked language change posted or changed an unsaved receipt")
+            finally:
+                page.remove_listener("request", record_guard_post)
+
+            # Discard only the synthetic edit and prove the clean retry stays on the page.
+            receipt_file.evaluate("element => element.form.reset()")
+            expect(receipt_file.locator("xpath=ancestor::form[1]")).not_to_have_attribute("data-so-dirty", "1")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+            if page.url != receipt_url or page.locator("html").get_attribute("lang") != "en":
+                raise AssertionError("Clean mobile retry did not retain the receipt URL and filter")
+            page.locator('button[aria-controls="main-navigation"]').press("Enter")
+            langform.locator('select[name="language"]').select_option("de")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Apply", exact=True).press("Enter")
+            if page.locator("html").get_attribute("lang") != "de":
+                raise AssertionError("Mobile smoke could not restore the synthetic account language")
+            # Keep the actual language POST pending while typing into a different form.
+            page.goto(receipt_url, wait_until="load")
+            toggle.press("Enter")
+            langform.locator('select[name="language"]').select_option("en")
+            language_url = f"{BASE_URL}/documents/settings/language"
+            delayed_posts = []
+
+            def hold_language_change(route):
+                # The browser has sent the POST but cannot receive the 204 until fulfill.
+                response = route.fetch()
+                try:
+                    if response.status != 204:
+                        raise AssertionError(f"Unexpected language response: {response.status}")
+                    receipt_file.set_input_files({
+                        "name": "language-response-guard.txt", "mimeType": "text/plain", "buffer": b"synthetic receipt",
+                    })
+                    gross.fill("42.90")
+                    expect(receipt_file.locator("xpath=ancestor::form[1]")).to_have_attribute("data-so-dirty", "1")
+                finally:
+                    route.fulfill(response=response)
+
+            def record_delayed_post(req):
+                if req.method == "POST":
+                    delayed_posts.append(req.url)
+
+            page.on("request", record_delayed_post)
+            page.route(language_url, hold_language_change)
+            try:
+                with page.expect_response(
+                    lambda response: response.url == language_url and response.request.method == "POST"
+                ) as delivered:
+                    langform.get_by_role("button", name="Übernehmen", exact=True).press("Enter")
+                if delivered.value.status != 204:
+                    raise AssertionError("Browser did not receive the real successful language response")
+                saved = langform.locator("[data-interface-language-saved-with-edits]")
+                expect(saved).to_be_visible()
+                expect(saved).to_contain_text("Sprache gespeichert")
+                expect(langform).not_to_have_attribute("aria-busy", "true")
+                if delayed_posts != [language_url]:
+                    raise AssertionError(f"Expected exactly one language POST, observed {len(delayed_posts)} POSTs")
+                expect(page).to_have_url(receipt_url)
+                expect(page.locator("html")).to_have_attribute("lang", "de")
+                expect(gross).to_have_value("42.90")
+                if receipt_file.evaluate("element => element.files[0]?.name") != "language-response-guard.txt":
+                    raise AssertionError("The delayed language response did not preserve the synthetic attachment")
+            finally:
+                page.unroute(language_url, hold_language_change)
+                page.remove_listener("request", record_delayed_post)
+
+            # Discard the synthetic edits only, then use the saved preference on reload.
+            receipt_file.evaluate("element => element.form.reset()")
+            expect(receipt_file.locator("xpath=ancestor::form[1]")).not_to_have_attribute("data-so-dirty", "1")
+            page.reload(wait_until="domcontentloaded")
+            if page.url != receipt_url or page.locator("html").get_attribute("lang") != "en":
+                raise AssertionError("The successful language change was not retained")
+            toggle.press("Enter")
+            langform.locator('select[name="language"]').select_option("de")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                langform.get_by_role("button", name="Apply", exact=True).press("Enter")
+            page.set_viewport_size({"width": 1440, "height": 1000})
+            page.goto(current_view, wait_until="domcontentloaded")
 
             run_mcp_smoke(page, output_dir=OUTPUT_DIR, run_id=RUN_ID, checks=summary["mcp_ui"]["checks"])
             run_litellm_smoke(page, output_dir=OUTPUT_DIR, checks=summary.setdefault("litellm_ui", {"checks": []})["checks"])
@@ -467,6 +680,18 @@ def main() -> int:
 
     except Exception as exc:
         failures.append(f"Fataler Browser-Testfehler: {type(exc).__name__}: {exc}")
+
+    summary["font_awesome_css_replaced"] = css_replaced
+    summary["font_awesome_vendor_request_count"] = len(vendor_requests)
+    summary["primary_browser_request_count"] = observed_requests
+    if not observed_requests:
+        failures.append("Keine Browser-Anfragen erfasst; der Vendor-Netztest ist ungültig.")
+    summary["font_awesome_vendor_paths"] = sorted(set(vendor_requests))
+    network_failure = font_awesome_network_failure(
+        legacy_off=FONT_AWESOME_OFF, requested=len(vendor_requests), replaced=css_replaced,
+    )
+    if network_failure:
+        failures.append(network_failure)
 
     update_route_coverage(summary)
     if SCOPE == "all-pages":

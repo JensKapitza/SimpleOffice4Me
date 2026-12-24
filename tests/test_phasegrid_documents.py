@@ -557,8 +557,11 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         decoder_link = BeautifulSoup(listing.data, "html.parser").select_one("div.container-xl.pt-2 > a")
         self.assertIsNotNone(decoder_link)
         self.assertEqual("/documents/phasegrid/download/unified-offline.html", decoder_link["href"])
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "en"
         helper = self.client.get(decoder_link["href"])
         self.assertEqual(200, helper.status_code)
+        self.assertEqual("en", BeautifulSoup(helper.data, "html.parser").html["lang"])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             (root / "helper.html").write_bytes(helper.data)
@@ -595,7 +598,9 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                     self.assertEqual(original, downloaded.value.suggested_filename)
                     self.assertEqual(contents, downloaded.value.path().read_bytes())
                 picker.set_input_files(str(root / "broken.phasegrid"))
-                expect(page.locator("#canvas-state")).to_contain_text("beschädigtes Archiv")
+                expect(page.locator("#canvas-state")).to_have_text(
+                    "Invalid or damaged archive. No files were exported."
+                )
                 expect(links).to_have_count(0)
                 self.assertEqual([], network)
 

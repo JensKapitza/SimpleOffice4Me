@@ -2,6 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 {% set en = g.language == 'en' %}
+{% from 'finance/_scan_amount.html' import scan_decimal %}
 {% set labels = {
   'folio': 'Page marker' if en else 'Seitenmarke',
   'identity': 'Account / statement identifier' if en else 'Konto / Auszugskennung',
@@ -22,7 +23,9 @@
       'busy': 'The local reader is busy or unavailable.' if en else 'Lokale Analyse gerade belegt oder nicht verfügbar.',
       'invalid': 'Choose a PDF and a page number from 1 to 100.' if en else 'Wähle ein PDF und eine Seitenzahl von 1 bis 100.',
       'changed': 'This archived PDF was replaced. Review the current file before trying again.' if en else 'Das archivierte PDF wurde ersetzt. Prüfe die aktuelle Datei, bevor du es erneut analysierst.',
-      'large': 'The PDF is too large.' if en else 'Das PDF überschreitet das Größenlimit.',
+      'invalid_photo': 'Choose a JPEG photo for the single-page preview.' if en else 'Wähle ein JPEG-Foto für die einseitige Vorschau.',
+      'large': 'The file is too large.' if en else 'Die Datei überschreitet das Größenlimit.',
+      'photo_large': 'The photo is too large for this preview. Take a lower-resolution photo or use a PDF.' if en else 'Das Foto ist zu groß für die Vorschau. Nimm es mit kleinerer Auflösung auf oder verwende ein PDF.',
       'unreadable': 'This page could not be analysed.' if en else 'Diese Seite konnte nicht analysiert werden.',
     } %}
     <div class="alert alert-warning" role="alert">{{ errors.get(error, errors.unreadable) }}</div>
@@ -55,6 +58,28 @@
     {% endif %}
     <div class="col-md-3 align-self-end"><button class="btn btn-primary" type="submit">{{ 'Suggest areas' if en else 'Bereiche vorschlagen' }}</button></div>
   </form>
+  {% if not archive %}
+    <section class="border rounded p-3 mb-4" aria-labelledby="scan-camera-title">
+      <h2 class="h5" id="scan-camera-title">{{ 'Take a photo of one page' if en else 'Eine Seite fotografieren' }}</h2>
+      <p class="small">{{ 'Preview only. The photo is not added to your archive and no transactions are created.' if en else 'Nur Vorschau. Das Foto wird nicht archiviert, und es entstehen keine Buchungen.' }}</p>
+      <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <label id="scan-camera-label" for="scan-camera-photo" class="form-label">{{ 'JPEG photo' if en else 'JPEG-Foto' }}</label>
+        <input id="scan-camera-photo" type="file" name="photo" accept="image/jpeg" capture="environment" class="form-control mb-2" required>
+        <button id="scan-camera-open" class="btn btn-outline-primary" type="button" hidden>{{ 'Open camera' if en else 'Kamera öffnen' }}</button>
+        <canvas id="scan-camera-image" class="img-fluid rounded my-2" style="max-height:16rem;width:auto" role="img" aria-label="{{ 'Selected statement photo' if en else 'Ausgewähltes Kontoauszugfoto' }}" hidden></canvas>
+        <button id="scan-camera-preview" class="btn btn-primary" type="submit">{{ 'Analyse photo' if en else 'Foto analysieren' }}</button>
+        <p id="scan-camera-status" class="small text-secondary mt-2 mb-0" role="status"
+           data-max-bytes="{{ photo_max_bytes }}" data-max-pixels="{{ photo_max_pixels }}"
+           data-too-large="{{ 'Take a lower-resolution photo or use a PDF.' if en else 'Nimm ein Foto mit kleinerer Auflösung auf oder verwende ein PDF.' }}"
+           data-unreadable="{{ 'The photo could not be opened.' if en else 'Das Foto konnte nicht geöffnet werden.' }}"></p>
+      </form>
+    </section>
+    <script defer src="{{ url_for('static', filename='js/finance_scan_camera.js') }}"></script>
+  {% endif %}
+  {% if result and photo_source %}
+    <p class="alert alert-info" role="status" aria-live="polite">{{ 'Source: photo · one page · preview only' if en else 'Quelle: Foto · eine Seite · nur Vorschau' }}</p>
+  {% endif %}
   {% if folders and not result %}
   <section class="mb-4" aria-labelledby="scan-profile-list">
     <h2 class="h5" id="scan-profile-list">{{ 'Saved intake folder templates' if en else 'Gespeicherte Eingangsordner-Vorlagen' }}</h2>
@@ -118,7 +143,7 @@
         {% for role, value in archive_structured.balances.items() %}
           <dt>{{ ('Opening balance (as printed)' if en else 'Anfangssaldo (laut Auszug)') if role == 'opening' else ('Closing balance (as printed)' if en else 'Endsaldo (laut Auszug)') }}</dt>
           <dd>{% if value %}
-            {{ value.cents }} {{ 'cents' if en else 'Cent' }}{% if value.currency %} · {{ value.currency }}{% endif %}
+            {{ scan_decimal(value.cents, en) }}{% if value.currency %} {{ value.currency }}{% endif %}
             · {{ ('PDF text' if en else 'PDF-Text') if value.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}
             · {{ 'page' if en else 'Seite' }} {{ value.page }}, {{ 'line' if en else 'Zeile' }} {{ value.line }}
             {% if value.source == 'local_ocr' %} · {{ 'Check against the scan' if en else 'Am Scan prüfen' }}{% endif %}
@@ -146,8 +171,8 @@
           <th scope="col">{{ 'No.' if en else 'Nr.' }}</th>
           <th scope="col">{{ 'Counterparty / account' if en else 'Gegenpartei / Konto' }}</th>
           <th scope="col">{{ 'Purpose' if en else 'Verwendungszweck' }}</th>
-          <th scope="col">{{ 'Amount in cents' if en else 'Betrag in Cent' }}</th>
-          {% if archive_structured.shows_balance %}<th scope="col">{{ 'Running balance in cents' if en else 'Laufender Saldo in Cent' }}</th>{% endif %}
+          <th scope="col">{{ 'Amount' if en else 'Betrag' }}</th>
+          {% if archive_structured.shows_balance %}<th scope="col">{{ 'Running balance' if en else 'Laufender Saldo' }}</th>{% endif %}
           <th scope="col">{{ 'Source / lines' if en else 'Quelle / Zeilen' }}</th>
         </tr></thead>
         <tbody>
@@ -157,8 +182,8 @@
             <td>{{ line.cells.get('number', '–') }}</td>
             <td class="text-break">{{ line.cells.get('counterparty', '–') }} / {{ line.cells.get('counterparty_account', '–') }}</td>
             <td class="text-break">{{ line.cells.get('purpose', line.cells.get('party_and_purpose', '–')) }}</td>
-            <td>{{ line.amount if line.amount is not none else '–' }}</td>
-            {% if archive_structured.shows_balance %}<td>{{ line.balance if line.balance is not none else '–' }}</td>{% endif %}
+            <td>{{ scan_decimal(line.amount, en) }}</td>
+            {% if archive_structured.shows_balance %}<td>{{ scan_decimal(line.balance, en) }}</td>{% endif %}
             <td>{{ ('PDF text' if en else 'PDF-Text') if line.source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }} · {{ line.page }} / {{ line.lines | join(', ') }}
               {% if line.warnings %}
                 <ul class="mb-0 ps-3 text-danger" aria-label="{{ 'Review notes' if en else 'Prüfhinweise' }}">

@@ -50,6 +50,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 update
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends patchelf
           patchelf --version
+      - name: Install checked host build helpers for cryptography
+        if: matrix.package == 'cryptography'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes --only-binary=:all: \
+            -r requirements-ci-android-cryptography-host.txt
+          python -c 'from cffi import FFI; FFI()'
       - name: Attempt Android ARM64 wheel build
         env:
           CIBW_PLATFORM: android
@@ -149,6 +157,12 @@ jobs:
               export CIBW_ENVIRONMENT_ANDROID="ARGON2_CFFI_USE_SSE2=0"
             fi
             if [[ "$PACKAGE_NAME" == cryptography ]]; then
+              # The Android crossenv reports Android even though it runs on
+              # the host. Maturin separately probes a real runner interpreter
+              # and reads the target CPython ABI from PYO3_CROSS_LIB_DIR.
+              maturin_host_python="$(python -c 'import platform, sys; assert platform.system() == "Linux"; print(sys.executable)')"
+              export CIBW_CONFIG_SETTINGS_ANDROID="build-args=\"--target aarch64-linux-android --interpreter $maturin_host_python\""
+              export CIBW_REPAIR_WHEEL_COMMAND_ANDROID="bash '$GITHUB_WORKSPACE/tools/repair_android_cryptography_wheel.sh' '{wheel}' '{dest_dir}' '{ldpaths}' '$maturin_host_python'"
               # cibuildwheel exposes the Android CPython headers under
               # prefix/include/python3.14. Rust's cc crate reads the target-
               # specific CFLAGS variable, not the general CFLAGS setting.
@@ -248,7 +262,14 @@ jobs:
             exit 1
           fi
           extension="${extensions[0]}"
-          patchelf --add-needed libpython3.14.so "$extension"
+          LC_ALL=C readelf -h "$extension" | grep -Eq 'Machine:[[:space:]]+AArch64[[:space:]]*$'
+          if ! patchelf --print-needed "$extension" | grep -Fxq libpython3.14.so; then
+            patchelf --add-needed libpython3.14.so "$extension"
+          fi
+          if patchelf --print-needed "$extension" | grep -Fxq libpython3.so; then
+            echo "Unexpected unversioned Python dependency after Android repair" >&2
+            exit 1
+          fi
           readelf -d "$extension" | grep -F 'Shared library: [libpython3.14.so]'
           rm "$wheel_file"
           wheel_root="$(find unpacked-wheel -mindepth 1 -maxdepth 1 -type d -print -quit)"

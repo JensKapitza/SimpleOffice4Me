@@ -4,7 +4,12 @@
 <main id="main-content" class="container-xl py-4">
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
     <div><h1 class="h2 mb-1">{{ 'Finances' if g.language == 'en' else 'Finanzen' }}</h1><p class="text-secondary mb-0">{{ 'Manage accounts and bank bookings centrally. Bank imports do not change existing bookings.' if g.language == 'en' else 'Konten und Bankbuchungen zentral verwalten. Bankimporte verändern vorhandene Buchungen nicht.' }}</p></div>
-    <a class="btn btn-outline-secondary" href="{{ url_for('contact_audit.euer.overview') }}"><i class="fas fa-calculator me-1" aria-hidden="true"></i>EÜR</a>
+    <div class="d-flex flex-wrap gap-2">
+      <a class="btn btn-outline-secondary" data-finance-account-jump href="#finance-accounts-heading">{{ 'Bank accounts and bookings' if g.language == 'en' else 'Bankkonten und Buchungen' }}</a>
+      <a class="btn btn-outline-secondary" href="{{ url_for('.source_profiles_view') }}">{{ 'Accounts and sources' if g.language == 'en' else 'Konten und Quellen' }}</a>
+      <a class="btn btn-outline-secondary" href="{{ url_for('.amazon_purchase_preview') }}">{{ 'Amazon purchase preview' if g.language == 'en' else 'Amazon-Einkäufe prüfen' }}</a>
+      <a class="btn btn-outline-secondary" href="{{ url_for('contact_audit.euer.overview') }}"><i class="fas fa-calculator me-1" aria-hidden="true"></i>EÜR</a>
+    </div>
   </div>
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
   {% if mapping_hints %}
@@ -231,13 +236,35 @@
     </div>
   </section>
 
-  <section class="card mb-4"><div class="card-header d-flex justify-content-between align-items-center"><strong>{{ 'Accounts' if g.language == 'en' else 'Konten' }}</strong><span class="badge text-bg-secondary">{{ accounts|length }}</span></div>
-    <div class="list-group list-group-flush">{% for account in accounts %}<a class="list-group-item list-group-item-action {% if account.account_id == selected_account_id %}active{% endif %}" href="{{ url_for('.index', account_id=account.account_id) }}"><div class="d-flex justify-content-between gap-3"><span><strong>{{ account.name }}</strong><br><small>{{ account.institution or account.kind }}{% if account.iban %} · {{ account.iban[:4] }}…{{ account.iban[-4:] }}{% endif %}</small></span><span>{{ account.currency }}</span></div></a>{% else %}<div class="list-group-item text-secondary">{{ 'No account created yet. An import with IBAN can only be assigned after creating one, or later after the bank account discovery.' if g.language == 'en' else 'Noch kein Konto angelegt. Ein Import mit IBAN kann erst nach dem Anlegen bzw. später nach der Bank-Kontodiscovery zugeordnet werden.' }}</div>{% endfor %}</div>
+  <section class="card mb-4"><div class="card-header d-flex justify-content-between align-items-center"><h2 class="h6 mb-0" id="finance-accounts-heading" tabindex="-1">{{ 'Accounts' if g.language == 'en' else 'Konten' }}</h2><span class="badge text-bg-secondary">{{ accounts|length }}</span></div>
+    <div class="list-group list-group-flush" id="finance-accounts">
+      {% for account in accounts %}
+      <div class="list-group-item d-flex flex-wrap justify-content-between align-items-center gap-2{% if account.account_id == selected_account_id %} list-group-item-primary{% endif %}">
+        <a class="text-reset text-break" href="{{ url_for('.index', account_id=account.account_id) }}"{% if account.account_id == selected_account_id %} aria-current="true"{% endif %}>
+          <strong id="finance-account-name-{{ loop.index }}">{{ account.name }}</strong><br>
+          <small>{{ account.institution or account.kind }}{% if account.iban %} · {{ account.iban[:4] }}…{{ account.iban[-4:] }}{% endif %} · {{ account.currency }}</small>
+        </a>
+        {% set period = statement_period_summaries.get(account.account_id, {}) %}
+        <div class="small text-secondary text-break" data-finance-statement-period>
+          {% if period.state == 'known' %}
+            {{ 'Latest known import period' if g.language == 'en' else 'Letzter bekannter Importzeitraum' }}:
+            {{ period.period_start }} – {{ period.period_end }}
+          {% elif not period or period.state == 'unknown' %}
+            {{ 'Import period unknown' if g.language == 'en' else 'Importzeitraum unbekannt' }}
+          {% else %}
+            {{ 'No statement import recorded' if g.language == 'en' else 'Kein Auszugsimport erfasst' }}
+          {% endif %}
+        </div>
+        <a class="btn btn-sm btn-outline-primary"
+           href="{{ url_for('.index', account_id=account.account_id, show_statements='1', _anchor='statement-imports-heading') }}"
+           aria-describedby="finance-account-name-{{ loop.index }}">{{ 'Statements' if g.language == 'en' else 'Auszüge' }}</a>
+      </div>
+      {% else %}<div class="list-group-item text-secondary">{{ 'No account created yet. An import with IBAN can only be assigned after creating one, or later after the bank account discovery.' if g.language == 'en' else 'Noch kein Konto angelegt. Ein Import mit IBAN kann erst nach dem Anlegen bzw. später nach der Bank-Kontodiscovery zugeordnet werden.' }}</div>{% endfor %}</div>
   </section>
 
   {% if selected_account_id %}
-  <details class="card mb-4" id="statement-imports"{% if booking_view.batch %} open{% endif %}>
-    <summary class="card-header">{{ 'Statement imports for this account' if g.language == 'en' else 'Auszugsimporte für dieses Konto' }}</summary>
+  <details class="card mb-4" id="statement-imports"{% if show_statement_imports or booking_view.batch %} open{% endif %}>
+    <summary class="card-header" id="statement-imports-heading">{{ 'Statement imports for this account' if g.language == 'en' else 'Auszugsimporte für dieses Konto' }}</summary>
     <div class="card-body">
       {% if statement_imports %}<p class="small text-secondary">{{ 'Up to 25 recent imports. Only bookings saved for the first time in each import are shown. The source name is not an original download.' if g.language == 'en' else 'Bis zu 25 letzte Importe. Angezeigt werden nur Buchungen, die in diesem Import erstmals gespeichert wurden. Der Quellenname ist kein Link zur Originaldatei.' }}</p>{% endif %}
       <ul class="list-group list-group-flush">
@@ -246,7 +273,7 @@
           <strong class="text-break" id="statement-import-name-{{ loop.index }}"><span class="visually-hidden">{{ loop.index }}. </span>{{ batch.source_name or ('Import without filename' if g.language == 'en' else 'Import ohne Dateinamen') }}</strong>
           <div class="small">{{ batch.period_start or '–' }} – {{ batch.period_end or '–' }}
             · {{ batch.row_count }} {{ 'source rows' if g.language == 'en' else 'Quellzeilen' }}</div>
-          <a href="{{ url_for('.index', account_id=selected_account_id, booking_import=batch.batch_id, _anchor='bank-bookings') }}"
+          <a href="{{ url_for('.index', account_id=selected_account_id, booking_import=batch.batch_id, booking_from=booking_view.start or none, booking_to=booking_view.end or none, _anchor='bank-bookings') }}"
              aria-describedby="statement-import-name-{{ loop.index }}"
              {% if booking_view.batch and booking_view.batch.batch_id == batch.batch_id %}aria-current="true"{% endif %}>{{ 'Show new bookings from this import' if g.language == 'en' else 'Neue Buchungen aus diesem Import anzeigen' }}</a>
         </li>
@@ -287,7 +314,16 @@
                   <dt>{{ 'Purpose / bank reference' if g.language == 'en' else 'Verwendungszweck / Bankreferenz' }}</dt>
                   <dd>{% if row.purpose or row.bank_transaction_id %}<span translate="no">{{ row.purpose or row.bank_transaction_id }}</span>{% else %}{{ 'No description' if g.language == 'en' else 'Keine Beschreibung' }}{% endif %}</dd>
                   <dt>{{ 'Value date' if g.language == 'en' else 'Wertstellung' }}</dt>
-                  <dd class="mb-0">{{ row.value_date or '—' }}</dd>
+                  <dd>{{ row.value_date or '—' }}</dd>
+                  <dt>{{ 'Origin' if g.language == 'en' else 'Quelle' }}</dt>
+                  {% set origin, origin_name = booking_origins.get(row.transaction_id, ('', '')) %}
+                  <dd class="mb-0" data-booking-origin>
+                    {% if origin == 'fints' %}{{ 'Digital bank retrieval (FinTS)' if g.language == 'en' else 'Digitaler Bankabruf (FinTS)' }}
+                    {% elif origin %}
+                      {{ 'File import' if g.language == 'en' else 'Dateiimport' }}{% if origin != 'file' %} ({{ origin|upper }}){% endif %}
+                      {% if origin_name %} · <span translate="no">{{ origin_name }}</span>{% endif %}
+                    {% else %}{{ 'Origin not recorded' if g.language == 'en' else 'Quelle nicht hinterlegt' }}{% endif %}
+                  </dd>
                 </dl>
               </details></td><td>{% if row.duplicate_state == 'distinct' %}<span class="badge text-bg-success">{{ 'distinct' if g.language == 'en' else 'eindeutig' }}</span>{% else %}<span class="badge text-bg-warning">{{ row.duplicate_state }}</span>{% endif %}</td><td class="text-end"><div class="fw-semibold {% if row.amount_cents > 0 %}text-success{% else %}text-danger{% endif %}">{{ '%.2f'|format(row.amount_cents / 100) }} {{ row.currency }}</div><a class="btn btn-sm btn-outline-primary mt-1" aria-describedby="{{ context }}-position {{ context }}-party {{ context }}-date" href="{{ url_for('.transaction_matches', transaction_id=row.transaction_id, booking_from=booking_view.start or none, booking_to=booking_view.end or none, booking_import=booking_view.batch.batch_id if booking_view.batch else none, booking_page=booking_view.page if booking_view.start or booking_view.end or booking_view.batch or booking_view.page > 1 else none) }}">{{ 'Assign' if g.language == 'en' else 'Zuordnen' }}</a></td></tr>{% else %}<tr><td colspan="4" class="text-secondary">{% if booking_view.batch %}{{ 'No bookings first saved in this import match this view.' if g.language == 'en' else 'Keine in diesem Import neu gespeicherten Buchungen für diese Auswahl.' }}{% else %}{{ 'No bookings for these filters or on this page.' if g.language == 'en' else 'Keine Buchungen für diese Auswahl oder auf dieser Seite.' }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
     {% if not booking_view.invalid and (booking_view.page > 1 or booking_view.more) %}

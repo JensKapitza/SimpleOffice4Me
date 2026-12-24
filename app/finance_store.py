@@ -30,6 +30,7 @@ def _now() -> int:
     return int(time.time())
 
 
+BANK_BOOKING_PAGE_SIZE = 100
 FINTS_CHALLENGE_TTL_SECONDS = 5 * 60
 MAX_ACTIVE_FINTS_CHALLENGES_PER_USER = 3
 MAX_ACTIVE_FINTS_CHALLENGES = 100
@@ -455,6 +456,41 @@ class FinanceStore:
         if not row: raise ValueError("bank transaction not found")
         return dict(row)
 
+    def statement_period_summaries(self, actor: str) -> dict[str, dict[str, str]]:
+        """Latest known recorded import interval for each own active account.
+
+        Import intervals may reflect dates on imported rows, not continuous bank
+        coverage or a balance. No import and an undated import are distinct.
+        """
+        with self._db() as db:
+            rows = db.execute("""
+                WITH ranked AS (
+                    SELECT a.account_id, b.batch_id, b.period_start, b.period_end,
+                           CASE WHEN b.period_start <> '' AND b.period_end <> ''
+                                     AND b.period_start <= b.period_end THEN 1 ELSE 0 END AS known,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY a.account_id
+                               ORDER BY CASE WHEN b.period_start <> '' AND b.period_end <> ''
+                                                  AND b.period_start <= b.period_end THEN 1 ELSE 0 END DESC,
+                                        b.period_end DESC, b.period_start DESC,
+                                        b.imported_at DESC, b.batch_id DESC
+                           ) AS rank
+                    FROM finance_account a
+                    LEFT JOIN finance_import_batch b ON b.account_id=a.account_id
+                    WHERE a.owner=? AND a.active=1
+                )
+                SELECT account_id, batch_id, period_start, period_end, known
+                FROM ranked WHERE rank=1
+            """, (self._actor(actor),)).fetchall()
+        return {
+            row["account_id"]: {
+                "state": "known" if row["known"] else ("unknown" if row["batch_id"] else "none"),
+                "period_start": row["period_start"] if row["known"] else "",
+                "period_end": row["period_end"] if row["known"] else "",
+            }
+            for row in rows
+        }
+
     def statement_imports(self, account_id: str, actor: str, *, batch_id: str = "") -> list[dict[str, Any]]:
         """List bounded import metadata, never file paths or contents."""
         with self._db() as db:
@@ -466,6 +502,29 @@ class FinanceStore:
                 ORDER BY b.imported_at DESC, b.batch_id DESC LIMIT 25
             """, (self._actor(actor), account_id, batch_id, batch_id)).fetchall()
         return [dict(row) for row in rows]
+
+    def booking_import_origins(self, account_id: str, actor: str, batch_ids: set[str]) -> dict[str, dict[str, Any]]:
+        """Read only the import references present on the current booking page."""
+        if not batch_ids:
+            return {}
+        if len(batch_ids) > BANK_BOOKING_PAGE_SIZE:
+            raise ValueError("too many booking import references")
+        # A fixed number of bound variables makes the read bounded independently of input.
+        values = (*sorted(batch_ids), *([""] * (BANK_BOOKING_PAGE_SIZE - len(batch_ids))))
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT b.batch_id, b.source_type, b.source_name
+                   FROM finance_import_batch b JOIN finance_account a ON a.account_id=b.account_id
+                   WHERE a.owner=? AND a.active=1 AND b.account_id=? AND b.batch_id IN (
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                   )""",
+                (self._actor(actor), account_id, *values),
+            ).fetchall()
+        return {row["batch_id"]: dict(row) for row in rows}
 
     def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500, offset: int = 0,
                           booking_from: str = "", booking_to: str = "",
