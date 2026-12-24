@@ -335,17 +335,30 @@ class AdminFinanceBatch13cTest(unittest.TestCase):
         with patch("app.companion_agent.platform_name", return_value="android"), patch(
             "app.remote_admin._linux_preset_host", return_value=False
         ):
-            en_body = self._get("/admin/remote", "en")
-            self.assertIn("Open local services and peers", en_body)
-            self.assertIn("This Android instance is running.", en_body)
-            self.assertNotIn("Published applications", en_body)
-            self.assertNotIn('id="remote-app-executable"', en_body)
-            de_body = self._get("/admin/remote", "de")
-            self.assertIn("Lokale Dienste und Gegenstellen öffnen", de_body)
-            self.assertIn("Diese Android-Instanz läuft.", de_body)
-            self.assertNotIn("Open local services and peers", de_body)
-            self.assertNotIn("Veröffentlichte Anwendungen", de_body)
-            self.assertNotIn('id="remote-app-executable"', de_body)
+            from bs4 import BeautifulSoup
+            for lang, label, clock_note, launch_note, status in (
+                ("en", "Open local services", "For peers with the appropriate permission, only the time can be checked.",
+                 "Remote application launch is not available here yet.", "This Android instance is running."),
+                ("de", "Lokale Dienste öffnen", "Bei entsprechend freigegebenen Gegenstellen lässt sich nur die Uhrzeit prüfen.",
+                 "Remote-Anwendungen lassen sich hier noch nicht starten.", "Diese Android-Instanz läuft."),
+            ):
+                with self.subTest(lang=lang):
+                    body = self._get("/admin/remote", lang)
+                    document = BeautifulSoup(body, "html.parser")
+                    link = document.select_one("a[data-android-local-catalog]")
+                    self.assertEqual(label, link.get_text(strip=True))
+                    self.assertEqual("/remote/apps?agent=local", link["href"])
+                    self.assertIn(clock_note, body)
+                    self.assertIn(launch_note, body)
+                    self.assertIn(status, body)
+                    self.assertNotIn("Open local services and peers", body)
+                    self.assertNotIn("Lokale Dienste und Gegenstellen öffnen", body)
+                    self.assertNotIn("Published applications", body)
+                    self.assertNotIn("Veröffentlichte Anwendungen", body)
+                    self.assertNotIn('id="remote-app-executable"', body)
+                    local = self._get(link["href"], lang)
+                    self.assertIn("data-local-clock", local)
+                    self.assertNotIn('action="/remote/apps/peer-clock"', local)
 
     def test_audio_output(self) -> None:
         en_body = self._get("/admin/mini-services/audio/ui", "en")
