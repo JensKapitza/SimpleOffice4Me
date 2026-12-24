@@ -62,6 +62,56 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         return self.client.post(self.url, data={"sample": (io.BytesIO(data), "Muster.pdf"), "page": page},
                                 headers={"X-CSRF-Token": "m" * 40} if csrf else {})
 
+    def test_live_camera_header_only_for_authorized_rendered_upload_preview(self):
+        from app.document_store import DocumentStore
+        from app.finance_scan_sample import ScanSample
+        from tests.finance_scan_fixtures import sample_pdf
+        from PIL import Image
+
+        def check(response, status, camera):
+            self.assertEqual(status, response.status_code)
+            policy = response.headers["Permissions-Policy"]
+            self.assertTrue(policy.startswith(f"camera={camera},"), policy)
+            self.assertIn("microphone=()", policy)
+            self.assertIn("display-capture=()", policy)
+
+        check(app.test_client().get(self.url), 302, "()")
+        check(self.client.get(self.url), 200, "(self)")
+        check(self.submit(b"invalid"), 400, "()")
+        with io.BytesIO() as data:
+            Image.new("RGB", (20, 20), "white").save(data, format="JPEG")
+            photo = data.getvalue()
+        with patch("app.finance_scan_sample.render_scan_photo", return_value=ScanSample(1, "", 20, 20, (), ())):
+            check(self.client.post(self.url, data={"photo": (io.BytesIO(photo), "synthetic.jpg")},
+                                   headers={"X-CSRF-Token": "m" * 40}), 200, "(self)")
+        saved = DocumentStore(self.root).import_upload(io.BytesIO(sample_pdf()), "synthetic.pdf", "scan-user")
+        archive_url = f"{self.url}/from-document/{saved['document_id']}"
+        check(self.client.get(archive_url), 200, "()")
+        check(self.client.get("/documents/business/bookkeeping/finances"), 200, "()")
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        check(self.client.get(self.url), 403, "()")
+
+    def test_camera_policy_remains_denied_when_session_changes_during_render(self):
+        from app.finance_scan_upload_web import render_template
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+
+        def render_then_revoke(*args, **kwargs):
+            result = render_template(*args, **kwargs)
+            db.get_db().execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+            db.get_db().commit()
+            return result
+
+        with patch("app.finance_scan_upload_web.render_template", side_effect=render_then_revoke):
+            response = self.client.get(self.url)
+        self.assertEqual(403, response.status_code)
+        self.assertIn("camera=()", response.headers["Permissions-Policy"])
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(b"scan-camera-photo", response.data)
+
     def test_requires_login_and_csrf_protection(self):
         self.assertEqual(app.test_client().get(self.url).status_code, 302)
         with patch("app.finance_scan_sample.render_scan_sample") as sample:
