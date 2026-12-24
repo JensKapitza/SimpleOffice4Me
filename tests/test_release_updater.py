@@ -79,6 +79,91 @@ class ReleaseUpdaterTest(unittest.TestCase):
             self.assertEqual("stable", (root / "app" / "stable.py").read_text(encoding="utf-8"))
             self.assertFalse((root / "app" / "new.py").exists())
 
+    def test_metadata_finalization_failure_preserves_previous_installation(self):
+        for failure in ("write", "replace"):
+            for existing in (True, False):
+                with self.subTest(failure=failure, existing=existing), tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp) / "install"
+                    root.mkdir()
+                    (root / "app").mkdir()
+                    (root / "app" / "stable.py").write_text("stable", encoding="utf-8")
+                    (root / "pyproject.toml").write_text('[project]\nversion="1.0.0"\n', encoding="utf-8")
+                    (root / "instance").mkdir()
+                    (root / "instance" / "private.txt").write_text("keep", encoding="utf-8")
+                    marker = root / ".simpleoffice-release.json"
+                    old_marker = b'{"revision":"old"}\n'
+                    if existing:
+                        marker.write_bytes(old_marker)
+                    archive = Path(temp) / "update.zip"
+                    _archive(archive, {"pyproject.toml": '[project]\nversion="2.0.0"\n',
+                                       "app/new.py": "new", "new.sh": "new"})
+                    original_write = Path.write_text
+                    original_replace = Path.replace
+
+                    def write(path, *args, **kwargs):
+                        if failure == "write" and path.name == ".simpleoffice-release.json.tmp":
+                            raise OSError("marker write failed")
+                        return original_write(path, *args, **kwargs)
+
+                    def replace(path, target):
+                        if failure == "replace" and Path(target) == marker:
+                            raise OSError("marker replace failed")
+                        return original_replace(path, target)
+
+                    with patch.object(Path, "write_text", write), patch.object(Path, "replace", replace):
+                        with self.assertRaisesRegex(OSError, "marker .* failed"):
+                            apply_archive(root, archive, "b" * 40, "main", 1234)
+                    self.assertEqual("stable", (root / "app" / "stable.py").read_text())
+                    self.assertIn('version="1.0.0"', (root / "pyproject.toml").read_text())
+                    self.assertEqual("keep", (root / "instance" / "private.txt").read_text())
+                    self.assertFalse((root / "app" / "new.py").exists())
+                    self.assertFalse((root / "new.sh").exists())
+                    self.assertEqual(existing, marker.exists())
+                    if existing:
+                        self.assertEqual(old_marker, marker.read_bytes())
+                    self.assertFalse((root / ".simpleoffice-release.json.tmp").exists())
+
+    def test_failed_rollback_retains_recovery_backup(self):
+        for failure in ("copy", "marker"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp) / "install"
+                root.mkdir()
+                (root / "app").mkdir()
+                (root / "app" / "stable.py").write_text("stable", encoding="utf-8")
+                (root / "pyproject.toml").write_text('[project]\nversion="1.0.0"\n', encoding="utf-8")
+                marker = root / ".simpleoffice-release.json"
+                marker.write_text("old", encoding="utf-8")
+                archive = Path(temp) / "update.zip"
+                _archive(archive, {"pyproject.toml": '[project]\nversion="2.0.0"\n', "app/new.py": "new"})
+                import shutil
+                original_rename = Path.rename
+                original_replace = Path.replace
+                original_copytree = shutil.copytree
+
+                def rename(path, target):
+                    if path.name == "app" and path.parent.name == "backup":
+                        raise OSError("restore failed")
+                    return original_rename(path, target)
+
+                def replace(path, target):
+                    if failure == "marker" and Path(target) == marker:
+                        raise OSError("marker failed")
+                    return original_replace(path, target)
+
+                def copytree(source, target, *args, **kwargs):
+                    if failure == "copy" and Path(target) == root / "app":
+                        raise OSError("copy failed")
+                    return original_copytree(source, target, *args, **kwargs)
+
+                with patch.object(Path, "rename", rename), patch.object(Path, "replace", replace), \
+                        patch("tools.release_updater.shutil.copytree", side_effect=copytree):
+                    with self.assertRaisesRegex(RuntimeError, "Wiederherstellung"):
+                        apply_archive(root, archive, "b" * 40, "main", 1234)
+                preserved = list(Path(temp).glob("simpleoffice-update-*/backup/app/stable.py"))
+                self.assertEqual(1, len(preserved))
+                self.assertEqual("stable", preserved[0].read_text())
+                self.assertEqual("old", marker.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

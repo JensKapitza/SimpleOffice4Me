@@ -178,18 +178,13 @@ def _replace_one(root: Path, source: Path, backup: Path, replaced: list[str]) ->
             target.chmod(target.stat().st_mode | stat.S_IXUSR)
 
 
-def _replace(root: Path, source_root: Path, backup: Path) -> None:
-    replaced: list[str] = []
-    try:
-        for name in MANAGED_DIRS:
-            source = source_root / name
-            if source.exists():
-                _replace_one(root, source, backup, replaced)
-        for source in _top_level_files(source_root):
+def _replace(root: Path, source_root: Path, backup: Path, replaced: list[str]) -> None:
+    for name in MANAGED_DIRS:
+        source = source_root / name
+        if source.exists():
             _replace_one(root, source, backup, replaced)
-    except Exception:
-        _restore(root, backup, replaced)
-        raise
+    for source in _top_level_files(source_root):
+        _replace_one(root, source, backup, replaced)
 
 
 def _project_version(root: Path) -> str:
@@ -208,25 +203,42 @@ def apply_archive(root: Path, archive_path: Path, revision: str, branch: str, bu
     root = root.resolve()
     if is_git_install(root):
         raise ValueError("Ein Git-Klon darf nicht mit einem Quellarchiv überschrieben werden.")
-    with tempfile.TemporaryDirectory(prefix="simpleoffice-update-", dir=str(root.parent)) as temp:
-        work = Path(temp)
+    work = Path(tempfile.mkdtemp(prefix="simpleoffice-update-", dir=str(root.parent)))
+    preserve = False
+    try:
         source_root = _extract(archive_path, work / "extract")
         backup = work / "backup"
         backup.mkdir()
-        _replace(root, source_root, backup)
-    release = {
-        "schema": 1,
-        "version": _project_version(root),
-        "revision": revision,
-        "branch": branch,
-        "build_epoch": int(build_epoch),
-        "commit_count": 0,
-        "updated_at": int(time.time()),
-        "update_mode": "https-source-archive",
-    }
-    temporary = root / ".simpleoffice-release.json.tmp"
-    temporary.write_text(json.dumps(release, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    temporary.replace(root / ".simpleoffice-release.json")
+        # Prepare metadata before changing installed files; keep the program
+        # backup until the final atomic marker replacement has succeeded.
+        release = {
+            "schema": 1,
+            "version": _project_version(source_root),
+            "revision": revision,
+            "branch": branch,
+            "build_epoch": int(build_epoch),
+            "commit_count": 0,
+            "updated_at": int(time.time()),
+            "update_mode": "https-source-archive",
+        }
+        temporary = work / ".simpleoffice-release.json.tmp"
+        temporary.write_text(json.dumps(release, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        replaced: list[str] = []
+        try:
+            _replace(root, source_root, backup, replaced)
+            temporary.replace(root / ".simpleoffice-release.json")
+        except (Exception, KeyboardInterrupt):
+            try:
+                _restore(root, backup, replaced)
+            except (Exception, KeyboardInterrupt) as error:
+                # The remaining original files are needed for manual recovery.
+                # Do not clean the staging directory or report success here.
+                preserve = True
+                raise RuntimeError(f"Wiederherstellung fehlgeschlagen; Sicherung erhalten: {backup}") from error
+            raise
+    finally:
+        if not preserve:
+            shutil.rmtree(work)
     return release
 
 
