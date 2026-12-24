@@ -17,11 +17,15 @@ function element() {
 const active = {session_id: "fixture-a", status: "active", location_id: "shelf-1", recent: []};
 const json = payload => ({ok: true, json: async () => payload});
 
-function scanner() {
+function scanner(language = "de") {
   const requests = [];
+  const statusReads = [];
+  const actions = [];
+  let serverSession = active;
   let id = 0;
-  let nextAction;
+  let nextAction, nextRead;
   const bookInput = element(), bulkScanButton = element(), selected = element();
+  const recoveryButton = element(), cameraButton = element();
   const status = element(), sessionStatus = element(), history = element();
   selected.value = "shelf-1";
   selected.options = [{value: "shelf-1"}];
@@ -32,11 +36,18 @@ function scanner() {
   }};
   const fetch = (url, options) => {
     if (url === "/assign") return new Promise((resolve, reject) => requests.push({options, resolve, reject}));
+    if (url === "/session" && (!options.method || options.method === "GET")) {
+      statusReads.push({session: serverSession, options});
+      if (nextRead) { const result = nextRead; nextRead = null; return result; }
+      return Promise.resolve(json({session: serverSession}));
+    }
     const action = options.body.get("action");
+    actions.push(action);
     if (nextAction) { const result = nextAction; nextAction = null; return result; }
     return Promise.resolve(json({session: action === "finish" ? null : {...active, status: action === "pause" ? "paused" : "active"}}));
   };
-  const window = {confirm: () => true, crypto: {randomUUID: () => "scan-" + ++id}};
+  const window = {confirm: () => true, crypto: {randomUUID: () => "scan-" + ++id},
+    SimpleOfficeI18n: {text: (de, en) => language === "en" ? en : de}};
   const FormData = class extends Map { append(key, value) { this.set(key, value); } };
   const context = vm.createContext({window, fetch, FormData, document, csrf: "fixture", bookInput,
     selected, bulkScanButton, safeDom: {
@@ -46,16 +57,19 @@ function scanner() {
     }});
   vm.runInContext(readFileSync(join(__dirname, "../static/js/library_scan_session.js"), "utf8"), context);
   context.scanController = window.SimpleOfficeLibraryScanSession.create({url: "/session", csrf: "fixture",
-    location: selected, input: bookInput, scanButton: bulkScanButton, status: sessionStatus, history, buttons});
+    location: selected, input: bookInput, scanButton: bulkScanButton, status: sessionStatus, history, buttons, recoveryButton, cameraButton});
   context.scanController.accept(active);
   const template = readFileSync(join(__dirname, "../templates/library/index.html"), "utf8");
   const block = template.slice(template.indexOf("  const assignBook = async"), template.indexOf("  let stream = null, scanTimer"));
   const source = block.replace("{{ url_for('library.assign_book')|tojson }}", "'/assign'");
   vm.runInContext(source + "\n globalThis.cameraAssign = assignBook;", context);
-  return {requests, bookInput, bulkScanButton, buttons, status, sessionStatus,
+  return {requests, statusReads, actions, bookInput, bulkScanButton, buttons, status, sessionStatus, history,
+    recoveryButton, cameraButton, selected,
+    setServerSession: value => { serverSession = value; },
     enter: () => bookInput.event("keydown", {key: "Enter"}),
     camera: () => context.cameraAssign(),
-    delayAction: promise => { nextAction = promise; }};
+    delayAction: promise => { nextAction = promise; },
+    delayRead: promise => { nextRead = promise; }};
 }
 const success = {ok: true, label: "assigned-a", scan_session: {...active, assigned: 1, total: 1}};
 
@@ -139,4 +153,224 @@ test("assignment lock does not reopen scanning while a lifecycle response is pen
   await ui.buttons.resume.event("click");
   assert.equal(ui.bulkScanButton.disabled, false);
   assert.equal(ui.bookInput.value, "book-b");
+});
+
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
+  return {promise, resolve, reject};
+}
+
+const confirmedA = {...active, assigned: 1, total: 1,
+  recent: [{outcome: "assigned", display_id: "A", name: "Synthetic book A"}]};
+
+for (const action of ["pause", "finish"]) {
+  for (const timing of ["assignment-first", "action-first"]) {
+    for (const failure of ["http-503", "network-ack-lost"]) {
+      test(`lifecycle ${action} ${failure}, ${timing}: no silent stale session after confirmed A`, async t => {
+        const ui = scanner();
+        const assign = ui.camera();
+        const lifecycle = deferred();
+        ui.delayAction(lifecycle.promise);
+        const pending = ui.buttons[action].event("click");
+        ui.bookInput.value = "book-b";
+        // The server already recorded A exactly once. Failure 503 leaves a
+        // running session. In the network case, the server completed pause/
+        // finish but the browser receives no acknowledgement.
+        const authoritative = failure === "http-503" ? confirmedA
+          : action === "pause" ? {...confirmedA, status: "paused"} : null;
+        ui.setServerSession(authoritative);
+        const acknowledgeA = () => ui.requests[0].resolve(json({...success, scan_session: confirmedA}));
+        const failLifecycle = () => {
+          if (failure === "http-503") {
+            lifecycle.resolve({ok: false, status: 503,
+              json: async () => { throw new SyntaxError("Service unavailable is not JSON"); }});
+          } else {
+            lifecycle.reject(new TypeError("Failed to fetch"));
+          }
+        };
+        if (timing === "assignment-first") {
+          acknowledgeA(); await assign;
+          assert.equal(ui.bulkScanButton.disabled, true);
+          failLifecycle(); await pending;
+        } else {
+          failLifecycle(); await pending;
+          assert.equal(ui.statusReads.length, 0, "GET started before the assignment settled");
+          assert.equal(ui.bookInput.disabled, true);
+          assert.equal(ui.cameraButton.disabled, true);
+          assert.equal(Object.values(ui.buttons).every(button => button.disabled), true);
+          // While A is still pending, B cannot be sent by any input path.
+          await ui.camera();
+          assert.equal(ui.requests.length, 1);
+          acknowledgeA(); await assign;
+        }
+        // Neither A nor lifecycle mutation may be automatically replayed.
+        assert.equal(ui.requests.length, 1);
+        assert.deepEqual(ui.actions, [action]);
+        assert.equal(ui.requests[0].options.body.get("book_code"), "book-a");
+        assert.equal(ui.bookInput.value, "book-b");
+        const observation = {
+          sessionStatus: ui.sessionStatus.textContent,
+          history: ui.history.children.map(row => row.textContent),
+          scanStatus: ui.status.children,
+          inputDisabled: ui.bookInput.disabled,
+          scanDisabled: ui.bulkScanButton.disabled,
+          statusReads: ui.statusReads.length,
+        };
+        t.diagnostic(JSON.stringify(observation));
+        const locked = observation.inputDisabled && observation.scanDisabled;
+        assert.equal(ui.statusReads.length, 1, "exactly one authoritative read after both answers");
+        assert.equal(ui.statusReads[0].options.method, "GET");
+        assert.equal(ui.statusReads[0].options.cache, "no-store");
+        const recovered = ui.statusReads.length > 0;
+        // A genuine status read can reveal either active A=1, paused A=1,
+        // or a completed session, depending on the authoritative response.
+        // Without a read, it is only safe to leave scanning explicitly
+        // locked with a visible way to recover/check the unknown state.
+        if (recovered) {
+          if (authoritative === null) {
+            assert.match(observation.sessionStatus, /Keine Scan-Sitzung aktiv/);
+            assert.equal(locked, true);
+          } else {
+            assert.match(observation.sessionStatus, /1 Scans/);
+            assert.match(observation.history.join(" "), /Synthetic book A/);
+            assert.equal(locked, authoritative.status !== "active");
+          }
+        } else {
+          assert.equal(locked, true, "No authoritative reread: scanning reopened with unknown/stale session");
+          assert.match([observation.sessionStatus, ...observation.scanStatus].join(" "),
+            /[Ss]tatus.*[Pp]rüf|[Nn]euladen|[Ee]rneut|[Uu]nklar|[Uu]nbekannt/);
+          await ui.camera();
+          assert.equal(ui.requests.length, 1);
+        }
+      });
+    }
+  }
+}
+
+
+const tick = () => new Promise(resolve => setImmediate(resolve));
+for (const language of ["de", "en"]) {
+  for (const getFailure of ["503", "network", "malformed"]) {
+    test(`unavailable status read locks all controls and supports a read-only retry (${language}, ${getFailure})`, async () => {
+      const ui = scanner(language);
+      const assignment = ui.camera();
+      const lifecycle = deferred();
+      const read = deferred();
+      ui.delayAction(lifecycle.promise);
+      ui.delayRead(read.promise);
+      const pausing = ui.buttons.pause.event("click");
+      ui.bookInput.value = "book-b";
+      lifecycle.reject(new TypeError("lost lifecycle acknowledgement"));
+      await pausing;
+      assert.equal(ui.statusReads.length, 0);
+      assert.equal(ui.recoveryButton.hidden, true);
+      assert.equal(ui.bulkScanButton.disabled, true);
+      assert.equal(ui.cameraButton.disabled, true);
+      assert.equal(Object.values(ui.buttons).every(button => button.disabled), true);
+      ui.requests[0].resolve(json({...success, scan_session: confirmedA}));
+      await tick();
+      assert.equal(ui.statusReads.length, 1);
+      assert.equal(ui.recoveryButton.hidden, true);
+      assert.equal(ui.bookInput.disabled, true);
+      assert.equal(ui.selected.disabled, true);
+      await ui.recoveryButton.event("click");
+      await ui.buttons.resume.event("click");
+      await ui.camera();
+      assert.equal(ui.statusReads.length, 1);
+      assert.deepEqual(ui.actions, ["pause"]);
+      assert.equal(ui.requests.length, 1);
+      if (getFailure === "503") read.resolve({ok:false, status:503, json:async () => ({})});
+      else if (getFailure === "network") read.reject(new TypeError("no response"));
+      else read.resolve(json({session: {status:"active"}})); // Missing session identity: not authoritative.
+      await assignment;
+      assert.equal(ui.bookInput.value, "book-b");
+      assert.equal(ui.recoveryButton.hidden, false);
+      assert.equal(ui.recoveryButton.disabled, false);
+      assert.equal(ui.bulkScanButton.disabled, true);
+      assert.equal(ui.cameraButton.disabled, true);
+      assert.equal(Object.values(ui.buttons).every(button => button.disabled), true);
+      assert.match(ui.sessionStatus.textContent, language === "de"
+        ? /Sitzungsstatus unklar.*Scannen gesperrt.*Status erneut prüfen/
+        : /Session status unknown.*Scanning is locked.*check the status again/);
+
+      // Explicit GET only; double retry cannot duplicate the read or mutate.
+      const retry = deferred();
+      ui.delayRead(retry.promise);
+      const recovering = ui.recoveryButton.event("click");
+      await ui.recoveryButton.event("click");
+      assert.equal(ui.statusReads.length, 2);
+      assert.equal(ui.recoveryButton.hidden, true);
+      assert.equal(ui.cameraButton.disabled, true);
+      retry.resolve(json({session: {...confirmedA, status: "paused"}}));
+      await recovering;
+      assert.equal(ui.recoveryButton.hidden, true);
+      assert.equal(ui.bookInput.disabled, true);
+      assert.equal(ui.bulkScanButton.disabled, true);
+      assert.equal(ui.buttons.resume.hidden, false);
+      assert.equal(ui.buttons.resume.disabled, false);
+      assert.match(ui.history.children.map(row => row.textContent).join(" "), /Synthetic book A/);
+      assert.equal(ui.bookInput.value, "book-b");
+      assert.equal(ui.requests.length, 1);
+      assert.deepEqual(ui.actions, ["pause"]);
+      assert.ok(ui.statusReads.every(read => read.options.method === "GET" && !read.options.body));
+    });
+  }
+}
+
+test("denied status read cannot unlock or accept a stale body; later explicit authorized retry preserves B and uses current identity", async () => {
+  const ui = scanner("en");
+  const assignment = ui.camera();
+  const lifecycle = deferred();
+  ui.delayAction(lifecycle.promise);
+  const pausing = ui.buttons.pause.event("click");
+  ui.bookInput.value = "book-b";
+  // A denial carrying stale session-shaped JSON is not authoritative.
+  const denied = {ok: false, status: 403, json: async () => ({session: confirmedA, error: "Synthetic denial details"})};
+  ui.delayRead(Promise.resolve(denied));
+  lifecycle.reject(new TypeError("lost lifecycle acknowledgement"));
+  await pausing;
+  ui.requests[0].resolve(json({...success, scan_session: confirmedA}));
+  await assignment;
+  assert.equal(ui.statusReads.length, 1);
+  assert.match(ui.sessionStatus.textContent, /Session status unknown.*Scanning is locked/);
+  assert.doesNotMatch(ui.sessionStatus.textContent, /Synthetic denial details/);
+  assert.equal(ui.bookInput.value, "book-b");
+  assert.equal(ui.bookInput.disabled, true);
+  assert.equal(ui.cameraButton.disabled, true);
+  assert.equal(ui.recoveryButton.hidden, false);
+  for (const button of Object.values(ui.buttons)) await button.event("click");
+  await ui.camera();
+  await ui.enter();
+  assert.equal(ui.requests.length, 1);
+  assert.deepEqual(ui.actions, ["pause"]);
+  // A repeated authorization denial does not loop or replay any POST.
+  ui.delayRead(Promise.resolve(denied));
+  await ui.recoveryButton.event("click");
+  assert.equal(ui.statusReads.length, 2);
+  assert.equal(ui.recoveryButton.hidden, false);
+  assert.equal(ui.bulkScanButton.disabled, true);
+  assert.equal(ui.bookInput.value, "book-b");
+  assert.deepEqual(ui.actions, ["pause"]);
+  // Once access is restored, the server may have started a different
+  // session at the same shelf. Only the next explicit B scan can assign.
+  ui.setServerSession({...active, session_id:"fixture-current", assigned:0,total:0});
+  await ui.recoveryButton.event("click");
+  assert.equal(ui.statusReads.length, 3);
+  assert.ok(ui.statusReads.every(read => read.options.method === "GET" && !read.options.body
+    && read.options.credentials === "same-origin" && read.options.redirect === "error"));
+  assert.equal(ui.recoveryButton.hidden, true);
+  assert.equal(ui.bulkScanButton.disabled, false);
+  assert.match(ui.sessionStatus.textContent, /0 scans/);
+  assert.equal(ui.requests.length, 1);
+  assert.equal(ui.bookInput.value, "book-b");
+  const b = ui.camera();
+  assert.equal(ui.requests.length, 2);
+  assert.equal(ui.requests[1].options.body.get("scan_session_id"), "fixture-current");
+  assert.equal(ui.requests[1].options.body.get("book_code"), "book-b");
+  assert.notEqual(ui.requests[0].options.body.get("scan_id"), ui.requests[1].options.body.get("scan_id"));
+  ui.requests[1].resolve(json({...success, scan_session:{...active,session_id:"fixture-current",assigned:1,total:1}}));
+  await b;
+  assert.equal(ui.bookInput.value, "");
 });

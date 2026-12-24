@@ -120,6 +120,7 @@
         <button type="button" class="btn btn-outline-secondary" id="bulk-session-pause" hidden>Pause</button>
         <button type="button" class="btn btn-success" id="bulk-session-resume" hidden>Fortsetzen</button>
         <button type="button" class="btn btn-outline-danger" id="bulk-session-finish" hidden>Abschließen</button>
+        <button type="button" class="btn btn-outline-warning" id="bulk-session-recovery" hidden>{{ 'Check session status' if g.language == 'en' else 'Sitzungsstatus prüfen' }}</button>
         <span id="bulk-session-status" class="small text-secondary" role="status" aria-live="polite">Sitzung wird geladen…</span>
       </div>
       <div class="row g-2 align-items-end">
@@ -299,6 +300,8 @@
     location: selected,
     input: bookInput,
     scanButton: bulkScanButton,
+    cameraButton: document.querySelector('[data-scan-target="bulk-book-code"]'),
+    recoveryButton: document.getElementById('bulk-session-recovery'),
     status: document.getElementById('bulk-session-status'),
     history: document.getElementById('bulk-history'),
     buttons: {
@@ -565,7 +568,7 @@
     } catch (_) {
       status.replaceChildren(safeDom.alertNode('Netzwerkfehler. Der Sitzungsstand kann nach dem Neuladen geprüft werden.', 'alert alert-danger py-2'));
     } finally {
-      scanController.finishRequest(requestRevision);
+      await scanController.finishRequest(requestRevision);
     }
   };
   document.getElementById('bulk-scan-book')?.addEventListener('click', assignBook);
@@ -581,7 +584,9 @@
   const stopCamera = () => { scanGeneration += 1; if (scanTimer) clearInterval(scanTimer); scanTimer = null; if (stream) stream.getTracks().forEach(track => track.stop()); stream = null; const video = document.getElementById('library-camera'); if (video) video.srcObject = null; };
   modalElement?.addEventListener('hidden.bs.modal', stopCamera);
   document.querySelectorAll('[data-scan-target]').forEach(button => button.addEventListener('click', async () => {
-    scanTarget = document.getElementById(button.dataset.scanTarget); if (!scanTarget) return;
+    const target = document.getElementById(button.dataset.scanTarget); if (!target) return;
+    if (target.id === 'bulk-book-code' && !scanController?.requireActive()) return;
+    scanTarget = target;
     stopCamera();
     const generation = scanGeneration;
     getModal()?.show(); const status = document.getElementById('scanner-status');
@@ -654,6 +659,9 @@
             }
           }
           if (generation !== scanGeneration || !found.length) return;
+          if (scanTarget.id === 'bulk-book-code' && !scanController?.requireActive()) {
+            stopCamera(); getModal()?.hide(); return;
+          }
           scanTarget.value = found[0].rawValue || '';
           scanTarget.dispatchEvent(new Event('change', {bubbles: true}));
           if (isLabelScanner) {
