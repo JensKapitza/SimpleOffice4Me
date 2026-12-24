@@ -140,6 +140,7 @@ extra=()
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER:-}" == true ]]; then extra+=(--pdf-reader); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--photo-ocr); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS:-}" == true ]]; then extra+=(--content-insets); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true ]]; then extra+=(--folder-picker); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then extra+=(--acoustic-media); fi

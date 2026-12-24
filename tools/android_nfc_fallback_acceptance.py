@@ -174,12 +174,35 @@ def verify_native_photo_capture(page, serial):
     print("simpleoffice_android_native_capture_intents=pass", flush=True)
 
 
+def verify_content_insets(serial):
+    """Check actual WebView bounds on the disposable edge-to-edge emulator."""
+    device = NativeSourceDevice("adb", serial)
+    sizes = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", device.adb("shell", "wm", "size"))
+    if not sizes:
+        raise AssertionError("Android display size unavailable")
+    width, height = map(int, sizes[-1])
+    node = device.wait_node(
+        lambda element: element.get("class") == "android.webkit.WebView"
+        and element.get("package") == APP,
+        "app WebView bounds",
+    )
+    bounds = [int(value) for value in re.findall(r"\d+", node.get("bounds", ""))]
+    if len(bounds) != 4:
+        raise AssertionError("App WebView bounds unavailable")
+    left, top, right, bottom = bounds
+    assert 0 <= left < right <= width and 0 < top < bottom < height, (
+        "App content overlaps the Android system bars", bounds, (width, height)
+    )
+    print("simpleoffice_android_content_insets=pass", flush=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
     cli.add_argument("--pdf-reader", action="store_true", help="Verify the native PDF Reader and explicit download")
     cli.add_argument("--photo-ocr", action="store_true", help="Also verify bundled photo OCR offline")
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
+    cli.add_argument("--content-insets", action="store_true", help="Verify actual WebView bounds exclude system bars")
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--folder-picker", action="store_true")
     cli.add_argument("--acoustic-media", action="store_true")
@@ -209,6 +232,9 @@ def main():
         if args.photo_ocr and not args.folder_picker:
             verify_offline_photo_ocr(page)
         verify(page)
+        if args.content_insets:
+            page.evaluate("document.activeElement?.blur()")
+            verify_content_insets(serial)
         if args.pdf_reader and not args.folder_picker:
             verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
         if args.photo_capture and not args.folder_picker:

@@ -185,6 +185,7 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             java + "AndroidPdfRenderer.java": {"pdf-reader=true", "pdf-ocr=true", "needed=true"},
             java + "PdfRasterGeometry.java": {"pdf-reader=true", "pdf-ocr=true", "needed=true"},
             java + "PdfOcrRaster.java": {"pdf-ocr=true", "needed=true"},
+            java + "AndroidContentInsets.java": {"content-insets=true", "needed=true"},
             "static/js/document_reader.js": {"pdf-reader=true", "needed=true"},
             "docs/unrelated.md": set(),
         }
@@ -214,6 +215,19 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
                         cwd=root, check=True, capture_output=True, timeout=10,
                     )
                     self.assertEqual(expected, set(output.read_text(encoding="utf-8").splitlines()))
+
+    def test_edge_to_edge_android_content_has_single_root_insets_handler(self):
+        base = Path("android/apk/app/src/main/java/de/simpleoffice4me/android")
+        helper = (base / "AndroidContentInsets.java").read_text(encoding="utf-8")
+        self.assertIn("Build.VERSION.SDK_INT < 35", helper)
+        self.assertIn("WindowInsets.Type.systemBars()", helper)
+        self.assertIn("WindowInsets.Type.displayCutout()", helper)
+        self.assertIn("WindowInsets.Type.ime()", helper)
+        self.assertIn("bottomPadding(bars.bottom, keyboard.bottom)", helper)
+        for activity in ("MainActivity.java", "BootstrapActivity.java"):
+            with self.subTest(activity=activity):
+                source = (base / activity).read_text(encoding="utf-8")
+                self.assertEqual(1, source.count("AndroidContentInsets.apply(root);"))
 
     def test_native_camera_routing_changes_run_android_capture_acceptance(self):
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
