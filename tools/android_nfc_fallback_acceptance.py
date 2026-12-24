@@ -132,7 +132,7 @@ def verify(page):
 
 
 @contextmanager
-def apk_webview(serial, *, check_bootstrap=False):
+def apk_webview(serial):
     from playwright.sync_api import sync_playwright
 
     launch = _adb("shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
@@ -140,8 +140,6 @@ def apk_webview(serial, *, check_bootstrap=False):
                   serial=serial, timeout=45)
     if "Status: ok" not in launch:
         raise AssertionError("Android launcher did not start the APK")
-    if check_bootstrap:
-        verify_bootstrap_content(serial)
     port = webview_port(serial)
     try:
         with sync_playwright() as runtime:
@@ -252,27 +250,6 @@ def display_size(device):
     return tuple(map(int, sizes[-1]))
 
 
-def verify_bootstrap_content(serial):
-    """Observe the cold launch before attaching to the separate WebView Activity."""
-    device = NativeSourceDevice("adb", serial)
-    width, height = display_size(device)
-    expected = system_content_bounds(device.adb("shell", "dumpsys", "window", "displays"),
-                                     width, height, keyboard=False)
-    # The fresh APK's bootstrap status is a native TextView, not the WebView.
-    if device.classify_focus(device.adb("shell", "dumpsys", "window", "windows")) != "BootstrapActivity":
-        raise AssertionError("Cold BootstrapActivity not observed before transition")
-    node = device.wait_node(lambda n: n.get("package") == APP and n.get("class") == "android.widget.TextView",
-                            "bootstrap status", seconds=5)
-    if device.classify_focus(device.adb("shell", "dumpsys", "window", "windows")) != "BootstrapActivity":
-        raise AssertionError("BootstrapActivity transitioned before its geometry could be verified")
-    bounds = tuple(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
-    if (len(bounds) != 4 or bounds[0] != expected[0] or bounds[1] != expected[1]
-            or bounds[2] != expected[2] or not bounds[1] < bounds[3] <= expected[3]):
-        raise AssertionError(("Bootstrap status overlaps a system bar or has unexpected margins", bounds, expected))
-    print(f"Android bootstrap status bounds: {bounds}; safe rectangle={expected}", flush=True)
-    print("simpleoffice_android_bootstrap_insets=pass", flush=True)
-
-
 def verify_content_insets(page, serial):
     """Prove actual WebView geometry with bars and the real soft keyboard."""
     device = NativeSourceDevice("adb", serial)
@@ -376,7 +353,7 @@ def main():
     if args.pdf_reader:
         from tools.android_pdf_reader_acceptance import verify as verify_pdf_reader
 
-    with apk_webview(serial, check_bootstrap=args.content_insets) as page:
+    with apk_webview(serial) as page:
         if args.photo_ocr and not args.folder_picker:
             verify_offline_photo_ocr(page)
         verify(page)

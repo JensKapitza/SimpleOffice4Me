@@ -616,6 +616,7 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/BootstrapActivity.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
             'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidContentInsetsTest.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidBootstrapInsetsAcceptance.java' \
             'tools/android_nfc_fallback_acceptance.py' 'tools/run_android_nfc_fallback_acceptance.sh')"
           photo_capture_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
@@ -683,8 +684,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build contact fixture instrumentation APK for the disposable emulator
-        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
+      - name: Build contact and bootstrap fixture instrumentation APK for the disposable emulator
+        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true' || steps.nfc-fallback.outputs.content-insets == 'true'
         working-directory: android/apk
         run: |
           set -euo pipefail
@@ -716,6 +717,9 @@ jobs:
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
           if [[ "$PDF_OCR_ACCEPTANCE" == true ]]; then
             export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          fi
+          if [[ "$SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS" == true ]]; then
+            export SIMPLEOFFICE_ANDROID_BOOTSTRAP_INSETS_TEST_APK="$RUNNER_TEMP/simpleoffice-contact-preview-test.apk"
           fi
           if [[ "$CONTACT_PREVIEW_ACCEPTANCE" == true ]]; then
             python -m unittest -v tests.test_android_contact_preview_acceptance tests.test_android_contact_later_edit_acceptance

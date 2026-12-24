@@ -269,6 +269,36 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             with self.subTest(keyboard=keyboard), self.assertRaises(AssertionError):
                 system_content_bounds(dump, 1080, 2400, keyboard=keyboard)
 
+    def test_bootstrap_geometry_is_observed_before_launch_in_disposable_native_runner(self):
+        base = Path("android/apk/app/src/androidTest/java/de/simpleoffice4me/android")
+        observer = (base / "AndroidBootstrapInsetsAcceptance.java").read_text(encoding="utf-8")
+        driver = (base / "ManagedContactsProviderAcceptance.java").read_text(encoding="utf-8")
+        self.assertIn('arguments.getString("bootstrap_insets")', driver)
+        self.assertIn("AndroidBootstrapInsetsAcceptance.verify(this, result)", driver)
+        self.assertIn('result.putString("simpleoffice_android_bootstrap_insets", "pass")', driver)
+        self.assertLess(observer.index("registerActivityLifecycleCallbacks(observer)"),
+                        observer.index("target.startActivity(intent)"))
+        for check in ("onActivityPostCreated", "activity instanceof BootstrapActivity",
+                      "addOnPreDrawListener", "getRootWindowInsets()", "getCurrentWindowMetrics()",
+                      "getLocationOnScreen(location)", "safe.contains(status)", "safe.contains(progress)",
+                      "measured.await", "removeOnPreDrawListener", "return true; // Never block"):
+            self.assertIn(check, observer)
+        runner = Path("tools/run_android_nfc_fallback_acceptance.sh").read_text(encoding="utf-8")
+        native = runner.split('tadb install "$apk"', 1)[1].split('if [[ -n "$contact_preview_apk" ]]', 1)[0]
+        self.assertIn('GITHUB_ACTIONS', runner.split('pdf_ocr_apk=', 1)[0])
+        self.assertLess(native.index('-e bootstrap_insets yes'), native.index('pm clear'))
+        self.assertLess(native.index('airplane-mode enable'), native.index('-e bootstrap_insets yes'))
+        self.assertIn('"${emulator_pid:-}"', native)
+        self.assertIn('"$target" == "$avd"', native)
+        self.assertLess(native.index("newly provisioned disposable CI AVD"), native.index("pm clear"))
+        self.assertIn("simpleoffice_android_bootstrap_insets=pass", native)
+        self.assertIn("INSTRUMENTATION_CODE: -1", native)
+        workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        self.assertIn("AndroidBootstrapInsetsAcceptance.java", workflow)
+        self.assertIn("SIMPLEOFFICE_ANDROID_BOOTSTRAP_INSETS_TEST_APK", workflow)
+        self.assertIn("steps.nfc-fallback.outputs.content-insets == 'true'", workflow.split(
+            "Build contact and bootstrap fixture instrumentation APK", 1)[1].split("working-directory",1)[0])
+
     def test_native_camera_routing_changes_run_android_capture_acceptance(self):
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
         photo_gate = workflow.split('photo_capture_changed="$(git diff', 1)[1].split(')"', 1)[0]
