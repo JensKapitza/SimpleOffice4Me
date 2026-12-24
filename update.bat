@@ -5,7 +5,7 @@ cd /d "%ROOT%"
 set "UPDATER_PYTHON=%ROOT%.venv\Scripts\python.exe"
 if not exist "%UPDATER_PYTHON%" set "UPDATER_PYTHON=python"
 set "WAS_RUNNING=0"
-"%UPDATER_PYTHON%" "%ROOT%tools\service_control.py" status >nul 2>nul
+"%UPDATER_PYTHON%" "%ROOT%tools\service_control.py" status --strict >nul 2>nul
 set "SERVICE_STATUS=%ERRORLEVEL%"
 if "%SERVICE_STATUS%"=="3" goto apply_update
 if not "%SERVICE_STATUS%"=="0" (
@@ -13,8 +13,14 @@ if not "%SERVICE_STATUS%"=="0" (
   exit /b 1
 )
 set "WAS_RUNNING=1"
-call "%ROOT%stop.bat"
+call "%ROOT%stop.bat" --strict
 if errorlevel 1 exit /b %errorlevel%
+"%UPDATER_PYTHON%" "%ROOT%tools\service_control.py" status --strict >nul 2>nul
+set "SERVICE_STATUS=%ERRORLEVEL%"
+if not "%SERVICE_STATUS%"=="3" (
+  echo Update abgebrochen: Dienststopp nicht sicher bestaetigt ^(Status %SERVICE_STATUS%^). >&2
+  exit /b 1
+)
 :apply_update
 "%UPDATER_PYTHON%" "%ROOT%tools\release_updater.py" --root "%ROOT%"
 if errorlevel 1 exit /b %errorlevel%

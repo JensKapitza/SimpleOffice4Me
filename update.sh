@@ -8,11 +8,17 @@ if [ -x "$ROOT/.venv/bin/python" ]; then
 fi
 WAS_RUNNING=0
 SERVICE_STATUS=0
-"$UPDATER_PYTHON" "$ROOT/tools/service_control.py" status >/dev/null 2>&1 || SERVICE_STATUS=$?
+"$UPDATER_PYTHON" "$ROOT/tools/service_control.py" status --strict >/dev/null 2>&1 || SERVICE_STATUS=$?
 case "$SERVICE_STATUS" in
   0)
     WAS_RUNNING=1
-    "$ROOT/stop.sh"
+    "$ROOT/stop.sh" --strict
+    SERVICE_STATUS=0
+    "$UPDATER_PYTHON" "$ROOT/tools/service_control.py" status --strict >/dev/null 2>&1 || SERVICE_STATUS=$?
+    if [ "$SERVICE_STATUS" -ne 3 ]; then
+      echo "Update abgebrochen: Dienststopp nicht sicher bestätigt (Status $SERVICE_STATUS)." >&2
+      exit 1
+    fi
     ;;
   3) ;;
   *)

@@ -22,6 +22,57 @@ class ServiceControlTests(unittest.TestCase):
             with service_control.exclusive_lease(path) as third:
                 self.assertTrue(third)
 
+    def test_strict_status_keeps_uncertain_records(self):
+        for error, command in ((PermissionError("synthetic"), ""), (None, "")):
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temp, patch.object(service_control, "RUN_DIR", Path(temp)):
+                record = {"version":1,"role":"web","pid":1234,"marker":"synthetic"}
+                path = Path(temp)/"web.json"
+                path.write_text(json.dumps(record))
+                with patch.object(service_control.os,"name","posix"), patch.object(service_control.os,"kill",side_effect=error), patch.object(service_control,"_command_line",return_value=command):
+                    with self.assertRaises(RuntimeError):
+                        service_control.strict_running_roles()
+                    self.assertTrue(path.exists())
+
+    def test_strict_status_distinguishes_absent_and_running(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control,"RUN_DIR",Path(temp)):
+            self.assertEqual([],service_control.strict_running_roles())
+            record={"version":1,"role":"web","pid":1234,"marker":"synthetic"}
+            (Path(temp)/"web.json").write_text(json.dumps(record))
+            with patch.object(service_control.os,"name","posix"), patch.object(service_control.os,"kill",side_effect=ProcessLookupError("synthetic")):
+                self.assertEqual([],service_control.strict_running_roles())
+            with patch.object(service_control.os,"name","posix"), patch.object(service_control.os,"kill"), patch.object(service_control,"_command_line",return_value="python synthetic"):
+                self.assertEqual(["web"],service_control.strict_running_roles())
+
+    def test_strict_status_refuses_invalid_record(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control,"RUN_DIR",Path(temp)):
+            path=Path(temp)/"web.json";path.write_text("invalid")
+            with self.assertRaises(RuntimeError):
+                service_control.strict_running_roles()
+            self.assertEqual("invalid",path.read_text())
+
+    def test_windows_probe_never_signals_a_process(self):
+        record={"pid":1234,"marker":"synthetic"}
+        with patch.object(service_control.os,"name","nt"), patch.object(service_control,"_windows_process_command",return_value=("present","python synthetic")), patch.object(service_control.os,"kill") as kill:
+            self.assertTrue(service_control.process_matches(record))
+            kill.assert_not_called()
+
+    def test_windows_read_only_query_distinguishes_absence_and_failed_inspection(self):
+        for code, output, expected in ((0,"absent",("absent","")), (0,"present:python synthetic",("present","python synthetic")), (0,"unknown",("unknown","")), (1,"absent",("unknown",""))):
+            with self.subTest(code=code, output=output), patch.object(service_control.subprocess,"run",return_value=MagicMock(returncode=code,stdout=output)) as run, patch.object(service_control.os,"kill") as kill:
+                self.assertEqual(expected,service_control._windows_process_command(1234))
+                self.assertEqual("1234",run.call_args.args[0][-1])
+                kill.assert_not_called()
+
+    def test_strict_stop_never_signals_on_unknown_status(self):
+        with patch.object(service_control,"_strict_records",return_value=[("web",{"pid":1234,"marker":"synthetic"})]), patch.object(service_control,"_process_state",return_value="unknown"), patch.object(service_control.os,"kill") as kill:
+            self.assertFalse(service_control.strict_stop())
+            kill.assert_not_called()
+
+    def test_strict_stop_waits_until_known_absence(self):
+        with patch.object(service_control,"_strict_records",return_value=[("web",{"pid":1234,"marker":"synthetic"})]), patch.object(service_control,"_process_state",side_effect=["running","absent"]), patch.object(service_control.os,"kill") as kill:
+            self.assertTrue(service_control.strict_stop())
+            kill.assert_called_once_with(1234,signal.SIGTERM)
+
     def test_scoped_stop_does_not_touch_other_roles(self):
         with patch.object(service_control, "read", return_value=None) as read:
             self.assertTrue(service_control.stop(roles=["mini"]))

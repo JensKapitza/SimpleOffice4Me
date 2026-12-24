@@ -187,7 +187,112 @@ def read(role: str) -> dict[str, object] | None:
         return None
 
 
+def _windows_process_command(pid: int) -> tuple[str, str]:
+    """Read-only process identity; Windows signal zero is not a liveness probe."""
+    try:
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-Command",
+             "$p=[int]$args[0]; $r=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p) -ErrorAction Stop; "
+             "if ($null -eq $r) {'absent'} elseif ([string]::IsNullOrWhiteSpace($r.CommandLine)) {'unknown'} "
+             "else {'present:' + $r.CommandLine}", str(pid)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=5, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown", ""
+    if result.returncode:
+        return "unknown", ""
+    value = result.stdout.strip()
+    if value == "absent":
+        return "absent", ""
+    if value.startswith("present:"):
+        return "present", value[len("present:"):][:16_384]
+    return "unknown", ""
+
+
+def _process_state(record: dict[str, object]) -> str:
+    try:
+        pid = int(record["pid"])
+        if pid <= 0:
+            return "unknown"
+    except (KeyError, TypeError, ValueError):
+        return "unknown"
+    if os.name == "nt":
+        state, command = _windows_process_command(pid)
+        if state != "present":
+            return state
+    else:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return "absent"
+        except (PermissionError, OSError):
+            return "unknown"
+        recorded_start = str(record.get("linux_start_time", ""))
+        if recorded_start:
+            current_start = _linux_start_time(pid)
+            if not current_start:
+                return "unknown"
+            if current_start != recorded_start:
+                return "absent"
+        command = _command_line(pid)
+    marker = str(record.get("marker", ""))
+    return "running" if marker and command and marker in command else "unknown"
+
+
+def _strict_records(roles=None):
+    records = []
+    for role in (ROLES if roles is None else tuple(_role(role) for role in roles)):
+        path = _path(role)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise RuntimeError(f"Dienststatus nicht prüfbar: {role}") from error
+        record = read(role)
+        if record is None:
+            raise RuntimeError(f"Dienststatus nicht prüfbar: {role}")
+        state = _process_state(record)
+        if state == "unknown":
+            raise RuntimeError(f"Dienststatus nicht prüfbar: {role}")
+        if state == "running":
+            records.append((role, record))
+    return records
+
+
+def strict_running_roles(roles=None) -> list[str]:
+    return [role for role, _ in _strict_records(roles)]
+
+
+def strict_stop(timeout: float = 20.0, roles=None) -> bool:
+    active = _strict_records(roles)
+    for role, record in active:
+        state = _process_state(record)
+        if state == "unknown":
+            return False
+        if state == "running":
+            try:
+                os.kill(int(record["pid"]), signal.SIGTERM)
+            except ProcessLookupError:
+                continue
+            except (PermissionError, OSError):
+                return False
+    deadline = time.monotonic() + timeout
+    while active:
+        states = [(role, record, _process_state(record)) for role, record in active]
+        if any(state == "unknown" for _, _, state in states):
+            return False
+        active = [(role, record) for role, record, state in states if state == "running"]
+        if active and time.monotonic() >= deadline:
+            return False
+        if active:
+            time.sleep(0.1)
+    return True
+
+
 def process_matches(record: dict[str, object]) -> bool:
+    if os.name == "nt":
+        return _process_state(record) == "running"
     try:
         pid = int(record["pid"])
         if pid <= 0:
@@ -242,7 +347,22 @@ def main() -> int:
     parser.add_argument("command", choices=("status", "stop"))
     parser.add_argument("--timeout", type=float, default=20.0)
     parser.add_argument("--role", choices=ROLES)
+    parser.add_argument("--strict", action="store_true", help="Unklaren Dienststatus nicht als gestoppt werten")
     args = parser.parse_args()
+    if args.strict:
+        roles = [args.role] if args.role else None
+        try:
+            if args.command == "status":
+                active = strict_running_roles(roles)
+                print("Laufende Dienste: " + ", ".join(active) if active else "Registrierte Dienste sind gestoppt.")
+                return 0 if active else 3
+            if strict_stop(max(1.0, min(args.timeout, 120.0)), roles=roles):
+                return 0
+            print("Dienststopp nicht sicher bestätigt.", file=sys.stderr)
+            return 1
+        except RuntimeError as error:
+            print(f"Status unbekannt: {error}", file=sys.stderr)
+            return 1
     if args.command == "status":
         roles = [role for role in running_roles() if args.role is None or args.role == role]
         print("Laufende Dienste: " + ", ".join(roles) if roles else "SimpleOffice4Me ist gestoppt.")
