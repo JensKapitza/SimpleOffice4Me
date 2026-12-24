@@ -169,13 +169,29 @@ class CaptureFirstBrowserTests(unittest.TestCase):
                         expect(page.locator("#scan-camera-file")).to_have_count(1)
                         retry = page.locator("#scan-camera-retry")
                         expect(retry).to_be_visible()
+                        # Traverse the actual keyboard order; Locator.press would focus the link for us.
+                        page.bring_to_front()
+                        page.wait_for_function("document.hasFocus()")
+                        for _ in range(100):
+                            if retry.evaluate("el => document.activeElement === el"):
+                                break
+                            page.keyboard.press("Tab")
+                        expect(retry).to_be_focused()
                         with page.expect_response(lambda response: response.url == url and response.request.method == "GET") as fresh:
-                            retry.press("Enter")
+                            page.keyboard.press("Enter")
                         self.assertEqual(200, fresh.value.status)
                         self.assertIn("camera=(self)", fresh.value.headers["permissions-policy"])
                         expect(page).to_have_url(url + "#scan-camera-title")
-                        expect(page.locator("#scan-camera-title")).to_be_in_viewport()
-                        expect(page.locator("#scan-camera-live")).to_be_visible()
+                        heading = page.locator("#scan-camera-title")
+                        expect(heading).to_be_in_viewport()
+                        expect(heading).to_be_focused()
+                        live = page.locator("#scan-camera-live")
+                        expect(live).to_be_visible()
+                        for _ in range(6):
+                            if live.evaluate("el => document.activeElement === el"):
+                                break
+                            page.keyboard.press("Tab")
+                        expect(live).to_be_focused()
                         self.assertTrue(page.locator("#scan-camera-video").evaluate("v => v.srcObject === null"))
             finally:
                 browser.close()
