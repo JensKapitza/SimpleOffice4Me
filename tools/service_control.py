@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -21,6 +22,8 @@ if str(ROOT) not in sys.path:
 from simpleoffice_mini_core import default_config_path
 RUN_DIR = default_config_path().parent / "run"
 ROLES = ("index", "web", "sftp", "mini")
+LOGGER = logging.getLogger(__name__)
+WINDOWS_QUERY_TIMEOUT = 15
 
 
 @contextmanager
@@ -194,23 +197,37 @@ def _windows_process_command(pid: int) -> tuple[str, str]:
     # Windows PowerShell -Command treats following tokens as command text.
     # Pass the checked integer in the child environment, not as script text.
     env = os.environ | {"SIMPLEOFFICE_STATUS_PID": str(pid)}
+    # The first WMI query may require a cold PowerShell/CIM startup. Bound the
+    # complete child process separately from the local CIM operation and deny
+    # uncertain results. Never report raw stdout/stderr or process arguments.
+    start = time.monotonic()
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-             "$p=[int]$env:SIMPLEOFFICE_STATUS_PID; $r=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p) -ErrorAction Stop; "
+            ["powershell", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+             "$p=[int]$env:SIMPLEOFFICE_STATUS_PID; $r=Get-CimInstance -ClassName Win32_Process "
+             "-Filter ('ProcessId=' + $p) -Property CommandLine -OperationTimeoutSec 10 -ErrorAction Stop; "
              "if ($null -eq $r) {'absent'} elseif ([string]::IsNullOrWhiteSpace($r.CommandLine)) {'unknown'} "
              "else {'present:' + $r.CommandLine}"],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=5, check=False, env=env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+            timeout=WINDOWS_QUERY_TIMEOUT, check=False, env=env,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        LOGGER.warning("Windows CIM service query: timeout (%.3fs)", time.monotonic() - start)
+        return "unknown", ""
+    except OSError:
+        LOGGER.warning("Windows CIM service query: unavailable (%.3fs)", time.monotonic() - start)
         return "unknown", ""
     if result.returncode:
+        LOGGER.warning("Windows CIM service query: exit-error code=%d (%.3fs)", result.returncode, time.monotonic() - start)
         return "unknown", ""
     value = result.stdout.strip()
     if value == "absent":
+        LOGGER.debug("Windows CIM service query: absent (%.3fs)", time.monotonic() - start)
         return "absent", ""
-    if value.startswith("present:"):
+    if value.startswith("present:") and value[len("present:"):].strip():
+        LOGGER.debug("Windows CIM service query: present (%.3fs)", time.monotonic() - start)
         return "present", value[len("present:"):][:16_384]
+    LOGGER.warning("Windows CIM service query: unknown-output (%.3fs)", time.monotonic() - start)
     return "unknown", ""
 
 

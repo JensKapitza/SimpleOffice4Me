@@ -65,22 +65,50 @@ class ServiceControlTests(unittest.TestCase):
                 self.assertNotIn("1234", run.call_args.args[0][-1])
                 kill.assert_not_called()
 
+    def test_windows_probe_is_bounded_and_redacts_failures(self):
+        confidential = "synthetic-private-command-line"
+        cases = (
+            (subprocess.TimeoutExpired("powershell", 15, output=confidential, stderr=confidential), None, "timeout"),
+            (OSError(confidential), None, "unavailable"),
+            (None, MagicMock(returncode=1, stdout=confidential, stderr=confidential), "exit-error"),
+            (None, MagicMock(returncode=0, stdout=confidential, stderr=confidential), "unknown-output"),
+        )
+        for error, result, diagnostic in cases:
+            with self.subTest(diagnostic=diagnostic), patch.object(service_control.subprocess, "run", side_effect=error, return_value=result) as run, patch.object(service_control.os, "kill") as kill:
+                with self.assertLogs(service_control.__name__, level="DEBUG") as messages:
+                    self.assertEqual(("unknown", ""), service_control._windows_process_command(1234))
+                self.assertEqual(15, run.call_args.kwargs["timeout"])
+                self.assertIn(diagnostic, "\n".join(messages.output))
+                self.assertNotIn(confidential, "\n".join(messages.output))
+                kill.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "requires actual Windows PowerShell/CIM")
     def test_windows_probe_checks_actual_owned_child_without_signals(self):
         marker = "simpleoffice-service-fixture-" + uuid.uuid4().hex
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", marker])
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(180)", marker],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             record = {"pid": child.pid, "marker": marker}
+
+            def check(query, expected):
+                # Record only the fixed diagnostic codes and elapsed time. The
+                # failure identifies a cold timeout vs. missing/invalid CIM
+                # output without logging either process's command line.
+                with self.assertLogs(service_control.__name__, level="DEBUG") as messages:
+                    actual = query()
+                self.assertEqual(expected, actual, " | ".join(messages.output))
+                print("Windows native service probe:", " | ".join(messages.output), flush=True)
+
             with patch.object(service_control.os, "kill") as kill:
-                self.assertTrue(service_control.process_matches(record))
-                self.assertEqual("running", service_control._process_state(record))
-                self.assertEqual("unknown", service_control._process_state({**record, "marker": "not-" + marker}))
+                check(lambda: service_control.process_matches(record), True)
+                check(lambda: service_control._process_state(record), "running")
+                check(lambda: service_control._process_state({**record, "marker": "not-" + marker}), "unknown")
                 kill.assert_not_called()
             self.assertIsNone(child.poll())
             child.terminate()  # only the isolated child created by this test
             child.wait(timeout=10)
             with patch.object(service_control.os, "kill") as kill:
-                self.assertEqual("absent", service_control._process_state(record))
+                check(lambda: service_control._process_state(record), "absent")
                 kill.assert_not_called()
         finally:
             if child.poll() is None:
