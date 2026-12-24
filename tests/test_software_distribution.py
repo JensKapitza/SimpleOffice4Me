@@ -1,3 +1,4 @@
+import io
 import json
 import subprocess
 import sys
@@ -125,6 +126,31 @@ class SoftwareDistributionTests(unittest.TestCase):
             store._save(state)
             self.assertEqual(built["archive_sha256"], store.latest()["archive_sha256"])
             self.assertEqual(stored, store.release_path(built["archive_sha256"]))
+            from flask import Flask
+            from app.federation_software_http import bp
+            api = Flask(__name__)
+            api.config.update(TESTING=True, DOCUMENT_ROOT=str(store.document_root))
+            api.register_blueprint(bp)
+            client = api.test_client()
+            base = "/federation/v1/software/releases/" + built["archive_sha256"]
+            from app.software_artifacts import SoftwareArtifactStore
+            sample = b"synthetic installer bytes"
+            artifact = SoftwareArtifactStore(store.document_root).cache_stream(io.BytesIO(sample), "SimpleOffice4Me.apk")
+            artifact_url = "/federation/v1/software/artifacts/" + artifact["sha256"]
+            with mock.patch("app.federation_software_http._authorized", return_value=False):
+                self.assertEqual(401, client.get(base + "/blob").status_code)
+            with mock.patch("app.federation_software_http._authorized", return_value=True):
+                self.assertEqual(200, client.get("/federation/v1/software/releases/current").status_code)
+                self.assertEqual(first.read_bytes(), client.get(base + "/blob").data)
+                self.assertEqual(200, client.head(base + "/blob").status_code)
+                chunk = client.get(base + "/chunks/0")
+                self.assertEqual(206, chunk.status_code)
+                self.assertEqual(first.read_bytes(), chunk.data)
+                self.assertEqual(404, client.get(base + "/chunks/999999").status_code)
+                self.assertEqual(sample, client.get(artifact_url + "/blob").data)
+                chunk = client.get(artifact_url + "/chunks/0")
+                self.assertEqual(206, chunk.status_code)
+                self.assertEqual(sample, chunk.data)
             target = root / "target"
             clone_release_archive(first, target)
             self.assertFalse((target / "database/local.sqlite").exists())
@@ -215,6 +241,17 @@ class SoftwareDistributionTests(unittest.TestCase):
             self.assertIsNone(store.latest())
             with self.assertRaisesRegex(ValueError, "nicht verwaltete Dateien"):
                 store.release_path(old_release["archive_sha256"])
+            from flask import Flask
+            from app.federation_software_http import bp
+            api = Flask(__name__)
+            api.config.update(TESTING=True, DOCUMENT_ROOT=str(store.document_root))
+            api.register_blueprint(bp)
+            client = api.test_client()
+            base = "/federation/v1/software/releases"
+            with mock.patch("app.federation_software_http._authorized", return_value=True):
+                self.assertEqual(404, client.get(base + "/current").status_code)
+                for suffix in ("/blob", "/manifest", "/chunks/0"):
+                    self.assertEqual(404, client.get(base + "/" + old_release["archive_sha256"] + suffix).status_code)
 
     def test_metadata_failure_restores_program_and_leaves_existing_data(self):
         with tempfile.TemporaryDirectory() as temp:
