@@ -167,6 +167,13 @@ def verify_offline_photo_ocr(page):
     print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
 
 
+def verify_native_photo_capture(page, serial):
+    from tools.android_photo_capture_acceptance import verify as verify_photo_capture
+
+    verify_photo_capture(page, serial)
+    print("simpleoffice_android_native_capture_intents=pass", flush=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
@@ -204,11 +211,8 @@ def main():
         verify(page)
         if args.pdf_reader and not args.folder_picker:
             verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
-        if args.photo_capture:
-            from tools.android_photo_capture_acceptance import verify as verify_photo_capture
-
-            verify_photo_capture(page, serial)
-            print("simpleoffice_android_native_capture_intents=pass", flush=True)
+        if args.photo_capture and not args.folder_picker:
+            verify_native_photo_capture(page, serial)
         if args.folder_picker:
             from tools.android_folder_picker_acceptance import verify_selection
 
@@ -250,6 +254,10 @@ def main():
             # Keep both assertions: run OCR only after those checks finish.
             if args.photo_ocr:
                 verify_offline_photo_ocr(page)
+            # Saving a native photo also creates a document. Keep the entire
+            # folder selection, restart and import baseline unmodified.
+            if args.photo_capture:
+                verify_native_photo_capture(page, serial)
 
     if args.contact_preview:
         from tools.android_contact_later_edit_acceptance import resume_contact_roundtrip
