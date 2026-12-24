@@ -319,6 +319,47 @@ test('Linux desktop loading treats HTTP errors as not ready and retains sign-in 
   }
 });
 
+test('desktop readiness polls an actual loopback HTTP error before accepting a login redirect', async () => {
+  const http = require('node:http');
+  const seen = [];
+  let persistentFailure = false;
+  const server = http.createServer((request, response) => {
+    const status = persistentFailure ? 404 : [404, 429, 302][seen.length];
+    seen.push([request.url, status]);
+    response.writeHead(status || 500, {
+      Connection: 'close',
+      ...(status === 302 ? {Location: '/auth/login'} : {}),
+    });
+    response.end('synthetic private response body');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    let elapsed = 0;
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const options = {
+      getBackend: () => ({exitCode: null}), url, packaged: true, platform: 'linux',
+      now: () => elapsed, delay: async ms => { elapsed += ms; },
+    };
+    await waitForApplicationBackend(options);
+    assert.deepEqual(seen, [['/', 404], ['/', 429], ['/', 302]]);
+    assert.equal(elapsed, 400);
+    persistentFailure = true;
+    elapsed = 0;
+    await assert.rejects(waitForApplicationBackend({...options, delay: async () => { elapsed = 30000; }}),
+      error => /Startlimits.*HTTP-Antwort: 404/.test(error.message) &&
+        !error.message.includes(url) && !error.message.includes('synthetic private response body'));
+    assert.deepEqual(seen.at(-1), ['/', 404]);
+  } finally {
+    await new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+  }
+});
+
 test('macOS smoke distinguishes readiness from quit inspector failures', async () => {
   const {evaluateForStage} = require('../desktop/ci/smoke-macos.cjs');
   const cause = new Error('Inspector timeout: Runtime.evaluate');
