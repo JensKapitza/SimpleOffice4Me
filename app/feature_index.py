@@ -66,6 +66,8 @@ SECTIONS = (
     )),
     ("Finanzen", "Finance", (
         Link("Finanzübersicht", "Finance overview", "contact_audit.euer.finance.index", ""),
+        Link("Bankkonten und Buchungen", "Bank accounts and bookings", "contact_audit.euer.finance.index", "",
+             (("_anchor", "finance-accounts-heading"),)),
         Link("Konten und Quellen", "Accounts and sources", "contact_audit.euer.finance.source_profiles_view", ""),
         Link("Gespeicherte Auszugs-PDFs prüfen", "Review saved statement PDFs",
              "contact_audit.euer.finance.statement_scan_batch", "documents"),

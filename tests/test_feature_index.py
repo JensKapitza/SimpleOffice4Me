@@ -235,6 +235,32 @@ class FeatureIndexTest(unittest.TestCase):
         self.assertIsNone(entry.find("a"))
         self.assertEqual(403, self.client.get(target).status_code)
 
+    def test_bank_accounts_direct_link_is_localized_and_retains_finance_gate(self):
+        self.login("index-reader")
+        target = "/documents/business/bookkeeping/finances"
+        for language, label in (("de", "Bankkonten und Buchungen"), ("en", "Bank accounts and bookings")):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                links = self.read_index().select(f'a[href="{target}#finance-accounts-heading"]')
+                self.assertEqual(1, len(links))
+                self.assertEqual(label, links[0].get_text(strip=True))
+                response = self.client.get(urlsplit(links[0]["href"]).path)
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("GET", response.request.method)
+                self.assertIsNotNone(BeautifulSoup(response.data, "html.parser").select_one("#finance-accounts-heading"))
+        self.login("index-reader")
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "contacts"))
+            db.commit()
+        entry = next(item for item in self.read_index().select("li")
+                     if item.get_text(" ", strip=True).startswith("Bankkonten und Buchungen"))
+        self.assertIn("Kein Zugriff", entry.get_text(" ", strip=True))
+        self.assertIsNone(entry.find("a"))
+        self.assertEqual(403, self.client.get(target).status_code)
+
     def test_denied_function_is_marked_but_not_linked_and_direct_access_is_denied(self):
         self.login("index-reader")
         with app.app_context():
@@ -487,6 +513,17 @@ class FeatureIndexTest(unittest.TestCase):
                                         expect(keyboard_page).to_have_url(origin + source_path)
                                         expect(keyboard_page.get_by_role("heading", name="Konten und Quellen",
                                                                          exact=True)).to_be_visible()
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        bank = keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name="Bankkonten und Buchungen", exact=True,
+                                        )
+                                        bank_path = "/documents/business/bookkeeping/finances#finance-accounts-heading"
+                                        expect(bank).to_have_attribute("href", bank_path)
+                                        with keyboard_page.expect_navigation() as navigation:
+                                            bank.press("Enter")
+                                        self.assertEqual("GET", navigation.value.request.method)
+                                        expect(keyboard_page).to_have_url(origin + bank_path)
+                                        expect(keyboard_page.locator("#finance-accounts-heading")).to_be_visible()
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
