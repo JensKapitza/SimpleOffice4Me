@@ -98,6 +98,44 @@ class LibraryMetadataFiltersHttpTest(unittest.TestCase):
                 self.assertIn("History", option.get_text(" ", strip=True))
                 self.assertEqual(self.history["code"], option["data-code"])
 
+    def test_bulk_scan_direct_links_follow_saved_language_without_starting_session(self):
+        from bs4 import BeautifulSoup
+        expected = {
+            "de": ("Massen-Scan starten", "Fotoeingang", "Kamera starten", "3 · Ein Regal voller Bücher erfassen"),
+            "en": ("Start bulk scan", "Photo inbox", "Start camera", "3 · Scan a shelf of books"),
+        }
+        for language, labels in expected.items():
+            with self.subTest(language=language):
+                # Exercise the existing language-switch action, then drop the
+                # session hint: the selected language must come from the saved account.
+                switched = self.client.post("/documents/settings/language", data={
+                    "language": language, "_csrf_token": "library-filter-csrf-token",
+                })
+                self.assertEqual(302, switched.status_code)
+                with self.client.session_transaction() as state:
+                    state.pop("simpleoffice_language", None)
+                response = self.client.get("/library", query_string={"location": self.history["location_id"]})
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertEqual(language, page.html["lang"])
+                link = page.select_one('a[href="#bulk-scan"]')
+                photo = page.select_one('main a[href="/inventory/capture"]')
+                camera = page.select_one('#bulk-scan button[data-scan-target="bulk-book-code"]')
+                for action, label in zip((link, photo, camera), labels[:3], strict=True):
+                    self.assertIsNotNone(action)
+                    self.assertEqual(label, action.get_text(" ", strip=True))
+                    self.assertIsNone(action.select_one('i[class*="fa-"]'))
+                self.assertEqual(labels[3], page.select_one("#bulk-scan .card-header").get_text(" ", strip=True))
+                self.assertEqual(self.history["location_id"], page.select_one("#bulk-location option[selected]")["value"])
+                status = self.client.get("/library/scan-session")
+                self.assertEqual(200, status.status_code)
+                self.assertIsNone(status.json["session"], "Opening the page never starts a scan session")
+                self.assertEqual(200, self.client.get(photo["href"]).status_code)
+                returned = self.client.get("/library", query_string={"location": self.history["location_id"]})
+                page = BeautifulSoup(returned.data, "html.parser")
+                self.assertEqual(language, page.html["lang"])
+                self.assertEqual(self.history["code"], page.select_one("#bulk-location option[selected]")["data-code"])
+
     def test_combined_author_genre_and_location_filters_limit_visible_and_selectable_books(self):
         response = self.client.get(
             "/library",

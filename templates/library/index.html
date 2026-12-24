@@ -13,13 +13,13 @@
     </div>
     <a class="btn btn-outline-primary" href="{{ url_for('library.book_scan') }}">{{ 'Scan book pages' if g.language == 'en' else 'Buchseiten scannen' }}</a>
     <a class="btn btn-outline-secondary" href="{{ url_for('reader.shelf') }}"><i class="fa-solid fa-book-open me-1" aria-hidden="true"></i>PDF-/EPUB-Reader</a>
-    <a class="btn btn-primary" href="#bulk-scan"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Massen-Scan starten</a>
+    <a class="btn btn-primary" href="#bulk-scan">{{ 'Start bulk scan' if g.language == 'en' else 'Massen-Scan starten' }}</a>
     {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}<a class="btn btn-outline-primary" href="{{ url_for('library.export_books_csv') }}"><i class="fa-solid fa-file-export me-1" aria-hidden="true"></i>CSV</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_owned_books_json') }}">{{ 'Own books (JSON)' if g.language == 'en' else 'Eigene Bücher (JSON)' }}</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_ris') }}">RIS (Zitavi)</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_bibtex') }}">BibTeX</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_calibre') }}">Calibre CSV/OPF</a>{% endif %}
     <a class="btn btn-outline-secondary" href="{{ url_for('inventory.index') }}"><i class="fa-solid fa-barcode me-1" aria-hidden="true"></i>Inventar-Schnellerfassung</a>
     {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}
     <a class="btn btn-outline-primary" href="{{ url_for('library.physical_copy_presence') }}">{{ 'Take or return a copy' if g.language == 'en' else 'Exemplar entnehmen oder zurücklegen' }}</a>
     {% endif %}
-    <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Fotoeingang</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}">{{ 'Photo inbox' if g.language == 'en' else 'Fotoeingang' }}</a>
   </div>
 
   {% if g.user.is_admin %}<p><a class="btn btn-outline-primary" href="{{ url_for('library.lot_movements') }}">Chargen und Gewichte</a></p>{% endif %}
@@ -130,7 +130,7 @@
         <div class="col-md-3 d-grid"><button type="button" class="btn btn-primary btn-lg" id="bulk-scan-book">{{ 'Scan' if g.language == 'en' else 'Scannen' }}</button></div>
       </div>
       <div id="bulk-location-choices" class="mt-2" role="group" aria-label="{{ 'Possible locations' if g.language == 'en' else 'Mögliche Lagerorte' }}" hidden></div>
-      <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-outline-primary" data-scan-target="bulk-book-code"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>{{ 'Start camera' if g.language == 'en' else 'Kamera starten' }}</button><span class="small text-secondary align-self-center">{{ 'USB or Bluetooth barcode scanners can type into the field and send Enter.' if g.language == 'en' else 'USB-/Bluetooth-Barcodescanner können einfach in das Feld schreiben und Enter senden.' }}</span></div>
+      <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-outline-primary" data-scan-target="bulk-book-code">{{ 'Start camera' if g.language == 'en' else 'Kamera starten' }}</button><span class="small text-secondary align-self-center">{{ 'USB or Bluetooth barcode scanners can type into the field and send Enter.' if g.language == 'en' else 'USB-/Bluetooth-Barcodescanner können einfach in das Feld schreiben und Enter senden.' }}</span></div>
       <div class="border rounded p-3 mt-3" id="ocr-page-tools">
         <h2 class="h6">Buchseite für OCR vorbereiten</h2>
         <form id="library-ocr-optimize-form" method="post" data-url="{{ url_for('library.optimize_ocr_image') }}" data-analyze-url="{{ url_for('library.analyze_ocr_upload') }}">

@@ -24,6 +24,75 @@ class BookScannerBrowserTests(PublicHttpTestCase):
         if browser_fixture.sync_playwright is None:
             raise RuntimeError("Use the project's [test,web-export] extras and Playwright Chromium.")
 
+    def test_bulk_scan_entry_keyboard_uses_selected_language_and_keeps_shelf(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.library.scan_sessions import ScanSessionStore
+        from app.library.store import LibraryStore
+
+        root = app.config["DOCUMENT_ROOT"]
+        shelf = LibraryStore(root).create_location("Fixture shelf", "owner")
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        location_url = f'{origin}/library?location={shelf["location_id"]}'
+        with sync_playwright() as playwright, browser_fixture.InventoryIntakeBrowserTests._mobile_context(playwright) as context:
+            page = context.new_page()
+            page.route("**/*", lambda route: route.continue_() if route.request.url.startswith(origin + "/")
+                       else route.abort())
+            mutations = []
+            page.on("request", lambda request: mutations.append(request.url)
+                    if request.method == "POST" and request.url in {
+                        origin + "/library/scan-session", origin + "/library/assign",
+                    } else None)
+            page.goto(origin + "/auth/login")
+            username = page.locator('input[name="username"]')
+            username.fill("owner")
+            page.locator('input[name="password"]').fill("test-only-api-password")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+
+            for language, entry, photo, title in (
+                ("de", "Massen-Scan starten", "Fotoeingang", "3 · Ein Regal voller Bücher erfassen"),
+                ("en", "Start bulk scan", "Photo inbox", "3 · Scan a shelf of books"),
+            ):
+                # The login language selector also saves an authenticated account's
+                # preference. Reload the library using that existing selection.
+                page.goto(origin + "/auth/login")
+                switch = page.locator(f'form[action="/auth/language"] button[value="{language}"]')
+                if switch.is_enabled():
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        switch.click()
+                for width, height in ((390, 650), (1280, 800)):
+                    with self.subTest(language=language, width=width):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.goto(location_url, wait_until="domcontentloaded")
+                        expect(page.locator("html")).to_have_attribute("lang", language)
+                        link = page.locator("main").get_by_role("link", name=entry, exact=True)
+                        expect(link).to_have_attribute("href", "#bulk-scan")
+                        link.locator("xpath=preceding-sibling::a[1]").focus()
+                        page.keyboard.press("Tab")
+                        expect(link).to_be_focused()
+                        page.keyboard.press("Enter")
+                        expect(page).to_have_url(location_url + "#bulk-scan")
+                        heading = page.locator("#bulk-scan .card-header")
+                        expect(heading).to_have_text(title)
+                        expect(heading).to_be_in_viewport()
+                        expect(page.locator("#bulk-location")).to_have_value(shelf["location_id"])
+                        expect(page.locator("#bulk-session-start")).to_be_visible()
+                        expect(page.locator("#bulk-book-code")).to_be_disabled()
+                        photo_link = page.locator("main").get_by_role("link", name=photo, exact=True)
+                        with page.expect_navigation(wait_until="domcontentloaded"):
+                            photo_link.click()
+                        page.go_back(wait_until="domcontentloaded")
+                        expect(page.locator("html")).to_have_attribute("lang", language)
+                        expect(page.locator("#bulk-location")).to_have_value(shelf["location_id"])
+                        self.assertIsNone(ScanSessionStore(root).get("owner"))
+            self.assertEqual([], mutations)
+
     def test_download_then_share_the_exact_pdf_without_reselecting_a_file(self):
         from playwright.sync_api import expect, sync_playwright
 
