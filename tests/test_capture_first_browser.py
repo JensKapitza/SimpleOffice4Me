@@ -138,6 +138,70 @@ class CaptureFirstBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_statement_live_camera_capture_is_explicit_and_stops_tracks(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.finance_scan_sample import ScanSample
+
+        path = "/documents/business/bookkeeping/finances/statements/scan-sample"
+        url = self.base_url + path
+        with patch("app.finance_scan_sample.render_scan_photo") as reader, sync_playwright() as playwright:
+            reader.return_value = ScanSample(1, "", 12, 12, (), ())
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("SIMPLEOFFICE_TEST_CHROMIUM") or None,
+                args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+            )
+            try:
+                for width in (390, 1280):
+                    with self.subTest(width=width), browser.new_context(viewport={"width": width, "height": 850}) as context:
+                        context.grant_permissions(["camera"], origin=self.base_url)
+                        context.add_cookies([{
+                            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                            "value": self.cookie, "url": self.base_url,
+                        }])
+                        page = context.new_page()
+                        requests = []
+                        page.on("request", lambda request: requests.append(request.url)
+                                if request.method == "POST" and request.url == url else None)
+                        page.goto(url)
+                        live = page.locator("#scan-camera-live")
+                        video = page.locator("#scan-camera-video")
+                        take = page.locator("#scan-camera-take")
+                        submit = page.locator("#scan-camera-preview")
+                        expect(live).to_be_visible()
+                        expect(submit).to_be_disabled()
+                        self.assertTrue(video.evaluate("v => v.srcObject === null"))
+                        # Native camera input retains capture; existing photo picker is separate.
+                        self.assertEqual("environment", page.locator("#scan-camera-photo").get_attribute("capture"))
+                        self.assertIsNone(page.locator("#scan-camera-file").get_attribute("capture"))
+                        live.press("Enter")
+                        expect(take).to_be_enabled(timeout=15000)
+                        page.wait_for_function("document.querySelector('#scan-camera-video').readyState >= 2")
+                        page.evaluate("window.__fixtureCameraTracks = document.querySelector('#scan-camera-video').srcObject.getTracks()")
+                        expect(submit).to_be_disabled()
+                        page.locator("#scan-camera-cancel").press("Enter")
+                        self.assertTrue(video.evaluate("v => v.srcObject === null"))
+                        self.assertTrue(page.evaluate("window.__fixtureCameraTracks.every(t => t.readyState === 'ended')"))
+                        self.assertEqual([], requests)
+                        live.press("Enter")
+                        expect(take).to_be_enabled(timeout=15000)
+                        page.wait_for_function("document.querySelector('#scan-camera-video').readyState >= 2")
+                        page.evaluate("window.__fixtureCameraTracks = document.querySelector('#scan-camera-video').srcObject.getTracks()")
+                        take.press("Enter")
+                        expect(page.locator("#scan-camera-image")).to_be_visible()
+                        expect(submit).to_be_enabled()
+                        self.assertTrue(video.evaluate("v => v.srcObject === null"))
+                        self.assertTrue(page.evaluate("window.__fixtureCameraTracks.every(t => t.readyState === 'ended')"))
+                        self.assertEqual([], requests)
+                        count_before = reader.call_count
+                        with page.expect_response(lambda response: response.url == url and response.request.method == "POST") as posted:
+                            submit.press("Enter")
+                        self.assertEqual(200, posted.value.status)
+                        self.assertEqual([url], requests)
+                        self.assertEqual(count_before + 1, reader.call_count)
+                        self.assertTrue(reader.call_args.args[0].startswith(b"\xff\xd8\xff"))
+            finally:
+                browser.close()
+
     def test_dashboard_book_entry_opens_the_matching_capture_workflows(self):
         from playwright.sync_api import expect, sync_playwright
 
