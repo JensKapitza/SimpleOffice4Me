@@ -52,3 +52,20 @@ test('shuffle still spreads items', () => {
   const seen = new Set(Array.from({length: 20}, () => f.api.shuffle([1, 2, 3, 4]).join(',')));
   assert.ok(seen.size > 1);
 });
+
+test('known local speech failures provide specific adult guidance without exposing server text', async () => {
+  for (const [code, language, expected] of [
+    ['piper_unavailable', 'de-DE', /Optionale Komponenten/],
+    ['android_speech_unavailable', 'en-US', /offline voice/],
+    ['speech_disabled', 'de-DE', /ausgeschaltet/],
+    ['private fixture detail', 'de-DE', /Lies die Aufgabe/],
+  ]) {
+    const f = fixture({transport: async () => ({ok:false, json:async () => ({error: code})})});
+    const status = {textContent:''};
+    assert.equal(await f.api.speak('Local prompt',language,status), false);
+    assert.match(status.textContent, expected);
+    assert.ok(!status.textContent.includes('private fixture detail'));
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.players.length, 0);
+  }
+});

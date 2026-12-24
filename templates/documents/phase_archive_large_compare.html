@@ -5,7 +5,7 @@
 <main class="container-xl py-4" id="main-content">
   <h1 class="h3">{{ 'PhaseGrid comparison' if g.language == 'en' else 'PhaseGrid-Vergleich' }}</h1>
   <p class="text-break">{{ info.filename }}</p>
-  <div class="alert alert-info" role="status">
+  <div class="alert alert-info" role="status" aria-live="polite">
     {{ 'For single files over 16 MiB and up to 150 MiB the server uses RAW in the same PhaseGrid format. This preserves the original bytes with checksums, but does not compress them. No other methods or competitors were measured for this file.' if g.language == 'en' else 'Bei Einzeldateien über 16 MiB bis 150 MiB verwendet der Server RAW im selben PhaseGrid-Format. Die Originaldaten bleiben mit Prüfsummen erhalten, werden aber nicht komprimiert. Andere Verfahren oder Konkurrenzformate wurden für diese Datei nicht gemessen.' }}
   </div>
   <dl class="row">
