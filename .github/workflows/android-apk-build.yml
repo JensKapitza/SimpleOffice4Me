@@ -615,7 +615,8 @@ jobs:
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidContentInsets.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/BootstrapActivity.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
-            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidContentInsetsTest.java')"
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidContentInsetsTest.java' \
+            'tools/android_nfc_fallback_acceptance.py' 'tools/run_android_nfc_fallback_acceptance.sh')"
           photo_capture_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \

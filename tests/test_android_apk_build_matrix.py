@@ -186,6 +186,8 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             java + "PdfRasterGeometry.java": {"pdf-reader=true", "pdf-ocr=true", "needed=true"},
             java + "PdfOcrRaster.java": {"pdf-ocr=true", "needed=true"},
             java + "AndroidContentInsets.java": {"content-insets=true", "needed=true"},
+            "tools/android_nfc_fallback_acceptance.py": {"content-insets=true", "pdf-reader=true", "folder-picker=true", "needed=true"},
+            "tools/run_android_nfc_fallback_acceptance.sh": {"content-insets=true", "pdf-ocr=true", "folder-picker=true", "needed=true"},
             "static/js/document_reader.js": {"pdf-reader=true", "needed=true"},
             "docs/unrelated.md": set(),
         }
@@ -228,6 +230,44 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             with self.subTest(activity=activity):
                 source = (base / activity).read_text(encoding="utf-8")
                 self.assertEqual(1, source.count("AndroidContentInsets.apply(root);"))
+
+    def test_content_insets_acceptance_measures_visible_system_frames(self):
+        from tools.android_nfc_fallback_acceptance import system_content_bounds, assert_measured_content
+
+        closed_dump = """
+            InsetsSource id=a0000 type=statusBars frame=[0,0][1080,63] visible=true flags= sideHint=TOP
+            InsetsSource id=b0001 type=navigationBars frame=[0,2260][1080,2400] visible=true flags= sideHint=BOTTOM
+            InsetsSource id=3 type=ime frame=[0,1300][1080,2400] visible=false flags= sideHint=BOTTOM
+            InsetsSource id=27 type=displayCutout frame=[0,0][1080,78] visible=true flags= sideHint=TOP
+            InsetsSource id=c0005 type=mandatorySystemGestures frame=[0,0][1080,109] visible=true flags= sideHint=TOP
+            mSource=InsetsSource id=a0000 type=statusBars frame=[0,0][1080,99] visible=true flags=
+        """
+        safe = system_content_bounds(closed_dump, 1080, 2400, keyboard=False)
+        self.assertEqual((0, 78, 1080, 2260), safe)
+        assert_measured_content(safe, safe, (1080, 2182))
+        # The old "positive margin" test would pass all of these overlaps;
+        # accessibility clipping alone can also conceal a full-size WebView.
+        for bounds, viewport in (
+                ((0, 1, 1080, 2399), (1080, 2398)),
+                ((0, 63, 1080, 2260), (1080, 2197)),
+                ((0, 156, 1080, 2120), (1080, 1964)),
+                (safe, (1080, 2400))):
+            with self.subTest(bounds=bounds, viewport=viewport), self.assertRaises(AssertionError):
+                assert_measured_content(bounds, safe, viewport)
+        open_dump = closed_dump.replace("visible=false", "visible=true")
+        opened = system_content_bounds(open_dump, 1080, 2400, keyboard=True)
+        self.assertEqual((0, 78, 1080, 1300), opened)
+        assert_measured_content(opened, opened, (1080, 1222))
+        with self.assertRaises(AssertionError):
+            assert_measured_content((0, 78, 1080, 1160), opened, (1080, 1082))
+        self.assertEqual(safe, system_content_bounds(closed_dump, 1080, 2400, keyboard=False))
+        for dump, keyboard in (
+                (closed_dump.replace("type=statusBars", "type=systemGestures"), False),
+                (closed_dump.replace("type=navigationBars", "type=systemGestures"), False),
+                (open_dump, False), (closed_dump, True),
+                (closed_dump + "\nInsetsSource id=11 type=statusBars frame=[0,0][1080,50] visible=true", False)):
+            with self.subTest(keyboard=keyboard), self.assertRaises(AssertionError):
+                system_content_bounds(dump, 1080, 2400, keyboard=keyboard)
 
     def test_native_camera_routing_changes_run_android_capture_acceptance(self):
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
