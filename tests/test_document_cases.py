@@ -419,6 +419,10 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
         before = {item["document_id"] for item in store.list_documents()}
 
+        # Returning to the document after downloading a ZIP is part of the
+        # keyboard journey; window activation is distinct from DOM focus.
+        page.bring_to_front()
+        page.wait_for_function("document.hasFocus()")
         file_input = page.locator("#case-new-file")
         expect(file_input).to_have_attribute("type", "file")
         expect(file_input).to_have_accessible_name("Datei zum Importieren" if de else "File to import")
