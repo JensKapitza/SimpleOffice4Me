@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 
-from flask import abort, current_app, g, make_response, render_template, request
+from flask import abort, current_app, g, make_response, render_template, request, session
 
 from .access_control import has_feature
 from .db import get_db
@@ -110,13 +110,28 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
     owner = f"user:{int(g.user['id'])}"
     archive_profiles = []
 
+    def check_actor():
+        actor = get_db().execute(
+            "SELECT id, username, is_admin, is_disabled, auth_version FROM user WHERE id = ?", (g.user["id"],),
+        ).fetchone()
+        if (actor is None or actor["username"] != g.user["username"]
+                or actor["auth_version"] != session.get("auth_version")
+                or not has_feature(actor, "documents") or not has_feature(actor, "contacts")):
+            message = "Access denied." if g.language == "en" else "Zugriff verweigert."
+            abort(private_response(make_response(message, 403)))
+
+    check_actor()
+
     def show(*, result=None, error="", status=200, applied=None, selected_profile="", matched_rows=None,
              structured=None):
-        return private_response(make_response(render_template(
+        check_actor()
+        response = private_response(make_response(render_template(
             "finance/scan_sample.html", result=result, error=error, folders=(), applied=applied,
             archive=archive, archive_profiles=archive_profiles, selected_archive_profile=selected_profile,
             archive_match_rows=matched_rows or {}, archive_structured=structured,
         ), status))
+        check_actor()
+        return response
 
     if stored.size > min(maximum, SCAN_SAMPLE_LIMIT_BYTES):
         return show(error="large", status=413)
@@ -124,6 +139,7 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
         archive_profiles = _profile_options(profile_store, owner)
     except (OSError, ValueError):
         return show(error="profiles", status=503)
+    check_actor()
     if request.method == "GET":
         return show()
     required_fields = {"page", "source_sha256", "_csrf_token"}
@@ -156,12 +172,7 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
     try:
         source = ScanSource(document_id, digest, int(page))
         sample = render_archived_statement_sample(storage_for(current_app.config["DOCUMENT_ROOT"], str(g.user["username"])), document, source, language=g.language)
-        actor = get_db().execute(
-            "SELECT id, username, is_admin, is_disabled FROM user WHERE id = ?", (g.user["id"],),
-        ).fetchone()
-        if (actor is None or actor["username"] != g.user["username"]
-                or not has_feature(actor, "documents") or not has_feature(actor, "contacts")):
-            abort(403)
+        check_actor()
         current, current_stored = _transfer_document(document_id)
         if current_stored != stored or current.get("sha256") != digest:
             return show(error="changed", status=409)
