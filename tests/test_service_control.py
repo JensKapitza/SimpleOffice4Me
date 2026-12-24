@@ -4,6 +4,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -60,8 +61,31 @@ class ServiceControlTests(unittest.TestCase):
         for code, output, expected in ((0,"absent",("absent","")), (0,"present:python synthetic",("present","python synthetic")), (0,"unknown",("unknown","")), (1,"absent",("unknown",""))):
             with self.subTest(code=code, output=output), patch.object(service_control.subprocess,"run",return_value=MagicMock(returncode=code,stdout=output)) as run, patch.object(service_control.os,"kill") as kill:
                 self.assertEqual(expected,service_control._windows_process_command(1234))
-                self.assertEqual("1234",run.call_args.args[0][-1])
+                self.assertEqual("1234", run.call_args.kwargs["env"]["SIMPLEOFFICE_STATUS_PID"])
+                self.assertNotIn("1234", run.call_args.args[0][-1])
                 kill.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "requires actual Windows PowerShell/CIM")
+    def test_windows_probe_checks_actual_owned_child_without_signals(self):
+        marker = "simpleoffice-service-fixture-" + uuid.uuid4().hex
+        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", marker])
+        try:
+            record = {"pid": child.pid, "marker": marker}
+            with patch.object(service_control.os, "kill") as kill:
+                self.assertTrue(service_control.process_matches(record))
+                self.assertEqual("running", service_control._process_state(record))
+                self.assertEqual("unknown", service_control._process_state({**record, "marker": "not-" + marker}))
+                kill.assert_not_called()
+            self.assertIsNone(child.poll())
+            child.terminate()  # only the isolated child created by this test
+            child.wait(timeout=10)
+            with patch.object(service_control.os, "kill") as kill:
+                self.assertEqual("absent", service_control._process_state(record))
+                kill.assert_not_called()
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=10)
 
     def test_strict_stop_never_signals_on_unknown_status(self):
         with patch.object(service_control,"_strict_records",return_value=[("web",{"pid":1234,"marker":"synthetic"})]), patch.object(service_control,"_process_state",return_value="unknown"), patch.object(service_control.os,"kill") as kill:

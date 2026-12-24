@@ -189,13 +189,18 @@ def read(role: str) -> dict[str, object] | None:
 
 def _windows_process_command(pid: int) -> tuple[str, str]:
     """Read-only process identity; Windows signal zero is not a liveness probe."""
+    if not isinstance(pid, int) or pid <= 0:
+        return "unknown", ""
+    # Windows PowerShell -Command treats following tokens as command text.
+    # Pass the checked integer in the child environment, not as script text.
+    env = os.environ | {"SIMPLEOFFICE_STATUS_PID": str(pid)}
     try:
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-Command",
-             "$p=[int]$args[0]; $r=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p) -ErrorAction Stop; "
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             "$p=[int]$env:SIMPLEOFFICE_STATUS_PID; $r=Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p) -ErrorAction Stop; "
              "if ($null -eq $r) {'absent'} elseif ([string]::IsNullOrWhiteSpace($r.CommandLine)) {'unknown'} "
-             "else {'present:' + $r.CommandLine}", str(pid)],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=5, check=False,
+             "else {'present:' + $r.CommandLine}"],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=5, check=False, env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return "unknown", ""

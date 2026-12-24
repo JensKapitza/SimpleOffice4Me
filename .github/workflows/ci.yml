@@ -33,7 +33,7 @@ jobs:
       - name: Verify update wrapper service-state contract
         run: python -m unittest discover -s tests -p test_update_wrapper_status.py -v
       - name: Verify the read-only Windows service identity probe
-        run: python -m unittest -v tests.test_service_control.ServiceControlTests.test_windows_probe_never_signals_a_process tests.test_service_control.ServiceControlTests.test_windows_read_only_query_distinguishes_absence_and_failed_inspection
+        run: python -m unittest -v tests.test_service_control.ServiceControlTests.test_windows_probe_never_signals_a_process tests.test_service_control.ServiceControlTests.test_windows_read_only_query_distinguishes_absence_and_failed_inspection tests.test_service_control.ServiceControlTests.test_windows_probe_checks_actual_owned_child_without_signals
 
   pr-regression:
     name: PR regression (Python ${{ matrix.python-version }})
