@@ -108,6 +108,7 @@ jobs:
           node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
           node --test tests/documents_bulk_frontend.test.cjs
           node --test tests/inventory_intake_js.test.cjs
+          node --test tests/camera_capture.test.cjs tests/finance_scan_camera_form.test.cjs tests/finance_scan_live_camera.test.cjs
           python -m unittest -v tests.test_simpleoffice_file_quantized
           if ! command -v zstd >/dev/null; then
             sudo apt-get update -qq
