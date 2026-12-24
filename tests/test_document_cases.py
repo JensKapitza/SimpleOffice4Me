@@ -24,6 +24,17 @@ from tests.http_api_fixture import PublicHttpTestCase
 URL = "/documents/case-files"
 
 
+def _register_case_chooser_events(page):
+    """Subscribe once, using a Python callback the public API can wrap."""
+    events = []
+
+    def record_chooser(chooser):
+        events.append(chooser)
+
+    page.on("filechooser", record_chooser)
+    return events
+
+
 def _expect_native_case_file_chooser(page, chooser_events):
     """Keep the real Enter and native chooser proof, without a late subscription."""
     if chooser_events:
@@ -40,6 +51,23 @@ def _expect_native_case_file_chooser(page, chooser_events):
 
 
 class DocumentCasesTests(unittest.TestCase):
+    def test_case_chooser_listener_can_be_wrapped_before_navigation(self):
+        page = Mock()
+        events = _register_case_chooser_events(page)
+        page.on.assert_called_once()
+        name, callback = page.on.call_args.args
+        self.assertEqual("filechooser", name)
+        # Playwright attaches a wrapper attribute to the supplied handler.
+        setattr(callback, "_synthetic_handler_wrapper", object())
+        page.goto("https://example.invalid/synthetic-case")
+        self.assertEqual(["on", "goto"], [call[0] for call in page.method_calls])
+        self.assertEqual([], events)
+        chooser = Mock()
+        callback(chooser)
+        self.assertEqual([chooser], events)
+        chooser.set_files.assert_not_called()
+        chooser.element.get_attribute.assert_not_called()
+
     def test_native_chooser_requires_one_matching_public_event_without_fallback(self):
         # Simulate the Playwright event contract, not the browser/platform.
         for mode in ("one", "missing", "duplicate", "wrong-element", "other-event", "already-open"):
@@ -428,10 +456,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                             try:
                                 context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                                 page = context.new_page()
-                                chooser_events = []
                                 # Subscribe before navigation; keep interception active through
                                 # the download and all intervening keyboard interactions.
-                                page.on("filechooser", chooser_events.append)
+                                chooser_events = _register_case_chooser_events(page)
                                 page.goto(origin + URL, wait_until="domcontentloaded")
                                 name = page.locator("#case-title")
                                 name.fill("Testakte " + language)
