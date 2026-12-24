@@ -185,23 +185,36 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                         "/auth/language", data={"language": lang},
                         headers=self._csrf_headers(self.client, "/kids"),
                     )
-                    for width in (390, 1280):
-                        page.set_viewport_size({"width": width, "height": 800})
+                    for width, height in ((390, 650), (1280, 800)):
+                        page.set_viewport_size({"width": width, "height": height})
                         page.goto("https://kitchen.test/kids/kitchen/")
                         page.locator('[data-level="2-3"]').click()
                         help_button = page.locator('[data-step="fetch-adult"]')
                         expect(help_button).to_be_visible()
                         for advanced in ("measure", "knob-off", "cool-down"):
                             expect(page.locator(f'[data-step="{advanced}"]')).to_be_hidden()
-                        self.assertTrue(page.evaluate("""() => {
+                        expect(help_button).to_be_focused()
+                        geometry = page.evaluate("""() => {
                             const button = document.querySelector('[data-step="fetch-adult"]');
                             const stove = document.querySelector('[data-stove]');
-                            const bounds = button.getBoundingClientRect();
-                            return bounds.top >= 0 && bounds.bottom <= innerHeight &&
-                                   bounds.bottom <= stove.getBoundingClientRect().top &&
-                                   document.documentElement.scrollWidth <= innerWidth;
-                        }"""))
-                        help_button.press("Enter")
+                            const b = button.getBoundingClientRect();
+                            const x = b.left + b.width / 2, y = b.top + b.height / 2;
+                            return {top: b.top, bottom: b.bottom, left: b.left, right: b.right,
+                                    stoveTop: stove.getBoundingClientRect().top,
+                                    width: innerWidth, height: innerHeight,
+                                    scrollWidth: document.documentElement.scrollWidth,
+                                    x, y, hit: button.contains(document.elementFromPoint(x, y))};
+                        }""")
+                        self.assertTrue(geometry["top"] >= 0 and geometry["bottom"] <= geometry["height"]
+                                        and geometry["left"] >= 0 and geometry["right"] <= geometry["width"]
+                                        and geometry["bottom"] <= geometry["stoveTop"]
+                                        and geometry["scrollWidth"] <= geometry["width"] and geometry["hit"],
+                                        f"{lang} {width}x{height}: {geometry}")
+                        if width == 390:
+                            # Coordinates, not locator.tap(): no automatic scrolling into view.
+                            page.touchscreen.tap(geometry["x"], geometry["y"])
+                        else:
+                            page.keyboard.press("Enter")
                         expect(page.locator("[data-result]")).to_be_visible()
                         page.locator("[data-result-back]").click()
                     page.set_viewport_size({"width": 390, "height": 800})

@@ -126,7 +126,15 @@
       );
     }
     showStep();
-    if (titleElement) titleElement.focus();
+    if (game.levelId === '2-3') {
+      const help = root.querySelector('[data-step="fetch-adult"]');
+      if (help) {
+        help.focus({preventScroll: true});
+        // Age selection can scroll the page; bring the actual child action
+        // into view rather than focusing the title above it.
+        help.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+      }
+    } else if (titleElement) titleElement.focus();
   }
 
   function onTap(event) {

@@ -116,6 +116,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: .75rem;
+  min-width: 0;
 }
 .kids-kitchen-step[hidden] { display: none !important; }
 .kids-kitchen-step[data-step="fetch-adult"] {
@@ -123,6 +124,8 @@
   align-items: center;
   justify-content: center;
   gap: .65rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .kids-kitchen-help-icon {
   width: 3.5rem;
