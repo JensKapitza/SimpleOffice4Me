@@ -27,8 +27,9 @@ MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_ENTRIES = 20000
 MAX_UNCOMPRESSED_BYTES = 2 * 1024 * 1024 * 1024
 MANAGED_DIRS = (
-    "app", "tools", "templates", "static", "desktop", "android", "deploy", "docs", "tests", "database",
+    "app", "tools", "templates", "static", "desktop", "android", "deploy", "docs", "tests",
 )
+DATABASE_PROGRAM_FILES = ("README", "no-dict.cfg", "pdfrepack", "textcleaner", "textdeskew")
 PROTECTED_NAMES = {
     ".git", ".venv", "instance", ".simpleoffice-history", ".simpleoffice-control", "node_modules",
 }
@@ -144,7 +145,7 @@ def _extract(archive_path: Path, destination: Path) -> Path:
 def _top_level_files(source_root: Path) -> list[Path]:
     result: list[Path] = []
     for item in source_root.iterdir():
-        if not item.is_file() or item.name.startswith(".") or item.name in PROTECTED_NAMES:
+        if not item.is_file() or item.name.startswith(".") or item.name in PROTECTED_NAMES or item.name == "database":
             continue
         result.append(item)
     return sorted(result, key=lambda path: path.name.casefold())
@@ -162,8 +163,8 @@ def _restore(root: Path, backup: Path, replaced: list[str]) -> None:
             saved.rename(target)
 
 
-def _replace_one(root: Path, source: Path, backup: Path, replaced: list[str]) -> None:
-    name = source.name
+def _replace_one(root: Path, source: Path, backup: Path, replaced: list[str], *, name: str | None = None) -> None:
+    name = name or source.name
     target = root / name
     saved = backup / name
     saved.parent.mkdir(parents=True, exist_ok=True)
@@ -178,13 +179,44 @@ def _replace_one(root: Path, source: Path, backup: Path, replaced: list[str]) ->
             target.chmod(target.stat().st_mode | stat.S_IXUSR)
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
+
+
+def _database_assets(root: Path, source_root: Path) -> list[tuple[str, Path]]:
+    source_dir = source_root / "database"
+    target_dir = root / "database"
+    assets = []
+    if source_dir.exists() and not source_dir.is_dir():
+        raise ValueError("Update-Archiv enthält keinen gültigen Datenordner")
+    for filename in DATABASE_PROGRAM_FILES:
+        source = source_dir / filename
+        if not source.exists():
+            continue
+        if not source.is_file():
+            raise ValueError("Datenordner enthält ungültige Programmdatei")
+        target = target_dir / filename
+        if _is_link_or_junction(target) or (target.exists() and not target.is_file()):
+            raise ValueError("Vorhandene Programmdatei im Datenordner ist nicht regulär")
+        assets.append((f"database/{filename}", source))
+    if assets:
+        if _is_link_or_junction(target_dir) or (target_dir.exists() and not target_dir.is_dir()):
+            raise ValueError("Vorhandener Datenordner ist kein reguläres Verzeichnis")
+        target_dir.mkdir(exist_ok=True)
+    return assets
+
+
 def _replace(root: Path, source_root: Path, backup: Path, replaced: list[str]) -> None:
+    # The database tree contains live user state. Never replace the tree.
+    database_assets = _database_assets(root, source_root)
     for name in MANAGED_DIRS:
         source = source_root / name
         if source.exists():
             _replace_one(root, source, backup, replaced)
     for source in _top_level_files(source_root):
         _replace_one(root, source, backup, replaced)
+    for name, source in database_assets:
+        _replace_one(root, source, backup, replaced, name=name)
 
 
 def _project_version(root: Path) -> str:
