@@ -556,10 +556,19 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         comparison = page.locator("#scan-compare-folder")
         token = f"{folder.folder_id}:{saved.version}:{saved.digest}"
         upload.focus()
-        page.keyboard.press("Tab")
-        expect(page.locator("#scan-page")).to_be_focused()
-        page.keyboard.press("Tab")
-        expect(comparison).to_be_focused()
+        # The global field-help UI deliberately adds a keyboard-accessible
+        # help control to the label before each input. Assert those stops
+        # as well as both actual fields, rather than bypassing tab order.
+        for field in (page.locator("#scan-page"), comparison):
+            field_id = field.get_attribute("id")
+            help_control = page.locator(f'label[for="{field_id}"] .so-field-help')
+            expect(help_control).to_have_attribute("tabindex", "0")
+            help_id = help_control.get_attribute("id")
+            self.assertIn(help_id, (field.get_attribute("aria-describedby") or "").split())
+            page.keyboard.press("Tab")
+            expect(help_control).to_be_focused()
+            page.keyboard.press("Tab")
+            expect(field).to_be_focused()
         comparison.select_option(value=token)
         expect(comparison).to_have_value(token)
         upload.set_input_files({"name": "new.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(shift=36)})
