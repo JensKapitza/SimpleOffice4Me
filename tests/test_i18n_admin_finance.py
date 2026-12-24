@@ -305,11 +305,47 @@ class AdminFinanceBatch13cTest(unittest.TestCase):
         self.assertNotIn("Printer management", de_body)
 
     def test_remote(self) -> None:
-        en_body = self._get("/admin/remote", "en")
-        self.assertIn("Published applications", en_body)
-        self.assertNotIn("Ver\u00f6ffentlichte Anwendungen", en_body)
-        de_body = self._get("/admin/remote", "de")
-        self.assertIn("Ver\u00f6ffentlichte Anwendungen", de_body)
+        # Windows publication is deliberately absent on other hosts. Exercise
+        # translations against the public route with the appropriate platform.
+        with patch("app.companion_agent.platform_name", return_value="windows"), patch(
+            "app.remote_admin._linux_preset_host", return_value=False
+        ):
+            en_body = self._get("/admin/remote", "en")
+            self.assertIn("Published applications", en_body)
+            self.assertNotIn("Veröffentlichte Anwendungen", en_body)
+            self.assertIn("Publish a Windows application", en_body)
+            de_body = self._get("/admin/remote", "de")
+            self.assertIn("Veröffentlichte Anwendungen", de_body)
+            self.assertNotIn("Published applications", de_body)
+            self.assertIn("Windows-Anwendung freigeben", de_body)
+
+        with patch("app.companion_agent.platform_name", return_value="linux"), patch(
+            "app.remote_admin._linux_preset_host", return_value=True
+        ):
+            en_body = self._get("/admin/remote", "en")
+            self.assertIn("Linux application profiles", en_body)
+            self.assertNotIn("Published applications", en_body)
+            self.assertNotIn('id="remote-app-executable"', en_body)
+            de_body = self._get("/admin/remote", "de")
+            self.assertIn("Linux-App-Profile", de_body)
+            self.assertNotIn("Linux application profiles", de_body)
+            self.assertNotIn("Veröffentlichte Anwendungen", de_body)
+            self.assertNotIn('id="remote-app-executable"', de_body)
+
+        with patch("app.companion_agent.platform_name", return_value="android"), patch(
+            "app.remote_admin._linux_preset_host", return_value=False
+        ):
+            en_body = self._get("/admin/remote", "en")
+            self.assertIn("Open local services and peers", en_body)
+            self.assertIn("This Android instance is running.", en_body)
+            self.assertNotIn("Published applications", en_body)
+            self.assertNotIn('id="remote-app-executable"', en_body)
+            de_body = self._get("/admin/remote", "de")
+            self.assertIn("Lokale Dienste und Gegenstellen öffnen", de_body)
+            self.assertIn("Diese Android-Instanz läuft.", de_body)
+            self.assertNotIn("Open local services and peers", de_body)
+            self.assertNotIn("Veröffentlichte Anwendungen", de_body)
+            self.assertNotIn('id="remote-app-executable"', de_body)
 
     def test_audio_output(self) -> None:
         en_body = self._get("/admin/mini-services/audio/ui", "en")

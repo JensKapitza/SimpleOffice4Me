@@ -306,6 +306,27 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
         self.assertEqual(403, response.status_code)
         self.assertEqual([], RemoteAppCatalog(self.root).all())
 
+    def test_publication_route_requires_windows_and_preserves_explicit_grants(self) -> None:
+        self._promote_test_admin()
+        data = {
+            "label": "Synthetic App", "executable": str(self.executable),
+            "allowed_user_ids": str(self.user_id), "_csrf_token": self.csrf,
+        }
+        for platform in ("android", "linux", "macos"):
+            with self.subTest(platform=platform), patch(
+                "app.companion_agent.platform_name", return_value=platform
+            ):
+                self.assertEqual(409, self.client.post("/admin/remote/apps", data=data).status_code)
+                self.assertEqual([], RemoteAppCatalog(self.root).all())
+
+        with patch("app.companion_agent.platform_name", return_value="windows"):
+            self.assertIn(self.client.post("/admin/remote/apps", data=data).status_code, {302, 303})
+            catalog = RemoteAppCatalog(self.root)
+            entries = catalog.all()
+            self.assertEqual(1, len(entries))
+            self.assertEqual("Synthetic App", entries[0]["label"])
+            self.assertEqual([self.user_id], entries[0]["allowed_user_ids"])
+
     def test_catalog_launch_resolves_only_the_published_unchanged_executable(self) -> None:
         catalog = RemoteAppCatalog(self.root)
         published = catalog.publish(label="Synthetic App", executable=str(self.executable))
