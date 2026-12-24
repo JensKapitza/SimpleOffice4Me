@@ -39,6 +39,7 @@ on:
       - 'templates/layout.html'
       - 'templates/admin/**'
       - 'static/js/library_book_scanner.js'
+      - 'static/js/library_scan_session.js'
       - 'static/js/inventory_intake.js'
       - 'static/js/inventory_intake_filter.js'
       - 'static/js/inventory_intake_native_scan.js'

@@ -19,6 +19,7 @@
 
   const create = options => {
     let session = null;
+    let revision = 0;
     const status = options.status;
     const history = options.history;
     const location = options.location;
@@ -70,6 +71,7 @@
     };
 
     const action = async (name, extra = {}) => {
+      revision += 1;
       const form = new FormData();
       form.set('_csrf_token', options.csrf);
       form.set('action', name);
@@ -81,6 +83,7 @@
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.error || tx('Scan-Sitzung konnte nicht aktualisiert werden.', 'Could not update the scan session.'));
+      revision += 1;
       render(payload.session);
       return payload.session;
     };
@@ -117,12 +120,15 @@
 
     return Object.freeze({
       load: async () => {
+        const requested = ++revision;
         try {
           const response = await fetch(options.url, {headers: {'Accept': 'application/json'}});
           const payload = await response.json().catch(() => ({}));
+          if (requested !== revision) return;
           if (!response.ok) throw new Error(payload.error || tx('Scan-Sitzung konnte nicht geladen werden.', 'Could not load the scan session.'));
           render(payload.session);
         } catch (error) {
+          if (requested !== revision) return;
           status.textContent = error.message;
           input.disabled = true;
           scanButton.disabled = true;
@@ -137,7 +143,7 @@
         form.set('scan_session_id', session.session_id);
         form.set('scan_id', requestId());
       },
-      accept: render,
+      accept: value => { revision += 1; render(value); },
     });
   };
 
