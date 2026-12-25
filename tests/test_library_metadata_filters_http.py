@@ -136,6 +136,67 @@ class LibraryMetadataFiltersHttpTest(unittest.TestCase):
                 self.assertEqual(language, page.html["lang"])
                 self.assertEqual(self.history["code"], page.select_one("#bulk-location option[selected]")["data-code"])
 
+    def test_german_scan_links_survive_real_login_in_a_fresh_browser(self):
+        from bs4 import BeautifulSoup
+        from unittest.mock import patch
+        from app.password_security import hash_password
+
+        password = "test-only-library-language"
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE user SET password=? WHERE id=?", (hash_password(password), self.user_id))
+            db.commit()
+
+        headers = {"Accept-Language": "en-US,en;q=0.9"}
+
+        def csrf(client, path):
+            page = client.get(path, headers=headers)
+            self.assertEqual(200, page.status_code)
+            return BeautifulSoup(page.data, "html.parser").select_one('meta[name="csrf-token"]')["content"]
+
+        def login(client):
+            response = client.post("/auth/login", headers=headers, data={
+                "username": "filter-reader", "password": password,
+                "_csrf_token": csrf(client, "/auth/login"),
+            })
+            self.assertEqual(302, response.status_code)
+
+        def assert_german_library(client):
+            response = client.get("/library", headers=headers,
+                                  query_string={"location": self.history["location_id"]})
+            self.assertEqual(200, response.status_code)
+            page = BeautifulSoup(response.data, "html.parser")
+            self.assertEqual("de", page.html["lang"])
+            self.assertEqual("Massen-Scan starten", page.select_one('a[href="#bulk-scan"]').get_text(" ", strip=True))
+            self.assertEqual("Fotoeingang", page.select_one('main a[href="/inventory/capture"]').get_text(" ", strip=True))
+            self.assertEqual("Kamera starten", page.select_one('#bulk-scan button[data-scan-target="bulk-book-code"]').get_text(" ", strip=True))
+            shelf = page.select_one("#bulk-location option[selected]")
+            self.assertEqual(self.history["location_id"], shelf["value"])
+            self.assertEqual(self.history["code"], shelf["data-code"])
+            self.assertIn("History", shelf.get_text(" ", strip=True))
+            self.assertIsNone(client.get("/library/scan-session").json["session"])
+
+        with patch.dict(app.config, {"TEST_CSRF_PROTECTION": True}):
+            first = app.test_client()
+            login(first)
+            switched = first.post("/documents/settings/language", headers=headers, data={
+                "language": "de-DE", "_csrf_token": csrf(first, "/documents/settings"),
+            })
+            self.assertEqual(302, switched.status_code)
+            assert_german_library(first)
+            logged_out = first.post("/auth/logout", headers=headers, data={"_csrf_token": csrf(first, "/documents/settings")})
+            self.assertEqual(302, logged_out.status_code)
+            # New browser without the old session cookie: English browser
+            # language must not override this account's explicit German choice.
+            fresh = app.test_client()
+            login(fresh)
+            assert_german_library(fresh)
+            invalid = fresh.post("/documents/settings/language", headers={
+                **headers, "X-SimpleOffice-Language-Reload": "1",
+            }, data={"language": "xx-XX", "_csrf_token": csrf(fresh, "/documents/settings")})
+            self.assertEqual(400, invalid.status_code)
+            assert_german_library(fresh)
+
     def test_combined_author_genre_and_location_filters_limit_visible_and_selectable_books(self):
         response = self.client.get(
             "/library",

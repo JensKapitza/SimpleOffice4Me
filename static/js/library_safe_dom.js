@@ -1,9 +1,14 @@
 (() => {
   'use strict';
 
+  const tx = (de, en) => window.SimpleOfficeI18n?.text(de, en)
+    ?? (document.documentElement?.lang === 'en' ? en : de);
+
   const sameOriginHttpUrl = value => {
     try {
-      const url = new URL(String(value || ''), window.location.href);
+      const raw = String(value ?? '').trim();
+      if (!raw) return null;
+      const url = new URL(raw, window.location.href);
       if (!['http:', 'https:'].includes(url.protocol) || url.origin !== window.location.origin) return null;
       return url.href;
     } catch (_) {
@@ -29,7 +34,7 @@
       const link = element('a', {className: 'list-group-item list-group-item-action'});
       link.href = href;
       link.append(element('strong', {text: `#${row?.display_id ?? ''} ${row?.name ?? ''}`}));
-      link.append(element('div', {text: `Standort: ${row?.location_path || 'nicht zugeordnet'}${row?.location_code ? ` · ${row.location_code}` : ''}`}));
+      link.append(element('div', {text: `${tx('Standort:', 'Location:')} ${row?.location_path || tx('nicht zugeordnet', 'not assigned')}${row?.location_code ? ` · ${row.location_code}` : ''}`}));
       target.append(link);
     }
   };
@@ -47,14 +52,14 @@
 
   const renderCaptureLink = (status, data) => {
     const box = element('div', {className: 'alert alert-warning py-2'});
-    box.append(document.createTextNode('Noch nicht im Inventar. '));
+    box.append(document.createTextNode(tx('Noch nicht im Inventar. ', 'Not yet in inventory. ')));
     const href = sameOriginHttpUrl(data?.capture_url);
     if (href) {
-      const link = element('a', {className: 'alert-link', text: 'Jetzt Buch erfassen und danach hier weitermachen'});
+      const link = element('a', {className: 'alert-link', text: tx('Jetzt Buch erfassen und danach hier weitermachen', 'Capture the book now and continue here afterwards')});
       link.href = href;
       box.append(link, document.createTextNode('.'));
     } else {
-      box.append(document.createTextNode('Erfassungslink wurde aus Sicherheitsgründen verworfen.'));
+      box.append(document.createTextNode(tx('Erfassungslink wurde aus Sicherheitsgründen verworfen.', 'The capture link was rejected for safety reasons.')));
     }
     status.replaceChildren(box);
   };
