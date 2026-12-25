@@ -13,13 +13,13 @@
     </div>
     <a class="btn btn-outline-primary" href="{{ url_for('library.book_scan') }}">{{ 'Scan book pages' if g.language == 'en' else 'Buchseiten scannen' }}</a>
     <a class="btn btn-outline-secondary" href="{{ url_for('reader.shelf') }}"><i class="fa-solid fa-book-open me-1" aria-hidden="true"></i>PDF-/EPUB-Reader</a>
-    <a class="btn btn-primary" href="#bulk-scan"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Massen-Scan starten</a>
+    <a class="btn btn-primary" href="#bulk-scan">{{ 'Start bulk scan' if g.language == 'en' else 'Massen-Scan starten' }}</a>
     {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}<a class="btn btn-outline-primary" href="{{ url_for('library.export_books_csv') }}"><i class="fa-solid fa-file-export me-1" aria-hidden="true"></i>CSV</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_owned_books_json') }}">{{ 'Own books (JSON)' if g.language == 'en' else 'Eigene Bücher (JSON)' }}</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_ris') }}">RIS (Zitavi)</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_bibtex') }}">BibTeX</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_calibre') }}">Calibre CSV/OPF</a>{% endif %}
     <a class="btn btn-outline-secondary" href="{{ url_for('inventory.index') }}"><i class="fa-solid fa-barcode me-1" aria-hidden="true"></i>Inventar-Schnellerfassung</a>
     {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}
     <a class="btn btn-outline-primary" href="{{ url_for('library.physical_copy_presence') }}">{{ 'Take or return a copy' if g.language == 'en' else 'Exemplar entnehmen oder zurücklegen' }}</a>
     {% endif %}
-    <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Fotoeingang</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}">{{ 'Photo inbox' if g.language == 'en' else 'Fotoeingang' }}</a>
   </div>
 
   {% if g.user.is_admin %}<p><a class="btn btn-outline-primary" href="{{ url_for('library.lot_movements') }}">Chargen und Gewichte</a></p>{% endif %}
@@ -111,27 +111,27 @@
     </div>
   </section>
 
-  <section class="card shadow-sm mb-3" id="bulk-scan">
-    <div class="card-header"><strong>3 · Ein Regal voller Bücher erfassen</strong></div>
+  <section class="card shadow-sm mb-3" id="bulk-scan" tabindex="-1" aria-label="{{ 'Bulk scan' if g.language == 'en' else 'Massen-Scan' }}">
+    <div class="card-header"><strong>{{ '3 · Scan a shelf of books' if g.language == 'en' else '3 · Ein Regal voller Bücher erfassen' }}</strong></div>
     <div class="card-body">
-      <div class="alert alert-secondary py-2">Einmal das Regal wählen oder dessen Etikett scannen. Danach eine Sitzung starten und Buch für Buch den ISBN-/Barcode scannen. Die Sitzung kann pausiert und nach einer Neuanmeldung sicher fortgesetzt werden.</div>
+      <div class="alert alert-secondary py-2">{{ 'Choose a shelf once or scan its label. Then start a session and scan the ISBN or barcode of each book. You can pause the session and safely resume after signing in again.' if g.language == 'en' else 'Einmal das Regal wählen oder dessen Etikett scannen. Danach eine Sitzung starten und Buch für Buch den ISBN-/Barcode scannen. Die Sitzung kann pausiert und nach einer Neuanmeldung sicher fortgesetzt werden.' }}</div>
       <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
-        <button type="button" class="btn btn-success" id="bulk-session-start">Sitzung starten</button>
-        <button type="button" class="btn btn-outline-secondary" id="bulk-session-pause" hidden>Pause</button>
-        <button type="button" class="btn btn-success" id="bulk-session-resume" hidden>Fortsetzen</button>
-        <button type="button" class="btn btn-outline-danger" id="bulk-session-finish" hidden>Abschließen</button>
+        <button type="button" class="btn btn-success" id="bulk-session-start">{{ 'Start session' if g.language == 'en' else 'Sitzung starten' }}</button>
+        <button type="button" class="btn btn-outline-secondary" id="bulk-session-pause" hidden>{{ 'Pause' if g.language == 'en' else 'Pause' }}</button>
+        <button type="button" class="btn btn-success" id="bulk-session-resume" hidden>{{ 'Resume' if g.language == 'en' else 'Fortsetzen' }}</button>
+        <button type="button" class="btn btn-outline-danger" id="bulk-session-finish" hidden>{{ 'Finish' if g.language == 'en' else 'Abschließen' }}</button>
         <button type="button" class="btn btn-outline-warning" id="bulk-session-recovery" hidden>{{ 'Check session status' if g.language == 'en' else 'Sitzungsstatus prüfen' }}</button>
-        <span id="bulk-session-status" class="small text-secondary" role="status" aria-live="polite" tabindex="-1">Sitzung wird geladen…</span>
+        <span id="bulk-session-status" class="small text-secondary" role="status" aria-live="polite" tabindex="-1">{{ 'Loading session…' if g.language == 'en' else 'Sitzung wird geladen…' }}</span>
       </div>
       <div class="row g-2 align-items-end">
-        <div class="col-md-6"><label class="form-label" for="bulk-location">Aktives Regal</label><select class="form-select form-select-lg" id="bulk-location"><option value="">– Regal auswählen –</option>{% for location in locations %}<option value="{{ location.location_id }}" data-code="{{ location.code }}" {% if selected_location == location.location_id %}selected{% endif %}>{{ location.name }} · {{ location.code }}</option>{% endfor %}</select></div>
-        <div class="col-md-4"><label class="form-label" for="location-scan-code">Regalcode scannen</label><input class="form-control form-control-lg" id="location-scan-code" data-resolve-url="{{ url_for('library.resolve_location') }}" autocomplete="off" placeholder="LIB-L…"></div>
+        <div class="col-md-6"><label class="form-label" for="bulk-location">{{ 'Active shelf' if g.language == 'en' else 'Aktives Regal' }}</label><select class="form-select form-select-lg" id="bulk-location"><option value="">{{ '– Select shelf –' if g.language == 'en' else '– Regal auswählen –' }}</option>{% for location in locations %}<option value="{{ location.location_id }}" data-code="{{ location.code }}" {% if selected_location == location.location_id %}selected{% endif %}>{{ location.name }} · {{ location.code }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><label class="form-label" for="location-scan-code">{{ 'Scan shelf code' if g.language == 'en' else 'Regalcode scannen' }}</label><input class="form-control form-control-lg" id="location-scan-code" data-resolve-url="{{ url_for('library.resolve_location') }}" autocomplete="off" placeholder="LIB-L…"></div>
         <div class="col-md-2 d-grid"><button type="button" class="btn btn-outline-primary btn-lg" data-scan-target="location-scan-code">{{ 'Scan shelf code' if g.language == 'en' else 'Regalcode scannen' }}</button></div>
-        <div class="col-md-9"><label class="form-label" for="bulk-book-code">Nächstes Buch</label><input class="form-control form-control-lg" id="bulk-book-code" autocomplete="off" inputmode="text" placeholder="ISBN/Barcode scannen"></div>
-        <div class="col-md-3 d-grid"><button type="button" class="btn btn-primary btn-lg" id="bulk-scan-book">Scannen</button></div>
+        <div class="col-md-9"><label class="form-label" for="bulk-book-code">{{ 'Next book' if g.language == 'en' else 'Nächstes Buch' }}</label><input class="form-control form-control-lg" id="bulk-book-code" autocomplete="off" inputmode="text" placeholder="{{ 'Scan ISBN/barcode' if g.language == 'en' else 'ISBN/Barcode scannen' }}"></div>
+        <div class="col-md-3 d-grid"><button type="button" class="btn btn-primary btn-lg" id="bulk-scan-book">{{ 'Scan' if g.language == 'en' else 'Scannen' }}</button></div>
       </div>
-      <div id="bulk-location-choices" class="mt-2" role="group" aria-label="Mögliche Lagerorte" hidden></div>
-      <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-outline-primary" data-scan-target="bulk-book-code"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Kamera starten</button><span class="small text-secondary align-self-center">USB-/Bluetooth-Barcodescanner können einfach in das Feld schreiben und Enter senden.</span></div>
+      <div id="bulk-location-choices" class="mt-2" role="group" aria-label="{{ 'Possible locations' if g.language == 'en' else 'Mögliche Lagerorte' }}" hidden></div>
+      <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-outline-primary" data-scan-target="bulk-book-code">{{ 'Start camera' if g.language == 'en' else 'Kamera starten' }}</button><span class="small text-secondary align-self-center">{{ 'USB or Bluetooth barcode scanners can type into the field and send Enter.' if g.language == 'en' else 'USB-/Bluetooth-Barcodescanner können einfach in das Feld schreiben und Enter senden.' }}</span></div>
       <div class="border rounded p-3 mt-3" id="ocr-page-tools">
         <h2 class="h6">Buchseite für OCR vorbereiten</h2>
         <form id="library-ocr-optimize-form" method="post" data-url="{{ url_for('library.optimize_ocr_image') }}" data-analyze-url="{{ url_for('library.analyze_ocr_upload') }}">
@@ -192,7 +192,9 @@
 
   <section class="row g-3" id="books">
     <div class="col-lg-8"><div class="card shadow-sm h-100" data-record-view="books.{{ g.user.username }}">
-      <div class="card-header"><strong>Bücher &amp; Standorte</strong></div>
+      <div class="card-header d-flex flex-wrap align-items-center gap-2 justify-content-between"><strong>{{ 'Books and locations' if g.language == 'en' else 'Bücher & Standorte' }}</strong>
+        {% if captured_item %}<a class="btn btn-sm btn-outline-primary" data-capture-return-to-scan href="#bulk-scan">{{ 'Return to bulk scan' if g.language == 'en' else 'Zum Massen-Scan zurück' }}</a>{% endif %}
+      </div>
       <div class="p-2">{{ record_mode('books-default-detail', g.language == 'en', lazy=true) }}</div>
       {% set en = g.language == 'en' %}
       {% set book_fields = [('publisher', 'Publisher' if en else 'Verlag'),
