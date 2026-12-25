@@ -56,10 +56,28 @@ jobs:
         run: python -m unittest -v tests.test_personnel_time_clock.PersonnelTimeClockTest.test_reopening_after_a_lost_clock_in_response_does_not_repeat_the_punch
       - name: Verify personal setup and private project clock
         run: python -m unittest -v tests.test_personal_usage_wizard tests.test_dashboard_time_clock tests.test_first_run_setup tests.test_i18n_documents.ContactsLanguageWebTest tests.test_frontend_route_contract.FrontendRouteContractTests.test_main_navigation_dropdowns_stay_within_ten_entries
+      - name: Verify first-run component diagnostics and original import
+        run: >-
+          python -m unittest -v
+          tests.test_runtime_inventory
+          tests.test_admin_security.AdminSecurityTest.test_runtime_inventory_is_admin_only_and_refreshable
+          tests.test_document_runtime_check.DocumentRuntimeCheckTests
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_fresh_dashboard_tour_permissions_and_skip_are_local_and_nonblocking
+          tests.test_document_runtime_check.DocumentImportAndScanSourceTests.test_source_import_plain_original_is_independent_of_ocr
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
         run: python -m unittest -v tests.test_android_broadcast_owner
+      - name: Verify signed Android native media release contracts
+        run: >-
+          python -m unittest -v
+          tests.test_android_signed_media_stage
+          tests.test_android_signed_media_evidence
+          tests.test_android_signed_media_workflows
+          tests.test_android_piper_release_sources
+          tests.test_android_native_media_sbom
+          tests.test_project_preview_release
+          tests.test_project_release_android_payload
       - name: Run data logger regressions
         run: python -m unittest -v tests.test_datalogger tests.test_android_motion_fixture_http tests.test_android_sensor_contract
       - name: Verify Pico gateway startup and the two-node sensor flow
@@ -127,19 +145,33 @@ jobs:
           python -m tools.phasepack_benchmark_json "$fixture" | tee -a "$GITHUB_STEP_SUMMARY"
           python -m tools.benchmark_simpleoffice_file_structures "$fixture"
           python -m tools.benchmark_simpleoffice_file libs/jbig2enc/fcd14492.pdf "$fixture"
-      - name: Test receipt matching, original export and real PDF printing
+      - name: Test receipt matching, original export, scan OCR and real PDF printing
         run: |
-          if ! command -v pdftoppm >/dev/null; then
-            # This job is pinned to Ubuntu 24.04; Poppler comes from Ubuntu.
+          if ! command -v pdftoppm >/dev/null || ! command -v pdftotext >/dev/null || ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -Fxq eng || ! python -c "from PIL import ImageFont; ImageFont.truetype('DejaVuSans.ttf', 75)"; then
+            # This job is pinned to Ubuntu 24.04; the source OCR fixture needs local Ubuntu tools and a font.
             # Do not let an unused third-party runner repository block the test.
             ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
             test -r "$ubuntu_sources"
             apt_sources=(-o "Dir::Etc::sourcelist=$ubuntu_sources" -o Dir::Etc::sourceparts=-)
             sudo apt-get "${apt_sources[@]}" -o APT::Get::List-Cleanup=0 update -qq
-            sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
+            sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-eng fonts-dejavu-core
           fi
           pdftoppm -v
+          tesseract --list-langs | grep -Fx eng
+          python -c "from PIL import ImageFont; ImageFont.truetype('DejaVuSans.ttf', 75)"
           python -m unittest -v tests.test_finance_scan_rows
+          python -m unittest -v tests.test_document_runtime_check.DocumentImportAndScanSourceTests.test_source_raster_pdf_preserves_original_and_indexes_actual_recognition
+          python - <<'PY'
+          import unittest
+          base = "tests.test_document_runtime_check.DocumentImportAndScanSourceTests."
+          names = (
+              base + "test_missing_pdf_renderer_keeps_photo_ocr_and_original_import_usable",
+              base + "test_exact_packaged_smoke_fixtures_are_distinct_content_hits_in_source_mode",
+          )
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
+              raise SystemExit("Required OCR source acceptance did not pass")
+          PY
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility

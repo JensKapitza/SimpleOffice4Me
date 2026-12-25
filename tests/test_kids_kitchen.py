@@ -87,6 +87,19 @@ class KidsKitchenPageTests(PublicHttpTestCase):
         self.assertIn("data-speech-status", html)
         self.assertIn('data-kids-retry-audio hidden>Play', html)
 
+    def test_single_speech_controls_have_active_card_slots(self):
+        from bs4 import BeautifulSoup
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.client.post("/auth/language", data={"language": language}, headers=self._csrf_headers(self.client, "/kids"))
+                soup = BeautifulSoup(self.client.get("/kids/kitchen/").data, "html.parser")
+                self.assertEqual(1, len(soup.select("[data-kitchen-speech-controls]")))
+                self.assertEqual(1, len(soup.select("[data-speech-status]")))
+                self.assertEqual(1, len(soup.select("[data-kids-retry-audio]")))
+                self.assertEqual(1, len(soup.select('[data-setup] [data-kitchen-speech-slot="setup"] [data-speech-status]')))
+                self.assertEqual(1, len(soup.select('[data-play] [data-kitchen-speech-slot="play"]')))
+                self.assertEqual(1, len(soup.select('[data-result] [data-kitchen-speech-slot="result"]')))
+
     def test_template_carries_german_kid_texts(self):
         template = TEMPLATE.read_text(encoding="utf-8")
         for german in ("Sicher in der Küche", "Nochmal hören", "Wie alt bist du?",
@@ -220,6 +233,7 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                             page.keyboard.press("Enter")
                         expect(page.locator("[data-result]")).to_be_visible()
                         page.locator("[data-result-back]").click()
+                        expect(page.locator('[data-level="2-3"]')).to_be_focused()
                     page.set_viewport_size({"width": 390, "height": 800})
                     page.locator('[data-level="8-10"]').click()
                     for advanced in ("measure", "knob-off", "cool-down"):
@@ -294,7 +308,22 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                     pause() {}
                   };
                 })();""")
-                for lang, label, ready in (("de", "Abspielen", "bereit"), ("en", "Play", "ready")):
+                def require_in_viewport():
+                    # No focus(), locator.tap() or scrollIntoView() before this probe.
+                    page.wait_for_function("""() => {
+                      const b = document.querySelector('[data-kids-retry-audio]');
+                      if (!b || b.hidden) return false;
+                      const r = b.getBoundingClientRect();
+                      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                      return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
+                        r.right <= innerWidth && r.bottom <= innerHeight && (hit === b || b.contains(hit));
+                    }""", timeout=5000)
+
+                for width, height, lang, label, ready in (
+                    (390, 650, "de", "Abspielen", "bereit"), (390, 650, "en", "Play", "ready"),
+                    (1280, 800, "de", "Abspielen", "bereit"), (1280, 800, "en", "Play", "ready"),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
                     self.client.post("/auth/language", data={"language": lang},
                                      headers=self._csrf_headers(self.client, "/kids"))
                     page.goto("https://kitchen.test/kids/kitchen/")
@@ -304,6 +333,8 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                     page.locator('[data-level="2-3"]').tap()
                     expect(button).to_be_visible()
                     expect(button).to_have_text(label)
+                    require_in_viewport()
+                    expect(page.locator('[data-kitchen-speech-slot="play"] [data-speech-status]')).to_have_count(1)
                     expect(status).to_contain_text(ready)
                     self.assertEqual({"requests":1,"plays":1,"players":1,"urls":1,"revoked":0,"unavailable":False},
                                      page.evaluate("window.fixture"))
@@ -316,7 +347,9 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                                      page.evaluate("window.fixture"))
                     page.locator("[data-repeat]").tap()
                     expect(button).to_be_visible()
+                    require_in_viewport()
                     page.locator("[data-back]").tap()
+                    expect(page.locator('[data-level="2-3"]')).to_be_focused()
                     expect(button).to_be_hidden()
                     expect(status).to_have_text("")
                     self.assertEqual({"requests":2,"plays":3,"players":2,"urls":2,"revoked":2,"unavailable":False},
@@ -327,6 +360,13 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                     expect(status).to_contain_text("Optionale Komponenten" if lang == "de" else "Optional components")
                     self.assertEqual({"requests":3,"plays":3,"players":2,"urls":2,"revoked":2,"unavailable":True},
                                      page.evaluate("window.fixture"))
+                    page.evaluate("window.fixture.unavailable=false")
+                    page.locator('[data-step="fetch-adult"]').tap()
+                    expect(page.locator("[data-result]")).to_be_visible()
+                    expect(button).to_be_visible()
+                    require_in_viewport()
+                    expect(page.locator('[data-kitchen-speech-slot="result"] [data-speech-status]')).to_have_count(1)
+                    expect(page.locator("[data-speech-status]")).to_have_count(1)
             finally:
                 ctx.close()
                 browser.close()

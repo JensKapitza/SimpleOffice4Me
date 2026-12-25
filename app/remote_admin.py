@@ -5,6 +5,7 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .access_control import audit, is_admin
 from .auth import login_required
+from . import companion_agent
 from .companion_agent import CompanionLifecycleBusy, CompanionProcessProbeError, install, start, status, stop
 from .db import get_db
 from .linux_remote_presets import LINUX_REMOTE_PRESETS, LinuxRemotePresets, LinuxRemotePresetStateError, linux_preset_host as _linux_preset_host
@@ -89,6 +90,8 @@ def configure_linux_profile(profile_id: str):
 @bp.post("/agent/install")
 @admin_required
 def install_agent():
+    if companion_agent.platform_name() == "android":
+        abort(409)
     try:
         result = install(_root())
     except CompanionLifecycleBusy:
@@ -101,6 +104,9 @@ def install_agent():
 @bp.post("/agent/start")
 @admin_required
 def start_agent():
+    # The desktop process launcher is not the Android in-app service.
+    if companion_agent.platform_name() == "android":
+        abort(409)
     try:
         result = start(_root())
     except CompanionLifecycleBusy:
@@ -131,6 +137,8 @@ def stop_agent():
 @bp.post("/apps")
 @admin_required
 def publish_app():
+    if companion_agent.platform_name() != "windows":
+        abort(409)
     try:
         active_ids = {
             str(row["id"]) for row in get_db().execute(

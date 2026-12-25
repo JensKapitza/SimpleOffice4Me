@@ -20,6 +20,15 @@ if [[ -n "$ffmpeg_apk" ]]; then
     echo 'FFmpeg needs a newly provisioned disposable CI emulator.' >&2; exit 2;
   }
 fi
+bootstrap_insets_apk=${SIMPLEOFFICE_ANDROID_BOOTSTRAP_INSETS_TEST_APK:-}
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS:-}" == true ]]; then
+  [[ -n "$bootstrap_insets_apk" && -f "$bootstrap_insets_apk" ]] || {
+    echo 'Bootstrap instrumentation APK required.' >&2; exit 2;
+  }
+  [[ -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
+    echo 'Bootstrap geometry requires a newly provisioned disposable CI emulator.' >&2; exit 2;
+  }
+fi
 pdf_ocr_apk=${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}
 if [[ -n "$pdf_ocr_apk" ]]; then test -f "$pdf_ocr_apk"; fi
 contact_preview_apk=${SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK:-}
@@ -105,6 +114,37 @@ abis="$(tadb shell getprop ro.product.cpu.abilist | tr -d '\r')"
 installed="$(tadb shell pm list packages de.simpleoffice4me.android | tr -d '\r')"
 [[ -z "$installed" ]] || { echo 'Use a fresh emulator with no SimpleOffice data.' >&2; exit 2; }
 tadb install "$apk"
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS:-}" == true ]]; then
+  [[ -n "${emulator_pid:-}" && "${GITHUB_ACTIONS:-}" == true && "$target" == "$avd" ]] || {
+    echo 'Refused: only the newly provisioned disposable CI AVD may be reset.' >&2; exit 2;
+  }
+  # The native observer arms itself before the production Activity launches.
+  # Reset only the fresh CI APK's private fixture before ordinary cold start;
+  # no contact/calendar/provider fixture has been installed or seeded yet.
+  tadb shell svc power stayon true
+  tadb shell settings put system screen_off_timeout 1800000
+  tadb shell input keyevent KEYCODE_WAKEUP
+  tadb shell wm dismiss-keyguard
+  if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then
+    tadb shell cmd connectivity airplane-mode enable
+    tadb shell svc wifi disable
+    tadb shell svc data disable
+    [[ "$(tadb shell settings get global airplane_mode_on | tr -d '\r')" == 1 ]]
+  fi
+  tadb install -t "$bootstrap_insets_apk"
+  bootstrap_runner=de.simpleoffice4me.android.test/de.simpleoffice4me.android.ManagedContactsProviderAcceptance
+  registered="$(tadb shell pm list instrumentation de.simpleoffice4me.android | tr -d '\r')"
+  grep -Fxq "instrumentation:$bootstrap_runner (target=de.simpleoffice4me.android)" <<<"$registered"
+  result="$(timeout 90 adb -s "$serial" shell am instrument -w -r -e disposable yes \
+    -e bootstrap_insets yes "$bootstrap_runner" | tr -d '\r')"
+  # Fixed markers and native synthetic geometry only, never raw logs.
+  printf '%s\n' "$result" | grep -E '^INSTRUMENTATION_RESULT: (simpleoffice_android_bootstrap_(insets|safe|status|progress)|bootstrap_diagnostic|failure_type)='
+  grep -Fxq 'INSTRUMENTATION_RESULT: simpleoffice_android_bootstrap_insets=pass' <<<"$result"
+  grep -Fxq 'INSTRUMENTATION_CODE: -1' <<<"$result"
+  tadb shell am force-stop de.simpleoffice4me.android
+  [[ "$(tadb shell pm clear de.simpleoffice4me.android | tr -d '\r')" == Success ]]
+  tadb uninstall de.simpleoffice4me.android.test
+fi
 if [[ -n "$contact_preview_apk" ]]; then
   tadb install -t "$contact_preview_apk"
   bash tools/run_android_contact_roundtrip_fixture.sh "$serial" seed
@@ -140,6 +180,7 @@ extra=()
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER:-}" == true ]]; then extra+=(--pdf-reader); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" == true ]]; then extra+=(--photo-ocr); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(--photo-capture); fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS:-}" == true ]]; then extra+=(--content-insets); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true ]]; then extra+=(--folder-picker); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then extra+=(--acoustic-media); fi

@@ -17,7 +17,9 @@ Stoppen, Zurück, neue Aufgabe/Wiederholen, Seitenwechsel und ausgeblendete
 Seite beenden die bisherige Wiedergabe und geben Blob-URLs frei. Der alte
 Knopf kann keine neue Anfrage oder Wiedergabe mehr auslösen. Bei
 Tastaturaktivierung des Abspielknopfs geht der Fokus kontrolliert zu
-**Ton stoppen**, bevor der Abspielknopf ausgeblendet wird.
+**Ton stoppen**, bevor der Abspielknopf ausgeblendet wird. In der Küche führt
+**Alter wählen** den Fokus zur zuvor gewählten Altersgruppe zurück, ohne
+weiteres Vorlesen oder automatische Spielauswahl.
 
 ## Visueller Entwurf / Interaction sketch (kein Screenshot)
 
