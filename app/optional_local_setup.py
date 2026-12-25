@@ -22,7 +22,7 @@ from .document_store_core import CONTROL_DIR, atomic_json_write
 from .component_runtime import managed_command, resolve_command
 from . import desktop_piper_python
 from .file_lock import exclusive_file_lock
-from .media_settings import PIPER_READER_THORSTEN
+from .media_settings import PIPER_READER_THORSTEN, PIPER_KIDS_THORSTEN
 from .settings_store import SettingsStore
 
 VOICE_PACKAGE = "voice-package"
@@ -381,6 +381,7 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
     voice = _voice_file_status(media.get("piper_model"))
     english = _voice_file_status(media.get("piper_model_en"))
     reader_selected = media.get("piper_reader_choice") == PIPER_READER_THORSTEN
+    kids_general_selected = media.get("piper_kids_choice") == PIPER_KIDS_THORSTEN
     if english == "missing" and voice == "configured":
         english = "shared-fallback" if reader_selected else "fallback"
     installed = bool(kids_piper_assets.installed_model(root))
@@ -396,6 +397,11 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
         if configured and not android_piper_backend.supports_model(configured):
             voice = "invalid"
     jobs = _read(root)
+    # Keep availability distinct from the existing setup job. An old "ready"
+    # job cannot establish that its executable still exists.
+    piper_job = _job_state(jobs.get(PIPER_ENGINE))
+    piper_install_status = (("failed" if piper_job == "ready" else piper_job)
+                            if not available and not android else "")
     voice_job = _job_state(jobs.get(VOICE_PACKAGE))
     if voice_job in _ACTIVE:
         voice_package = voice_job
@@ -431,17 +437,31 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
     # A regular configured voice takes priority on the live Kids endpoint.
     if not available:
         kids_voice = "engine-missing"
+    elif kids_general_selected:
+        kids_voice = "configured" if installed else "invalid"
     elif voice == "configured":
         kids_voice = "shared"
     elif str(media.get("piper_model") or "").strip():
         kids_voice = "invalid"
     else:
         kids_voice = "ready" if kids_fallback else "installed-disabled" if installed else "missing"
+    # General German Kids speech is distinct from the maze-only opt-in.
+    if not available:
+        kids_general_voice = "engine-missing"
+    elif kids_general_selected:
+        kids_general_voice = "configured" if installed else "invalid"
+    elif voice == "configured":
+        kids_general_voice = "shared"
+    elif str(media.get("piper_model") or "").strip():
+        kids_general_voice = "invalid"
+    else:
+        kids_general_voice = "installed-disabled" if installed else "missing"
     reader_default = voice
     if reader_selected:
         reader_default = "reader-thorsten" if installed else "reader-thorsten-invalid"
     return {
         "piper": "engine-found" if available else "engine-missing",
+        "piper_install_status": piper_install_status,
         "reader_default": reader_default,
         "reader_thorsten_selected": reader_selected,
         "reader_thorsten_available": installed and available,
@@ -450,6 +470,9 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
         "english_voice_package": english_package,
         "voice_package": voice_package,
         "kids_voice": kids_voice,
+        "kids_general_voice": kids_general_voice,
+        "kids_general_selected": kids_general_selected,
+        "kids_general_available": installed and available,
         "kids_hand": ("ready" if hand else "manual") if hand_manual else status("kids-hand", hand, "missing"),
     }
 

@@ -6,7 +6,7 @@ from . import android_speech_settings, english_voice_assets, kids_hand_assets, k
 from .access_control import audit, has_feature, is_admin
 from .document_runtime_check import document_runtime_status, supported as document_check_supported
 from .auth import login_required
-from .media_settings import PIPER_READER_THORSTEN
+from .media_settings import PIPER_READER_THORSTEN, PIPER_KIDS_THORSTEN
 from .onvif_approved_target import approved_camera, probe_camera
 from .onvif_setup_plan import build_plan as build_onvif_plan
 from .private_read_aloud import (
@@ -100,6 +100,7 @@ def limit_request() -> None:
     """Apply the small mutation-body cap before session CSRF parses a form."""
     if request.endpoint not in {"optional_setup.install", "optional_setup.preference",
                                 "optional_setup.activate_voice", "optional_setup.select_reader_voice",
+                                "optional_setup.select_kids_general_voice",
                                 "optional_setup.install_all",
                                 "optional_setup.cancel_install", "optional_setup.document_check",
                                 "optional_setup.set_android_speech", "optional_setup.test_android_speech",
@@ -334,6 +335,37 @@ def select_reader_voice():
         audit("reader_voice_selection", "optional_setup", "reader-speech", detail={"action": action})
         flash("Reader and Mail selection saved." if g.language == "en" else "Auswahl für Reader und Mail gespeichert.")
     return redirect(url_for("optional_setup.index", _anchor="reader-speech"), code=303)
+
+
+@bp.post("/kids-general-voice")
+@login_required
+def select_kids_general_voice():
+    if not is_admin(g.user):
+        abort(403)
+    if (request.args or set(request.form) != {"_csrf_token", "action"}
+            or len(request.form.getlist("action")) != 1 or len(request.form.getlist("_csrf_token")) != 1):
+        abort(400)
+    action = request.form["action"]
+    if action not in {"select", "restore"}:
+        abort(400)
+    root = current_app.config["DOCUMENT_ROOT"]
+    if action == "select" and not optional_local_setup.reader_choice_available(root):
+        flash("The verified voice or engine is unavailable. Nothing was changed." if g.language == "en"
+              else "Geprüfte Stimme oder Engine fehlt. Es wurde nichts geändert.")
+        return redirect(url_for("optional_setup.index", _anchor="kids-general-voice"), code=303)
+    try:
+        SettingsStore(root).save(
+            {"media": {"piper_kids_choice": PIPER_KIDS_THORSTEN if action == "select" else ""}},
+            str(g.user["username"]),
+        )
+    except (OSError, ValueError):
+        flash("Kids voice selection could not be saved." if g.language == "en"
+              else "Die Kids-Stimmenauswahl konnte nicht gespeichert werden.")
+    else:
+        audit("kids_general_voice_selection", "optional_setup", "kids-general-voice", detail={"action": action})
+        flash("German Kids voice selection saved; Reader and Mail were not changed." if g.language == "en"
+              else "Deutsche Kids-Stimme gespeichert; Reader und Mail wurden nicht geändert.")
+    return redirect(url_for("optional_setup.index", _anchor="kids-general-voice"), code=303)
 
 
 def _device_speech_status():

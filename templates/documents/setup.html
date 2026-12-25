@@ -37,9 +37,10 @@
     <li class="list-group-item"><strong>{{ 'Connect Windows, Linux or macOS.' if g.language == 'en' else 'Windows, Linux oder macOS verbinden.' }}</strong> {{ 'The ready addresses are below.' if g.language == 'en' else 'Die fertigen Adressen stehen unten.' }}</li>
     <li class="list-group-item"><strong>{{ 'Save completion.' if g.language == 'en' else 'Abschluss speichern.' }}</strong> {{ 'All settings stay changeable.' if g.language == 'en' else 'Alle Einstellungen bleiben änderbar.' }}</li>
   </ol>
-  <div class="alert alert-info" role="status" aria-live="polite">
+  <div class="alert alert-info" role="status" aria-live="polite" id="setup-optional-extras">
     <strong>{{ 'Optional local extras' if g.language == 'en' else 'Optionale lokale Extras' }}</strong>
-    {{ 'Check document and OCR components, and set up Reader and Mail speech and Kids dependencies now or later. No automatic downloads.' if g.language == 'en' else 'Komponenten für Dokumente und OCR prüfen und Vorlesen für Reader und Mail sowie Kids-Abhängigkeiten jetzt oder später einrichten. Nichts wird automatisch geladen.' }}
+    {{ 'Check document and OCR components, and set up Reader and Mail speech and Kids dependencies now or later. Opening this page does not start a download.' if en else 'Komponenten für Dokumente und OCR prüfen und Vorlesen für Reader und Mail sowie Kids-Abhängigkeiten jetzt oder später einrichten. Beim Öffnen dieser Seite wird nichts heruntergeladen.' }}
+    <p class="small mt-2 mb-0">{{ 'The Linux AppImage may prepare the Piper engine once in the background on first start. Voices remain optional.' if en else 'Das Linux-AppImage kann beim ersten Start einmal die Piper-Engine im Hintergrund einrichten. Stimmen bleiben optional.' }}</p>
     <div class="d-flex flex-wrap gap-3 mt-2">
       <a class="alert-link" href="{{ url_for('optional_setup.index') }}">{{ 'Open optional setup' if g.language == 'en' else 'Optionale Einrichtung öffnen' }}</a>
       <a class="alert-link" href="{{ url_for('optional_setup.index', _anchor='component-manager') }}">{{ 'Check document and OCR components' if g.language == 'en' else 'Dokument- und OCR-Komponenten prüfen' }}</a>
