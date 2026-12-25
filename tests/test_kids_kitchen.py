@@ -99,6 +99,18 @@ class KidsKitchenPageTests(PublicHttpTestCase):
         self.assertNotIn('data-step="pot-away"', html)
         self.assertNotIn('data-step="handles-in"', html)
 
+    def test_primary_action_precedes_stove_in_rendered_markup(self):
+        from bs4 import BeautifulSoup
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.client.post("/auth/language", data={"language": language},
+                                 headers=self._csrf_headers(self.client, "/kids"))
+                html = self.client.get("/kids/kitchen/").get_data(as_text=True)
+                self.assertLess(html.index('data-step="fetch-adult"'), html.index("data-stove"))
+                soup = BeautifulSoup(html, "html.parser")
+                self.assertIsNotNone(soup.select_one('[data-step="fetch-adult"] svg[aria-hidden="true"]'))
+                self.assertIn("Erwachsene holen" if language == "de" else "Get help from a grown-up",
+                              soup.select_one('[data-step="fetch-adult"]').get_text(" ", strip=True))
     def test_dashboard_links_the_kitchen_game(self):
         response = self.client.get("/kids/")
         self.assertEqual(200, response.status_code)
@@ -173,8 +185,42 @@ class KidsKitchenPageTests(PublicHttpTestCase):
                         "/auth/language", data={"language": lang},
                         headers=self._csrf_headers(self.client, "/kids"),
                     )
-                    page.goto("https://kitchen.test/kids/kitchen/")
+                    for width, height in ((390, 650), (1280, 800)):
+                        page.set_viewport_size({"width": width, "height": height})
+                        page.goto("https://kitchen.test/kids/kitchen/")
+                        page.locator('[data-level="2-3"]').click()
+                        help_button = page.locator('[data-step="fetch-adult"]')
+                        expect(help_button).to_be_visible()
+                        for advanced in ("measure", "knob-off", "cool-down"):
+                            expect(page.locator(f'[data-step="{advanced}"]')).to_be_hidden()
+                        expect(help_button).to_be_focused()
+                        geometry = page.evaluate("""() => {
+                            const button = document.querySelector('[data-step="fetch-adult"]');
+                            const stove = document.querySelector('[data-stove]');
+                            const b = button.getBoundingClientRect();
+                            const x = b.left + b.width / 2, y = b.top + b.height / 2;
+                            return {top: b.top, bottom: b.bottom, left: b.left, right: b.right,
+                                    stoveTop: stove.getBoundingClientRect().top,
+                                    width: innerWidth, height: innerHeight,
+                                    scrollWidth: document.documentElement.scrollWidth,
+                                    x, y, hit: button.contains(document.elementFromPoint(x, y))};
+                        }""")
+                        self.assertTrue(geometry["top"] >= 0 and geometry["bottom"] <= geometry["height"]
+                                        and geometry["left"] >= 0 and geometry["right"] <= geometry["width"]
+                                        and geometry["bottom"] <= geometry["stoveTop"]
+                                        and geometry["scrollWidth"] <= geometry["width"] and geometry["hit"],
+                                        f"{lang} {width}x{height}: {geometry}")
+                        if width == 390:
+                            # Coordinates, not locator.tap(): no automatic scrolling into view.
+                            page.touchscreen.tap(geometry["x"], geometry["y"])
+                        else:
+                            page.keyboard.press("Enter")
+                        expect(page.locator("[data-result]")).to_be_visible()
+                        page.locator("[data-result-back]").click()
+                    page.set_viewport_size({"width": 390, "height": 800})
                     page.locator('[data-level="8-10"]').click()
+                    for advanced in ("measure", "knob-off", "cool-down"):
+                        expect(page.locator(f'[data-step="{advanced}"]')).to_be_visible()
                     expect(page.locator("[data-prompt]")).to_contain_text(help_text)
                     page.locator('[data-step="knob-off"]').click()
                     expect(page.locator('[data-step="fetch-adult"]')).to_have_class(re.compile("is-next"))
