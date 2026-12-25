@@ -10,6 +10,12 @@ import zipfile
 
 _ESPEAK = "android-piper/espeak-data-v1.bundle"
 _VOICE = "de_DE-thorsten_scratch-medium.onnx"
+# Exact pins from stage_android_piper_test_voice.sh, checked by regression.
+# The release gate does not need to fetch or stage these test files.
+_PINNED_FIXTURE_BYTES = {
+    _VOICE: (63516051, "96704e8b515096e84662182599e6c955eb3c5a10341b15619c18eff92ef83f75"),
+    _VOICE + ".json": (5033, "d5909431612ff35daa899ed89c26fffa0de037a64559a9e4aecd80c7fddb9c41"),
+}
 _MAX_MEMBER = 128 * 1024 * 1024
 _MAX_FIXTURE_CANDIDATES = 128
 _MAX_FIXTURE_SCAN_BYTES = 256 * 1024 * 1024
@@ -83,6 +89,8 @@ def _check_fixture_copies(
     apk: zipfile.ZipFile, entries: list[zipfile.ZipInfo], stage: Path,
 ) -> int:
     references: dict[int, set[bytes]] = {}
+    for size, digest in _PINNED_FIXTURE_BYTES.values():
+        references.setdefault(size, set()).add(bytes.fromhex(digest))
     count = 0
     for name in (_VOICE, _VOICE + ".json"):
         path = stage / "fixture" / name
@@ -144,11 +152,9 @@ def main() -> None:
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         parser.exit(1, f"Android Piper APK payload check failed: {exc}\n")
     if args.release_inventory:
-        evidence = "canonical fixture names absent; known fixture byte check unavailable"
+        evidence = f"canonical fixture names absent; checked for copies of {len(_PINNED_FIXTURE_BYTES)} pinned fixture files"
         if fixture_count:
-            evidence = f"canonical fixture names absent; checked for copies of {fixture_count} known fixture file(s)"
-            if fixture_count < 2:
-                evidence += "; remaining reference unavailable"
+            evidence += f"; {fixture_count} staged reference file(s) also checked"
         print(f"Verified exact staged Android Piper release payload ({evidence})")
     else:
         print("Verified staged Android Piper assets and ARM64 library entries")

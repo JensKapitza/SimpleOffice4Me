@@ -1,13 +1,16 @@
+import hashlib
+import re
 import struct
 import subprocess
 import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import warnings
 import zipfile
 
-from tools.check_android_piper_apk import verify
+from tools.check_android_piper_apk import _PINNED_FIXTURE_BYTES, verify, verify_release
 
 
 class AndroidPiperApkTests(unittest.TestCase):
@@ -112,7 +115,7 @@ class AndroidPiperApkTests(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertIn("release payload", process.stdout)
         self.assertIn("canonical fixture names absent", process.stdout)
-        self.assertIn("byte check unavailable", process.stdout)
+        self.assertIn("checked for copies of 2 pinned fixture files", process.stdout)
 
     def test_release_inventory_rejects_missing_staged_or_packaged_members(self):
         files = self._release_files()
@@ -193,7 +196,29 @@ class AndroidPiperApkTests(unittest.TestCase):
                 self.assertIn("known fixture bytes", p.stderr)
         p = self._release_cli(self._zip(files | {"assets/unrelated.onnx": b"!" * len(known)}))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("checked for copies of 2 known fixture file(s)", p.stdout)
+        self.assertIn("checked for copies of 2 pinned fixture files; 2 staged reference file(s) also checked", p.stdout)
+
+    def test_release_inventory_pins_match_the_fixture_builder(self):
+        script = Path("tools/stage_android_piper_test_voice.sh").read_text(encoding="utf-8")
+        pins = {name: (int(size), digest) for digest, size, name in re.findall(
+            r"^([0-9a-f]{64}) ([0-9]+) (de_DE-thorsten_scratch-medium[.]onnx(?:[.]json)?)$",
+            script, re.MULTILINE)}
+        self.assertEqual(2, len(pins))
+        self.assertEqual(pins, _PINNED_FIXTURE_BYTES)
+
+    def test_release_inventory_checks_pinned_bytes_without_staging_the_voice(self):
+        files = self._release_files()
+        known = b"synthetic pinned reference data"
+        pins = {self.voice: (len(known), hashlib.sha256(known).hexdigest())}
+        with patch("tools.check_android_piper_apk._PINNED_FIXTURE_BYTES", pins):
+            self.assertFalse((self.stage / "fixture").exists())
+            with self.assertRaisesRegex(ValueError, "known fixture bytes"):
+                verify_release(self._zip(files | {"assets/alternate.dat": known}), self.stage)
+            self.assertEqual(0, verify_release(self._zip(files | {
+                "assets/unrelated.dat": b"!" * len(known)}), self.stage))
+            others = {f"assets/neutral{i}": b"!" * len(known) for i in range(129)}
+            with self.assertRaisesRegex(ValueError, "fixture scan budget"):
+                verify_release(self._zip(files | others), self.stage)
 
     def test_release_inventory_bounds_fixture_candidate_hashing(self):
         files = self._release_files()
@@ -213,4 +238,4 @@ class AndroidPiperApkTests(unittest.TestCase):
         (fixture / self.voice).write_bytes(b"trusted synthetic reference voice bytes")
         p = self._release_cli(self._zip(files))
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("checked for copies of 1 known fixture file(s); remaining reference unavailable", p.stdout)
+        self.assertIn("checked for copies of 2 pinned fixture files; 1 staged reference file(s) also checked", p.stdout)
