@@ -13,6 +13,35 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
         cls.smoke = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.smoke)
 
+    def test_appimage_input_is_distinct_from_unpacked_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = root / "SimpleOffice4Me-Linux-x86_64.AppImage"
+            artifact.write_bytes(b"synthetic fixture")
+            artifact.chmod(0o700)
+            binary = root / "simpleoffice4me"
+            binary.write_bytes(b"synthetic fixture")
+            binary.chmod(0o700)
+            env = {}
+            with self.assertRaises(RuntimeError):
+                self.smoke.configure_packaged_input(artifact, env)
+            with self.assertRaises(RuntimeError):
+                self.smoke.configure_packaged_input(binary, env, appimage=True)
+            self.assertEqual("appimage-extract-and-run", self.smoke.configure_packaged_input(artifact, env, appimage=True))
+            self.assertEqual("1", env["APPIMAGE_EXTRACT_AND_RUN"])
+            (root / "resources").mkdir()
+            (root / "resources/app.asar").touch()
+            self.assertEqual("linux-unpacked", self.smoke.configure_packaged_input(binary, {}))
+
+    def test_exact_appimage_smoke_is_required_before_artifact_upload(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop-build.yml").read_text()
+        step = workflow.split("      - name: Start exact installable Linux AppImage", 1)[1]
+        step = step.split("      - name: Upload installable Linux AppImage", 1)[0]
+        self.assertIn("if: matrix.artifact == 'linux'", step)
+        self.assertEqual(2, step.count('sha256sum --check "$appimage.sha256"'))
+        self.assertIn('smoke-linux-quick-reveal.py --appimage "$appimage"', step)
+        self.assertNotIn("continue-on-error", step)
+
     def test_startup_error_variants_keep_failure_classification(self):
         cases = (
             ("Python backend start failed", "backend-start"),
