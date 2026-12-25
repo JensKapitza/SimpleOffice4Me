@@ -10,7 +10,7 @@ from threading import BoundedSemaphore
 
 from flask import abort, g, make_response, redirect, render_template, request, send_file, url_for
 
-from tools.phasegrid_codec import LIMIT as PHASEGRID_LIMIT
+from .phase_archive_stream import LARGE_RAW_LIMIT
 
 from .auth import login_required
 from .documents_core import _storage, bp
@@ -28,9 +28,9 @@ def _phasepack_input(document_id, *, limit=LIMIT, larger_endpoint=None):
     if stored.size < 0:
         abort(404)
     if stored.size > limit:
-        if larger_endpoint and stored.size <= PHASEGRID_LIMIT:
+        if larger_endpoint and stored.size <= LARGE_RAW_LIMIT:
             abort(_private(redirect(url_for(larger_endpoint, document_id=document_id))))
-        _archive_limit_error(document_id, stored.size, PHASEGRID_LIMIT if larger_endpoint else limit)
+        _archive_limit_error(document_id, stored.size, LARGE_RAW_LIMIT if larger_endpoint else limit)
     if not _PHASEPACK_SLOT.acquire(blocking=False):
         _archive_busy_error(document_id)
     try:

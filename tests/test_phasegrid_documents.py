@@ -196,18 +196,29 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         print(f"large_phasegrid_http_bytes={len(packed.data)} compare_ms={compare_ms:.1f} post_ms={measured_ms:.1f}", flush=True)
 
     def test_archive_limit_reports_real_limit_and_never_opens_oversize_original(self):
-        url = self.address("over-limit.bin", b"x" * (LIMIT + 1))
+        from app.phase_archive_stream import LARGE_RAW_LIMIT
+        path = self.fixture.root / "over-limit.bin"
+        with path.open("wb") as target:
+            target.truncate(LARGE_RAW_LIMIT + 1)
+        self.fixture.store._scan_file(path, force_hash=True)
+        doc = self.fixture.store.get_document(path)
+        url = f"/documents/{doc['document_id']}/phasegrid"
         legacy = url.removesuffix("/phasegrid") + "/simpleoffice-file"
         original_url = url.removesuffix("/phasegrid") + "/transfer/download"
-        with patch("app.documents_routes_simpleoffice_file._read_original") as read:
-            for endpoint in (legacy + "/compare", url + "/archive", url + "/archive/compare"):
+        with patch("app.documents_routes_simpleoffice_file._read_original") as read, patch(
+                "app.phase_archive_stream.prepare_verified_large_raw") as stage:
+            for endpoint in (legacy + "/compare", legacy + "/download", url + "/archive", url + "/archive/compare"):
                 result = self.client.get(endpoint)
                 self.assertEqual(413, result.status_code)
                 self.assertEqual("private, no-store", result.headers["Cache-Control"])
-                self.assertIn(b"16 MiB", result.data)
+                self.assertIn(b"150 MiB", result.data)
                 self.assertIn(original_url.encode(), result.data)
                 self.assertNotIn(b"Upload-Limit", result.data)
+            measured = self.client.post(url + "/download-measured", data={"format":"unified", "archive_sha256":"0"*64})
+            self.assertEqual(413, measured.status_code)
+            self.assertIn(b"150 MiB", measured.data)
             read.assert_not_called()
+            stage.assert_not_called()
 
     def test_busy_packing_keeps_original_available_without_reading_it(self):
         from app.documents_routes_simpleoffice_file import _PHASEPACK_SLOT
