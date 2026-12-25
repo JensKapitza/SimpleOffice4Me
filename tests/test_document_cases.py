@@ -1,6 +1,7 @@
 """Private document grouping and dynamic tag views using synthetic originals."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import io
 import os
@@ -9,7 +10,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 from zipfile import ZipFile
 
 from app import app
@@ -23,7 +24,93 @@ from tests.http_api_fixture import PublicHttpTestCase
 URL = "/documents/case-files"
 
 
+def _register_case_chooser_events(page):
+    """Subscribe once, using a Python callback the public API can wrap."""
+    events = []
+
+    def record_chooser(chooser):
+        events.append(chooser)
+
+    page.on("filechooser", record_chooser)
+    return events
+
+
+def _expect_native_case_file_chooser(page, chooser_events):
+    """Keep the real Enter and native chooser proof, without a late subscription."""
+    if chooser_events:
+        raise AssertionError("Unexpected file chooser before the explicit Enter action")
+    with page.expect_file_chooser(timeout=30000) as picker:
+        page.keyboard.press("Enter")
+    chooser = picker.value
+    if len(chooser_events) != 1:
+        raise AssertionError("Expected exactly one native file chooser event for Enter")
+    if (chooser_events[0].element.get_attribute("id") != "case-new-file"
+            or chooser.element.get_attribute("id") != "case-new-file"):
+        raise AssertionError("Unexpected native file chooser input")
+    return chooser
+
+
 class DocumentCasesTests(unittest.TestCase):
+    def test_case_chooser_listener_can_be_wrapped_before_navigation(self):
+        page = Mock()
+        events = _register_case_chooser_events(page)
+        page.on.assert_called_once()
+        name, callback = page.on.call_args.args
+        self.assertEqual("filechooser", name)
+        # Playwright attaches a wrapper attribute to the supplied handler.
+        setattr(callback, "_synthetic_handler_wrapper", object())
+        page.goto("https://example.invalid/synthetic-case")
+        self.assertEqual(["on", "goto"], [call[0] for call in page.method_calls])
+        self.assertEqual([], events)
+        chooser = Mock()
+        callback(chooser)
+        self.assertEqual([chooser], events)
+        chooser.set_files.assert_not_called()
+        chooser.element.get_attribute.assert_not_called()
+
+    def test_native_chooser_requires_one_matching_public_event_without_fallback(self):
+        # Simulate the Playwright event contract, not the browser/platform.
+        for mode in ("one", "missing", "duplicate", "wrong-element", "other-event", "already-open"):
+            with self.subTest(mode=mode):
+                page = Mock()
+                chooser = Mock()
+                other = Mock()
+                other.element.get_attribute.return_value = "other-file"
+                chooser.element.get_attribute.return_value = (
+                    "other-file" if mode == "wrong-element" else "case-new-file"
+                )
+                events = [other] if mode == "already-open" else []
+
+                @contextmanager
+                def waiter(*, timeout):
+                    self.assertEqual(30000, timeout)
+                    yield Mock(value=chooser)
+
+                def press(key):
+                    self.assertEqual("Enter", key)
+                    if mode not in {"missing", "already-open"}:
+                        events.append(other if mode == "other-event" else chooser)
+                    if mode == "duplicate":
+                        events.append(chooser)
+
+                page.expect_file_chooser.side_effect = waiter
+                page.keyboard.press.side_effect = press
+                if mode == "one":
+                    self.assertIs(chooser, _expect_native_case_file_chooser(page, events))
+                    self.assertEqual(2, chooser.element.get_attribute.call_count)
+                    chooser.element.get_attribute.assert_called_with("id")
+                else:
+                    with self.assertRaises(AssertionError):
+                        _expect_native_case_file_chooser(page, events)
+                if mode == "already-open":
+                    page.expect_file_chooser.assert_not_called()
+                    page.keyboard.press.assert_not_called()
+                else:
+                    page.expect_file_chooser.assert_called_once_with(timeout=30000)
+                    page.keyboard.press.assert_called_once_with("Enter")
+                chooser.set_files.assert_not_called()
+                page.click.assert_not_called()
+
     def test_many_to_many_is_idempotent_and_removes_only_one_link(self):
         with tempfile.TemporaryDirectory() as root:
             views = DocumentCases(root, "first")
@@ -369,6 +456,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                             try:
                                 context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                                 page = context.new_page()
+                                # Subscribe before navigation; keep interception active through
+                                # the download and all intervening keyboard interactions.
+                                chooser_events = _register_case_chooser_events(page)
                                 page.goto(origin + URL, wait_until="domcontentloaded")
                                 name = page.locator("#case-title")
                                 name.fill("Testakte " + language)
@@ -400,8 +490,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                     self.assertEqual(["rechnung-a.txt"], archive.namelist())
                                     self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
                                 self._verify_keyboard_upload_shared_between_cases(
-                                    page, expect, language, download_button,
+                                    page, expect, language, download_button, chooser_events,
                                 )
+                                self.assertEqual(1, len(chooser_events))
                                 self.assertLessEqual(page.locator("body").evaluate("(body) => body.scrollWidth"),
                                                      width + 2)
                             finally:
@@ -411,7 +502,7 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
-    def _verify_keyboard_upload_shared_between_cases(self, page, expect, language, download_button):
+    def _verify_keyboard_upload_shared_between_cases(self, page, expect, language, download_button, chooser_events):
         """Upload once through the actual case form and export that same original twice."""
         de = language == "de"
         filename = f"synthetic-case-upload-{language}.txt"
@@ -426,11 +517,29 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         file_input = page.locator("#case-new-file")
         expect(file_input).to_have_attribute("type", "file")
         expect(file_input).to_have_accessible_name("Datei zum Importieren" if de else "File to import")
+        expect(file_input).to_be_visible()
+        expect(file_input).to_be_enabled()
         file_input.focus()
         expect(file_input).to_be_focused()
-        with page.expect_file_chooser() as picker:
-            page.keyboard.press("Enter")
-        picker.value.set_files({"name": filename, "mimeType": "text/plain", "buffer": payload})
+        from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+        try:
+            chooser = _expect_native_case_file_chooser(page, chooser_events)
+        except BrowserTimeout as error:
+            # Keep the original timeout and its traceback. Only bounded,
+            # non-content status is recorded; no input/file data or fallback.
+            status = {"observed_events": len(chooser_events)}
+            try:
+                status.update(page.evaluate("""() => ({
+                    focused: document.hasFocus(),
+                    activeInput: document.activeElement === document.querySelector('#case-new-file'),
+                    visible: document.visibilityState === 'visible',
+                    activation: navigator.userActivation?.isActive ?? null,
+                })"""))
+            except BrowserError:
+                status["documentAvailable"] = False
+            error.add_note(f"Native file chooser diagnostic: {status}")
+            raise
+        chooser.set_files({"name": filename, "mimeType": "text/plain", "buffer": payload})
         submit = page.get_by_role("button", name=(
             "Datei in diese Akte hochladen" if de else "Upload file to this case"
         ), exact=True)

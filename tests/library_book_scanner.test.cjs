@@ -137,3 +137,101 @@ test("only a successful export supplies the exact in-memory PDF to the separate 
   ui.window.event("pagehide");
   assert.deepEqual(submission(), []);
 });
+
+function sessionController(fetch, initial = null) {
+  let activeElement = null;
+  function element() {
+    const callbacks = new Map();
+    return {hidden: false, disabled: false, value: "", children: [], options: [], focus() { activeElement = this; },
+      addEventListener(name, callback) { callbacks.set(name, callback); },
+      event(name) { return callbacks.get(name)?.(); },
+      replaceChildren() { this.children = []; },
+      append(child) { this.children.push(child); }};
+  }
+  const opts = {status: element(), history: element(), location: element(), input: element(), scanButton: element(), recoveryButton: element(), cameraButton: element(),
+    buttons: Object.fromEntries(["start", "pause", "resume", "finish"].map(key => [key, element()])),
+    url: "/library/scan-session", csrf: "fixture"};
+  opts.location.value = "shelf-1";
+  opts.location.options = [{value: "shelf-1"}];
+  const window = {};
+  vm.runInNewContext(readFileSync(join(__dirname, "../static/js/library_scan_session.js"), "utf8"), {
+    window, document: {createElement: element, get activeElement() { return activeElement; }}, fetch, FormData: Map,
+  });
+  const control = window.SimpleOfficeLibraryScanSession.create(opts);
+  if (initial) control.accept(initial);
+  return {...opts, control, focused: () => activeElement};
+}
+
+const activeSession = {session_id: "fixture-a", status: "active", location_id: "shelf-1", recent: []};
+
+for (const failed of [false, true]) {
+  test("late initial GET " + (failed ? "failure" : "empty result") + " cannot undo a confirmed start", async () => {
+    let finish;
+    const pending = new Promise((resolve, reject) => {
+      finish = () => failed ? reject(new Error("load failed")) : resolve({ok: true, json: async () => ({session: null})});
+    });
+    const ui = sessionController((_url, options) => options.method === "POST"
+      ? Promise.resolve({ok: true, json: async () => ({session: activeSession})}) : pending);
+    const loading = ui.control.load();
+    await ui.buttons.start.event("click");
+    assert.equal(ui.input.disabled, false);
+    finish();
+    await loading;
+    assert.equal(ui.input.disabled, false);
+    assert.equal(ui.scanButton.disabled, false);
+    assert.equal(ui.control.requireActive(), true);
+  });
+}
+
+test("initial GET without a newer update still renders a paused session", async () => {
+  const ui = sessionController(async () => ({ok: true, json: async () => ({session: {...activeSession, status: "paused"}})}));
+  await ui.control.load();
+  assert.equal(ui.buttons.resume.hidden, false);
+  assert.equal(ui.input.disabled, true);
+});
+
+test("late initial GET cannot replace a newer accepted scan response", async () => {
+  let finish;
+  const ui = sessionController(() => new Promise(resolve => { finish = resolve; }), activeSession);
+  const loading = ui.control.load();
+  ui.control.accept({...activeSession, assigned: 1, total: 1});
+  finish({ok: true, json: async () => ({session: {...activeSession, total: 0}})});
+  await loading;
+  assert.match(ui.status.textContent, /1 Scans/);
+  assert.match(ui.status.textContent, /1 zugeordnet/);
+});
+
+for (const [label, failure] of [
+  ["HTTP", async () => ({ok: false, json: async () => ({error: "fixture internal detail"})})],
+  ["malformed", async () => ({ok: true, json: async () => ({session: {status: "active"}})})],
+  ["network", async () => { throw new Error("fixture internal detail"); }],
+]) {
+  test("initial " + label + " failure locks actions until explicit status recheck", async () => {
+    const calls = [];
+    const ui = sessionController(async (_url, options) => {
+      calls.push(options.method || "GET");
+      return calls.length === 1 ? failure() : {ok: true, json: async () => ({session: {...activeSession, status: "paused"}})};
+    });
+    await ui.control.load();
+    assert.equal(ui.input.disabled, true);
+    assert.equal(ui.scanButton.disabled, true);
+    assert.equal(ui.cameraButton.disabled, true);
+    assert.equal(ui.location.disabled, true);
+    assert.equal(ui.buttons.start.disabled, true);
+    assert.equal(ui.recoveryButton.hidden, false);
+    assert.match(ui.status.textContent, /Status erneut prüfen/);
+    assert.doesNotMatch(ui.status.textContent, /fixture internal detail/);
+    await ui.buttons.start.event("click");
+    assert.deepEqual(calls, ["GET"]);
+    ui.recoveryButton.focus();
+    await ui.recoveryButton.event("click");
+    assert.deepEqual(calls, ["GET", "GET"]);
+    assert.equal(ui.focused(), ui.buttons.resume);
+    assert.equal(ui.buttons.resume.hidden, false);
+    assert.equal(ui.buttons.resume.disabled, false);
+    assert.match(ui.status.textContent, /Aktueller Status geprüft/);
+    assert.doesNotMatch(ui.status.textContent, /vorherige Aktion/);
+    assert.equal(ui.recoveryButton.hidden, true);
+    assert.equal(ui.input.disabled, true);
+  });
+}

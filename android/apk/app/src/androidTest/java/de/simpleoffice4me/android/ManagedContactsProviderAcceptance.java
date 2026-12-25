@@ -54,6 +54,7 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
     private boolean verifyProtectedAudio;
     private boolean verifySaf;
     private boolean ffmpegAcceptance;
+    private boolean bootstrapInsetsAcceptance;
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -71,12 +72,19 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
         verifyProtectedAudio = "yes".equals(arguments.getString("audio_protected"));
         verifySaf = "yes".equals(arguments.getString("saf"));
         ffmpegAcceptance = "yes".equals(arguments.getString("ffmpeg"));
+        bootstrapInsetsAcceptance = "yes".equals(arguments.getString("bootstrap_insets"));
         start();
     }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (bootstrapInsetsAcceptance) {
+                AndroidBootstrapInsetsAcceptance.verify(this, result);
+                result.putString("simpleoffice_android_bootstrap_insets", "pass");
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             if (ffmpegAcceptance) {
                 AndroidFfmpegAcceptance.verify(getTargetContext(), result);
                 result.putString("simpleoffice_ffmpeg_apk", "pass");
@@ -139,6 +147,15 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             }
             finish(Activity.RESULT_OK, result);
         } catch (Exception | AssertionError failure) {
+            if (bootstrapInsetsAcceptance) {
+                result.putString("simpleoffice_android_bootstrap_insets", "failed");
+                result.putString("failure_type", failure.getClass().getSimpleName());
+                if (failure instanceof AssertionError) {
+                    result.putString("bootstrap_diagnostic", failure.getMessage());
+                }
+                finish(Activity.RESULT_CANCELED, result);
+                return;
+            }
             if (ffmpegAcceptance) {
                 result.putString("simpleoffice_ffmpeg_apk", "failed");
                 result.putString("failure_type", failure.getClass().getSimpleName());

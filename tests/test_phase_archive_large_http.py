@@ -239,8 +239,18 @@ const size=Number(sizeText), M=1024*1024;
                                 context.route("**/*", lambda route: route.continue_()
                                               if route.request.url.startswith(base + "/") else route.abort())
                                 page = context.new_page()
-                                reply = page.goto(base + url + "/archive/compare")
+                                canonical = base + url + "/archive/compare"
+                                legacy = base + url.removesuffix("/phasegrid") + "/simpleoffice-file/compare"
+                                # Exercise the user-reported download-format link
+                                # in the smaller fixture and the direct route at the limit.
+                                reply = page.goto(legacy if width == 390 else canonical)
                                 self.assertEqual(200, reply.status)
+                                expect(page).to_have_url(canonical)
+                                if width == 390:
+                                    self.assertIsNotNone(reply.request.redirected_from)
+                                    self.assertEqual(legacy, reply.request.redirected_from.url)
+                                else:
+                                    self.assertIsNone(reply.request.redirected_from)
                                 expect(page.locator("main")).to_contain_text("RAW")
                                 form = page.locator('form[action$="/phasegrid/download-measured"]')
                                 advertised = form.locator('input[name="archive_sha256"]').input_value()
