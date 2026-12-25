@@ -97,6 +97,102 @@ class AndroidApkAuditTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.write(self.clean, 0)
 
+    def test_smoke_diagnoses_two_packages_without_creating_a_receipt(self):
+        report = copy.deepcopy(self.affected)
+        report["dependencies"][1]["vulns"] = [{
+            "id": "GHSA-fixture-fixture-fixture",
+            "aliases": ["CVE-2026-1234", "CVE-2026-1234"],
+            "description": "::error::DO-NOT-LOG",
+            "fix_versions": ["DO-NOT-LOG"],
+        }]
+        self.report.write_text(json.dumps(report))
+        command = ["python", "-m", "tools.android_apk_python_audit",
+                   "diagnose-smoke", str(self.apk), str(self.report), "--gradle",
+                   str(self.gradle), "--status", "1"]
+        run = subprocess.run(command, capture_output=True, text=True, timeout=5)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(1, len(run.stdout.splitlines()))
+        expected = {"kind": "apk-python-audit-diagnostic", "audit_exit_status": 1,
+                    "affected": [{"name": "cffi", "version": "2.0.0",
+                                  "advisory_ids": ["CVE-2026-1234", "GHSA-fixture-fixture-fixture"]},
+                                 {"name": "pillow", "version": "13.0.0",
+                                  "advisory_ids": [ADVISORY]}]}
+        self.assertEqual(expected, json.loads(run.stdout))
+        self.assertNotIn("DO-NOT-LOG", run.stdout + run.stderr)
+        self.assertFalse(self.receipt.exists())
+        with self.assertRaisesRegex(ValueError, "block this release"):
+            self.write(report, 1, self.before)
+        self.assertFalse(self.receipt.exists())
+
+    def test_smoke_diagnostic_fails_closed_for_invalid_or_missing_report(self):
+        raw = copy.deepcopy(self.affected)
+        base = raw["dependencies"][0]["vulns"][0]
+        for bad in ("::error::unsafe\ntext", "é", "x" * 129):
+            modified = copy.deepcopy(raw)
+            modified["dependencies"][0]["vulns"][0] = {**base, "id": bad}
+            with self.subTest(bad=bad):
+                self.report.write_text(json.dumps(modified))
+                with self.assertRaises(ValueError):
+                    audit.diagnose_smoke(self.apk, self.gradle, self.report, 1)
+        cases = [(self.clean, 1), (self.affected, 2), (self.clean, 255),
+                 ({"dependencies": raw["dependencies"][:-1]}, 1)]
+        for report, status in cases:
+            self.report.write_text(json.dumps(report))
+            with self.subTest(status=status), self.assertRaises(ValueError):
+                audit.diagnose_smoke(self.apk, self.gradle, self.report, status)
+        oversized = copy.deepcopy(raw)
+        oversized["dependencies"][0]["vulns"][0]["aliases"] = ["CVE-2026-1234"] * 513
+        self.report.write_text(json.dumps(oversized))
+        with self.assertRaises(ValueError):
+            audit.diagnose_smoke(self.apk, self.gradle, self.report, 1)
+        self.report.write_text("x" * (4 * 1024 * 1024 + 1))
+        with self.assertRaises(ValueError):
+            audit.diagnose_smoke(self.apk, self.gradle, self.report, 1)
+        for malformed in ('{"dependencies":[],"dependencies":[]}', '{"dependencies": NaN}', '{'):
+            self.report.write_text(malformed)
+            with self.assertRaises(ValueError):
+                audit.diagnose_smoke(self.apk, self.gradle, self.report, 1)
+        self.report.unlink()
+        with self.assertRaises(OSError):
+            audit.diagnose_smoke(self.apk, self.gradle, self.report, 1)
+        self.assertFalse(self.receipt.exists())
+
+    def test_smoke_diagnostic_is_not_a_pillow_policy_exception(self):
+        for report, status in ((self.clean, 0), (self.affected, 1)):
+            self.report.write_text(json.dumps(report))
+            diagnostic = json.loads(audit.diagnose_smoke(self.apk, self.gradle, self.report, status))
+            self.assertEqual(status, diagnostic["audit_exit_status"])
+            self.assertFalse(self.receipt.exists())
+            self.assertEqual(bool(status), bool(diagnostic["affected"]))
+        with self.assertRaisesRegex(ValueError, "block this release"):
+            self.write(self.affected, 1, CUTOFF)
+        self.assertFalse(self.receipt.exists())
+
+    def test_updated_android_pypdf_pin_rejects_stale_actual_wheel(self):
+        self.gradle.write_text(self.gradle.read_text() + "install 'pypdf==7.4.2'\n")
+        nested = io.BytesIO()
+        with zipfile.ZipFile(nested, "w") as archive:
+            archive.writestr("pypdf-7.0.1.dist-info/METADATA", "Name: pypdf\nVersion: 7.0.1\n")
+        with zipfile.ZipFile(self.apk, "a") as archive:
+            archive.writestr("assets/chaquopy/requirements-arm64-v8a.imy", nested.getvalue())
+        with self.assertRaisesRegex(ValueError, "pypdf==7.4.2"):
+            audit.inventory(self.apk, self.gradle)
+        self.assertFalse(self.receipt.exists())
+        # A fresh APK with exactly the new pin passes the same inventory and receipt boundary.
+        current_apk = self.apk.with_name("updated-fixture.apk")
+        nested = io.BytesIO()
+        with zipfile.ZipFile(nested, "w") as archive:
+            archive.writestr("pypdf-7.4.2.dist-info/METADATA", "Name: pypdf\nVersion: 7.4.2\n")
+        with zipfile.ZipFile(self.apk) as old, zipfile.ZipFile(current_apk, "w") as updated:
+            common = "assets/chaquopy/requirements-common.imy"
+            updated.writestr(common, old.read(common))
+            updated.writestr("assets/chaquopy/requirements-arm64-v8a.imy", nested.getvalue())
+        report = copy.deepcopy(self.clean)
+        report["dependencies"].append({"name": "pypdf", "version": "7.4.2", "vulns": []})
+        self.report.write_text(json.dumps(report))
+        audit.create_receipt(current_apk, self.gradle, self.report, 0, self.receipt)
+        self.assertEqual(0, audit.verify_receipt(current_apk, self.gradle, self.receipt))
+
     def test_cli_build_and_verify_receipt(self):
         inventory_path = self.receipt.with_name("requirements.txt")
         args = ["python", "-m", "tools.android_apk_python_audit"]
@@ -202,7 +298,12 @@ class AndroidSmokeAuditWorkflowTests(unittest.TestCase):
                        "--format=json --aliases=on --desc=off --output"):
             self.assertIn(option, script)
             self.assertIn(option, signed)
-        for action in ("inventory", "receipt", "verify"):
+        self.assertLess(script.index("pip_audit --strict"), script.index("android_apk_python_audit diagnose-smoke"))
+        self.assertLess(script.index("android_apk_python_audit diagnose-smoke"),
+                        script.index("android_apk_python_audit receipt"))
+        self.assertNotIn("diagnose-smoke", signed)
+        self.assertNotIn("continue-on-error", audit_step)
+        for action in ("inventory", "receipt", "verify", "diagnose-smoke"):
             self.assertIn(f"tools.android_apk_python_audit {action}", script)
         self.assertIn('[[ "$verified" = "$status" ]]', script)
         self.assertIn('sha256sum --strict --check "$out/APK-SHA256SUMS"', script)

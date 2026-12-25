@@ -581,6 +581,9 @@ jobs:
           status=0
           "$audit_python" -m pip_audit --strict --disable-pip --no-deps -r "$inventory" \
             --format=json --aliases=on --desc=off --output "$report" || status=$?
+          # Print only bounded finding identities, even when the policy will block.
+          "$audit_python" -m tools.android_apk_python_audit diagnose-smoke "$apk" \
+            "$report" --status "$status"
           "$audit_python" -m tools.android_apk_python_audit receipt "$apk" \
             "$out/Android-Python-Audit.json" --report "$report" --status "$status"
           verified="$("$audit_python" -m tools.android_apk_python_audit verify "$apk" "$out/Android-Python-Audit.json")"
