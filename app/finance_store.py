@@ -585,6 +585,32 @@ class FinanceStore:
             ).fetchall()
         return {row["batch_id"]: dict(row) for row in rows}
 
+    def booking_match_amounts(self, account_id: str, actor: str, transaction_ids: set[str]) -> dict[str, int]:
+        """Read confirmed amounts only, scoped to the current account and bounded page."""
+        if not transaction_ids:
+            return {}
+        if len(transaction_ids) > BANK_BOOKING_PAGE_SIZE:
+            raise ValueError("too many booking references")
+        values = (*sorted(transaction_ids), *([""] * (BANK_BOOKING_PAGE_SIZE - len(transaction_ids))))
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT t.transaction_id, COALESCE(SUM(m.allocated_cents), 0) AS allocated
+                   FROM finance_bank_transaction t
+                   JOIN finance_account a ON a.account_id=t.account_id
+                   LEFT JOIN finance_transaction_match m ON m.transaction_id=t.transaction_id
+                        AND m.owner=a.owner AND m.state='confirmed'
+                   WHERE a.owner=? AND a.active=1 AND t.account_id=? AND t.transaction_id IN (
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                   )
+                   GROUP BY t.transaction_id""",
+                (self._actor(actor), account_id, *values),
+            ).fetchall()
+        return {row["transaction_id"]: int(row["allocated"]) for row in rows}
+
     def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500, offset: int = 0,
                           booking_from: str = "", booking_to: str = "",
                           import_batch_id: str = "") -> list[dict[str, Any]]:
