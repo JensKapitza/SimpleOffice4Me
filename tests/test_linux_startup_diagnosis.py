@@ -55,6 +55,7 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
         self.assertIn("simpleoffice_linux_appimage_piper_first_start=pass", harness)
         self.assertIn("simpleoffice_linux_appimage_piper_german_wav=pass", harness)
         self.assertIn("simpleoffice_linux_appimage_piper_after_exit=pass", harness)
+        self.assertIn("simpleoffice_linux_appimage_piper_name_collision=pass", harness)
 
 
     @unittest.skipUnless(all(shutil.which(tool) for tool in ("pdftoppm", "pdftotext", "tesseract")),

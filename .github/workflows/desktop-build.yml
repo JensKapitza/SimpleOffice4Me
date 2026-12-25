@@ -11,6 +11,7 @@ on:
       - 'pyproject.toml'
       - 'tests/test_desktop_ocr_dependencies.py'
       - 'app/desktop_piper_python.py'
+      - 'app/component_runtime.py'
       - 'app/optional_piper_runtime.py'
       - 'app/optional_local_setup.py'
       - 'tests/test_desktop_piper_python.py'
@@ -135,7 +136,7 @@ jobs:
           import unittest
           name = "tests.test_desktop_piper_python"
           result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
-          if not result.wasSuccessful() or result.testsRun != 5 or result.skipped:
+          if not result.wasSuccessful() or result.testsRun != 7 or result.skipped:
               raise SystemExit("Required Piper seed and first-start contracts did not pass")
           PYTEST
       - name: Smoke-test frozen Python backend
