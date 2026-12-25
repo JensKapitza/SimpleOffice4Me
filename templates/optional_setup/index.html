@@ -199,9 +199,30 @@
       {% endif %}
     </div>
   </section>
+  <section class="card mb-3" id="kids-general-voice">
+    <div class="card-body">
+      <h2 class="h4">{{ 'German voice for all Kids games' if en else 'Deutsche Stimme für alle Kids-Spiele' }}</h2>
+      {% with status=readiness.kids_general_voice %}{% include 'optional_setup/_status.html' %}{% endwith %}
+      <p>{{ 'Use the existing verified German voice for the kitchen, quizzes and other short learning prompts. This choice does not change Reader, Mail, English speech or the device voice settings.' if en else 'Nutze die vorhandene geprüfte deutsche Stimme für Küche, Quiz und andere kurze Lernansagen. Die Auswahl ändert weder Reader noch Mail, englische Ansagen oder Gerätestimmen-Einstellungen.' }}</p>
+      {% if manage %}
+      <a class="btn btn-outline-secondary" href="#voice-package">{{ 'Check shared voice files' if en else 'Gemeinsame Stimmdateien prüfen' }}</a>
+      {% if readiness.kids_general_available or readiness.kids_general_selected %}
+      <form class="d-inline-block me-2" method="post" action="{{ url_for('optional_setup.select_kids_general_voice') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {% if readiness.kids_general_selected %}
+        <button type="submit" class="btn btn-outline-secondary" name="action" value="restore">{{ 'Restore previous Kids voice' if en else 'Vorherige Kids-Stimme wiederherstellen' }}</button>
+        {% else %}
+        <button type="submit" class="btn btn-primary" name="action" value="select">{{ 'Use verified German voice for Kids' if en else 'Geprüfte deutsche Stimme für Kids verwenden' }}</button>
+        {% endif %}
+      </form>
+      {% endif %}
+      {% endif %}
+    </div>
+  </section>
   <section class="card mb-3" id="kids-voice">
     <div class="card-body">
       <h2 class="h4">{{ '2. German Kids maze instructions' if en else '2. Deutsche Kids-Labyrinth-Ansagen' }}</h2>
+      {% if readiness.kids_general_selected %}<p class="small">{{ 'The chosen general Kids voice also covers maze instructions.' if en else 'Die gewählte allgemeine Kids-Stimme gilt auch für Labyrinth-Ansagen.' }}</p>{% endif %}
       {% with status=readiness.kids_voice %}{% include 'optional_setup/_status.html' %}{% endwith %}
       <p>{{ 'The optional Thorsten Scratch voice works here only for German maze instructions when no default voice is configured. It does not change the Reader or Mail voice.' if en else 'Die optionale Stimme Thorsten Scratch spricht hier nur deutsche Labyrinth-Ansagen, wenn keine Standardstimme eingerichtet ist. Sie ändert die Stimme in Reader oder Mail nicht.' }}</p>
       {% if manage %}
