@@ -3,7 +3,8 @@ from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, re
 from werkzeug.wsgi import LimitedStream
 
 from . import android_speech_settings, english_voice_assets, kids_hand_assets, kids_piper_assets, optional_hand_game_install, optional_local_setup
-from .access_control import audit, is_admin
+from .access_control import audit, has_feature, is_admin
+from .document_runtime_check import document_runtime_status, supported as document_check_supported
 from .auth import login_required
 from .media_settings import PIPER_READER_THORSTEN
 from .onvif_approved_target import approved_camera, probe_camera
@@ -26,15 +27,24 @@ def privacy(response):
 @bp.get("")
 @login_required
 def index():
+    return _render_index()
+
+
+def _render_index(*, check_documents=False):
     root = current_app.config["DOCUMENT_ROOT"]
     manual = optional_local_setup.hand_override(current_app.config)
     setup = SetupStore(root).status(str(g.user["username"]))
     native_speech = android_speech_available()
     manage = is_admin(g.user)
+    inventory = optional_local_setup.component_inventory(root, manual_hand_directory=manual)
+    if check_documents and not document_check_supported(inventory):
+        abort(404)
+    document_runtime = (document_runtime_status(inventory, check=check_documents)
+                        if has_feature(g.user, "documents") else None)
     return render_template(
         "optional_setup/index.html",
         readiness=optional_local_setup.readiness(root, manual_hand_directory=manual),
-        inventory=optional_local_setup.component_inventory(root, manual_hand_directory=manual),
+        inventory=inventory, document_runtime=document_runtime,
         optional_skipped=setup["optional_skipped"],
         manage=manage,
         onvif_target=approved_camera() if manage else None,
@@ -59,6 +69,17 @@ def index():
     )
 
 
+@bp.post("/document-check")
+@login_required
+def document_check():
+    if not is_admin(g.user):
+        abort(403)
+    if request.args or set(request.form) != {"_csrf_token"} or len(request.form.getlist("_csrf_token")) != 1:
+        abort(400)
+    # This is an explicit status probe, not installation or content analysis.
+    return _render_index(check_documents=True)
+
+
 @bp.get("/progress")
 @login_required
 def progress():
@@ -80,7 +101,7 @@ def limit_request() -> None:
     if request.endpoint not in {"optional_setup.install", "optional_setup.preference",
                                 "optional_setup.activate_voice", "optional_setup.select_reader_voice",
                                 "optional_setup.install_all",
-                                "optional_setup.cancel_install",
+                                "optional_setup.cancel_install", "optional_setup.document_check",
                                 "optional_setup.set_android_speech", "optional_setup.test_android_speech",
                                 "optional_setup.english_voice", "optional_setup.onvif_plan",
                                 "optional_setup.onvif_probe"}:
