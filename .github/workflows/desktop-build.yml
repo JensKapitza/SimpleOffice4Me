@@ -11,6 +11,9 @@ on:
       - 'pyproject.toml'
       - 'tests/test_desktop_ocr_dependencies.py'
       - 'app/desktop_piper_python.py'
+      - 'tools/desktop_piper_seed_sbom.py'
+      - 'tests/test_desktop_piper_seed_sbom.py'
+      - 'tests/test_linux_startup_diagnosis.py'
       - 'app/component_runtime.py'
       - 'app/optional_piper_runtime.py'
       - 'app/optional_local_setup.py'
@@ -132,6 +135,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python -m unittest -v \
+            tests.test_linux_startup_diagnosis.LinuxStartupDiagnosisTests.test_exact_appimage_smoke_is_required_before_artifact_upload \
+            tests.test_linux_startup_diagnosis.LinuxStartupDiagnosisTests.test_exact_appimage_seed_sbom_is_required_before_artifact_upload
           SIMPLEOFFICE_TEST_REAL_PIPER_SEED=1 desktop/python-setup/.build-venv/bin/python - <<'PYTEST'
           import unittest
           name = "tests.test_desktop_piper_python"
@@ -320,6 +326,35 @@ jobs:
           sha256sum --check "$appimage.sha256"
           xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage --ocr --piper "$appimage"
           sha256sum --check "$appimage.sha256"
+      - name: Inventory the CPython seed from the exact tested AppImage
+        if: matrix.artifact == 'linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m unittest -v tests.test_desktop_piper_seed_sbom
+          appimage="$(realpath artifacts/linux/SimpleOffice4Me-Linux-x86_64.AppImage)"
+          sha256sum --check "$appimage.sha256"
+          extracted="$(mktemp -d "$RUNNER_TEMP/simpleoffice-piper-seed-bom.XXXXXX")"
+          trap 'rm -rf -- "$extracted"' EXIT
+          (cd "$extracted" && "$appimage" --appimage-extract > /dev/null)
+          seed="$extracted/squashfs-root/resources/backend/piper-python"
+          test -s "$seed/runtime.json"
+          python tools/desktop_piper_seed_sbom.py --seed "$seed" --artifact "$appimage" --revision "$GITHUB_SHA" \
+            --output artifacts/desktop/linux-piper-seed.cdx.json --xml-output artifacts/desktop/linux-piper-seed.cdx.xml
+          for kind in json xml; do
+            "$RUNNER_TEMP/cyclonedx-linux-x64" validate --input-file "artifacts/desktop/linux-piper-seed.cdx.$kind" \
+              --input-format "$kind" --input-version v1_6 --fail-on-errors
+          done
+          sha256sum --check "$appimage.sha256"
+      - name: Upload exact tested Linux Piper seed SBOM
+        if: matrix.artifact == 'linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simpleoffice4me-linux-piper-seed-sbom
+          path: artifacts/desktop/linux-piper-seed.cdx.*
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload installable Linux AppImage
         if: matrix.artifact == 'linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

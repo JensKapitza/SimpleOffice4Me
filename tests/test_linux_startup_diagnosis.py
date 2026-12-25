@@ -41,10 +41,15 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
     def test_exact_appimage_smoke_is_required_before_artifact_upload(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop-build.yml").read_text()
         step = workflow.split("      - name: Start exact installable Linux AppImage", 1)[1]
-        step = step.split("      - name: Upload installable Linux AppImage", 1)[0]
+        before_upload = step.split("      - name: Upload installable Linux AppImage", 1)[0]
+        step = before_upload.split("\n      - name:", 1)[0]
         self.assertIn("if: matrix.artifact == 'linux'", step)
-        self.assertEqual(2, step.count('sha256sum --check "$appimage.sha256"'))
-        self.assertIn('smoke-linux-quick-reveal.py --appimage --ocr --piper "$appimage"', step)
+        check = 'sha256sum --check "$appimage.sha256"'
+        smoke = 'smoke-linux-quick-reveal.py --appimage --ocr --piper "$appimage"'
+        self.assertEqual(2, step.count(check))
+        self.assertIn(smoke, step)
+        self.assertLess(step.index(check), step.index(smoke))
+        self.assertLess(step.index(smoke), step.rindex(check))
         self.assertNotIn("continue-on-error", step)
         for package in ("poppler-utils", "tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-deu"):
             self.assertIn(package, workflow)
@@ -56,6 +61,34 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
         self.assertIn("simpleoffice_linux_appimage_piper_german_wav=pass", harness)
         self.assertIn("simpleoffice_linux_appimage_piper_after_exit=pass", harness)
         self.assertIn("simpleoffice_linux_appimage_piper_name_collision=pass", harness)
+
+
+    def test_exact_appimage_seed_sbom_is_required_before_artifact_upload(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop-build.yml").read_text()
+        smoke = workflow.index("      - name: Start exact installable Linux AppImage")
+        inventory = workflow.index("      - name: Inventory the CPython seed from the exact tested AppImage")
+        seed_upload = workflow.index("      - name: Upload exact tested Linux Piper seed SBOM")
+        app_upload = workflow.index("      - name: Upload installable Linux AppImage")
+        self.assertLess(smoke, inventory)
+        self.assertLess(inventory, seed_upload)
+        self.assertLess(seed_upload, app_upload)
+        step = workflow[inventory:seed_upload]
+        check = 'sha256sum --check "$appimage.sha256"'
+        extract = '"$appimage" --appimage-extract'
+        validation = 'validate --input-file "artifacts/desktop/linux-piper-seed.cdx.$kind"'
+        self.assertIn("if: matrix.artifact == 'linux'", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertEqual(2, step.count(check))
+        self.assertLess(step.index(check), step.index(extract))
+        self.assertLess(step.index(extract), step.index(validation))
+        self.assertLess(step.index(validation), step.rindex(check))
+        self.assertIn('appimage="$(realpath artifacts/linux/SimpleOffice4Me-Linux-x86_64.AppImage)"', step)
+        self.assertIn('for kind in json xml', step)
+        self.assertIn('--input-version v1_6 --fail-on-errors', step)
+        self.assertIn('--artifact "$appimage" --revision "$GITHUB_SHA"', step)
+        upload = workflow[seed_upload:app_upload]
+        self.assertIn("if-no-files-found: error", upload)
+        self.assertIn("path: artifacts/desktop/linux-piper-seed.cdx.*", upload)
 
 
     @unittest.skipUnless(all(shutil.which(tool) for tool in ("pdftoppm", "pdftotext", "tesseract")),

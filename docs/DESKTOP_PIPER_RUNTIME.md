@@ -34,8 +34,15 @@ documents or accounts. Piper remains a separately downloaded GPL-3.0-or-later
 component; its fixed source, dependency versions, wheel file hashes and license
 are in the existing `app/optional_piper_runtime.py` manifest. The bundled
 CPython seed is derived from the same build CPython, records its exact patch
-version and file hashes in `runtime.json`, and includes the CPython license;
-it is not a second application dependency environment in the release SBOM.
+version and file hashes in `runtime.json`, and includes the CPython license.
+The desktop CI separately inventories this seed from the **exact tested
+AppImage**, with the AppImage SHA-256, CPython version, manifest and license
+hashes, and the actual bundled ensurepip wheel/version/hash. The JSON and XML
+CycloneDX 1.6 documents are validated and uploaded as
+`simpleoffice4me-linux-piper-seed-sbom`. This is a scoped inventory, not a
+second copy of the application-dependency SBOM. The Piper wheels and voice
+models are downloaded separately and are not represented as bundled files.
+This CI artifact is not yet a separately attached public Preview asset.
 
 The packaged Linux acceptance starts the exact distributable AppImage,
 verifies the existing document/OCR path, waits for first-start Piper engine
