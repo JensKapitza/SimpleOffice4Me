@@ -227,6 +227,22 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         from bs4 import BeautifulSoup
         from urllib.parse import urlsplit
 
+        def assert_assignment_description(page, row, summary):
+            link = row.select_one("a[href*='/matches']")
+            status = row.select_one("[data-booking-allocation-state]")
+            self.assertEqual(summary, status.get_text(strip=True))
+            self.assertFalse(status.has_attr("hidden"))
+            self.assertNotIn("visually-hidden", status.get("class", []))
+            self.assertFalse(status.has_attr("tabindex"))
+            self.assertFalse(link.has_attr("tabindex"))
+            previous = row.select_one("details summary")["aria-describedby"].split()
+            expected_id = previous[0].removesuffix("-position") + "-allocation"
+            self.assertEqual(expected_id, status.get("id"))
+            self.assertEqual(previous + [expected_id], link["aria-describedby"].split())
+            self.assertEqual(1, len(page.find_all(id=expected_id)))
+            self.assertTrue(all(row.find(id=part) is not None for part in link["aria-describedby"].split()))
+            self.assertEqual(1, len(row.select("[data-booking-allocation-state]")))
+
         owner = "match-user"
         overview = "/documents/business/bookkeeping/finances"
         account_id = self.account["account_id"]
@@ -277,7 +293,7 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
                 for tx_id, (summary, amount, remaining) in expectations.items():
                     row = page.select_one("#bank-booking-" + tx_id)
                     self.assertIsNotNone(row.select_one("[data-booking-allocation-state]"))
-                    self.assertEqual(summary, row.select_one("[data-booking-allocation-state]").get_text(strip=True))
+                    assert_assignment_description(page, row, summary)
                     self.assertEqual(amount, row.select_one("[data-booking-assigned]").get_text(strip=True))
                     self.assertEqual(remaining, row.select_one("[data-booking-open]").get_text(strip=True))
                 for excluded in (foreign, outside, "fixture-1", "fixture-2", "foreign-match", "foreign-attached"):
@@ -292,6 +308,10 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
         denied = BeautifulSoup(self.client.get(overview, query_string={"account_id": other_account}).data,
                                "html.parser")
         self.assertEqual([], denied.select("[data-booking-allocation-state]"))
+        self.assertEqual([], denied.select("a[href*='/matches'][aria-describedby]"))
+        forbidden = self.client.get(overview + "/transactions/" + foreign + "/matches", follow_redirects=True)
+        self.assertNotIn(foreign, forbidden.get_data(as_text=True))
+        self.assertIsNone(BeautifulSoup(forbidden.data, "html.parser").select_one("[data-allocation-summary]"))
         self.assertEqual(before, self.store.transaction_matches(partial, owner))
         self.assertEqual({partial: 3000}, self.store.booking_match_amounts(account_id, owner, {partial, foreign}))
         self.assertEqual({}, self.store.booking_match_amounts(other_account, owner, {foreign}))
@@ -307,8 +327,9 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
             auth_db.commit()
         response = self.client.get(overview, query_string=query)
         self.assertEqual(200, response.status_code)
-        row = BeautifulSoup(response.data, "html.parser").select_one("#bank-booking-" + partial)
-        self.assertEqual("Partially assigned", row.select_one("[data-booking-allocation-state]").get_text(strip=True))
+        page = BeautifulSoup(response.data, "html.parser")
+        row = page.select_one("#bank-booking-" + partial)
+        assert_assignment_description(page, row, "Partially assigned")
         self.assertNotIn("fixture-1", str(row))
         self.assertNotIn("fixture-2", str(row))
 
@@ -318,10 +339,15 @@ class FinanceMatchingHTTPTests(unittest.TestCase):
                 "UPDATE finance_transaction_match SET allocated_cents=2000 "
                 "WHERE owner=? AND transaction_id=? AND source_id='fixture-3'", (owner, full),
             )
-        row = BeautifulSoup(self.client.get(overview, query_string=query).data, "html.parser").select_one("#bank-booking-" + full)
-        self.assertEqual("Check assignment amounts", row.select_one("[data-booking-allocation-state]").get_text(strip=True))
-        self.assertIsNone(row.select_one("[data-booking-assigned]"))
-        self.assertIsNone(row.select_one("[data-booking-open]"))
+        for language, summary in (("de", "Zuordnungsbeträge prüfen"), ("en", "Check assignment amounts")):
+            with self.subTest(review_language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                page = BeautifulSoup(self.client.get(overview, query_string=query).data, "html.parser")
+                row = page.select_one("#bank-booking-" + full)
+                assert_assignment_description(page, row, summary)
+                self.assertIsNone(row.select_one("[data-booking-assigned]"))
+                self.assertIsNone(row.select_one("[data-booking-open]"))
 
 
     def test_return_preserves_date_filters_when_the_booking_moves_to_another_page(self):

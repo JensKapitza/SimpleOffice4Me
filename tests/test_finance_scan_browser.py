@@ -385,7 +385,13 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         for i in range(2):
             description = f"Zeile {i + 1} Händler Demo 2026-12-01"
             expect(details.nth(i).locator("summary")).to_have_accessible_description(description)
-            expect(actions.nth(i)).to_have_accessible_description(description)
+            row = details.nth(i).locator("xpath=ancestor::tr")
+            status = row.locator("[data-booking-allocation-state]")
+            expect(status).to_be_visible()
+            expect(actions.nth(i)).to_have_accessible_description(description + " " + status.inner_text().strip())
+            details.nth(i).locator("summary").focus()
+            page.keyboard.press("Tab")
+            expect(actions.nth(i)).to_be_focused()
             url = actions.nth(i).get_attribute("href")
             target = re.search(r"/transactions/([^/]+)/matches$", urlsplit(url).path)
             self.assertIsNotNone(target)
@@ -409,6 +415,78 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         preference.select_option("simple")
         bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
         expect(purposes).to_be_hidden()
+
+    def test_booking_assignment_actions_announce_current_allocation_state(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Status Demo"}, "owner")["account_id"]
+        other = store.create_account({"name": "Foreign Demo"}, "other")["account_id"]
+
+        def booking(account, actor, key):
+            row, _ = store.import_bank_transaction({
+                "account_id": account, "booking_date": "2026-12-01",
+                "amount_cents": -2490, "counterparty_name": "Händler Demo",
+                "bank_transaction_id": key,
+            }, actor)
+            return row["transaction_id"]
+
+        ids = {key: booking(own, "owner", key) for key in ("open", "partial", "full", "review")}
+        foreign = booking(other, "other", "foreign")
+        for key, amount in (("partial", 1000), ("full", 2490), ("review", 2490)):
+            store.confirm_transaction_match(ids[key], "contract", "fixture-" + key, "owner", allocated_cents=amount)
+        # Create a deliberately inconsistent legacy record only in this test database.
+        with store._db() as database:
+            database.execute("UPDATE finance_transaction_match SET allocated_cents=3000 "
+                             "WHERE owner=? AND transaction_id=?", ("owner", ids["review"]))
+        before = {key: store.transaction_matches(tx, "owner") for key, tx in ids.items()}
+        base = self.base + "/documents/business/bookkeeping/finances"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for lang, action, labels in (
+                    ("de", "Zuordnen", {"open": "Zuordnung offen", "partial": "Teilweise zugeordnet",
+                     "full": "Vollständig zugeordnet", "review": "Zuordnungsbeträge prüfen"}),
+                    ("en", "Assign", {"open": "Assignment open", "partial": "Partially assigned",
+                     "full": "Fully assigned", "review": "Check assignment amounts"}),
+                ):
+                    with self.client.session_transaction() as state:
+                        state["simpleoffice_language"] = lang
+                    name = app.config.get("SESSION_COOKIE_NAME", "session")
+                    cookie = self.client.get_cookie(name)
+                    self.assertIsNotNone(cookie)
+                    for width in (390, 1280):
+                        with self.subTest(lang=lang, width=width):
+                            context = browser.new_context(viewport={"width": width, "height": 850})
+                            try:
+                                context.add_cookies([{"name": name, "value": cookie.value, "url": self.base}])
+                                page = context.new_page()
+                                reply = page.goto(base + "?" + urlencode({"account_id": own}))
+                                self.assertIn("no-store", reply.headers["cache-control"])
+                                bookings = page.locator("#bank-bookings")
+                                expect(bookings.get_by_role("link", name=action, exact=True)).to_have_count(4)
+                                for key, tx in ids.items():
+                                    row = bookings.locator("#bank-booking-" + tx)
+                                    status = row.locator("[data-booking-allocation-state]")
+                                    button = row.get_by_role("link", name=action, exact=True)
+                                    expect(status).to_be_visible()
+                                    expect(status).to_have_text(labels[key])
+                                    expect(button).to_have_accessible_description(re.compile(
+                                        r"^(?:Row|Zeile) [0-9]+ Händler Demo 2026-12-01 "
+                                        + re.escape(labels[key]) + r"$"))
+                                    row.locator("summary").focus()
+                                    page.keyboard.press("Tab")
+                                    expect(button).to_be_focused()
+                                expect(bookings.locator("#bank-booking-" + foreign)).to_have_count(0)
+                                page.goto(base + "/transactions/" + foreign + "/matches")
+                                expect(page.locator("[data-allocation-summary]")).to_have_count(0)
+                            finally:
+                                context.close()
+                self.assertEqual(before, {key: store.transaction_matches(tx, "owner") for key, tx in ids.items()})
+            finally:
+                browser.close()
 
     def test_mobile_saved_pdf_selection_and_source_link(self):
         from playwright.sync_api import expect, sync_playwright
