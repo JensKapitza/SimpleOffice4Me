@@ -169,6 +169,7 @@ jobs:
           tesseract --list-langs | grep -Fx eng
           python -c "from PIL import ImageFont; ImageFont.truetype('DejaVuSans.ttf', 75)"
           python -m unittest -v tests.test_finance_scan_rows
+          python -m unittest -v tests.test_finance_scan_sample_http.FinanceScanSampleHTTPTests
           python -m unittest -v tests.test_document_runtime_check.DocumentImportAndScanSourceTests.test_source_raster_pdf_preserves_original_and_indexes_actual_recognition
           python - <<'PY'
           import unittest
