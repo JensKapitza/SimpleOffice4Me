@@ -60,6 +60,16 @@ jobs:
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
         run: python -m unittest -v tests.test_android_broadcast_owner
+      - name: Verify signed Android native media release contracts
+        run: >-
+          python -m unittest -v
+          tests.test_android_signed_media_stage
+          tests.test_android_signed_media_evidence
+          tests.test_android_signed_media_workflows
+          tests.test_android_piper_release_sources
+          tests.test_android_native_media_sbom
+          tests.test_project_preview_release
+          tests.test_project_release_android_payload
       - name: Run data logger regressions
         run: python -m unittest -v tests.test_datalogger tests.test_android_motion_fixture_http tests.test_android_sensor_contract
       - name: Verify Pico gateway startup and the two-node sensor flow

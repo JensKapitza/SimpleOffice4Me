@@ -156,6 +156,12 @@ jobs:
           python -m tools.verify_project_release_apk --root release-downloads \
             --run-id "$ANDROID_RELEASE_RUN_ID" --apksigner "$SDK_TOOLS" --aapt "$AAPT" \
             --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256"
+          signed_dir="release-downloads/run-$ANDROID_RELEASE_RUN_ID/simpleoffice4me-android-release-signed"
+          mapfile -d '' -t apk < <(find "$signed_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          [[ "${#apk[@]}" == 1 ]]
+          "$AAPT" dump permissions "${apk[0]}" > "$RUNNER_TEMP/stable-android-permissions.txt"
+          bash tools/android_signed_media_evidence.sh verify "${apk[0]}" "$signed_dir" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/stable-android-permissions.txt"
+          test -s "$signed_dir/SimpleOffice4Me-Android-native-media.cdx.json"
 
       - name: Generate release SBOM
         run: |
@@ -163,10 +169,16 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable '.[security,sbom]'
           python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          python tools/generate_sbom.py --browser-revision "$revision" \
+            --output artifacts/browser-js-sbom.cdx.json --xml-output artifacts/browser-js-sbom.cdx.xml
           python -m json.tool artifacts/sbom.cdx.json > /dev/null
           test -s artifacts/sbom.cdx.xml
           cp artifacts/sbom.cdx.json release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-sbom.cdx.json
           cp artifacts/sbom.cdx.xml release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-sbom.cdx.xml
+          cp artifacts/browser-js-sbom.cdx.json release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-browser-js-sbom.cdx.json
+          cp artifacts/browser-js-sbom.cdx.xml release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-browser-js-sbom.cdx.xml
 
       - name: Validate every CycloneDX inventory collected for the release
         shell: bash
