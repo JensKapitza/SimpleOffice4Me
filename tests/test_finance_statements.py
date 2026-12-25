@@ -93,6 +93,27 @@ class FinanceStatementTests(unittest.TestCase):
             account_id=account)["status"])
         self.assertEqual(2, len(self.store.bank_transactions(account, "jens")))
 
+    def test_legacy_partial_import_does_not_claim_complete(self):
+        import hashlib
+
+        raw = ("IBAN: DE89370400440532013000\n"
+               "Buchungstag;Betrag;Verwendungszweck\n"
+               "01.09.2026;10,00;First\n02.09.2026;20,00;Second\n").encode()
+        account = self.account["account_id"]
+        statement = parse_statement_bytes(raw, "old.csv")[0]
+        batch, _ = self.store.create_import_batch(account, {"source_type": statement.format,
+            "file_sha256": hashlib.sha256(raw).hexdigest(),
+            "period_start": statement.period_start, "period_end": statement.period_end,
+            "row_count": len(statement.transactions)}, "jens")
+        first, _ = self.store.import_bank_transaction({**statement.transactions[0], "account_id": account,
+            "import_batch_id": batch["batch_id"]}, "jens")
+        result = self.importer.commit(raw, "old.csv", "jens", account_id=account)
+        self.assertEqual("legacy_recorded", result["status"])
+        self.assertEqual(0, result["created"])
+        self.assertIsNone(result["existing"])
+        self.assertEqual(2, result["source_row_count"])
+        self.assertEqual([first], self.store.bank_transactions(account, "jens"))
+
     def test_legacy_same_file_only_unique_segment_can_be_identified(self):
         import hashlib
         for ambiguous in (False, True):
@@ -113,7 +134,7 @@ class FinanceStatementTests(unittest.TestCase):
                         importer.commit(raw, "multiple.xml", "jens", account_id=account, statement_index=1)
                     self.assertEqual(1, len(store.bank_transactions(account, "jens")))
                 else:
-                    self.assertEqual("already_imported", importer.commit(raw, "multiple.xml", "jens",
+                    self.assertEqual("legacy_recorded", importer.commit(raw, "multiple.xml", "jens",
                         account_id=account, statement_index=0)["status"])
                     self.assertEqual("imported", importer.commit(raw, "multiple.xml", "jens",
                         account_id=account, statement_index=1)["status"])

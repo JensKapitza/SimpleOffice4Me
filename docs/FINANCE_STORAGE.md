@@ -33,7 +33,11 @@ Altimporte haben den expliziten Index `-1` (unbekannt). Bei exakt derselben
 Originaldatei darf ein alter Abschnitt nur dann als vorhanden gelten, wenn
 Format, Zeitraum, Zeilenzahl und Konto einen eindeutigen Abschnitt ergeben. Bei
 Mehrdeutigkeit wird nichts neu importiert; vorhandene Buchungen sind zuerst
-manuell zu prüfen. Es gibt keine automatische Nachbuchung oder Rückstufung auf
+manuell zu prüfen. Auch ein eindeutig zuordenbarer Altbatch belegt nur, dass
+ein Importdatensatz vorhanden ist, nicht die Vollständigkeit seiner Buchungen.
+Dafür gibt es einen getrennten Hinweis ohne behauptete Anzahl bereits
+gespeicherter Zeilen. Eindeutige andere Abschnitte bleiben separat importierbar.
+Es gibt keine automatische Nachbuchung oder Rückstufung auf
 eine ältere Softwareversion. Vor dem Update die bestehende Datenbank sichern.
 
 Batch, Buchungen und Audit-Einträge eines neu bestätigten Abschnitts werden in

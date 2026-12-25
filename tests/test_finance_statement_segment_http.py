@@ -81,3 +81,21 @@ class FinanceStatementSegmentHTTPTests(PublicHttpTestCase):
                 messages = self._commit(forms[1], lang)
                 self.assertTrue(any(label in msg for msg in messages))
                 self.assertEqual(["FIRST-FIXTURE"], [r["bank_transaction_id"] for r in store.bank_transactions(own, "owner")])
+
+    def test_legacy_known_section_never_claims_verified_row_count(self):
+        store = FinanceStore(app.config["DOCUMENT_ROOT"])
+        own = store.create_account({"name": "Own", "iban": "DE89370400440532013000"}, "owner")["account_id"]
+        raw = self._raw()
+        first = parse_statement_bytes(raw, "multiple.xml")[0]
+        store.create_import_batch(own, {"source_type": first.format,
+            "file_sha256": hashlib.sha256(raw).hexdigest(),
+            "period_start": first.period_start, "period_end": first.period_end,
+            "row_count": len(first.transactions)}, "owner")
+        forms = self._preview(raw, own)
+        for lang, label in (("de", "Altimport ist vorhanden"), ("en", "An earlier import record exists")):
+            with self.subTest(lang=lang):
+                messages = self._commit(forms[0], lang)
+                self.assertTrue(any(label in msg for msg in messages))
+                self.assertEqual([], store.bank_transactions(own, "owner"))
+        self._commit(forms[1], "de")
+        self.assertEqual(["SECOND-FIXTURE"], [r["bank_transaction_id"] for r in store.bank_transactions(own, "owner")])

@@ -542,7 +542,10 @@ def statement_commit():
         flash(translate(g.language, "finweb.statement.import.failed").format(exc=exc))
         return redirect(url_for(".index"))
     account = result.get("account") or {}
-    if result["status"] == "already_imported":
+    if result["status"] == "legacy_recorded":
+        flash("An earlier import record exists for this statement. Its completeness has not been verified. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Ein Altimport ist vorhanden. Seine Vollständigkeit ist nicht nachgewiesen. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+    elif result["status"] == "already_imported":
         flash(translate(g.language, "finweb.statement.already.imported"))
     else:
         flash(

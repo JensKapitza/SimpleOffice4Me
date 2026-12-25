@@ -635,6 +635,12 @@ class FinanceStatementImporter:
             }, actor, legacy_batch_id=legacy_batch["batch_id"] if legacy_batch else "",
                 legacy_statement_index=legacy_index, _transaction=transaction_db)
             if not created:
+                if batch["statement_index"] == -1:
+                    # An old header identifies the source section, not whether
+                    # every row survived the previous non-atomic import path.
+                    return {"status": "legacy_recorded", "batch": batch, "account": account,
+                            "created": 0, "existing": None, "source_row_count": len(statement.transactions),
+                            "possible_duplicates": None}
                 return {"status": "already_imported", "batch": batch, "created": 0, "existing": len(statement.transactions), "possible_duplicates": 0}
             created_count = existing_count = duplicate_count = 0
             imported: list[dict[str, Any]] = []
