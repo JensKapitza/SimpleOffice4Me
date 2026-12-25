@@ -23,7 +23,7 @@ from typing import Any, Iterable
 from defusedxml import ElementTree as ET
 
 from .finance_schema import currency, normalize_iban, text, transaction_fingerprint
-from .finance_store import FinanceStore
+from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
 
 _MAX_STATEMENT_BYTES = MAX_FINANCE_IMPORT_LIMIT_BYTES
@@ -602,40 +602,60 @@ class FinanceStatementImporter:
         statements = parse_statement_bytes(raw, filename)
         if not 0 <= int(statement_index) < len(statements):
             raise ValueError("Kontoauszug-Auswahl ist ungültig")
-        statement = statements[int(statement_index)]
+        statement_index = int(statement_index)
+        statement = statements[statement_index]
         account = self._match_account(statement, actor, account_id)
         if account is None:
             raise ValueError("Kontoauszug konnte keinem vorhandenen Konto zugeordnet werden")
-        batch, created = self.store.create_import_batch(account["account_id"], {
-            "source_type": statement.format,
-            "source_name": Path(filename or "kontoauszug").name,
-            "file_sha256": digest,
-            "period_start": statement.period_start,
-            "period_end": statement.period_end,
-            "row_count": len(statement.transactions),
-        }, actor)
-        if not created:
-            return {"status": "already_imported", "batch": batch, "created": 0, "existing": len(statement.transactions), "possible_duplicates": 0}
-        created_count = existing_count = duplicate_count = 0
-        imported: list[dict[str, Any]] = []
-        for transaction in statement.transactions:
-            values = dict(transaction)
-            values["account_id"] = account["account_id"]
-            values["import_batch_id"] = batch["batch_id"]
-            row, state = self.store.import_bank_transaction(values, actor)
-            imported.append(row)
-            if state == "created":
-                created_count += 1
-            elif state == "existing":
-                existing_count += 1
-            else:
-                duplicate_count += 1
-        return {
-            "status": "imported",
-            "batch": batch,
-            "account": account,
-            "created": created_count,
-            "existing": existing_count,
-            "possible_duplicates": duplicate_count,
-            "transactions": imported,
-        }
+        with self.store.statement_import_transaction() as transaction_db:
+            legacy_batch = self.store.legacy_import_batch(account["account_id"], digest, actor, _transaction=transaction_db)
+            legacy_index = -1
+            if legacy_batch is not None:
+                # The old batch stored dates/row count/format, not the index.
+                # Only an unambiguous exact match within the unchanged file
+                # can identify that prior section. Never guess or rewrite.
+                matches = [
+                    i for i, candidate in enumerate(statements)
+                    if (candidate.format, candidate.period_start, candidate.period_end, len(candidate.transactions))
+                    == (legacy_batch["source_type"], legacy_batch["period_start"],
+                        legacy_batch["period_end"], legacy_batch["row_count"])
+                    and (not candidate.account_iban or not account.get("iban") or candidate.account_iban == account["iban"])
+                ]
+                if len(matches) != 1:
+                    raise LegacyStatementAmbiguous("Altimport nicht eindeutig einem Auszugsabschnitt zuordenbar; bitte Bestand prüfen")
+                legacy_index = matches[0]
+            batch, created = self.store.create_import_batch(account["account_id"], {
+                "statement_index": statement_index,
+                "source_type": statement.format,
+                "source_name": Path(filename or "kontoauszug").name,
+                "file_sha256": digest,
+                "period_start": statement.period_start,
+                "period_end": statement.period_end,
+                "row_count": len(statement.transactions),
+            }, actor, legacy_batch_id=legacy_batch["batch_id"] if legacy_batch else "",
+                legacy_statement_index=legacy_index, _transaction=transaction_db)
+            if not created:
+                return {"status": "already_imported", "batch": batch, "created": 0, "existing": len(statement.transactions), "possible_duplicates": 0}
+            created_count = existing_count = duplicate_count = 0
+            imported: list[dict[str, Any]] = []
+            for transaction in statement.transactions:
+                values = dict(transaction)
+                values["account_id"] = account["account_id"]
+                values["import_batch_id"] = batch["batch_id"]
+                row, state = self.store.import_bank_transaction(values, actor, _transaction=transaction_db)
+                imported.append(row)
+                if state == "created":
+                    created_count += 1
+                elif state == "existing":
+                    existing_count += 1
+                else:
+                    duplicate_count += 1
+            return {
+                "status": "imported",
+                "batch": batch,
+                "account": account,
+                "created": created_count,
+                "existing": existing_count,
+                "possible_duplicates": duplicate_count,
+                "transactions": imported,
+            }
