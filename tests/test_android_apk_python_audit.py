@@ -5,6 +5,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 import unittest
 import zipfile
@@ -162,6 +163,119 @@ class ReleaseWorkflowAuditTests(unittest.TestCase):
                                       + guard + f"require_current_audit {margin}"],
                                      capture_output=True, timeout=3)
                 self.assertEqual(good, run.returncode == 0, (status, timestamp, run.stderr))
+
+
+class AndroidSmokeAuditWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        self.workflow = yaml.safe_load(
+            Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        )
+        self.steps = self.workflow["jobs"]["apk"]["steps"]
+        self.scope = next(step for step in self.steps if step.get("id") == "apk-audit-scope")
+
+    def test_existing_release_variant_is_audited_after_cleanup_with_no_secrets(self):
+        names = [step.get("name", "") for step in self.steps]
+        audit_index = names.index("Audit the ephemeral signed release smoke APK Python inventory")
+        audit_step = self.steps[audit_index]
+        setup = next(step for step in self.steps if step.get("id") == "apk-audit-python")
+        upload = self.steps[audit_index + 1]
+        self.assertEqual({"contents": "read"}, self.workflow["permissions"])
+        self.assertEqual("arm64-v8a", self.workflow["jobs"]["apk"]["strategy"]["matrix"]["include"][0]["abi"])
+        for name in ("Build debug APK and ephemeral signed release smoke APK",
+                     "Verify ephemeral signed release smoke APK", "Remove ephemeral release signing key"):
+            self.assertLess(names.index(name), audit_index)
+        self.assertLess(audit_index, names.index("Upload installable APK"))
+        self.assertEqual("3.12", setup["with"]["python-version"])
+        self.assertIs(setup["with"]["update-environment"], False)
+        self.assertEqual("github.event_name == 'pull_request'", self.scope["if"])
+        for step in (setup, audit_step, upload):
+            self.assertEqual("github.event_name == 'pull_request' && steps.apk-audit-scope.outputs.run != 'false'",
+                             step["if"])
+            self.assertNotIn("secrets.", str(step))
+            self.assertNotIn("continue-on-error", step)
+        script = audit_step["run"]
+        self.assertIn("apk=android/apk/app/build/outputs/apk/release/app-release.apk", script)
+        self.assertIn('test ! -e "$RUNNER_TEMP/android-release-smoke"', script)
+        signed = self.workflow_for_signed_audit()
+        for option in ("--require-hashes --only-binary=:all: -r requirements-ci-security-tools.txt",
+                       "pip_audit --strict --disable-pip --no-deps",
+                       "--format=json --aliases=on --desc=off --output"):
+            self.assertIn(option, script)
+            self.assertIn(option, signed)
+        for action in ("inventory", "receipt", "verify"):
+            self.assertIn(f"tools.android_apk_python_audit {action}", script)
+        self.assertIn('[[ "$verified" = "$status" ]]', script)
+        self.assertIn('sha256sum --strict --check "$out/APK-SHA256SUMS"', script)
+        self.assertIn("Android-Python-Audit.json", upload["with"]["path"])
+        self.assertNotIn(".apk", upload["with"]["path"])
+        self.assertEqual("error", upload["with"]["if-no-files-found"])
+
+    @staticmethod
+    def workflow_for_signed_audit():
+        data = yaml.safe_load(Path(".github/workflows/android-apk-release.yml").read_text())
+        return next(step["run"] for step in data["jobs"]["release"]["steps"]
+                    if step.get("name") == "Audit the signed APK's embedded Python inventory")
+
+    def test_paths_trigger_and_selector_cover_audit_changes(self):
+        import fnmatch
+        import re
+        paths = self.workflow[True]["pull_request"]["paths"]
+        scope_paths = re.findall(r"'([^']+)'", self.scope["run"].split("git diff --name-only HEAD^1 HEAD --", 1)[1]
+                                 .split(')"; then', 1)[0])
+        self.assertEqual(len(scope_paths), len(set(scope_paths)))
+        required = ("tools/android_apk_python_audit.py", "tests/test_android_apk_python_audit.py",
+                    "tools/pip_audit_pillow_exception.py", "tests/test_pillow_audit_exception.py",
+                    "requirements-ci-security-tools.txt", ".github/workflows/android-apk-release.yml",
+                    ".github/workflows/project-preview-release.yml", ".github/workflows/project-release.yml")
+        self.assertTrue(set(required).issubset(scope_paths))
+        for path in scope_paths:
+            self.assertTrue(any(fnmatch.fnmatch(path, trigger) for trigger in paths), path)
+
+    @unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git and bash")
+    def test_actual_scope_script_checks_merge_delta_and_unknown_ancestry(self):
+        import os
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            env = {**os.environ, "GIT_AUTHOR_NAME": "CI Fixture", "GIT_AUTHOR_EMAIL": "ci@example.invalid",
+                   "GIT_COMMITTER_NAME": "CI Fixture", "GIT_COMMITTER_EMAIL": "ci@example.invalid"}
+            def git(*args, input=None):
+                return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                                       *args], cwd=root, env=env, input=input,
+                                      text=True, capture_output=True, check=True, timeout=5).stdout.strip()
+
+            git("init", "-q")
+            git("commit", "--allow-empty", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+            output = root / "github-output"
+
+            def evaluate(head):
+                output.write_text("", encoding="utf-8")
+                run = subprocess.run(["bash", "-c", self.scope["run"]], cwd=root,
+                                     env={**env, "PR_HEAD": head, "GITHUB_OUTPUT": str(output)},
+                                     capture_output=True, text=True, timeout=5)
+                self.assertEqual(0, run.returncode, run.stderr)
+                return output.read_text(encoding="utf-8").strip()
+
+            # An unrelated PR can skip; a changed security policy/lock/implementation cannot.
+            for path, want in (("app/inventory.py", "run=false"),
+                               ("requirements-ci-security-tools.txt", "run=true"),
+                               ("tools/android_apk_python_audit.py", "run=true"),
+                               (".github/workflows/project-release.yml", "run=true")):
+                with self.subTest(path=path):
+                    git("reset", "--hard", base)
+                    file = root / path
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text("fixture", encoding="utf-8")
+                    git("add", path)
+                    tree = git("write-tree")
+                    head = git("commit-tree", tree, "-p", base, input="head")
+                    merge = git("commit-tree", tree, "-p", base, "-p", head, input="merge")
+                    git("reset", "--hard", merge)
+                    self.assertEqual(want, evaluate(head))
+                    self.assertEqual("run=true", evaluate("0" * 40))
+                    self.assertEqual("run=true", evaluate(""))
+                    git("reset", "--hard", head)
+                    self.assertEqual("run=true", evaluate(head))
 
 
 if __name__ == "__main__":

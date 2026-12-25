@@ -33,3 +33,12 @@ enough of the original job runtime budget left before 2026-12-31 23:00 UTC
 audit is unaffected. Existing old workflows/tags and remote API operations
 already in flight are not retroactively made atomic by this guard. The manual
 SMS-import APK is an Actions artifact, not a public GitHub release.
+
+For audit-related pull requests, the existing ARM64 Android build additionally
+audits its already built and verified **ephemeral signed release-variant APK**
+after the disposable signing key is deleted. This exercises the same locked
+Python 3.12 audit and receipt validation without production signing credentials,
+changing the Python 3.14 build interpreter, installing the APK, or publishing
+a release. Only the exact APK SHA-256, embedded requirement list and audit
+receipt are retained in a separate short-lived Actions artifact. An unknown
+merge ancestry defaults to auditing; unrelated PRs do not repeat this audit.

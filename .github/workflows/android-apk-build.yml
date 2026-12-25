@@ -102,6 +102,15 @@ on:
       - 'requirements-ci-android-wheels.in'
       - 'requirements-ci-android-wheels.txt'
       - 'tools/android_apk_python_sbom.py'
+      - 'tools/android_apk_python_audit.py'
+      - 'tests/test_android_apk_python_audit.py'
+      - 'tools/pip_audit_pillow_exception.py'
+      - 'tests/test_pillow_audit_exception.py'
+      - 'requirements-ci-security-tools.in'
+      - 'requirements-ci-security-tools.txt'
+      - '.github/workflows/android-apk-release.yml'
+      - '.github/workflows/project-preview-release.yml'
+      - '.github/workflows/project-release.yml'
       - 'tools/android_elf_diagnostics.py'
       - 'tools/check_chaquopy_wheels.py'
       - 'tools/check_gradle_sbom.py'
@@ -492,6 +501,104 @@ jobs:
         if: always()
         shell: bash
         run: rm -rf "$RUNNER_TEMP/android-release-smoke"
+
+      - name: Check whether signed APK Python audit acceptance is affected
+        id: apk-audit-scope
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Missing/unknown merge ancestry must not skip the audit.
+          run=true
+          if [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]] &&
+             [[ "$(git rev-parse --verify HEAD^2 2>/dev/null || true)" == "$PR_HEAD" ]]; then
+            if changed="$(git diff --name-only HEAD^1 HEAD -- \
+              'tools/android_apk_python_audit.py' \
+              'tests/test_android_apk_python_audit.py' \
+              'tools/pip_audit_pillow_exception.py' \
+              'tests/test_pillow_audit_exception.py' \
+              'requirements-ci-security-tools.in' \
+              'requirements-ci-security-tools.txt' \
+              '.github/workflows/android-apk-release.yml' \
+              '.github/workflows/project-preview-release.yml' \
+              '.github/workflows/project-release.yml' \
+              'tools/android_apk_python_sbom.py' \
+              'tests/test_android_apk_python_sbom.py' \
+              'tools/check_chaquopy_wheels.py' \
+              'tools/generate_sbom.py' \
+              'simpleoffice_version.py' \
+              'android/apk/app/build.gradle' \
+              'android/apk/build.gradle' \
+              'android/apk/settings.gradle' \
+              'android/apk/gradle.properties' \
+              'android/apk/gradle/**' \
+              'requirements-ci-android-apk.in' \
+              'requirements-ci-android-apk.txt' \
+              'requirements-ci-android-wheels.in' \
+              'requirements-ci-android-wheels.txt' \
+              'requirements-ci-tools.txt' \
+              '.github/workflows/android-apk-build.yml' \
+              '.github/workflows/android-native-wheels.yml' \
+              '.github/workflows/android-ssh-wheel-probe.yml' \
+              'pyproject.toml' \
+              'tools/stage_android_ssh_pure_wheels.sh')"; then
+              [[ -n "$changed" ]] || run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Signed APK Python audit acceptance required: $run"
+
+      - name: Set up locked Android smoke audit Python
+        id: apk-audit-python
+        if: github.event_name == 'pull_request' && steps.apk-audit-scope.outputs.run != 'false'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          update-environment: false
+
+      - name: Audit the ephemeral signed release smoke APK Python inventory
+        if: github.event_name == 'pull_request' && steps.apk-audit-scope.outputs.run != 'false'
+        shell: bash
+        env:
+          AUDIT_PYTHON: ${{ steps.apk-audit-python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          apk=android/apk/app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          test -x "$AUDIT_PYTHON"
+          test ! -e "$RUNNER_TEMP/android-release-smoke"
+          out="$RUNNER_TEMP/android-release-smoke-python-audit"
+          mkdir "$out"
+          sha256sum -- "$apk" > "$out/APK-SHA256SUMS"
+          "$AUDIT_PYTHON" -m venv "$RUNNER_TEMP/android-smoke-audit-venv"
+          audit_python="$RUNNER_TEMP/android-smoke-audit-venv/bin/python"
+          "$audit_python" -m pip install --require-hashes --only-binary=:all: -r requirements-ci-security-tools.txt
+          inventory="$out/embedded-python-requirements.txt"
+          report="$RUNNER_TEMP/android-smoke-audit-report.json"
+          "$audit_python" -m tools.android_apk_python_audit inventory "$apk" "$inventory"
+          status=0
+          "$audit_python" -m pip_audit --strict --disable-pip --no-deps -r "$inventory" \
+            --format=json --aliases=on --desc=off --output "$report" || status=$?
+          "$audit_python" -m tools.android_apk_python_audit receipt "$apk" \
+            "$out/Android-Python-Audit.json" --report "$report" --status "$status"
+          verified="$("$audit_python" -m tools.android_apk_python_audit verify "$apk" "$out/Android-Python-Audit.json")"
+          [[ "$verified" = "$status" ]]
+          sha256sum --strict --check "$out/APK-SHA256SUMS"
+          echo "Ephemeral signed ARM64 release-variant APK audit receipt verified (status $verified)."
+
+      - name: Upload the ephemeral APK Python audit proof (no APK)
+        if: github.event_name == 'pull_request' && steps.apk-audit-scope.outputs.run != 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release-smoke-python-audit-${{ matrix.abi }}
+          path: |
+            ${{ runner.temp }}/android-release-smoke-python-audit/APK-SHA256SUMS
+            ${{ runner.temp }}/android-release-smoke-python-audit/embedded-python-requirements.txt
+            ${{ runner.temp }}/android-release-smoke-python-audit/Android-Python-Audit.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Generate CycloneDX SBOM from resolved Android JVM dependencies
         working-directory: android/apk
