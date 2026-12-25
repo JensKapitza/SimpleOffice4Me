@@ -252,6 +252,7 @@ public class MainActivity extends Activity {
         progressParams.gravity = Gravity.CENTER;
         root.addView(progress, progressParams);
         setContentView(root);
+        AndroidContentInsets.apply(root);
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         WebSettings settings = webView.getSettings();

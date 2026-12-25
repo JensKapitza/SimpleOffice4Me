@@ -614,6 +614,13 @@ jobs:
             'android/apk/app/build.gradle' 'android/apk/app/src/main/cpp/**' \
             'tools/android_photo_ocr_acceptance.py' 'tools/prepare_android_ocr_models.py' \
             'tools/check_android_photo_ocr_apk.py' 'licenses/android-ocr/**' 'licenses/TESSDATA-FAST-APACHE-2.0.txt')"
+          content_insets="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidContentInsets.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/BootstrapActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidContentInsetsTest.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidBootstrapInsetsAcceptance.java' \
+            'tools/android_nfc_fallback_acceptance.py' 'tools/run_android_nfc_fallback_acceptance.sh')"
           photo_capture_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \
@@ -666,10 +673,11 @@ jobs:
           if [[ -n "$folder_picker" ]]; then echo 'folder-picker=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$acoustic_media" ]]; then echo 'acoustic-media=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$content_insets" ]]; then echo 'content-insets=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_reader_changed" ]]; then echo 'pdf-reader=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" || -n "$pdf_reader_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" || -n "$acoustic_media" ]]; then
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$content_insets" || -n "$pdf_ocr_changed" || -n "$pdf_reader_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" || -n "$acoustic_media" ]]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
@@ -679,8 +687,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build contact fixture instrumentation APK for the disposable emulator
-        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
+      - name: Build contact and bootstrap fixture instrumentation APK for the disposable emulator
+        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true' || steps.nfc-fallback.outputs.content-insets == 'true'
         working-directory: android/apk
         run: |
           set -euo pipefail
@@ -699,6 +707,7 @@ jobs:
         env:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE: ${{ steps.nfc-fallback.outputs.photo-capture }}
+          SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS: ${{ steps.nfc-fallback.outputs.content-insets }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
           SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER: ${{ steps.nfc-fallback.outputs.pdf-reader }}
           PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
@@ -711,6 +720,9 @@ jobs:
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
           if [[ "$PDF_OCR_ACCEPTANCE" == true ]]; then
             export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          fi
+          if [[ "$SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS" == true ]]; then
+            export SIMPLEOFFICE_ANDROID_BOOTSTRAP_INSETS_TEST_APK="$RUNNER_TEMP/simpleoffice-contact-preview-test.apk"
           fi
           if [[ "$CONTACT_PREVIEW_ACCEPTANCE" == true ]]; then
             python -m unittest -v tests.test_android_contact_preview_acceptance tests.test_android_contact_later_edit_acceptance
