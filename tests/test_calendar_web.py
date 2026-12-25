@@ -113,6 +113,42 @@ class CalendarWebTest(unittest.TestCase):
         alpha = contacts.upsert({"display_name": "Alex Demo", "company": "Alpha"}, "jens")
         beta = contacts.upsert({"display_name": "Alex Demo", "company": "Beta"}, "jens")
         event = CalendarStore(root).add("Demo-Termin", "Test", "2026-08-10T10:00", "", alpha["contact_id"], "jens")
+        CalendarStore(root).add("Zweiter Testtermin", "Test", "2026-08-11T10:00", "", beta["contact_id"], "jens")
+
+        def billing_control_labels(page, lang):
+            names = ("appointment_type", "attendance", "billable", "billing_description",
+                     "billing_quantity", "billing_net_price", "billing_vat_rate", "billing_currency")
+            labels = (("Terminart", "Wahrnehmung", "Diesen Termin abrechnen", "Leistungsbeschreibung",
+                       "Menge", "Netto-Preis", "MwSt.", "Währung") if lang == "de" else
+                      ("Appointment type", "Attendance", "Bill this appointment", "Invoice description",
+                       "Quantity", "Net price", "VAT", "Currency"))
+            groups = page.locator('fieldset:has([name="appointment_type"])')
+            expect(groups).to_have_count(3)
+            ids = set()
+            for group in groups.all():
+                for name, label in zip(names, labels, strict=True):
+                    field = group.locator(f'[name="{name}"]')
+                    field_id = field.get_attribute("id")
+                    self.assertTrue(field_id)
+                    self.assertNotIn(field_id, ids)
+                    ids.add(field_id)
+                    associated = group.locator(f'label[for="{field_id}"]')
+                    expect(associated).to_have_count(1)
+                    expect(associated).to_contain_text(label)
+                    self.assertTrue(field.evaluate("el => [...el.labels].some(label => label.htmlFor === el.id)"))
+            self.assertEqual(24, len(ids))
+
+        def toggle_billable_by_keyboard(page, scope):
+            checkbox = scope.locator('[name="billable"]')
+            expect(checkbox).to_be_visible()
+            expect(checkbox).not_to_be_checked()
+            for _ in range(120):
+                page.keyboard.press("Tab")
+                if checkbox.evaluate("el => document.activeElement === el"):
+                    break
+            expect(checkbox).to_be_focused()
+            page.keyboard.press("Space")
+            expect(checkbox).to_be_checked()
 
         def select_by_keyboard(field, company, value):
             expect(field.locator(f'option[value="{value}"]')).to_have_text(f"Alex Demo · {company}")
@@ -147,6 +183,8 @@ class CalendarWebTest(unittest.TestCase):
                             expect(create).to_have_accessible_name(label)
                             expect(create).to_have_value("")
                             select_by_keyboard(create, "Alpha", alpha["contact_id"])
+                            billing_control_labels(page, language)
+                            toggle_billable_by_keyboard(page, page.locator("#calendar-actions"))
                             page.locator('[data-calendar-tab="calendar"]').press("Enter")
                             modal_id = "calendar-event-" + event["event_id"]
                             page.locator(f'#calendar-event-list [data-bs-target="#{modal_id}"]').press("Enter")
@@ -155,7 +193,9 @@ class CalendarWebTest(unittest.TestCase):
                             expect(edit).to_have_accessible_name(label)
                             expect(edit).to_have_value(alpha["contact_id"])
                             select_by_keyboard(edit, "Beta", beta["contact_id"])
+                            toggle_billable_by_keyboard(page, page.locator("#" + modal_id))
                             expect(create).to_have_value(alpha["contact_id"])
+                            expect(page.locator('#calendar-actions [name="billable"]')).to_be_checked()
             finally:
                 server.shutdown()
                 thread.join(timeout=5)

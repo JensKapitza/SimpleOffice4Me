@@ -15,7 +15,7 @@ from flask import current_app
 
 from .host_automation import HostAutomationStore, recommended_idle_rule
 from .host_services import host_services_snapshot
-from .component_runtime import resolve_command
+from .component_runtime import resolve_command, uses_apk_media_tools
 from .system_identity import application_version, system_info
 from .v3_capabilities import snapshot as v3_capability_snapshot
 from .system_management import (
@@ -47,6 +47,8 @@ EXTERNAL_TOOLS = (
     ("Poppler-Vorschau", "Poppler preview", ("pdftoppm", "-v")),
     ("Tesseract-Texterkennung", "Tesseract OCR", ("tesseract", "--version")),
     ("FFmpeg", "FFmpeg", ("ffmpeg", "-version")),
+    ("FFprobe", "FFprobe", ("ffprobe", "-version")),
+    ("FFplay", "FFplay", ("ffplay", "-version")),
     ("Git-Historie", "Git history", ("git", "--version")),
     ("rsync", "rsync", ("rsync", "--version")),
     ("restic-Sicherung", "restic backup", ("restic", "version")),
@@ -61,6 +63,8 @@ def _safe_line(value: str) -> str:
 
 
 def _tool_version(label_de: str, label_en: str, command: tuple[str, ...]) -> dict[str, str]:
+    if command[0] == "ffplay" and uses_apk_media_tools():
+        return {"label_de": label_de, "label_en": label_en, "command": command[0], "status": "not_required", "version": ""}
     if os.name == "nt" and command[0] == "convert":
         return {"label_de": label_de, "label_en": label_en, "command": command[0], "status": "missing", "version": ""}
     executable = (resolve_command(command[0]) if command[0] in {"ffmpeg", "ffprobe", "ffplay", "piper"}
@@ -78,10 +82,14 @@ def _tool_version(label_de: str, label_en: str, command: tuple[str, ...]) -> dic
         return {"label_de": label_de, "label_en": label_en, "command": Path(executable).name, "status": "timeout", "version": ""}
     except OSError:
         return {"label_de": label_de, "label_en": label_en, "command": Path(executable).name, "status": "error", "version": ""}
+    # A failed command may still print a banner, missing-library notice or
+    # private path. Only an exit-zero version probe is evidence of availability.
+    # Java, OpenSSH and Poppler validly report their version on stderr.
+    if result.returncode != 0:
+        return {"label_de": label_de, "label_en": label_en, "command": Path(executable).name, "status": "error", "version": ""}
     lines = [line for line in (result.stdout + "\n" + result.stderr).splitlines() if line.strip()]
     version = _safe_line(lines[0]) if lines else ""
-    status = "available" if version or result.returncode == 0 else "error"
-    return {"label_de": label_de, "label_en": label_en, "command": Path(executable).name, "status": status, "version": version}
+    return {"label_de": label_de, "label_en": label_en, "command": Path(executable).name, "status": "available", "version": version}
 
 
 def _package_versions() -> list[dict[str, str]]:

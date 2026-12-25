@@ -204,6 +204,21 @@ class V3FinanceLifecycleTests(unittest.TestCase):
             self.assertEqual("recovered", self.store.attempt(second.attempt_id).state)
             self.assertEqual("failed", self.store.attempt(first.attempt_id).state)
 
+    def test_attempt_order_survives_clock_rollback(self):
+        row = self._write_invoice()
+        self.store.attach_invoice(row, "alice")
+        with mock.patch("app.v3_finance._now", return_value=1800000000):
+            _, first = self.store.begin_finalization(row, "alice")
+            self.store.fail_finalization(first.attempt_id, "alice", error="ValueError")
+        with mock.patch("app.v3_finance._now", return_value=1799999940):
+            _, second = self.store.begin_finalization(row, "alice")
+            self.assertLess(second.started_at, first.started_at)
+            self.assertEqual(second.attempt_id, self.store.latest_attempt("invoice-1").attempt_id)
+            with self.assertRaisesRegex(ValueError, "not stale"):
+                self.store.recover_finalization(row, "alice")
+            self.assertEqual("finalizing", self.store.attempt(second.attempt_id).state)
+            self.assertEqual("failed", self.store.attempt(first.attempt_id).state)
+
     def test_latest_attempt_falls_back_for_legacy_without_start_history(self):
         legacy = self._write_invoice("legacy-invoice")
         lifecycle, attempt = self.store.begin_finalization(legacy, "alice")
