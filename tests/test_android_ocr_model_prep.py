@@ -91,7 +91,7 @@ class AndroidOcrModelPrepTests(unittest.TestCase):
             self.assertEqual(fixture, target.read_bytes())
             self.assertEqual([target], list(path.iterdir()))
 
-    def test_repeated_service_unavailability_stops_after_three_attempts(self):
+    def test_repeated_service_unavailability_stops_after_five_attempts(self):
         fixture = b"synthetic model bytes"
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
@@ -99,7 +99,7 @@ class AndroidOcrModelPrepTests(unittest.TestCase):
             target.write_bytes(b"known-incomplete")
             spec = {target.name: (len(fixture), hashlib.sha256(fixture).hexdigest())}
             url = f"{models.BASE}/{target.name}"
-            bodies = [io.BytesIO(b"network error") for _ in range(3)]
+            bodies = [io.BytesIO(b"network error") for _ in range(5)]
             errors = [models.urllib.error.HTTPError(url, 503, "test", {}, body) for body in bodies]
             with patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder, patch.object(models.time, "sleep") as sleep:
                 download = builder.return_value.open
@@ -108,11 +108,76 @@ class AndroidOcrModelPrepTests(unittest.TestCase):
                     models.stage_models(path)
                 self.assertIs(raised.exception, errors[-1])
                 raised.exception.close()
-            self.assertEqual([call(url, timeout=30)] * 3, download.call_args_list)
-            self.assertEqual([call(1), call(2)], sleep.call_args_list)
+            self.assertEqual([call(url, timeout=30)] * 5, download.call_args_list)
+            self.assertEqual([call(1), call(2), call(8), call(24)], sleep.call_args_list)
             self.assertTrue(all(body.closed for body in bodies))
             self.assertEqual(b"known-incomplete", target.read_bytes())
             self.assertEqual([target], list(path.iterdir()))
+
+    def test_saturated_backend_accepts_verified_success_after_three_503s(self):
+        fixture = b"synthetic model bytes"
+        url = f"{models.BASE}/deu.traineddata"
+        bodies = [io.BytesIO(b"busy") for _ in range(3)]
+        errors = [models.urllib.error.HTTPError(url, 503, "busy", {}, body) for body in bodies]
+        with tempfile.TemporaryDirectory() as directory:
+            spec = {"deu.traineddata": (len(fixture), hashlib.sha256(fixture).hexdigest())}
+            with patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder, patch.object(models.time, "sleep") as sleep:
+                builder.return_value.open.side_effect = errors + [io.BytesIO(fixture)]
+                models.stage_models(Path(directory))
+            self.assertEqual([call(1), call(2), call(8)], sleep.call_args_list)
+            self.assertTrue(all(body.closed for body in bodies))
+            self.assertEqual(fixture, (Path(directory) / "deu.traineddata").read_bytes())
+
+    def test_verified_cache_hit_stages_pinned_copy_without_network(self):
+        fixture = b"synthetic model bytes"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache, dest = root / "cache", root / "output"
+            cache.mkdir()
+            (cache / "deu.traineddata").write_bytes(fixture)
+            spec = {"deu.traineddata": (len(fixture), hashlib.sha256(fixture).hexdigest())}
+            with patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder:
+                models.stage_models(dest, cache=cache)
+                builder.return_value.open.assert_not_called()
+            self.assertEqual(fixture, (dest / "deu.traineddata").read_bytes())
+            self.assertEqual(fixture, (cache / "deu.traineddata").read_bytes())
+
+    def test_wrong_cache_bytes_are_not_installed_and_use_pinned_download(self):
+        fixture = b"synthetic model bytes"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cache, dest = root / "cache", root / "output"
+            cache.mkdir()
+            (cache / "deu.traineddata").write_bytes(b"X" * len(fixture))
+            spec = {"deu.traineddata": (len(fixture), hashlib.sha256(fixture).hexdigest())}
+            with patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder:
+                builder.return_value.open.return_value = io.BytesIO(fixture)
+                models.stage_models(dest, cache=cache)
+                builder.return_value.open.assert_called_once_with(f"{models.BASE}/deu.traineddata", timeout=30)
+            self.assertEqual(fixture, (dest / "deu.traineddata").read_bytes())
+            self.assertEqual(b"X" * len(fixture), (cache / "deu.traineddata").read_bytes())
+
+    def test_ci_revalidates_same_cache_before_gradle_and_signing(self):
+        root = Path(__file__).resolve().parents[1]
+        key = "key: android-ocr-models-v1-${{ hashFiles('tools/prepare_android_ocr_models.py') }}"
+        paths = (("android-apk-build.yml", "Build debug APK and ephemeral signed release smoke APK"),
+                 ("android-apk-release.yml", "Run debug unit tests before signing"))
+        for filename, build_step in paths:
+            with self.subTest(filename=filename):
+                workflow = (root / ".github" / "workflows" / filename).read_text()
+                start = workflow.index("name: Restore pinned Android OCR model cache")
+                verified = workflow.index("name: Verify pinned OCR model cache before Gradle", start)
+                build = workflow.index("name: " + build_step, verified)
+                block = workflow[start:build]
+                self.assertIn(key, block)
+                self.assertNotIn("restore-keys", block)
+                self.assertNotIn("continue-on-error", block)
+                self.assertIn('tools/prepare_android_ocr_models.py --output "$cache"', block)
+                self.assertIn('SIMPLEOFFICE_ANDROID_OCR_MODEL_CACHE=$cache', block)
+                self.assertLess(start, verified)
+                self.assertLess(verified, build)
+                if filename == "android-apk-release.yml":
+                    self.assertLess(build, workflow.index("name: Restore release keystore from secrets"))
 
     def test_redirect_permanent_http_certificate_and_dns_errors_do_not_retry(self):
         fixture = b"synthetic model bytes"

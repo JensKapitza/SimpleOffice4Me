@@ -19,7 +19,7 @@ MODELS = {
 }
 
 
-_RETRY_DELAYS_SECONDS = (1, 2)
+_RETRY_DELAYS_SECONDS = (1, 2, 8, 24)
 _TRANSIENT_HTTP_CODES = frozenset({429, 500, 502, 503, 504})
 
 
@@ -53,14 +53,28 @@ def _download(opener: urllib.request.OpenerDirector, url: str, size: int) -> byt
     return fetch()
 
 
-def stage_models(destination: Path) -> None:
+def _verified_local(path: Path, size: int, digest: str) -> bytes | None:
+    """A cache hit is merely a source of bytes, not a verification result."""
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+            return None
+        with path.open("rb") as source:
+            data = source.read(size + 1)
+    except OSError:
+        return None
+    return data if _verified(data, size, digest) else None
+
+
+def stage_models(destination: Path, *, cache: Path | None = None) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     opener = urllib.request.build_opener(NoRedirect())
     for name, (size, digest) in MODELS.items():
         target = destination / name
-        if target.is_file() and target.stat().st_size == size and _verified(target.read_bytes(), size, digest):
+        if _verified_local(target, size, digest) is not None:
             continue
-        data = _download(opener, f"{BASE}/{name}", size)
+        data = _verified_local(cache / name, size, digest) if cache else None
+        if data is None:
+            data = _download(opener, f"{BASE}/{name}", size)
         if not _verified(data, size, digest):
             raise RuntimeError(f"Pinned OCR model {name} failed size/SHA-256 verification")
         staging = None
@@ -77,7 +91,8 @@ def stage_models(destination: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    stage_models(parser.parse_args().output)
+    cache = os.environ.get("SIMPLEOFFICE_ANDROID_OCR_MODEL_CACHE")
+    stage_models(parser.parse_args().output, cache=Path(cache) if cache else None)
 
 
 if __name__ == "__main__":

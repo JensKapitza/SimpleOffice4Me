@@ -57,7 +57,12 @@ nicht angeboten. Der CI-Nachweis ersetzt keinen Laufzeit-/Gerätetest.
 Pull Requests führen die blockierende, fokussierte Regression auf CPython 3.14
 aus, einschließlich Datenlogger-, Android-Sensor- und bestehender
 Laufzeitprüfungen. Die vollständige CI auf `main` prüft 3.14 weiterhin blockierend;
-3.15 bleibt experimentell. Für 3.11 entfällt der eigene CI-Lauf. Python 3.11
+3.15 bleibt experimentell. Der namentlich unveränderte, nicht blockierende
+PR-Job für 3.15 prüft Installierbarkeit, Abhängigkeiten und Audit,
+Quelltext-Kompilierung sowie gezielte Runtime-, Starter-, Kryptografie-
+und Authentifizierungsregressionen. Der vollständige 3.15-Testlauf bleibt
+in der Main-Matrix; er ist kein Freigabenachweis für die produktive
+Python-3.14-Runtime. Für 3.11 entfällt der eigene CI-Lauf. Python 3.11
 bleibt installierbar und vorhandene 3.11-Umgebungen bleiben zugelassen. Das ist
 keine aktuelle CI-Bestätigung für 3.11.
 
