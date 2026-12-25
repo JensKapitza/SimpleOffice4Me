@@ -71,7 +71,8 @@ jobs:
             tests.test_kids_general_voice.KidsGeneralVoiceTests.test_explicit_german_choice_preserves_shared_default_and_english \
             tests.test_kids_general_voice.KidsGeneralVoiceTests.test_visible_controls_show_own_scope_without_auto_selection \
             tests.test_kids_general_voice.KidsGeneralVoiceTests.test_selection_is_admin_only_and_never_uses_unverified_model \
-            tests.test_piper_dashboard_status.PiperDashboardStatusTests.test_dashboard_shows_piper_job_without_confusing_engine_or_voice
+            tests.test_piper_dashboard_status.PiperDashboardStatusTests.test_dashboard_shows_piper_job_without_confusing_engine_or_voice \
+            tests.test_video_preview_service.VideoPreviewServiceTest.test_saving_video_frame_count_preserves_other_central_media_settings
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
