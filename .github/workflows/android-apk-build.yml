@@ -36,6 +36,7 @@ on:
       - 'static/js/inventory*.js'
       - 'templates/inventory/**'
       - 'tools/*android_nfc_fallback_acceptance*'
+      - 'tests/test_android_sdk_image_retry.py'
       - 'tools/android_folder_picker_acceptance.py'
       - 'tools/android_acoustic_media_acceptance.py'
       - 'tools/acoustic_media_pcm_fixture.py'
@@ -58,6 +59,9 @@ on:
       - 'tools/check_android_piper_apk.py'
       - 'tests/test_check_android_piper_apk.py'
       - 'tools/run_android_joint_media_acceptance.sh'
+      - 'tools/run_android_release_media_rehearsal.sh'
+      - 'tools/android_release_media_inventory.py'
+      - 'tests/test_android_release_media_inventory.py'
       - 'tools/android_photo_ocr_acceptance.py'
       - 'tools/android_pdf_reader_acceptance.py'
       - 'static/js/document_reader.js'
@@ -388,6 +392,9 @@ jobs:
             python -m tools.check_android_ffmpeg_apk "$apk"
           done
 
+      - name: Verify the Android SDK archive retry boundary
+        run: python -m unittest -v tests.test_android_sdk_image_retry
+
       - name: Exercise packaged FFmpeg as the Android app UID, offline
         if: env.SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS != ''
         timeout-minutes: 22
@@ -607,6 +614,13 @@ jobs:
             'android/apk/app/build.gradle' 'android/apk/app/src/main/cpp/**' \
             'tools/android_photo_ocr_acceptance.py' 'tools/prepare_android_ocr_models.py' \
             'tools/check_android_photo_ocr_apk.py' 'licenses/android-ocr/**' 'licenses/TESSDATA-FAST-APACHE-2.0.txt')"
+          content_insets="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidContentInsets.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/BootstrapActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidContentInsetsTest.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidBootstrapInsetsAcceptance.java' \
+            'tools/android_nfc_fallback_acceptance.py' 'tools/run_android_nfc_fallback_acceptance.sh')"
           photo_capture_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \
@@ -659,10 +673,11 @@ jobs:
           if [[ -n "$folder_picker" ]]; then echo 'folder-picker=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$acoustic_media" ]]; then echo 'acoustic-media=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$content_insets" ]]; then echo 'content-insets=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_reader_changed" ]]; then echo 'pdf-reader=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" || -n "$pdf_reader_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" || -n "$acoustic_media" ]]; then
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$content_insets" || -n "$pdf_ocr_changed" || -n "$pdf_reader_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" || -n "$acoustic_media" ]]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
@@ -672,8 +687,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build contact fixture instrumentation APK for the disposable emulator
-        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
+      - name: Build contact and bootstrap fixture instrumentation APK for the disposable emulator
+        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true' || steps.nfc-fallback.outputs.content-insets == 'true'
         working-directory: android/apk
         run: |
           set -euo pipefail
@@ -692,6 +707,7 @@ jobs:
         env:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE: ${{ steps.nfc-fallback.outputs.photo-capture }}
+          SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS: ${{ steps.nfc-fallback.outputs.content-insets }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
           SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER: ${{ steps.nfc-fallback.outputs.pdf-reader }}
           PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
@@ -704,6 +720,9 @@ jobs:
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
           if [[ "$PDF_OCR_ACCEPTANCE" == true ]]; then
             export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          fi
+          if [[ "$SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS" == true ]]; then
+            export SIMPLEOFFICE_ANDROID_BOOTSTRAP_INSETS_TEST_APK="$RUNNER_TEMP/simpleoffice-contact-preview-test.apk"
           fi
           if [[ "$CONTACT_PREVIEW_ACCEPTANCE" == true ]]; then
             python -m unittest -v tests.test_android_contact_preview_acceptance tests.test_android_contact_later_edit_acceptance
@@ -912,7 +931,10 @@ jobs:
         run: |
           set -euo pipefail
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/run_android_joint_media_acceptance\.sh$|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
+          if grep -Eq '(^tools/run_android_release_media_rehearsal\.sh$|^tools/android_release_media_inventory\.py$|^tests/test_android_release_media_inventory\.py$)' <<<"$changed"; then
+            echo "release-rehearsal=true" >> "$GITHUB_OUTPUT"
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          elif grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/run_android_joint_media_acceptance\.sh$|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -923,8 +945,9 @@ jobs:
           path: ${{ runner.temp }}/simpleoffice-piper-onnx-v1
           key: piper-onnx-test-v1-${{ runner.os }}-${{ hashFiles('tools/fetch_android_piper_onnx.sh') }}
 
-      - name: Verify FFmpeg, photo OCR and Piper on the same staged ARM64 app
+      - name: Stage media fixtures and exercise the ordinary ARM64 app or release rehearsal inputs
         env:
+          RELEASE_MEDIA_REHEARSAL: ${{ steps.piper-acceptance.outputs.release-rehearsal }}
           SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE: ${{ github.event_name == 'pull_request' && format('{0}/simpleoffice-piper-onnx-v1', runner.temp) || '' }}
         if: steps.piper-acceptance.outputs.needed == 'true'
         timeout-minutes: 60
@@ -951,6 +974,9 @@ jobs:
           chmod a-w "$stage/app-debug.apk" "$stage/piper-androidTest.apk"
           (cd android/apk && gradle --no-daemon assembleDebugAndroidTest)
           cp "$test_apk" "$stage/ffmpeg-androidTest.apk"
+          if [[ "$RELEASE_MEDIA_REHEARSAL" == true ]]; then
+            exit 0
+          fi
           bash tools/run_android_joint_media_acceptance.sh "$stage/app-debug.apk" \
             "$stage/ffmpeg-androidTest.apk" "$stage/piper-androidTest.apk" "${receipt%% *}"
           cp "$stage/app-debug.apk" "$out/SimpleOffice4Me-Android-Piper-arm64-debug-tested.apk"
@@ -965,8 +991,18 @@ jobs:
             > "$out/README.txt"
           (cd "$out" && sha256sum ./*.apk ./*.tar.gz > SHA256SUMS)
 
+      - name: Rehearse all three media engines in one disposable signed release-variant APK
+        if: steps.piper-acceptance.outputs.release-rehearsal == 'true'
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SIMPLEOFFICE_ANDROID_PIPER_STAGE="$RUNNER_TEMP/simpleoffice-piper-ordinary"
+          stage="$RUNNER_TEMP/simpleoffice-joint-acceptance"
+          bash tools/run_android_release_media_rehearsal.sh "$stage/piper-androidTest.apk" "$stage/ffmpeg-androidTest.apk"
+
       - name: Upload the tested Android ARM64 Piper debug APK and corresponding source
-        if: steps.piper-acceptance.outputs.needed == 'true'
+        if: steps.piper-acceptance.outputs.needed == 'true' && steps.piper-acceptance.outputs.release-rehearsal != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simpleoffice4me-android-piper-arm64-debug-tested

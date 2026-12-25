@@ -403,25 +403,14 @@
   width: 1rem;
 }
 .project-ui .advanced-project-section > summary {
-  align-items: center;
   cursor: pointer;
-  display: flex;
+  display: list-item;
   font-weight: 700;
-  gap: .6rem;
-  justify-content: space-between;
-  list-style: none;
+  list-style-position: inside;
   padding: 1rem 1.1rem;
 }
-.project-ui .advanced-project-section > summary::-webkit-details-marker {
-  display: none;
-}
-.project-ui .advanced-project-section > summary::after {
-  content: "\f078";
-  font-family: "Font Awesome 7 Free";
-  font-weight: 900;
-}
-.project-ui .advanced-project-section[open] > summary::after {
-  content: "\f077";
+.project-ui .advanced-project-section > summary > .text-secondary {
+  margin-inline-start: .6rem;
 }
 [data-bs-theme="dark"] .project-ui {
   --project-soft: #0f3d38;

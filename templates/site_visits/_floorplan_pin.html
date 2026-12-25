@@ -1,0 +1,14 @@
+{% macro floorplan_pin(asset, room_id='', selected=false) %}
+  {% set raw_kind = asset.kind|default('', true) %}
+  {% set kind = raw_kind|lower %}
+  {% set kind_label = 'Router' if 'router' in kind else 'Server' if 'server' in kind else ('Device' if g.language == 'en' else 'Gerät') %}
+  <button type="button" class="site-map-asset{% if selected %} is-selected{% endif %}"
+    data-asset-marker="{{ asset.asset_id }}" data-room="{{ room_id }}"
+    {% if room_id %}style="left:{{ asset.x|float }}%;top:{{ asset.y|float }}%"
+    data-pin-inline="{{ 'start' if asset.x|float <= 24 else 'end' if asset.x|float >= 76 else 'center' }}"
+    data-pin-block="{{ 'start' if asset.y|float <= 10 else 'end' if asset.y|float >= 90 else 'center' }}"{% endif %}
+    aria-label="{{ kind_label }}: {{ asset.name }}" title="{{ asset.name }} · {{ raw_kind or kind_label }}">
+    <span class="site-map-asset-kind">{{ kind_label }}</span>
+    <span class="site-map-asset-name">{{ asset.name }}</span>
+  </button>
+{% endmacro %}
