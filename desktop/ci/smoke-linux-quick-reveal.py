@@ -365,6 +365,18 @@ def main(binary, root, *, appimage=False, ocr=False, piper=False):
     from playwright.sync_api import sync_playwright
 
     env = setup_environment(root)
+    collision_marker = root / "unrelated-piper-ran"
+    if piper:
+        fixture_bin = root / "unrelated-bin"
+        fixture_bin.mkdir()
+        unrelated = fixture_bin / "piper"
+        unrelated.write_text('#!/bin/sh\nprintf "unexpected host program\n" > "$SO_PIPER_COLLISION_MARKER"\nexit 69\n',
+                             encoding="utf-8")
+        unrelated.chmod(0o700)
+        env["PATH"] = str(fixture_bin) + os.pathsep + env.get("PATH", "")
+        env["SO_PIPER_COLLISION_MARKER"] = str(collision_marker)
+        if shutil.which("piper", path=env["PATH"]) != str(unrelated):
+            raise RuntimeError("The synthetic host Piper collision is not first on PATH")
     input_kind = configure_packaged_input(binary, env, appimage=appimage)
     print("packaged_electron_input=" + input_kind, flush=True)
     bus_log = root / "file-manager.log"
@@ -412,6 +424,9 @@ def main(binary, root, *, appimage=False, ocr=False, piper=False):
         subprocess.run([str(piper_wrapper), "--help"], env=env, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True, timeout=30)
         print("simpleoffice_linux_appimage_piper_after_exit=pass", flush=True)
+        if collision_marker.exists():
+            raise RuntimeError("Unrelated host Piper executable was invoked")
+        print("simpleoffice_linux_appimage_piper_name_collision=pass", flush=True)
 
 
 if __name__ == "__main__":

@@ -21,8 +21,11 @@ The engine download needs internet once and enough space (allow at least
 428 MiB for the seed, wheels and staged runtime); failure does not block the
 application. One automatically queued attempt per data directory is recorded;
 an explicitly cancelled job is never silently restarted. The administrator
-can retry through Optional Components. A system or previously working managed
-Piper is retained. The Linux DEB can use the same seed through explicit setup.
+can retry through Optional Components. An existing host installation is left untouched; the actual AppImage always
+selects its own verified managed Piper. An unrelated executable with the same
+name cannot suppress provisioning or shadow working managed speech. On other
+installation types, intentional host resolution remains unchanged. Previously
+working managed speech is reused. The Linux DEB can use the same seed through explicit setup.
 
 No model is downloaded, selected or played automatically. Users choose their
 German/English voice in the existing model setup and preserve separate
@@ -41,5 +44,6 @@ the disposable profile, asks the ordinary authenticated speech endpoint for a
 dynamic German prompt and requires a nonempty WAV and private/no-store response.
 After stopping the application, the persistent Piper CLI must still execute.
 The SHA-256 of the AppImage is checked before and after the acceptance and the
-same artifact is uploaded. No physical listening or Internet-independent
+same artifact is uploaded. An unrelated synthetic executable named Piper is
+placed first on PATH for this test and must never be invoked. No physical listening or Internet-independent
 initial download is claimed.
