@@ -4,7 +4,9 @@ import os
 import tempfile
 import wave
 from bs4 import BeautifulSoup
-from unittest import skipUnless
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urldefrag, urljoin
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 from app import app, kids_piper_assets, optional_local_setup
@@ -14,6 +16,36 @@ from tests.http_api_fixture import PublicHttpTestCase
 SETUP = "/setup/optional"
 SELECT = SETUP + "/kids-general-voice"
 SPEECH = "/kids/lernen/sprache"
+
+
+def _is_voice_setup_document_response(response, origin, main_frame):
+    request = response.request
+    return (urldefrag(response.url).url == origin + SETUP
+            and request.method == "GET" and request.resource_type == "document"
+            and request.is_navigation_request() and request.frame == main_frame)
+
+
+class KidsVoiceNavigationContractTests(TestCase):
+    def test_setup_document_response_with_fragment_and_without_redirect_reference(self):
+        origin = "http://127.0.0.1:8123"
+        frame = object()
+        request = SimpleNamespace(method="GET", resource_type="document",
+                                  is_navigation_request=lambda: True, frame=frame,
+                                  redirected_from=None)
+        for suffix in ("", "#kids-general-voice"):
+            response = SimpleNamespace(url=origin + SETUP + suffix, request=request)
+            self.assertTrue(_is_voice_setup_document_response(response, origin, frame))
+        for url in (origin + SETUP + "?other=1", origin + SELECT, "http://other.test" + SETUP):
+            self.assertFalse(_is_voice_setup_document_response(
+                SimpleNamespace(url=url, request=request), origin, frame))
+        response = SimpleNamespace(url=origin + SETUP, request=request)
+        for changed in (
+            {"method": "POST"}, {"resource_type": "xhr"},
+            {"is_navigation_request": lambda: False}, {"frame": object()},
+        ):
+            wrong = SimpleNamespace(**(vars(request) | changed))
+            self.assertFalse(_is_voice_setup_document_response(
+                SimpleNamespace(url=response.url, request=wrong), origin, frame))
 
 
 class KidsGeneralVoiceTests(PublicHttpTestCase):
@@ -149,8 +181,6 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
         self.assertEqual([], self.calls)
 
     def _submit_voice_keyboard(self, page, button, origin, action, expect):
-        from urllib.parse import parse_qs
-
         # Do not send Enter into a background tab or a still-loading document.
         page.wait_for_load_state("load")
         page.bring_to_front()
@@ -167,17 +197,17 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
         def is_post(response):
             return response.url == origin + SELECT and response.request.method == "POST"
 
-        def is_redirected_get(response):
-            previous = response.request.redirected_from
-            return (response.url == origin + SETUP and response.request.method == "GET"
-                    and previous is not None and previous.url == origin + SELECT
-                    and previous.method == "POST")
+        def is_setup_document_get(response):
+            # Playwright's intercepted navigation may not retain a redirect
+            # reference or may include the destination fragment. The actual
+            # POST Location, main-frame navigation and final URL are checked.
+            return _is_voice_setup_document_response(response, origin, page.main_frame)
 
         # One real keyboard action; neither a retry nor a form API fallback.
         # Wait for the actual POST response and its own redirected GET, so the
         # next button is never focused in a document still being replaced.
         try:
-            with page.expect_response(is_post) as posted, page.expect_response(is_redirected_get) as returned:
+            with page.expect_response(is_post) as posted, page.expect_response(is_setup_document_get) as returned:
                 page.keyboard.press("Enter")
         except Exception as error:
             # Passive bounded diagnostics only; never retry the key or submit.
@@ -194,6 +224,9 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
             error.add_note(f"Kids voice keyboard action {action}: {status}")
             raise
         self.assertEqual(303, posted.value.status)
+        location = posted.value.headers.get("location")
+        self.assertIsNotNone(location)
+        self.assertEqual(origin + SETUP + "#kids-general-voice", urljoin(posted.value.url, location))
         self.assertEqual([action], parse_qs(posted.value.request.post_data or "").get("action"))
         self.assertEqual(200, returned.value.status)
         page.wait_for_load_state("load")
