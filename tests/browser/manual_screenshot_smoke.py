@@ -31,6 +31,9 @@ from page_crawl import (
     browser_page_candidate,
     canonical_browser_url,
     discover_links,
+    font_awesome_asset,
+    font_awesome_network_failure,
+    font_awesome_stylesheet,
     install_navigation_observer,
     load_route_inventory,
     same_primary_origin,
@@ -56,6 +59,7 @@ PEER_B_DOCKER_URL = os.environ.get(
 ).rstrip("/")
 PEER_A_TOKEN = os.environ.get("BROWSER_PEER_A_TOKEN", "browser-peer-a-not-a-secret")
 PEER_B_TOKEN = os.environ.get("BROWSER_PEER_B_TOKEN", "browser-peer-b-not-a-secret")
+FONT_AWESOME_OFF = os.environ.get("BROWSER_FONT_AWESOME_OFF", "0") == "1"
 SCOPE = os.environ.get("BROWSER_SCREENSHOT_SCOPE", "all-pages").strip().lower()
 ROUTE_INVENTORY_PATH = Path(os.environ.get("BROWSER_ROUTE_INVENTORY", "test-results/browser/route-inventory.json"))
 MAX_PAGES = max(1, int(os.environ.get("BROWSER_MAX_PAGES", "2500")))
@@ -115,6 +119,12 @@ def main() -> int:
         "base_url": BASE_URL,
         "peer_base_url": PEER_BASE_URL,
         "scope": SCOPE,
+        "font_awesome_off": FONT_AWESOME_OFF,
+        "font_awesome_css_replaced": 0,
+        "font_awesome_network_expectation": "positive-interception" if FONT_AWESOME_OFF else "zero-requests",
+        "font_awesome_vendor_request_count": 0,
+        "primary_browser_request_count": 0,
+        "font_awesome_vendor_paths": [],
         "max_pages": MAX_PAGES,
         "max_query_variants_per_path": MAX_QUERY_VARIANTS_PER_PATH,
         "crawl_skipped_query_variants": 0,
@@ -141,6 +151,22 @@ def main() -> int:
     failures: list[str] = summary["failures"]  # type: ignore[assignment]
     pages: list[dict[str, object]] = summary["pages"]  # type: ignore[assignment]
 
+
+    css_replaced = 0
+    observed_requests = 0
+    vendor_requests: list[str] = []
+
+    def record_request(request) -> None:
+        nonlocal observed_requests
+        observed_requests += 1
+        if font_awesome_asset(request.url, BASE_URL):
+            vendor_requests.append(urlparse(request.url).path)
+
+    def replace_font_awesome_css(route) -> None:
+        nonlocal css_replaced
+        css_replaced += 1
+        route.fulfill(status=200, content_type="text/css", body="")
+
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -149,7 +175,11 @@ def main() -> int:
                 locale="de-DE",
                 timezone_id="Europe/Berlin",
                 reduced_motion="reduce",
+                service_workers="block" if FONT_AWESOME_OFF else "allow",
             )
+            context.on("request", record_request)
+            if FONT_AWESOME_OFF:
+                context.route(lambda url: font_awesome_stylesheet(url, BASE_URL), replace_font_awesome_css)
             install_navigation_observer(context)
             page = context.new_page()
             page.set_default_timeout(20_000)
@@ -264,6 +294,83 @@ def main() -> int:
                     langform.get_by_role("button", name=button_text, exact=True).press("Enter")
                 if page.url != current_view or page.locator("html").get_attribute("lang") != code:
                     raise AssertionError("Language switch did not reload the same URL with the selected language")
+
+            activity_id = os.environ.get("BROWSER_ACTIVITY_FIXTURE_ID", "")
+            if activity_id:
+                activity_url = f"{BASE_URL}/documents/projects/{activity_id}/activity"
+                page.set_viewport_size({"width": 320, "height": 700})
+                page.goto(activity_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(activity_url)
+                for title, label in (("Browser fixture issue", "Issue"), ("Browser fixture wiki", "Wiki")):
+                    row = page.locator(".project-activity-row").filter(has_text=title)
+                    expect(row.locator("[data-activity-kind]")).to_be_visible()
+                    expect(row.locator("[data-activity-kind]")).to_have_text(label)
+                    expect(row.get_by_role("link", name="Öffnen")).to_be_visible()
+                write_html_snapshot(page, "Project activity fixture", "fixture", summary, failures)
+                frontier.enqueue({"href": activity_url, "label": "Project activity fixture", "source": "fixture"})
+
+                details_url = f"{BASE_URL}/documents/projects/{activity_id}"
+                page.goto(details_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(details_url)
+                for section_id, label in (("akte", "Projektakte"), ("abrechnung", "Zeitgruppen")):
+                    section = page.locator(f"details#{section_id}")
+                    toggle = section.locator("summary")
+                    expect(toggle).to_contain_text(label)
+                    expect(toggle).to_have_css("display", "list-item")
+                    assert not section.evaluate("node => node.open")
+                    toggle.focus()
+                    page.keyboard.press("Enter")
+                    assert section.evaluate("node => node.open")
+                    expect(toggle).to_be_focused()
+                    page.keyboard.press("Space")
+                    assert not section.evaluate("node => node.open")
+                write_html_snapshot(page, "Project native disclosures", "fixture", summary, failures)
+                frontier.enqueue({"href": details_url, "label": "Project native disclosures", "source": "fixture"})
+
+            floorplan_id = os.environ.get("BROWSER_FLOORPLAN_FIXTURE_ID", "")
+            if floorplan_id:
+                # The disposable Site Visit fixture also renders linked QR labels.
+                # Configure the same allowed loopback origin through the regular admin form.
+                fixture_origin = urlparse(BASE_URL)
+                if (fixture_origin.hostname not in {"127.0.0.1", "localhost", "::1"}
+                        or fixture_origin.scheme not in {"http", "https"} or fixture_origin.path):
+                    raise AssertionError("The floor-plan fixture must use a loopback origin")
+                settings_url = f"{BASE_URL}/admin/federation/peer-discovery"
+                page.goto(settings_url, wait_until="domcontentloaded")
+                validate_same_origin_target(base_url=BASE_URL, target_url=page.url)
+                network_form = page.locator('#network-settings form[action="/admin/federation/network/settings"]')
+                validate_same_origin_target(
+                    base_url=BASE_URL, target_url=network_form.evaluate("form => form.action"),
+                )
+                server_url = network_form.locator('[name="server_public_url"]')
+                server_url.fill(BASE_URL)
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    network_form.locator('button[type="submit"]').press("Enter")
+                expect(server_url).to_have_value(BASE_URL)
+
+                floorplan_url = f"{BASE_URL}/site-visits/{floorplan_id}"
+                page.set_viewport_size({"width": 320, "height": 700})
+                page.goto(floorplan_url, wait_until="domcontentloaded")
+                expect(page).to_have_url(floorplan_url)
+                for name, kind in (("Fixture router", "Router"), ("Fixture host", "Server"),
+                                   ("Fixture equipment", "Gerät")):
+                    pin = page.get_by_role("button", name=f"{kind}: {name}", exact=True)
+                    expect(pin.locator(".site-map-asset-kind")).to_have_text(kind)
+                    expect(pin.locator(".site-map-asset-kind")).to_be_visible()
+                server_pin = page.get_by_role("button", name="Server: Fixture host", exact=True)
+                server_pin.press("Enter")
+                expect(page.locator("[data-asset-marker].is-selected")).to_have_attribute(
+                    "data-asset-marker", server_pin.get_attribute("data-asset-marker"),
+                )
+                expect(server_pin.locator(".site-map-asset-name")).to_be_visible()
+                expect(page).to_have_url(floorplan_url)
+                expect(page.get_by_role("button", name="Barcode scannen", exact=True)).to_be_visible()
+                asset_id = server_pin.get_attribute("data-asset-marker")
+                qr = page.request.get(f"{floorplan_url}/labels/{asset_id}.svg")
+                expect(qr).to_be_ok()
+                assert qr.headers.get("content-type", "").split(";", 1)[0] == "image/svg+xml"
+                write_html_snapshot(page, "Site visit floor plan fixture", "fixture", summary, failures)
+                frontier.enqueue({"href": floorplan_url, "label": "Site visit floor plan fixture", "source": "fixture"})
 
             # A paused language change must not submit or clear an unsaved receipt.
             page.set_viewport_size({"width": 390, "height": 844})
@@ -573,6 +680,18 @@ def main() -> int:
 
     except Exception as exc:
         failures.append(f"Fataler Browser-Testfehler: {type(exc).__name__}: {exc}")
+
+    summary["font_awesome_css_replaced"] = css_replaced
+    summary["font_awesome_vendor_request_count"] = len(vendor_requests)
+    summary["primary_browser_request_count"] = observed_requests
+    if not observed_requests:
+        failures.append("Keine Browser-Anfragen erfasst; der Vendor-Netztest ist ungültig.")
+    summary["font_awesome_vendor_paths"] = sorted(set(vendor_requests))
+    network_failure = font_awesome_network_failure(
+        legacy_off=FONT_AWESOME_OFF, requested=len(vendor_requests), replaced=css_replaced,
+    )
+    if network_failure:
+        failures.append(network_failure)
 
     update_route_coverage(summary)
     if SCOPE == "all-pages":

@@ -13,9 +13,6 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import expect, sync_playwright
-
-
 MARKER = "QuickRevealNativeSynthetic.txt"
 PAYLOAD = "QuickRevealNativeSynthetic plain text"
 FILE_MANAGER = "org.freedesktop.FileManager1"
@@ -33,7 +30,7 @@ def wait_until(check, message, seconds=30):
 
 def setup_environment(root):
     env = {key: value for key, value in os.environ.items()
-           if not key.startswith(("SIMPLEOFFICE_", "ELECTRON_", "PYTHON"))}
+           if not key.startswith(("SIMPLEOFFICE_", "ELECTRON_", "PYTHON", "APPIMAGE", "APPDIR"))}
     for path in (root / "home", root / "config", root / "data", root / "cache",
                  root / "profile", root / "home/Documents"):
         path.mkdir()
@@ -45,6 +42,8 @@ def setup_environment(root):
 
 
 def establish_login(page, origin):
+    from playwright.sync_api import expect
+
     password = secrets.token_urlsafe(24) + "9a!"
     page.goto(origin + "/auth/register", wait_until="domcontentloaded")
     page.locator("#username").fill("quick-reveal-smoke")
@@ -76,6 +75,8 @@ def create_original(page):
 
 
 def verify_reveal(page, origin, document_home, bus_log):
+    from playwright.sync_api import expect
+
     establish_login(page, origin)
     create_original(page)
     candidates = [p for p in document_home.rglob(MARKER) if p.is_file()]
@@ -156,7 +157,10 @@ def startup_failure_kind(path):
     if re.search(r"error while loading shared libraries", log, re.I):
         library = re.search(r"loading shared libraries: (lib[\w.+-]+\.so[\w.+-]*)", log)
         return "shared-library:" + (library.group(1) if library else "unknown")
-    if re.search(r"Python backend start failed|Python-Backend antwortet nicht", log, re.I):
+    if re.search(
+        r"Python backend start failed|Python-Backend antwortet nicht|"
+        r"Python-Backend wurde nicht innerhalb des Startlimits bereit", log, re.I,
+    ):
         return "backend-start"
     if "Traceback (most recent call last)" in log:
         return "backend-traceback"
@@ -165,17 +169,37 @@ def startup_failure_kind(path):
     return "unclassified"
 
 
-def main(binary):
-    if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
-        raise RuntimeError("Only for an isolated Linux GitHub Actions display")
+def configure_packaged_input(binary, env, *, appimage=False):
+    """Distinguish a real AppImage artifact from an unpacked Electron folder."""
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise RuntimeError("Expected an executable packaged input")
+    if appimage:
+        if binary.name != "SimpleOffice4Me-Linux-x86_64.AppImage":
+            raise RuntimeError("Expected the exact installable AppImage")
+        # CI deliberately uses the AppImage runtime's extract-and-run mode;
+        # this still launches the real distributable bytes, not linux-unpacked.
+        env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
+        return "appimage-extract-and-run"
     if not (binary.parent / "resources/app.asar").is_file():
         raise RuntimeError("Expected the packaged Electron binary")
+    return "linux-unpacked"
+
+
+def main(binary, *, appimage=False):
+    if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
+        raise RuntimeError("Only for an isolated Linux GitHub Actions display")
     for command in ("thunar", "dbus-monitor", "xdotool"):
         if not shutil.which(command):
             raise RuntimeError(f"Missing runner dependency: {command}")
+    # Browser tooling is required for the actual packaged smoke, not for
+    # importing the standard-library startup diagnosis in ordinary test jobs.
+    from playwright.sync_api import sync_playwright
+
     with tempfile.TemporaryDirectory(prefix="simpleoffice-native-reveal-") as directory:
         root = Path(directory)
         env = setup_environment(root)
+        input_kind = configure_packaged_input(binary, env, appimage=appimage)
+        print("packaged_electron_input=" + input_kind, flush=True)
         bus_log = root / "file-manager.log"
         with bus_log.open("w") as bus_output, (root / "electron.log").open("w") as electron_output:
             manager = subprocess.Popen(["thunar", "--daemon"], env=env, start_new_session=True)
@@ -201,6 +225,8 @@ def main(binary):
                         browser = open_renderer(playwright, fallback, app)
                     page, origin = backend_page(browser, app)
                     verify_reveal(page, origin, root / "home/Documents", bus_log)
+                    if appimage:
+                        print("simpleoffice_linux_appimage_import_reveal=pass", flush=True)
             except Exception:
                 print("packaged_electron_failure_kind=" + startup_failure_kind(root / "electron.log"), flush=True)
                 print("FileManager1 calls recorded:", bus_log.read_text(errors="replace").count("member=ShowItems"),
@@ -213,4 +239,9 @@ def main(binary):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve(strict=True))
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--appimage", action="store_true")
+    parser.add_argument("binary", type=Path)
+    arguments = parser.parse_args()
+    main(arguments.binary.resolve(strict=True), appimage=arguments.appimage)

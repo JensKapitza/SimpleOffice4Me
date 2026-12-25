@@ -1,13 +1,16 @@
 """Private document grouping and dynamic tag views using synthetic originals."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+import hashlib
 import io
 import os
+import re
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 from zipfile import ZipFile
 
 from app import app
@@ -15,12 +18,99 @@ from app.db import ensure_auth_database, get_db
 from app.document_case_archive import _member_names
 from app.document_cases import DocumentCases, tag_cloud
 from app.document_store import DocumentStore
+from app.simpleoffice_file import safe_filename
 from tests.http_api_fixture import PublicHttpTestCase
 
 URL = "/documents/case-files"
 
 
+def _register_case_chooser_events(page):
+    """Subscribe once, using a Python callback the public API can wrap."""
+    events = []
+
+    def record_chooser(chooser):
+        events.append(chooser)
+
+    page.on("filechooser", record_chooser)
+    return events
+
+
+def _expect_native_case_file_chooser(page, chooser_events):
+    """Keep the real Enter and native chooser proof, without a late subscription."""
+    if chooser_events:
+        raise AssertionError("Unexpected file chooser before the explicit Enter action")
+    with page.expect_file_chooser(timeout=30000) as picker:
+        page.keyboard.press("Enter")
+    chooser = picker.value
+    if len(chooser_events) != 1:
+        raise AssertionError("Expected exactly one native file chooser event for Enter")
+    if (chooser_events[0].element.get_attribute("id") != "case-new-file"
+            or chooser.element.get_attribute("id") != "case-new-file"):
+        raise AssertionError("Unexpected native file chooser input")
+    return chooser
+
+
 class DocumentCasesTests(unittest.TestCase):
+    def test_case_chooser_listener_can_be_wrapped_before_navigation(self):
+        page = Mock()
+        events = _register_case_chooser_events(page)
+        page.on.assert_called_once()
+        name, callback = page.on.call_args.args
+        self.assertEqual("filechooser", name)
+        # Playwright attaches a wrapper attribute to the supplied handler.
+        setattr(callback, "_synthetic_handler_wrapper", object())
+        page.goto("https://example.invalid/synthetic-case")
+        self.assertEqual(["on", "goto"], [call[0] for call in page.method_calls])
+        self.assertEqual([], events)
+        chooser = Mock()
+        callback(chooser)
+        self.assertEqual([chooser], events)
+        chooser.set_files.assert_not_called()
+        chooser.element.get_attribute.assert_not_called()
+
+    def test_native_chooser_requires_one_matching_public_event_without_fallback(self):
+        # Simulate the Playwright event contract, not the browser/platform.
+        for mode in ("one", "missing", "duplicate", "wrong-element", "other-event", "already-open"):
+            with self.subTest(mode=mode):
+                page = Mock()
+                chooser = Mock()
+                other = Mock()
+                other.element.get_attribute.return_value = "other-file"
+                chooser.element.get_attribute.return_value = (
+                    "other-file" if mode == "wrong-element" else "case-new-file"
+                )
+                events = [other] if mode == "already-open" else []
+
+                @contextmanager
+                def waiter(*, timeout):
+                    self.assertEqual(30000, timeout)
+                    yield Mock(value=chooser)
+
+                def press(key):
+                    self.assertEqual("Enter", key)
+                    if mode not in {"missing", "already-open"}:
+                        events.append(other if mode == "other-event" else chooser)
+                    if mode == "duplicate":
+                        events.append(chooser)
+
+                page.expect_file_chooser.side_effect = waiter
+                page.keyboard.press.side_effect = press
+                if mode == "one":
+                    self.assertIs(chooser, _expect_native_case_file_chooser(page, events))
+                    self.assertEqual(2, chooser.element.get_attribute.call_count)
+                    chooser.element.get_attribute.assert_called_with("id")
+                else:
+                    with self.assertRaises(AssertionError):
+                        _expect_native_case_file_chooser(page, events)
+                if mode == "already-open":
+                    page.expect_file_chooser.assert_not_called()
+                    page.keyboard.press.assert_not_called()
+                else:
+                    page.expect_file_chooser.assert_called_once_with(timeout=30000)
+                    page.keyboard.press.assert_called_once_with("Enter")
+                chooser.set_files.assert_not_called()
+                page.click.assert_not_called()
+
     def test_many_to_many_is_idempotent_and_removes_only_one_link(self):
         with tempfile.TemporaryDirectory() as root:
             views = DocumentCases(root, "first")
@@ -43,9 +133,40 @@ class DocumentCasesTests(unittest.TestCase):
         names = list(_member_names([
             {"last_path": "private-folder/Rechnung.pdf"},
             {"last_path": "other-folder/rechnung.PDF"},
-            {"last_path": "another-folder/Dokument-2.pdf"},
+            {"last_path": "another-folder/rechnung (2).PDF"},
+            {"last_path": "fourth-folder/rechnung.PDF"},
         ]))
-        self.assertEqual(["Rechnung.pdf", "Dokument-3.PDF", "Dokument-2.pdf"], names)
+        self.assertEqual(["Rechnung.pdf", "rechnung (3).PDF", "rechnung (2).PDF", "rechnung (4).PDF"], names)
+
+    def test_zip_collisions_are_normalized_and_shorten_only_duplicate_multibyte_names(self):
+        def names(*values):
+            return list(_member_names([{"last_path": value} for value in values]))
+
+        self.assertEqual(
+            ["Café.txt", "CAFÉ (3).TXT", "café (2).txt", "_CON.pdf", "_con (2).PDF"],
+            names("private/Cafe\u0301.txt", "CAFÉ.TXT", "café (2).txt", "folder/CON.pdf", "_con.PDF"),
+        )
+        self.assertEqual(["Beleg", "beleg (2)"], names("Beleg", "beleg"))
+        long_name = "ü" * 125 + ".PDF"
+        first, second = names(long_name, long_name)
+        self.assertEqual(long_name, first)
+        self.assertEqual("ü" * 123 + " (2).PDF", second)
+        wide_extension = "x." + "a" * 253
+        first, second = names(wide_extension, wide_extension)
+        self.assertEqual(wide_extension, first)
+        self.assertTrue(second.startswith("x.a"))
+        self.assertTrue(second.endswith(" (2)"))
+        self.assertEqual(255, len(second.encode("utf-8")))
+        self.assertEqual(second, safe_filename(second))
+
+    def test_zip_member_numbering_respects_future_originals_up_to_the_case_limit(self):
+        from app.document_cases import MAX_MEMBERS
+
+        existing = [f"Beleg ({index}).pdf" for index in range(2, MAX_MEMBERS)]
+        paths = ["Beleg.pdf", "beleg.PDF", *existing]
+        names = list(_member_names([{"last_path": path} for path in paths]))
+        self.assertEqual(["Beleg.pdf", f"beleg ({MAX_MEMBERS}).PDF", *existing], names)
+        self.assertEqual(MAX_MEMBERS, len({name.casefold() for name in names}))
 
     def test_cloud_counts_each_case_insensitive_tag_once_per_document(self):
         self.assertEqual(
@@ -78,6 +199,65 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         store.set_tags(first["document_id"], ["Projekt", "Finanzen"], "owner")
         store.set_tags(second["document_id"], ["Finanzen"], "owner")
         return store, first, second
+
+    def _upload_to_case(self, client, case, payload, filename="original-capture.txt"):
+        return client.post(
+            case + "/upload", data={"files": (io.BytesIO(payload), filename)},
+            headers=self._csrf_headers(client, URL),
+        )
+
+    def test_case_upload_keeps_canonical_original_and_same_id_can_be_added_again(self):
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        case = self._create("Upload-Demoakte")
+        self.assertIn(b'name="files"', self.client.get(case).data)
+        payload = b"synthetic case upload"
+        result = self._upload_to_case(self.client, case, payload)
+        self.assertEqual((303, case), (result.status_code, result.location))
+        [document] = store.list_documents()
+        self.assertTrue(document["last_path"].startswith("inbox/"))
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), document["sha256"])
+        self.assertEqual(payload, (store.root / document["last_path"]).read_bytes())
+        case_id = case.rsplit("/", 1)[-1]
+        cases = DocumentCases(store.root, self._owner_key())
+        saved_id = document["document_id"]
+        self.assertEqual([saved_id], cases.get(case_id)["members"])
+        self.assertEqual(303, self._assign(case, [saved_id]).status_code)
+        self.assertEqual([saved_id], cases.get(case_id)["members"])
+        self.assertEqual([saved_id], [item["document_id"] for item in store.list_documents()])
+
+    def test_case_upload_refuses_foreign_case_without_importing(self):
+        case = self._create("Eigene Testakte")
+        self._register(self.client, "other")
+        other = app.test_client()
+        self._login(other, "other")
+        self.assertEqual(404, self._upload_to_case(other, case, b"not imported").status_code)
+        self.assertEqual([], DocumentStore(app.config["DOCUMENT_ROOT"]).list_documents())
+
+    def test_case_upload_keeps_original_when_only_link_fails(self):
+        from flask import url_for
+
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        case = self._create("Import ohne Verknüpfung")
+        with self.client.session_transaction() as session:
+            session["simpleoffice_language"] = "de"
+        payload = b"recoverable original"
+        with patch.object(DocumentCases, "add", autospec=True, side_effect=OSError):
+            result = self._upload_to_case(self.client, case, payload)
+        with app.test_request_context():
+            self.assertEqual(url_for("documents.index"), result.location)
+        self.assertEqual(303, result.status_code)
+        [document] = store.list_documents()
+        self.assertEqual(payload, (store.root / document["last_path"]).read_bytes())
+        view = self.client.get(result.location).get_data(as_text=True)
+        self.assertIn("Bitte nicht erneut hochladen.", view)
+        cases = DocumentCases(store.root, self._owner_key())
+        case_id = case.rsplit("/", 1)[-1]
+        self.assertEqual([], cases.get(case_id)["members"])
+        saved_id = document["document_id"]
+        self.assertEqual(303, self._assign(case, [saved_id]).status_code)
+        self.assertEqual(303, self._assign(case, [saved_id]).status_code)
+        self.assertEqual([saved_id], cases.get(case_id)["members"])
+        self.assertEqual(1, len(store.list_documents()))
 
     def test_multiple_cases_keep_original_and_dynamic_tags_separate(self):
         store, first, second = self._documents()
@@ -190,6 +370,38 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         self._login(stranger, "archive-other")
         self.assertEqual(404, stranger.post(url, data={"download": "1"}, headers=self._csrf_headers(stranger, URL)).status_code)
 
+    def test_case_archive_renames_only_colliding_zip_members_and_preserves_original_bytes(self):
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        fixtures = (
+            ("Rechnung.pdf", b"first receipt"),
+            ("rechnung.PDF", b"second receipt"),
+            ("rechnung (2).PDF", b"already numbered receipt"),
+            ("rechnung.PDF", b"fourth receipt"),
+        )
+        documents = [
+            store.import_upload(io.BytesIO(payload), name, "owner", archive=True)
+            for name, payload in fixtures
+        ]
+        before = [doc["last_path"] for doc in documents]
+        self.assertEqual(len(fixtures), len(set(before)))
+        case = self._create("Kollisionsprüfung")
+        self.assertEqual(303, self._assign(case, [doc["document_id"] for doc in documents]).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        expected = ["Rechnung.pdf", "rechnung (3).PDF", "rechnung (2).PDF", "rechnung (4).PDF"]
+        for _ in range(2):
+            with self.client.post(url, **args) as response:
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                with ZipFile(io.BytesIO(response.data)) as archive:
+                    self.assertEqual(expected, archive.namelist())
+                    self.assertIsNone(archive.testzip())
+                    for member, (_, payload) in zip(expected, fixtures, strict=True):
+                        self.assertEqual(payload, archive.read(member))
+        for doc, original_path, (_, payload) in zip(documents, before, fixtures, strict=True):
+            self.assertEqual(original_path, store.get_document(doc["document_id"])["last_path"])
+            self.assertEqual(payload, (store.root / original_path).read_bytes())
+
     def test_hidden_documents_and_other_users_never_gain_access(self):
         store, first, second = self._documents()
         first_id = first["document_id"]
@@ -244,6 +456,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                             try:
                                 context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                                 page = context.new_page()
+                                # Subscribe before navigation; keep interception active through
+                                # the download and all intervening keyboard interactions.
+                                chooser_events = _register_case_chooser_events(page)
                                 page.goto(origin + URL, wait_until="domcontentloaded")
                                 name = page.locator("#case-title")
                                 name.fill("Testakte " + language)
@@ -274,6 +489,10 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                 with ZipFile(download.path()) as archive:
                                     self.assertEqual(["rechnung-a.txt"], archive.namelist())
                                     self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+                                self._verify_keyboard_upload_shared_between_cases(
+                                    page, expect, language, download_button, chooser_events,
+                                )
+                                self.assertEqual(1, len(chooser_events))
                                 self.assertLessEqual(page.locator("body").evaluate("(body) => body.scrollWidth"),
                                                      width + 2)
                             finally:
@@ -282,3 +501,105 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
+
+    def _verify_keyboard_upload_shared_between_cases(self, page, expect, language, download_button, chooser_events):
+        """Upload once through the actual case form and export that same original twice."""
+        de = language == "de"
+        filename = f"synthetic-case-upload-{language}.txt"
+        payload = f"one synthetic case original: {language}\n".encode()
+        store = DocumentStore(app.config["DOCUMENT_ROOT"])
+        before = {item["document_id"] for item in store.list_documents()}
+
+        # Returning to the document after downloading a ZIP is part of the
+        # keyboard journey; window activation is distinct from DOM focus.
+        page.bring_to_front()
+        page.wait_for_function("document.hasFocus()")
+        file_input = page.locator("#case-new-file")
+        expect(file_input).to_have_attribute("type", "file")
+        expect(file_input).to_have_accessible_name("Datei zum Importieren" if de else "File to import")
+        expect(file_input).to_be_visible()
+        expect(file_input).to_be_enabled()
+        file_input.focus()
+        expect(file_input).to_be_focused()
+        from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+        try:
+            chooser = _expect_native_case_file_chooser(page, chooser_events)
+        except BrowserTimeout as error:
+            # Keep the original timeout and its traceback. Only bounded,
+            # non-content status is recorded; no input/file data or fallback.
+            status = {"observed_events": len(chooser_events)}
+            try:
+                status.update(page.evaluate("""() => ({
+                    focused: document.hasFocus(),
+                    activeInput: document.activeElement === document.querySelector('#case-new-file'),
+                    visible: document.visibilityState === 'visible',
+                    activation: navigator.userActivation?.isActive ?? null,
+                })"""))
+            except BrowserError:
+                status["documentAvailable"] = False
+            error.add_note(f"Native file chooser diagnostic: {status}")
+            raise
+        chooser.set_files({"name": filename, "mimeType": "text/plain", "buffer": payload})
+        submit = page.get_by_role("button", name=(
+            "Datei in diese Akte hochladen" if de else "Upload file to this case"
+        ), exact=True)
+        file_input.focus()
+        # Field help may add one focus stop, without changing the order of the form controls.
+        for _ in range(3):
+            page.keyboard.press("Tab")
+            if submit.evaluate("(element) => document.activeElement === element"):
+                break
+        expect(submit).to_be_focused()
+        page.keyboard.press("Enter")
+
+        first = page.locator("[data-case-member]").filter(has_text=filename)
+        expect(first).to_have_count(1)
+        expect(first.get_by_role("link", name=re.compile(re.escape(filename)))).to_be_visible()
+        saved_id = first.locator('input[name="document_ids"]').input_value()
+        self.assertTrue(saved_id)
+        self.assertNotIn(saved_id, before)
+        self.assertEqual(hashlib.sha256(payload).hexdigest(), store.get_document(saved_id)["sha256"])
+        with page.expect_download() as downloaded:
+            download_button.press("Enter")
+        self.assertEqual(f"Testakte {language}.zip", downloaded.value.suggested_filename)
+        with ZipFile(downloaded.value.path()) as archive:
+            self.assertCountEqual(["rechnung-a.txt", filename], archive.namelist())
+            self.assertEqual(payload, archive.read(filename))
+            self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+
+        second_title = f"Zweite Testakte {language}"
+        name = page.locator("#case-title")
+        name.fill(second_title)
+        name.press("Tab")
+        page.keyboard.press("Enter")
+        expect(page.locator("#case-file-heading")).to_have_text(second_title)
+        find = page.locator("#case-filter")
+        find.fill(filename)
+        find.press("Enter")
+        row = page.locator("[data-case-candidate]")
+        expect(row).to_have_count(1)
+        expect(row).to_contain_text(filename)
+        checkbox = row.get_by_role("checkbox")
+        expect(checkbox).to_have_value(saved_id)
+        checkbox.press("Space")
+        expect(checkbox).to_be_checked()
+        checkbox.press("Tab")
+        # Same field help tab stop as the existing case-link keyboard test.
+        page.keyboard.press("Tab")
+        link = page.get_by_role("button", name=(
+            "Ausgewählte Dokumente verknüpfen" if de else "Link selected documents"
+        ), exact=True)
+        expect(link).to_be_focused()
+        page.keyboard.press("Enter")
+        second = page.locator("[data-case-member]")
+        expect(second).to_have_count(1)
+        expect(second).to_contain_text(filename)
+        self.assertEqual(saved_id, second.locator('input[name="document_ids"]').input_value())
+        with page.expect_download() as downloaded:
+            download_button.press("Enter")
+        self.assertEqual(second_title + ".zip", downloaded.value.suggested_filename)
+        with ZipFile(downloaded.value.path()) as archive:
+            self.assertEqual([filename], archive.namelist())
+            self.assertEqual(payload, archive.read(filename))
+        after = {item["document_id"] for item in store.list_documents()}
+        self.assertEqual(before | {saved_id}, after)

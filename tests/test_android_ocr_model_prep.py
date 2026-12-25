@@ -3,10 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ssl
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from tools import prepare_android_ocr_models as models
 
@@ -36,8 +37,108 @@ class AndroidOcrModelPrepTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "failed size/SHA-256"):
                         models.stage_models(path)
                     self.assertEqual(b"known-incomplete", target.read_bytes())
+                self.assertEqual(3, download.call_count)
                 download.return_value = io.BytesIO(fixture)
                 models.stage_models(path)
                 download.assert_called_with(f"{models.BASE}/{target.name}", timeout=30)
                 self.assertEqual(fixture, target.read_bytes())
                 self.assertEqual([target], list(path.iterdir()))
+
+    def test_transient_http_errors_retry_only_the_pinned_url_and_close_error_body(self):
+        fixture = b"synthetic model bytes"
+        for code in (429, 500, 502, 503, 504):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                target = path / "deu.traineddata"
+                spec = {target.name: (len(fixture), hashlib.sha256(fixture).hexdigest())}
+                url = f"{models.BASE}/{target.name}"
+                body = io.BytesIO(b"network error")
+                response = io.BytesIO(fixture)
+                error = models.urllib.error.HTTPError(url, code, "test", {}, body)
+                with patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder, patch.object(models.time, "sleep") as sleep:
+                    download = builder.return_value.open
+                    download.side_effect = [error, response]
+                    models.stage_models(path)
+                self.assertEqual([call(url, timeout=30)] * 2, download.call_args_list)
+                self.assertIsInstance(builder.call_args.args[0], models.NoRedirect)
+                sleep.assert_called_once_with(1)
+                self.assertTrue(body.closed)
+                self.assertTrue(response.closed)
+                self.assertEqual(fixture, target.read_bytes())
+                self.assertEqual([target], list(path.iterdir()))
+
+    def test_wrapped_open_and_direct_read_timeouts_retry_with_bounded_delays(self):
+        class ReadTimeout(io.BytesIO):
+            def read(self, size=-1):
+                raise TimeoutError("read timed out")
+
+        fixture = b"synthetic model bytes"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            target = path / "deu.traineddata"
+            spec = {target.name: (len(fixture), hashlib.sha256(fixture).hexdigest())}
+            url = f"{models.BASE}/{target.name}"
+            timed_out = ReadTimeout(b"")
+            response = io.BytesIO(fixture)
+            with patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder, patch.object(models.time, "sleep") as sleep:
+                download = builder.return_value.open
+                download.side_effect = [models.urllib.error.URLError(TimeoutError("open timed out")), timed_out, response]
+                models.stage_models(path)
+            self.assertEqual([call(url, timeout=30)] * 3, download.call_args_list)
+            self.assertEqual([call(1), call(2)], sleep.call_args_list)
+            self.assertTrue(timed_out.closed)
+            self.assertTrue(response.closed)
+            self.assertEqual(fixture, target.read_bytes())
+            self.assertEqual([target], list(path.iterdir()))
+
+    def test_repeated_service_unavailability_stops_after_three_attempts(self):
+        fixture = b"synthetic model bytes"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            target = path / "deu.traineddata"
+            target.write_bytes(b"known-incomplete")
+            spec = {target.name: (len(fixture), hashlib.sha256(fixture).hexdigest())}
+            url = f"{models.BASE}/{target.name}"
+            bodies = [io.BytesIO(b"network error") for _ in range(3)]
+            errors = [models.urllib.error.HTTPError(url, 503, "test", {}, body) for body in bodies]
+            with patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder, patch.object(models.time, "sleep") as sleep:
+                download = builder.return_value.open
+                download.side_effect = errors
+                with self.assertRaises(models.urllib.error.HTTPError) as raised:
+                    models.stage_models(path)
+                self.assertIs(raised.exception, errors[-1])
+                raised.exception.close()
+            self.assertEqual([call(url, timeout=30)] * 3, download.call_args_list)
+            self.assertEqual([call(1), call(2)], sleep.call_args_list)
+            self.assertTrue(all(body.closed for body in bodies))
+            self.assertEqual(b"known-incomplete", target.read_bytes())
+            self.assertEqual([target], list(path.iterdir()))
+
+    def test_redirect_permanent_http_certificate_and_dns_errors_do_not_retry(self):
+        fixture = b"synthetic model bytes"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            target = path / "deu.traineddata"
+            target.write_bytes(b"known-incomplete")
+            spec = {target.name: (len(fixture), hashlib.sha256(fixture).hexdigest())}
+            url = f"{models.BASE}/{target.name}"
+            errors = (
+                models.urllib.error.HTTPError(url, 302, "redirect", {}, io.BytesIO()),
+                models.urllib.error.HTTPError(url, 404, "not found", {}, io.BytesIO()),
+                models.urllib.error.URLError(ssl.SSLCertVerificationError("certificate mismatch")),
+                models.urllib.error.URLError(OSError("DNS lookup failed")),
+            )
+            for error in errors:
+                with self.subTest(error=type(error).__name__), patch.object(models, "MODELS", spec), patch.object(models.urllib.request, "build_opener") as builder, patch.object(models.time, "sleep") as sleep:
+                    download = builder.return_value.open
+                    download.side_effect = error
+                    with self.assertRaises(type(error)) as raised:
+                        models.stage_models(path)
+                    self.assertIs(raised.exception, error)
+                    if isinstance(error, models.urllib.error.HTTPError):
+                        error.close()
+                    download.assert_called_once_with(url, timeout=30)
+                    self.assertIsInstance(builder.call_args.args[0], models.NoRedirect)
+                    sleep.assert_not_called()
+                    self.assertEqual(b"known-incomplete", target.read_bytes())
+                    self.assertEqual([target], list(path.iterdir()))

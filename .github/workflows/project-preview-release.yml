@@ -141,14 +141,29 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           [[ -x "$APKSIGNER" ]]
-          android_version_code="$(python -m tools.verify_project_release_apk --root staged/android \
+          metadata="release-files/Android-Preview.json"
+          python -m tools.verify_project_release_apk --root staged/android \
             --run-id "$GITHUB_RUN_ID" --apksigner "$APKSIGNER" --aapt "$(dirname "$APKSIGNER")/aapt" \
-            --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256" --version-code-only)"
+            --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256" --preview-source "$GITHUB_SHA" > "$metadata"
+          android_version_code="$(jq -er '.version_code | numbers' "$metadata")"
           [[ "$android_version_code" =~ ^[1-9][0-9]{0,9}$ ]]
           printf 'android_version_code=%s\n' "$android_version_code" >> "$GITHUB_ENV"
-          mapfile -d '' -t apk < <(find staged/android -type f -name '*.apk' -print0)
-          [[ "${#apk[@]}" == 1 ]]
-          cp -- "${apk[0]}" release-files/
+          apk_name="$(jq -er '.asset | strings' "$metadata")"
+          [[ "$apk_name" =~ ^SimpleOffice4Me-Android-arm64-RELEASE-[0-9]{8}-[0-9]+\.apk$ ]]
+          cp -- "staged/android/run-$GITHUB_RUN_ID/$artifact/$apk_name" "release-files/$apk_name"
+          apk_digest="$(jq -er '.sha256 | strings' "$metadata")"
+          [[ "$apk_digest" =~ ^[0-9a-f]{64}$ ]]
+          (cd release-files && printf '%s  %s\n' "$apk_digest" "$apk_name" | sha256sum --strict --check)
+          signed_dir="staged/android/run-$GITHUB_RUN_ID/$artifact"
+          "$(dirname "$APKSIGNER")/aapt" dump permissions "$signed_dir/$apk_name" > "$RUNNER_TEMP/preview-android-permissions.txt"
+          bash tools/android_signed_media_evidence.sh verify "$signed_dir/$apk_name" "$signed_dir" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/preview-android-permissions.txt"
+          for source in SimpleOffice4Me-Android-FFmpeg-source.tar SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS \
+                        SimpleOffice4Me-Android-Piper-source.tar.gz SimpleOffice4Me-Android-Piper-source.json \
+                        SimpleOffice4Me-Android-native-media.cdx.json; do
+            [[ ! -e "release-files/$source" && ! -L "release-files/$source" ]]
+            cp -- "$signed_dir/$source" "release-files/$source"
+            cmp --silent "$signed_dir/$source" "release-files/$source"
+          done
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -161,6 +176,9 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable '.[security,sbom]'
           python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python tools/generate_sbom.py --browser-revision "$GITHUB_SHA" \
+            --output artifacts/browser-js-sbom.cdx.json --xml-output artifacts/browser-js-sbom.cdx.xml
           python -m json.tool artifacts/sbom.cdx.json >/dev/null
           validator="$RUNNER_TEMP/cyclonedx"
           curl --fail --location --retry 3 \
@@ -173,7 +191,13 @@ jobs:
             "$validator" validate --input-file "artifacts/sbom.cdx.$kind" --input-format "$kind" \
               --input-version v1_6 --fail-on-errors
             cp "artifacts/sbom.cdx.$kind" "release-files/SimpleOffice4Me-Preview-sbom.cdx.$kind"
+            test -s "artifacts/browser-js-sbom.cdx.$kind"
+            "$validator" validate --input-file "artifacts/browser-js-sbom.cdx.$kind" --input-format "$kind" \
+              --input-version v1_6 --fail-on-errors
+            cp "artifacts/browser-js-sbom.cdx.$kind" "release-files/SimpleOffice4Me-Preview-browser-js-sbom.cdx.$kind"
           done
+          "$validator" validate --input-file release-files/SimpleOffice4Me-Android-native-media.cdx.json \
+            --input-format json --input-version v1_6 --fail-on-errors
 
       - name: Record the immutable container digest and file checksums
         shell: bash
@@ -199,6 +223,7 @@ jobs:
             printf 'Podman oder Docker: %s@%s\n' "$image" "$digest"
             printf 'Linux amd64 und arm64. Container-Archive sind zusätzlich beigefügt.\n\n'
             printf 'Android versionCode (aus signiertem APK-Manifest): %s\n' "$android_version_code"
+            printf 'Maschinenlesbarer Android-APK-Nachweis: Android-Preview.json\n'
             printf 'Die Android-APK nutzt den regulären Update-Schlüssel und dieselbe App-ID. Kein SMS-Import.\n'
             printf 'Vor Installation vorhandene Daten sichern; kein erzwungenes Downgrade.\n'
             printf 'Build-Nachweise: Desktop %s, Android-Test %s, Android-Signatur %s, Debian %s, OCI %s.\n' \
@@ -245,6 +270,12 @@ jobs:
           [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]] || { echo "Preview branch must match the full commit SHA." >&2; exit 1; }
           tag="preview-${GITHUB_SHA:0:12}"
           cd prepared/release-files
+          test -s Android-Preview.json
+          for source in SimpleOffice4Me-Android-FFmpeg-source.tar SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS \
+                        SimpleOffice4Me-Android-Piper-source.tar.gz SimpleOffice4Me-Android-Piper-source.json \
+                        SimpleOffice4Me-Android-native-media.cdx.json; do
+            test -s "$source"
+          done
           sha256sum --strict --check SHA256SUMS
           target="$(gh api --paginate --slurp "repos/$GH_REPO/releases" |
             jq -r --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length')"

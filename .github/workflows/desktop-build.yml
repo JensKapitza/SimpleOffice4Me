@@ -40,7 +40,7 @@ jobs:
             artifact: linux
           - os: windows-latest
             artifact: windows
-          - os: macos-26
+          - os: macos-15
             artifact: macos-arm64
           - os: macos-15-intel
             artifact: macos-x64
@@ -285,6 +285,16 @@ jobs:
           cp "$APPIMAGE" "$OUTPUT"
           chmod +x "$OUTPUT"
           sha256sum "$OUTPUT" > "$OUTPUT.sha256"
+      - name: Start exact installable Linux AppImage and reveal its imported file
+        if: matrix.artifact == 'linux'
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          appimage="artifacts/linux/SimpleOffice4Me-Linux-x86_64.AppImage"
+          sha256sum --check "$appimage.sha256"
+          dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage "$appimage"
+          sha256sum --check "$appimage.sha256"
       - name: Upload installable Linux AppImage
         if: matrix.artifact == 'linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -91,7 +91,7 @@
 
   <template id="form-field-template">
     <article class="border rounded p-3 form-field-card">
-      <div class="d-flex justify-content-between align-items-center gap-2 mb-3"><strong class="field-number">{{ 'Field' if g.language == 'en' else 'Feld' }}</strong><button type="button" class="btn btn-sm btn-outline-danger remove-field"><i class="fas fa-trash" aria-hidden="true"></i><span class="visually-hidden">{{ 'Remove field' if g.language == 'en' else 'Feld entfernen' }}</span></button></div>
+      <div class="d-flex justify-content-between align-items-center gap-2 mb-3"><strong class="field-number">{{ 'Field' if g.language == 'en' else 'Feld' }}</strong><button type="button" class="btn btn-sm btn-outline-danger remove-field">{{ 'Remove field' if g.language == 'en' else 'Feld entfernen' }}</button></div>
       <div class="row g-3">
         <div class="col-md-5"><label class="form-label">{{ 'Label' if g.language == 'en' else 'Bezeichnung' }} *</label><input required class="form-control field-label" placeholder="{{ 'e.g. manufacturer' if g.language == 'en' else 'z. B. Hersteller' }}"></div>
         <div class="col-md-4"><label class="form-label">{{ 'Field ID' if g.language == 'en' else 'Feldkennung' }} *</label><input required class="form-control font-monospace field-key" pattern="[a-z][a-z0-9_]{0,63}" placeholder="{{ 'manufacturer' if g.language == 'en' else 'hersteller' }}"></div>

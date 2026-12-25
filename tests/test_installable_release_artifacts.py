@@ -79,7 +79,7 @@ class InstallableArtifactWorkflowTests(unittest.TestCase):
 
     def test_apple_silicon_dmg_is_checked_and_launched_natively(self):
         workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
-        self.assertIn("os: macos-26\n            artifact: macos-arm64", workflow)
+        self.assertIn("os: macos-15\n            artifact: macos-arm64", workflow)
         self.assertIn("os: macos-15-intel\n            artifact: macos-x64", workflow)
         smoke = workflow.split("      - name: Verify the Apple Silicon DMG", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: matrix.artifact == 'macos-arm64'", smoke)
