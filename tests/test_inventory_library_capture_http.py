@@ -92,6 +92,32 @@ class InventoryLibraryCaptureHttpContracts(unittest.TestCase):
         self.assertIn("Inventareintrag öffnen".encode("utf-8"), listing.data)
         self.assertIn(f"/inventory/{item['object_id']}".encode(), listing.data)
 
+    def test_capture_return_link_is_read_only_and_preserves_session(self):
+        from bs4 import BeautifulSoup
+        from app.library.scan_sessions import ScanSessionStore
+
+        sessions = ScanSessionStore(self.document_root)
+        initial = sessions.start("capture-member", self.location["location_id"], "Regal A")
+        response = self.client.post("/inventory/items", data=self.capture_form())
+        self.assertEqual(302, response.status_code)
+        self.assertTrue(response.location.endswith("#books"))
+        self.assertEqual(initial, sessions.get("capture-member"))
+        for language, label in (("de", "Zum Massen-Scan zurück"), ("en", "Return to bulk scan")):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                listing = self.client.get(response.location)
+                self.assertEqual(200, listing.status_code)
+                page = BeautifulSoup(listing.data, "html.parser")
+                link = page.select_one("#books [data-capture-return-to-scan]")
+                self.assertIsNotNone(link)
+                self.assertEqual("#bulk-scan", link["href"])
+                self.assertEqual(label, link.get_text(strip=True))
+                self.assertEqual("-1", page.select_one("#bulk-scan")["tabindex"])
+                self.assertEqual(self.location["location_id"], page.select_one("#bulk-location option[selected]")["value"])
+                self.assertEqual(initial, sessions.get("capture-member"))
+        self.assertEqual(1, len(self.book_items()))
+
     def test_original_book_title_is_marked_in_library_and_inventory(self):
         from bs4 import BeautifulSoup
 
