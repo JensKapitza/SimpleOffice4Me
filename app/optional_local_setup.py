@@ -547,6 +547,12 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "license": optional_ffmpeg_runtime.LICENSE,
          "license_url": optional_ffmpeg_runtime.LICENSE_URL,
          "artifact": None if android_ffmpeg else optional_ffmpeg_runtime.artifact(),
+         # Resolution detects an executable; it is not a fresh functional check.
+         "tool_detection": {
+             "ffmpeg": "detected" if ffmpeg else "missing",
+             "ffprobe": "detected" if ffprobe else "missing",
+             "ffplay": "not_required" if android_ffmpeg else "detected" if ffplay else "missing",
+         },
          "android_missing_tool": ("ffmpeg" if not ffmpeg else "ffprobe") if android_ffmpeg and bool(ffmpeg) != bool(ffprobe) else None,
          "detail": "android-system-playback" if android_ffmpeg else ("ffplay-available" if ffplay else "ffplay-missing")},
         {"id": "thorsten-scratch", "status": str(readiness_state["voice_package"]), "managed": True,
@@ -586,6 +592,7 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
     ]
     python_runtime = f"{platform.python_implementation()} {platform.python_version()}"
     return {"runtime": runtime, "architecture": architecture, "python_runtime": python_runtime,
+            "packaged": bool(getattr(sys, "frozen", False)),
             "components": components,
             "voice_download_supported": voice_download_supported,
             "english_voice_download_supported": english_voice_download_supported,

@@ -1,6 +1,7 @@
 """Packaged Linux Quick Search -> Electron IPC -> real Thunar smoke (disposable runner)."""
 from __future__ import annotations
 
+import base64
 import os
 import re
 import secrets
@@ -97,6 +98,74 @@ def verify_reveal(page, origin, document_home, bus_log):
     print("simpleoffice_linux_quick_search_native_reveal=pass", flush=True)
 
 
+def verify_local_ocr(page, origin, root, document_home):
+    # Explicitly provisioned host OCR tools, real packaged backend, two
+    # unrelated pixel-only words; neither word is in the original filenames.
+    from linux_ocr_fixture import OCR_NAME, OCR_WORD, PHOTO_NAME, PHOTO_WORD, photo_fixture, raster_fixture
+
+    # The renderer and OCR language list must be callable inside the
+    # packaged process, not merely present on the runner before launch.
+    from playwright.sync_api import expect
+
+    page.goto(origin + "/setup/optional#document-runtime-check", wait_until="domcontentloaded")
+    card = page.locator("#document-runtime-check")
+    expect(card).to_be_visible()
+    for tool in ("tesseract", "pdftoppm"):
+        expect(card.locator(f'[data-document-check="{tool}"]')).to_have_attribute("data-state", "detected")
+    with page.expect_navigation(wait_until="domcontentloaded"):
+        card.locator("form button").click()
+    for tool in ("tesseract", "pdftoppm"):
+        expect(card.locator(f'[data-document-check="{tool}"]')).to_have_attribute("data-state", "checked")
+    for language in ("deu", "eng"):
+        expect(card.locator(f'[data-document-check="{language}"]')).to_have_attribute("data-state", "present")
+    expect(card.locator('[data-document-check="import"]')).to_have_attribute("data-state", "not_tested")
+    print("simpleoffice_linux_appimage_ocr_tools_and_languages=pass", flush=True)
+
+    def verify(name, word, payload, photo=False):
+        page.goto(origin + ("/documents/images" if photo else "/documents/"), wait_until="domcontentloaded")
+        result = page.evaluate("""
+          async ({name, encoded, photo}) => {
+            const field = document.querySelector('#document-upload-form [name="_csrf_token"]')
+              || document.querySelector('input[name="_csrf_token"]');
+            const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+            const body = new FormData();
+            body.set(photo ? 'file' : 'files', new File([bytes], name, {type: photo ? 'image/png' : 'application/pdf'}));
+            body.set(photo ? 'run_ocr' : 'batch_upload', '1');
+            if (field) body.set('_csrf_token', field.value);
+            const response = await fetch(photo ? '/documents/photos/upload' : '/documents/upload', {method: 'POST', body});
+            if (!response.ok) return null;
+            const data = await response.json();
+            return photo ? (data.document_id ? {id: data.document_id} : null)
+                         : (data.stored === 1 ? {id: ''} : null);
+          }
+        """, {"name": name, "encoded": base64.b64encode(payload).decode("ascii"), "photo": photo})
+        if result is None:
+            raise RuntimeError("The packaged backend did not save the synthetic OCR original")
+        candidates = [p for p in document_home.rglob(name) if p.is_file()]
+        if len(candidates) != 1 or candidates[0].read_bytes() != payload:
+            raise RuntimeError("The packaged backend changed or duplicated an OCR original")
+
+        def recognized():
+            return page.evaluate("""
+              async ({name, word, expected}) => {
+                const response = await fetch('/documents/quick-search/api?q=' + encodeURIComponent(word) + '&type=document');
+                if (!response.ok) return false;
+                const hits = (await response.json()).matches || [];
+                return hits.length === 1 && String(hits[0].label).split("/").pop() === name &&
+                       Boolean(hits[0].ref) && (!expected || hits[0].ref === expected);
+              }
+            """, {"name": name, "word": word, "expected": result.get("id", "")})
+
+        wait_until(recognized, "Pixel-only word was not recognized for the expected document", seconds=90)
+        if candidates[0].read_bytes() != payload:
+            raise RuntimeError("OCR changed the original file")
+
+    verify(PHOTO_NAME, PHOTO_WORD, photo_fixture(root), photo=True)
+    print("simpleoffice_linux_appimage_photo_ocr_search=pass", flush=True)
+    verify(OCR_NAME, OCR_WORD, raster_fixture(root))
+    print("simpleoffice_linux_appimage_raster_ocr_search=pass", flush=True)
+
+
 def open_renderer(playwright, profile, process):
     def port():
         if process.poll() is not None:
@@ -185,10 +254,13 @@ def configure_packaged_input(binary, env, *, appimage=False):
     return "linux-unpacked"
 
 
-def main(binary, *, appimage=False):
+def main(binary, *, appimage=False, ocr=False):
     if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
         raise RuntimeError("Only for an isolated Linux GitHub Actions display")
-    for command in ("thunar", "dbus-monitor", "xdotool"):
+    if ocr and not appimage:
+        raise RuntimeError("OCR acceptance requires the exact AppImage artifact")
+    commands = ("thunar", "dbus-monitor", "xdotool") + (("pdftoppm", "pdftotext", "tesseract") if ocr else ())
+    for command in commands:
         if not shutil.which(command):
             raise RuntimeError(f"Missing runner dependency: {command}")
     # Browser tooling is required for the actual packaged smoke, not for
@@ -227,6 +299,8 @@ def main(binary, *, appimage=False):
                     verify_reveal(page, origin, root / "home/Documents", bus_log)
                     if appimage:
                         print("simpleoffice_linux_appimage_import_reveal=pass", flush=True)
+                    if ocr:
+                        verify_local_ocr(page, origin, root, root / "home/Documents")
             except Exception:
                 print("packaged_electron_failure_kind=" + startup_failure_kind(root / "electron.log"), flush=True)
                 print("FileManager1 calls recorded:", bus_log.read_text(errors="replace").count("member=ShowItems"),
@@ -242,6 +316,7 @@ if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--appimage", action="store_true")
+    parser.add_argument("--ocr", action="store_true")
     parser.add_argument("binary", type=Path)
     arguments = parser.parse_args()
-    main(arguments.binary.resolve(strict=True), appimage=arguments.appimage)
+    main(arguments.binary.resolve(strict=True), appimage=arguments.appimage, ocr=arguments.ocr)

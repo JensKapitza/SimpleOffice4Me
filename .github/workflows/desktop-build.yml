@@ -170,13 +170,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Quick Search only needs Ubuntu packages, not runner vendor feeds.
+          # Packaged smoke and the configured-host OCR test use signed Ubuntu packages only.
           ubuntu_source=/etc/apt/sources.list.d/ubuntu.sources
           test -r "$ubuntu_source"
           grep -Eq '^Signed-By:[[:space:]]*/usr/share/keyrings/ubuntu-archive-keyring\.gpg[[:space:]]*$' "$ubuntu_source"
           apt_scope=(-o "Dir::Etc::sourcelist=$ubuntu_source" -o 'Dir::Etc::sourceparts=-')
           sudo apt-get "${apt_scope[@]}" update
-          sudo apt-get "${apt_scope[@]}" install -y --no-install-recommends dbus-x11 xvfb xauth xdotool thunar
+          sudo apt-get "${apt_scope[@]}" install -y --no-install-recommends dbus-x11 xvfb xauth xdotool thunar poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu fonts-liberation
           # Use the same pinned client as the browser tests; Electron supplies the browser.
           python -m pip install "playwright==1.65.3"
           mapfile -t binaries < <(find desktop/electron/dist/linux-unpacked -maxdepth 1 -type f -executable \
@@ -293,7 +293,7 @@ jobs:
           set -euo pipefail
           appimage="artifacts/linux/SimpleOffice4Me-Linux-x86_64.AppImage"
           sha256sum --check "$appimage.sha256"
-          dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage "$appimage"
+          dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage --ocr "$appimage"
           sha256sum --check "$appimage.sha256"
       - name: Upload installable Linux AppImage
         if: matrix.artifact == 'linux'

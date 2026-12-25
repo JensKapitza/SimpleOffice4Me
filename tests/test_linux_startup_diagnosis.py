@@ -1,6 +1,8 @@
 """Classify actual Electron startup diagnostics without launching a GUI."""
 import importlib.util
 import tempfile
+import shutil
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -39,8 +41,43 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
         step = step.split("      - name: Upload installable Linux AppImage", 1)[0]
         self.assertIn("if: matrix.artifact == 'linux'", step)
         self.assertEqual(2, step.count('sha256sum --check "$appimage.sha256"'))
-        self.assertIn('smoke-linux-quick-reveal.py --appimage "$appimage"', step)
+        self.assertIn('smoke-linux-quick-reveal.py --appimage --ocr "$appimage"', step)
         self.assertNotIn("continue-on-error", step)
+        for package in ("poppler-utils", "tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-deu"):
+            self.assertIn(package, workflow)
+        harness = (Path(__file__).resolve().parents[1] / "desktop/ci/smoke-linux-quick-reveal.py").read_text()
+        self.assertIn("simpleoffice_linux_appimage_ocr_tools_and_languages=pass", harness)
+        self.assertIn("simpleoffice_linux_appimage_photo_ocr_search=pass", harness)
+        self.assertIn("simpleoffice_linux_appimage_raster_ocr_search=pass", harness)
+
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("pdftoppm", "pdftotext", "tesseract")),
+                         "local OCR tools required for synthetic fixture")
+    def test_raster_only_fixture_has_no_text_layer_and_is_recognizable(self):
+        module_path = Path(__file__).resolve().parents[1] / "desktop/ci/linux_ocr_fixture.py"
+        spec = importlib.util.spec_from_file_location("linux_ocr_fixture", module_path)
+        fixture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fixture)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            payload = fixture.raster_fixture(root)
+            self.assertTrue(payload.startswith(b"%PDF-1.4"))
+            self.assertEqual(payload, (root / "ocr-fixture.pdf").read_bytes())
+            text = subprocess.run(["pdftotext", str(root / "ocr-fixture.pdf"), "-"],
+                                  capture_output=True, check=True, timeout=15).stdout
+            self.assertFalse(text.strip())
+            recognized = subprocess.run(["tesseract", str(root / "ocr-fixture-pixels.pgm"), "stdout", "-l", "eng"],
+                                        capture_output=True, check=True, timeout=15, text=True).stdout
+            self.assertIn(fixture.OCR_WORD, recognized.upper())
+            picture = root / "synthetic.png"
+            picture.write_bytes(fixture.photo_fixture(root))
+            recognized_photo = subprocess.run(
+                ["tesseract", str(picture), "stdout", "-l", "eng"],
+                capture_output=True, check=True, timeout=15, text=True,
+            ).stdout
+            self.assertIn(fixture.PHOTO_WORD, recognized_photo.upper())
+            self.assertNotIn(fixture.OCR_WORD, recognized_photo.upper())
+            self.assertNotIn(fixture.PHOTO_WORD, recognized.upper())
 
     def test_startup_error_variants_keep_failure_classification(self):
         cases = (
