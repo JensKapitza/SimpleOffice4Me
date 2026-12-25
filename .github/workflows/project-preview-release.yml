@@ -50,6 +50,8 @@ jobs:
   collect:
     needs: [verify-source, signed-android]
     runs-on: ubuntu-24.04
+    outputs:
+      audit_status: ${{ steps.audit.outputs.status }}
     timeout-minutes: 50
     permissions:
       contents: read
@@ -170,11 +172,22 @@ jobs:
           python-version: '3.14'
 
       - name: Generate and validate the preview SBOM
+        id: audit
         shell: bash
         run: |
           set -euo pipefail
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable '.[security,sbom]'
+          host_status=0
+          pip-audit --format=json --aliases=on --desc=off --output "$RUNNER_TEMP/release-host-audit.json" || host_status=$?
+          python tools/pip_audit_pillow_exception.py "$host_status" "$RUNNER_TEMP/release-host-audit.json"
+          [[ "$host_status" =~ ^[01]$ ]]
+          apk_name="$(jq -er '.asset | strings' release-files/Android-Preview.json)"
+          signed_dir="staged/android/run-$GITHUB_RUN_ID/simpleoffice4me-android-release-signed"
+          cp -- "$signed_dir/Android-Python-Audit.json" release-files/Android-Python-Audit.json
+          apk_status="$(python -m tools.android_apk_python_audit verify "release-files/$apk_name" release-files/Android-Python-Audit.json)"
+          [[ "$apk_status" =~ ^[01]$ ]]
+          echo "status=$((host_status | apk_status))" >> "$GITHUB_OUTPUT"
           python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python tools/generate_sbom.py --browser-revision "$GITHUB_SHA" \
@@ -256,6 +269,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      AUDIT_STATUS: ${{ needs.collect.outputs.audit_status }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
@@ -276,20 +290,33 @@ jobs:
                         SimpleOffice4Me-Android-native-media.cdx.json; do
             test -s "$source"
           done
+          test -s Android-Python-Audit.json
+          require_current_audit() {
+            case "$AUDIT_STATUS" in
+              0) ;;
+              1) (( $(date -u +%s) + ${1:-0} < 1798758000 )) || { echo "Temporary Pillow audit acceptance expired or publication budget crosses cutoff." >&2; return 1; } ;;
+              *) echo "Missing or invalid release audit verdict." >&2; return 1 ;;
+            esac
+          }
+          require_current_audit 1500
           sha256sum --strict --check SHA256SUMS
           target="$(gh api --paginate --slurp "repos/$GH_REPO/releases" |
             jq -r --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length')"
           [[ "$target" == 0 ]] || { echo "A release or draft already exists for $tag." >&2; exit 1; }
+          require_current_audit
           gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" >/dev/null
+          require_current_audit
           gh release create "$tag" --verify-tag --draft --prerelease --latest=false \
             --notes-file ../preview-notes.txt --title "SimpleOffice4Me Vorschau ${GITHUB_SHA:0:12}"
           files=(*)
+          require_current_audit
           gh release upload "$tag" "${files[@]}"
           wanted="$(printf '%s\n' "${files[@]}" | LC_ALL=C sort)"
           result="$(gh release view "$tag" --json isDraft,isPrerelease,assets)"
           jq -e '.isDraft and .isPrerelease and all(.assets[]; .size > 0)' <<<"$result" >/dev/null
           actual="$(jq -r '.assets[].name' <<<"$result" | LC_ALL=C sort)"
           [[ "$wanted" == "$actual" ]]
+          require_current_audit
           gh release edit "$tag" --draft=false --prerelease --latest=false
           gh release view "$tag" --json isDraft,isPrerelease,url |
             jq -er 'if (.isPrerelease and (.isDraft | not)) then .url else error("Not published as preview") end'

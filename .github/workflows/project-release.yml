@@ -40,6 +40,8 @@ jobs:
     name: Build and collect installable packages
     runs-on: ubuntu-26.04
     needs: dispatch
+    outputs:
+      audit_status: ${{ steps.audit.outputs.status }}
     permissions:
       actions: read
       contents: read
@@ -164,10 +166,24 @@ jobs:
           test -s "$signed_dir/SimpleOffice4Me-Android-native-media.cdx.json"
 
       - name: Generate release SBOM
+        id: audit
+        env:
+          ANDROID_RELEASE_RUN_ID: ${{ steps.runs.outputs.android_apk_release }}
         run: |
           set -euo pipefail
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable '.[security,sbom]'
+          host_status=0
+          pip-audit --format=json --aliases=on --desc=off --output "$RUNNER_TEMP/release-host-audit.json" || host_status=$?
+          python tools/pip_audit_pillow_exception.py "$host_status" "$RUNNER_TEMP/release-host-audit.json"
+          [[ "$host_status" =~ ^[01]$ ]]
+          [[ "$ANDROID_RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          signed_dir="release-downloads/run-$ANDROID_RELEASE_RUN_ID/simpleoffice4me-android-release-signed"
+          mapfile -d '' -t apk < <(find "$signed_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          [[ "${#apk[@]}" == 1 ]]
+          apk_status="$(python -m tools.android_apk_python_audit verify "${apk[0]}" "$signed_dir/Android-Python-Audit.json")"
+          [[ "$apk_status" =~ ^[01]$ ]]
+          echo "status=$((host_status | apk_status))" >> "$GITHUB_OUTPUT"
           python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
           revision="$(git rev-parse HEAD)"
           test "$revision" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
@@ -233,6 +249,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-26.04
+    timeout-minutes: 360
     permissions:
       actions: read
       contents: write
@@ -255,20 +272,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          AUDIT_STATUS: ${{ needs.build.outputs.audit_status }}
           VERSION: ${{ github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
+          require_current_audit() {
+            case "$AUDIT_STATUS" in
+              0) ;;
+              1) (( $(date -u +%s) + ${1:-0} < 1798758000 )) || { echo "Temporary Pillow audit acceptance expired or publication budget crosses cutoff." >&2; return 1; } ;;
+              *) echo "Missing or invalid release audit verdict." >&2; return 1 ;;
+            esac
+          }
+          require_current_audit 21600
           mapfile -d '' RELEASE_FILES < <(find release-payload/release-downloads -type f -print0)
           if (( ${#RELEASE_FILES[@]} == 0 )); then
             echo "Prepared release contains no platform artifacts" >&2
             exit 1
           fi
           if ! gh release view "$VERSION" >/dev/null 2>&1; then
+            require_current_audit
             gh release create "$VERSION" \
               --title "SimpleOffice4Me ${VERSION#v}" \
               --generate-notes
           fi
+          require_current_audit
           gh release upload "$VERSION" \
             "release-payload/SimpleOffice4Me-${VERSION#v}-Downloads.tar.gz" \
             "release-payload/SimpleOffice4Me-${VERSION#v}-Downloads.tar.gz.sha256" \
