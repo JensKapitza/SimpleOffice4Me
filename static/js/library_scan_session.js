@@ -239,10 +239,12 @@
         status.textContent = session ? tx('Die Scan-Sitzung ist pausiert.', 'The scan session is paused.') : tx('Bitte zuerst eine Scan-Sitzung starten.', 'Start a scan session first.');
         return false;
       },
-      addRequestFields: form => {
+      addRequestFields: (form, expected = null) => {
         if (actionPending || statusUnknown || statusReadPending || pendingScan !== null || session?.status !== 'active') return null;
+        if (expected && (expected.sessionId !== session.session_id || expected.locationId !== session.location_id
+            || typeof expected.scanId !== 'string' || !expected.scanId || expected.scanId.length > 64)) return null;
         form.set('scan_session_id', session.session_id);
-        form.set('scan_id', requestId());
+        form.set('scan_id', expected ? expected.scanId : requestId());
         pendingScan = ++revision;
         updateControls();
         return pendingScan;

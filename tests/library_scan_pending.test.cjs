@@ -27,6 +27,7 @@ function scanner(language = "de") {
   const bookInput = element(), bulkScanButton = element(), selected = element();
   const recoveryButton = element(), cameraButton = element();
   const status = element(), sessionStatus = element(), history = element();
+  let pendingView;
   selected.value = "shelf-1";
   selected.options = [{value: "shelf-1"}];
   bookInput.value = "book-a";
@@ -57,13 +58,16 @@ function scanner(language = "de") {
       alertNode: message => message,
       renderAssignedBook: (target, _history, data) => target.replaceChildren(data.label),
       renderCaptureLink: target => target.replaceChildren("capture"),
+      renderCopyChoice: (target, pending, choose, cancel) => {
+        pendingView = {pending: {...pending}, choose, cancel}; target.replaceChildren("pending-choice");
+      },
     }});
   vm.runInContext(readFileSync(join(__dirname, "../static/js/library_scan_session.js"), "utf8"), context);
   context.scanController = window.SimpleOfficeLibraryScanSession.create({url: "/session", csrf: "fixture",
     location: selected, input: bookInput, scanButton: bulkScanButton, status: sessionStatus, history, buttons, recoveryButton, cameraButton});
   context.scanController.accept(active);
   const template = readFileSync(join(__dirname, "../templates/library/index.html"), "utf8");
-  const block = template.slice(template.indexOf("  const assignBook = async"), template.indexOf("  let stream = null, scanTimer"));
+  const block = template.slice(template.indexOf("  let pendingCopy = null;"), template.indexOf("  let stream = null, scanTimer"));
   const source = block.replace("{{ url_for('library.assign_book')|tojson }}", "'/assign'");
   vm.runInContext(source + "\n globalThis.cameraAssign = assignBook;", context);
   return {requests, statusReads, actions, bookInput, bulkScanButton, buttons, status, sessionStatus, history,
@@ -71,6 +75,8 @@ function scanner(language = "de") {
     setServerSession: value => { serverSession = value; },
     enter: () => bookInput.event("keydown", {key: "Enter"}),
     camera: () => context.cameraAssign(),
+    pendingView: () => pendingView,
+    replaceSession: value => context.scanController.accept(value),
     delayAction: promise => { nextAction = promise; },
     delayRead: promise => { nextRead = promise; }};
 }
@@ -418,4 +424,63 @@ test("explicit recovery focuses resume or start without replay; deliberate focus
     assert.deepEqual(ui.actions, ["pause"]);
     assert.equal(ui.requests.length, 0);
   }
+});
+
+
+const ownCopies = [{object_id: "11111111-1111-4111-8111-111111111111", display_id: "1", name: "A", location: "B"},
+  {object_id: "22222222-2222-4222-8222-222222222222", display_id: "2", name: "A", location: "C"}];
+const ambiguous = {status: 409, ok: false, json: async () => ({ok:false, ambiguous:true, choices:ownCopies, error:"Bitte wählen"})};
+
+test("shared code remains pending until explicit choice, using original scan ID and preserving next input", async () => {
+  const ui = scanner();
+  const first = ui.camera();
+  assert.match(ui.status.children[0], /Offen: book-a/);
+  ui.requests[0].resolve(ambiguous);
+  await first;
+  ui.bookInput.value = "book-b";
+  await ui.enter();
+  assert.equal(ui.requests.length, 1);
+  assert.equal(ui.pendingView().pending.code, "book-a");
+  const choose = ui.pendingView().choose(ownCopies[1].object_id);
+  assert.equal(ui.requests.length, 2);
+  assert.equal(ui.requests[1].options.body.get("book_code"), "book-a");
+  assert.equal(ui.requests[1].options.body.get("selected_copy_id"), ownCopies[1].object_id);
+  assert.equal(ui.requests[0].options.body.get("scan_id"), ui.requests[1].options.body.get("scan_id"));
+  ui.requests[1].resolve(json(success));
+  await choose;
+  assert.equal(ui.bookInput.value, "book-b");
+});
+
+test("lost selected-copy acknowledgement only allows explicit retry of original choice and scan identity", async () => {
+  const ui = scanner("en");
+  const first = ui.camera(); ui.requests[0].resolve(ambiguous); await first;
+  const choice = ui.pendingView().choose(ownCopies[1].object_id);
+  ui.requests[1].reject(new Error("ack lost")); await choice;
+  assert.equal(ui.pendingView().pending.uncertain, true);
+  assert.equal(ui.pendingView().pending.chosen, ownCopies[1].object_id);
+  assert.equal(ui.requests.length, 2);
+  await ui.pendingView().choose(ownCopies[0].object_id);
+  assert.equal(ui.requests.length, 2);
+  ui.bookInput.value = "book-b";
+  const retry = ui.pendingView().choose(ownCopies[1].object_id);
+  assert.equal(ui.requests.length, 3);
+  assert.equal(ui.requests[2].options.body.get("scan_id"), ui.requests[0].options.body.get("scan_id"));
+  ui.requests[2].resolve(json({ok:true, replayed:true, scan_session:success.scan_session})); await retry;
+  assert.equal(ui.bookInput.value, "book-b");
+});
+
+test("pending choice cannot cross into a new session and can be cancelled without POST", async () => {
+  const ui = scanner();
+  const first = ui.camera(); ui.requests[0].resolve(ambiguous); await first;
+  ui.replaceSession({...active, session_id:"fixture-new"});
+  await ui.pendingView().choose(ownCopies[0].object_id);
+  assert.equal(ui.requests.length, 1);
+  assert.equal(ui.pendingView().pending.stale, true);
+  ui.pendingView().cancel();
+  assert.equal(ui.requests.length, 1);
+  ui.bookInput.value = "book-b";
+  const next = ui.camera();
+  assert.equal(ui.requests[1].options.body.get("scan_session_id"), "fixture-new");
+  assert.equal(ui.requests[1].options.body.get("book_code"), "book-b");
+  ui.requests[1].resolve(json(success)); await next;
 });

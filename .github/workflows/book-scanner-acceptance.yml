@@ -20,6 +20,10 @@ on:
       - 'app/s3_overlay/**'
       - 'app/library/book_scan*.py'
       - 'app/library/store.py'
+      - 'app/library/routes.py'
+      - 'app/library/scan_routes.py'
+      - 'app/library/scan_resolution.py'
+      - 'app/library/scan_sessions.py'
       - 'app/capture_inbox_store.py'
       - 'app/capture_intake_state.py'
       - 'app/inventory*.py'
@@ -56,6 +60,7 @@ on:
       - 'static/js/library_safe_dom.js'
       - 'static/js/library-location-choice.js'
       - 'tests/test_library_scan_recovery_http.py'
+      - 'tests/test_library_scan_session_http.py'
       - 'tests/test_inventory_library_capture_http.py'
       - 'tests/test_library_scan_recovery_browser.py'
       - 'tests/*inventory_intake*'
@@ -118,6 +123,7 @@ jobs:
           set -euo pipefail
           python -m unittest tests.test_library_book_scan tests.test_library_book_scan_shares \
             tests.test_library_scan_recovery_http \
+            tests.test_library_scan_session_http \
             tests.test_inventory_library_capture_http.InventoryLibraryCaptureHttpContracts.test_capture_return_link_is_read_only_and_preserves_session \
             tests.test_v2_authorization tests.test_federation_catalog_http tests.test_template_accessibility \
             tests.test_inventory_mixed_intake tests.test_inventory_catalog tests.test_inventory_intake_matches \

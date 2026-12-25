@@ -24,6 +24,93 @@ class BookScannerBrowserTests(PublicHttpTestCase):
         if browser_fixture.sync_playwright is None:
             raise RuntimeError("Use the project's [test,web-export] extras and Playwright Chromium.")
 
+    def test_shared_isbn_pending_copy_choice_preserves_next_input(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.library.routes import assign_object_to_location
+        from app.library.scan_sessions import ScanSessionStore
+        from app.library.store import LibraryStore
+
+        root = app.config["DOCUMENT_ROOT"]
+        lib, objects, sessions = LibraryStore(root), ObjectStore(root), ScanSessionStore(root)
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with sync_playwright() as playwright:
+            configured = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+            engine = {"executable_path": configured} if configured else {"channel": "chromium"}
+            with playwright.chromium.launch(headless=True, **engine) as browser:
+                for width, language, code in ((390, "de", "9780306406157"), (390, "en", "9780131103627"),
+                                             (1280, "de", "9780140328726"), (1280, "en", "9780262033848")):
+                    with self.subTest(width=width, language=language):
+                        first = objects.create({"name": "First " + code, "type": "book", "identifier": code}, "owner")
+                        second = objects.create({"name": "Second " + code, "type": "book", "identifier": code}, "owner")
+                        shelf_a = lib.create_location("Regal A " + code, "owner")
+                        shelf_b = lib.create_location("Regal B " + code, "owner")
+                        target = lib.create_location("Target " + code, "owner")
+                        with app.app_context():
+                            for item, shelf in ((first, shelf_a), (second, shelf_b)):
+                                assign_object_to_location(item["object_id"], shelf["location_id"], "owner", root=root)
+                        before = {item["object_id"]: lib.assignment(item["object_id"]) for item in (first, second)}
+                        sessions.start("owner", target["location_id"], target["name"])
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(name)
+                        mobile = width == 390
+                        with browser.new_context(viewport={"width": width, "height": 850}, is_mobile=mobile,
+                                                 has_touch=mobile, service_workers="block") as context:
+                            context.add_cookies([{"name": name, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.route("**/*", lambda route: route.continue_()
+                                       if route.request.url.startswith(origin + "/") else route.abort())
+                            posts = []
+                            page.on("request", lambda req: posts.append(req) if req.method == "POST"
+                                    and req.url == origin + "/library/assign" else None)
+                            page.goto(origin + "/library?location=" + target["location_id"] + "#bulk-scan")
+                            expect(page.locator("html")).to_have_attribute("lang", language)
+                            entry = page.locator("#bulk-book-code")
+                            expect(entry).to_be_enabled()
+                            group = page.get_by_role("group", name="Offene Exemplarwahl" if language == "de" else "Pending copy choice")
+                            entry.fill(code)
+                            with page.expect_response(lambda r: r.url.endswith("/library/assign")) as denied:
+                                entry.press("Enter")
+                            self.assertEqual(409, denied.value.status)
+                            expect(group).to_be_visible()
+                            expect(group.locator("strong")).to_contain_text(code)
+                            expect(group.locator("strong")).to_be_focused()
+                            self.assertEqual(before, {key: lib.assignment(key) for key in before})
+                            self.assertEqual(0, sessions.get("owner")["total"])
+                            group.get_by_role("button", name="Auswahl abbrechen" if language == "de" else "Cancel choice").press("Enter")
+                            expect(entry).to_be_focused()
+                            expect(group).to_have_count(0)
+                            self.assertEqual(1, len(posts))
+                            with page.expect_response(lambda r: r.url.endswith("/library/assign")) as again:
+                                entry.press("Enter")
+                            self.assertEqual(409, again.value.status)
+                            expect(group).to_be_visible()
+                            entry.fill("NEXT-SYNTHETIC-CODE")
+                            group.locator("strong").focus()
+                            page.keyboard.press("Tab")
+                            expect(group.get_by_role("button", name=first["name"], exact=False)).to_be_focused()
+                            page.keyboard.press("Tab")
+                            chosen = group.get_by_role("button", name=second["name"], exact=False)
+                            expect(chosen).to_be_focused()
+                            with page.expect_response(lambda r: r.url.endswith("/library/assign")) as accepted:
+                                page.keyboard.press("Enter")
+                            self.assertEqual(200, accepted.value.status)
+                            self.assertEqual(second["object_id"], accepted.value.json()["object_id"])
+                            expect(entry).to_have_value("NEXT-SYNTHETIC-CODE")
+                            expect(group).to_have_count(0)
+                            self.assertEqual(3, len(posts))
+                            self.assertEqual(before[first["object_id"]], lib.assignment(first["object_id"]))
+                            self.assertEqual(target["location_id"], lib.assignment(second["object_id"])["location_id"])
+                            self.assertEqual(1, sessions.get("owner")["assigned"])
+                        sessions.transition("owner", "finish")
+
     def test_bulk_scan_entry_keyboard_uses_selected_language_and_keeps_shelf(self):
         from playwright.sync_api import sync_playwright
         from app.library.store import LibraryStore
