@@ -62,6 +62,7 @@ jobs:
           tests.test_runtime_inventory
           tests.test_admin_security.AdminSecurityTest.test_runtime_inventory_is_admin_only_and_refreshable
           tests.test_document_runtime_check.DocumentRuntimeCheckTests
+          tests.test_optional_local_setup.OptionalLocalSetupTests.test_fresh_dashboard_tour_permissions_and_skip_are_local_and_nonblocking
           tests.test_document_runtime_check.DocumentImportAndScanSourceTests.test_source_import_plain_original_is_independent_of_ocr
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange

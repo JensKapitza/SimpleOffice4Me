@@ -68,7 +68,14 @@ class DocumentRuntimeCheckTests(PublicHttpTestCase):
                 self.set_language(language)
                 setup = self.client.get("/documents/setup")
                 first = BeautifulSoup(setup.data, "html.parser")
-                self.assertIsNotNone(first.select_one('a[href="/setup/optional#component-manager"]'))
+                general = first.select_one('a[href="/setup/optional"]')
+                components = first.select_one('a[href="/setup/optional#component-manager"]')
+                self.assertIsNotNone(general)
+                self.assertIsNotNone(components)
+                self.assertEqual("Open optional setup" if language == "en" else "Optionale Einrichtung öffnen",
+                                 general.get_text(strip=True))
+                self.assertEqual("Check document and OCR components" if language == "en" else "Dokument- und OCR-Komponenten prüfen",
+                                 components.get_text(strip=True))
                 page = self.parse(self.client.get(SETUP))
                 card = page.select_one("#document-runtime-check")
                 self.assertIsNotNone(card)
