@@ -64,6 +64,14 @@ jobs:
           tests.test_document_runtime_check.DocumentRuntimeCheckTests
           tests.test_optional_local_setup.OptionalLocalSetupTests.test_fresh_dashboard_tour_permissions_and_skip_are_local_and_nonblocking
           tests.test_document_runtime_check.DocumentImportAndScanSourceTests.test_source_import_plain_original_is_independent_of_ocr
+      - name: Verify independent Kids voice and Piper dashboard settings
+        run: |
+          python -m unittest -v \
+            tests.test_kids_general_voice.KidsGeneralVoiceTests.test_select_and_restore_separate_voice_for_general_kids \
+            tests.test_kids_general_voice.KidsGeneralVoiceTests.test_explicit_german_choice_preserves_shared_default_and_english \
+            tests.test_kids_general_voice.KidsGeneralVoiceTests.test_visible_controls_show_own_scope_without_auto_selection \
+            tests.test_kids_general_voice.KidsGeneralVoiceTests.test_selection_is_admin_only_and_never_uses_unverified_model \
+            tests.test_piper_dashboard_status.PiperDashboardStatusTests.test_dashboard_shows_piper_job_without_confusing_engine_or_voice
       - name: Verify reviewed invoice draft exchange and embedded invoice XML
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
@@ -408,6 +416,20 @@ jobs:
           python -m unittest -v
           tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_existing_unusable_ffmpeg_is_reported_as_unavailable
           tests.test_optional_local_setup.OptionalLocalSetupTests.test_android_ffmpeg_missing_badge_wraps_in_chromium
+      - name: Verify Piper dashboard and independent Kids voice keyboard in Chromium
+        env:
+          SIMPLEOFFICE_PIPER_SETUP_BROWSER: '1'
+        run: |
+          python - <<'PYTEST'
+          import unittest
+          names = (
+              "tests.test_piper_dashboard_status.PiperDashboardStatusTests.test_dashboard_piper_status_keyboard_mobile_and_desktop",
+              "tests.test_kids_general_voice.KidsGeneralVoiceTests.test_kids_voice_selection_keyboard_mobile_and_desktop",
+          )
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
+              raise SystemExit("Required Piper setup keyboard acceptance did not pass")
+          PYTEST
       - name: Verify mobile feature index direct navigation and denied access
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'

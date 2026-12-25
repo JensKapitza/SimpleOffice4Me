@@ -1,8 +1,10 @@
 """One explicit local Kids voice selection, without changing Reader or Mail."""
 from pathlib import Path
+import os
 import tempfile
 import wave
 from bs4 import BeautifulSoup
+from unittest import skipUnless
 from unittest.mock import patch
 
 from app import app, kids_piper_assets, optional_local_setup
@@ -115,3 +117,54 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
             self.assertEqual(self.choose("select").status_code, 303)
             self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"], "")
             self.assertEqual(self.speak().status_code, 503)
+
+    @skipUnless(os.environ.get("SIMPLEOFFICE_PIPER_SETUP_BROWSER") == "1", "Requires Chromium")
+    def test_kids_voice_selection_keyboard_mobile_and_desktop(self):
+        from threading import Thread
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        cookie_name=app.config.get("SESSION_COOKIE_NAME","session")
+        with patch.object(optional_local_setup,"queue",side_effect=AssertionError("No install action")), \
+             make_server("127.0.0.1",0,app,threaded=True) as server:
+            origin=f"http://127.0.0.1:{server.server_port}"
+            thread=Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser=pw.chromium.launch()
+                    for lang,select_label,restore_label in (
+                        ("de","Geprüfte deutsche Stimme für Kids verwenden","Vorherige Kids-Stimme wiederherstellen"),
+                        ("en","Use verified German voice for Kids","Restore previous Kids voice"),
+                    ):
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"]=lang
+                        cookie=self.client.get_cookie(cookie_name)
+                        for width in (390,1280):
+                            with self.subTest(width=width,lang=lang), browser.new_context(viewport={"width":width,"height":850}) as ctx:
+                                ctx.add_cookies([{"name":cookie_name,"value":cookie.value,"url":origin}])
+                                ctx.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                                page=ctx.new_page()
+                                self.assertEqual(page.goto(origin+SETUP+"#kids-general-voice").status,200)
+                                expect(page.locator("html")).to_have_attribute("lang",lang)
+                                card=page.locator("#kids-general-voice")
+                                button=card.get_by_role("button",name=select_label)
+                                button.focus()
+                                expect(button).to_be_focused()
+                                self.assertTrue(button.evaluate("""e => {
+                                    const r=e.getBoundingClientRect();
+                                    return r.left>=0 && r.right<=innerWidth+1 && r.width>0;
+                                }"""))
+                                page.keyboard.press("Enter")
+                                restore=card.get_by_role("button",name=restore_label)
+                                expect(restore).to_be_visible()
+                                self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"],"thorsten-scratch")
+                                restore.focus()
+                                page.keyboard.press("Enter")
+                                expect(card.get_by_role("button",name=select_label)).to_be_visible()
+                                self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"],"")
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        self.assertEqual(self.calls,[])

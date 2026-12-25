@@ -1,7 +1,9 @@
 """Dashboard links to existing Piper installation status without side effects."""
 import json
+import os
 from pathlib import Path
 import time
+from unittest import skipUnless
 from unittest.mock import patch
 
 from bs4 import BeautifulSoup
@@ -67,3 +69,59 @@ class PiperDashboardStatusTests(PublicHttpTestCase):
             view = member.get(DASHBOARD)
             self.assertIsNone(document(view).select_one("#dashboard-piper-install"))
 
+    @skipUnless(os.environ.get("SIMPLEOFFICE_PIPER_SETUP_BROWSER") == "1", "Requires Chromium")
+    def test_dashboard_piper_status_keyboard_mobile_and_desktop(self):
+        from threading import Thread
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        member = app.test_client()
+        self._register(self.client, "piper-browser-member")
+        self._login(member, "piper-browser-member")
+        self.assertEqual(self.action(member, "/preference", action="skip").status_code,303)
+        path = optional._job_file(self.root)
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_text(json.dumps({"piper-engine":{"state":"downloading","started":time.time()}}))
+        before = path.read_bytes()
+        cookie_name=app.config.get("SESSION_COOKIE_NAME","session")
+        with patch.object(optional,"piper_engine_available",return_value=False), \
+             patch.object(optional,"resolve_command",return_value=None), \
+             patch.object(optional,"queue",side_effect=AssertionError("GET must not queue")), \
+             make_server("127.0.0.1",0,app,threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread=Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser=pw.chromium.launch()
+                    for lang,label in (("de","Piper-Einrichtung prüfen"),("en","Check Piper setup")):
+                        with member.session_transaction() as state:
+                            state["simpleoffice_language"]=lang
+                        cookie=member.get_cookie(cookie_name)
+                        for width in (390,1280):
+                            with self.subTest(width=width,lang=lang), browser.new_context(viewport={"width":width,"height":850}) as ctx:
+                                ctx.add_cookies([{"name":cookie_name,"value":cookie.value,"url":origin}])
+                                ctx.route("**/*",lambda route: route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+                                page=ctx.new_page()
+                                self.assertEqual(page.goto(origin+DASHBOARD).status,200)
+                                expect(page.locator("html")).to_have_attribute("lang",lang)
+                                summary=page.locator("#dashboard-piper-install")
+                                expect(summary.locator("[data-optional-status]")).to_have_attribute("data-optional-status","downloading")
+                                link=summary.get_by_role("link",name=label)
+                                expect(link).to_be_visible()
+                                link.focus()
+                                expect(link).to_be_focused()
+                                self.assertTrue(link.evaluate("""e => {
+                                    const r=e.getBoundingClientRect();
+                                    return r.left>=0 && r.right<=innerWidth+1 && r.width>0;
+                                }"""))
+                                page.keyboard.press("Enter")
+                                expect(page).to_have_url(origin+SETUP+"#piper-engine")
+                                engine=page.locator("#piper-engine")
+                                expect(engine).to_be_visible()
+                                expect(engine.locator('form[action$="/install"]')).to_have_count(0)
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        self.assertEqual(before,path.read_bytes())
