@@ -23,6 +23,7 @@
     let pendingScan = null;
     let actionPending = false;
     let statusUnknown = false;
+    let actionUnconfirmed = false;
     let statusReadPending = false;
     const status = options.status;
     const history = options.history;
@@ -97,6 +98,7 @@
       && Object.prototype.hasOwnProperty.call(payload, 'session') && validSession(payload.session);
 
     const markUnknown = () => {
+      actionUnconfirmed = true;
       statusUnknown = true;
       status.textContent = tx('Sitzungsstatus unklar. Scannen gesperrt, bis laufende Antworten geklärt sind.',
         'Session status unknown. Scanning is locked until pending responses are resolved.');
@@ -105,8 +107,11 @@
 
     // An unconfirmed lifecycle POST is never repeated. Wait for any scan
     // acknowledgement as well, then perform exactly one authoritative GET.
-    const readStatus = async (recovery = false) => {
+    const readStatus = async (recovery = false, keyboardRecovery = false) => {
       if (actionPending || pendingScan !== null || statusReadPending) return;
+      // Move focus before hiding its owner. Only an explicit recovery from
+      // the focused button transfers focus; background reads never do.
+      if (keyboardRecovery) status.focus({preventScroll: true});
       statusUnknown = true;
       statusReadPending = true;
       status.textContent = tx('Sitzungsstatus wird geprüft. Scannen gesperrt.',
@@ -123,8 +128,11 @@
         if (!response.ok || !hasSession(payload)) throw new Error('Unconfirmed session status');
         statusUnknown = false;
         render(payload.session);
-        if (recovery) status.textContent += tx(' · Aktueller Status geprüft; vorherige Aktion nicht bestätigt.',
-          ' · Current status checked; previous action was not confirmed.');
+        if (recovery) status.textContent += actionUnconfirmed
+          ? tx(' · Aktueller Status geprüft; vorherige Aktion nicht bestätigt.',
+            ' · Current status checked; previous action was not confirmed.')
+          : tx(' · Aktueller Status geprüft.', ' · Current status checked.');
+        actionUnconfirmed = false;
       } catch {
         if (requested !== revision) return;
         statusUnknown = true;
@@ -133,6 +141,11 @@
       } finally {
         statusReadPending = false;
         updateControls();
+        if (keyboardRecovery && document.activeElement === status && document.hasFocus?.() !== false) {
+          const next = statusUnknown ? recoveryButton : session?.status === 'active' ? input
+            : session?.status === 'paused' ? buttons.resume : location.value ? buttons.start : location;
+          if (next && !next.hidden && !next.disabled) next.focus({preventScroll: true});
+        }
       }
     };
 
@@ -140,7 +153,9 @@
       ? readStatus(true) : undefined;
 
     recoveryButton?.addEventListener('click', () => {
-      if (statusUnknown) return recoverWhenReady();
+      if (statusUnknown && !actionPending && pendingScan === null && !statusReadPending) {
+        return readStatus(true, document.activeElement === recoveryButton);
+      }
     });
 
     const action = async (name, extra = {}) => {
@@ -201,16 +216,21 @@
       load: async () => {
         const requested = ++revision;
         try {
-          const response = await fetch(options.url, {headers: {'Accept': 'application/json'}});
+          const response = await fetch(options.url, {
+            method: 'GET', cache: 'no-store', credentials: 'same-origin', redirect: 'error',
+            headers: {'Accept': 'application/json'},
+          });
           const payload = await response.json().catch(() => ({}));
           if (requested !== revision) return;
-          if (!response.ok) throw new Error(payload.error || tx('Scan-Sitzung konnte nicht geladen werden.', 'Could not load the scan session.'));
+          if (!response.ok || !hasSession(payload)) throw new Error('Unconfirmed initial session status');
+          statusUnknown = false;
           render(payload.session);
-        } catch (error) {
+        } catch {
           if (requested !== revision) return;
-          status.textContent = error.message;
-          input.disabled = true;
-          scanButton.disabled = true;
+          statusUnknown = true;
+          status.textContent = tx('Sitzungsstatus unklar. Scannen gesperrt. Bitte Status erneut prüfen.',
+            'Session status unknown. Scanning is locked. Please check the status again.');
+          updateControls();
         }
       },
       requireActive: () => {

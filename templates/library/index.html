@@ -121,7 +121,7 @@
         <button type="button" class="btn btn-success" id="bulk-session-resume" hidden>Fortsetzen</button>
         <button type="button" class="btn btn-outline-danger" id="bulk-session-finish" hidden>Abschließen</button>
         <button type="button" class="btn btn-outline-warning" id="bulk-session-recovery" hidden>{{ 'Check session status' if g.language == 'en' else 'Sitzungsstatus prüfen' }}</button>
-        <span id="bulk-session-status" class="small text-secondary" role="status" aria-live="polite">Sitzung wird geladen…</span>
+        <span id="bulk-session-status" class="small text-secondary" role="status" aria-live="polite" tabindex="-1">Sitzung wird geladen…</span>
       </div>
       <div class="row g-2 align-items-end">
         <div class="col-md-6"><label class="form-label" for="bulk-location">Aktives Regal</label><select class="form-select form-select-lg" id="bulk-location"><option value="">– Regal auswählen –</option>{% for location in locations %}<option value="{{ location.location_id }}" data-code="{{ location.code }}" {% if selected_location == location.location_id %}selected{% endif %}>{{ location.name }} · {{ location.code }}</option>{% endfor %}</select></div>

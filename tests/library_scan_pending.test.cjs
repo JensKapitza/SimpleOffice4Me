@@ -31,9 +31,12 @@ function scanner(language = "de") {
   selected.options = [{value: "shelf-1"}];
   bookInput.value = "book-a";
   const buttons = Object.fromEntries(["start", "pause", "resume", "finish"].map(key => [key, element()]));
-  const document = {createElement: element, getElementById(key) {
+  const document = {activeElement: null, createElement: element, getElementById(key) {
     return {"bulk-status": status, "bulk-history": history, "bulk-scan-book": bulkScanButton}[key];
   }};
+  for (const control of [bookInput, selected, recoveryButton, sessionStatus, ...Object.values(buttons)]) {
+    control.focus = () => { document.activeElement = control; };
+  }
   const fetch = (url, options) => {
     if (url === "/assign") return new Promise((resolve, reject) => requests.push({options, resolve, reject}));
     if (url === "/session" && (!options.method || options.method === "GET")) {
@@ -64,7 +67,7 @@ function scanner(language = "de") {
   const source = block.replace("{{ url_for('library.assign_book')|tojson }}", "'/assign'");
   vm.runInContext(source + "\n globalThis.cameraAssign = assignBook;", context);
   return {requests, statusReads, actions, bookInput, bulkScanButton, buttons, status, sessionStatus, history,
-    recoveryButton, cameraButton, selected,
+    recoveryButton, cameraButton, selected, focused: () => document.activeElement,
     setServerSession: value => { serverSession = value; },
     enter: () => bookInput.event("keydown", {key: "Enter"}),
     camera: () => context.cameraAssign(),
@@ -373,4 +376,46 @@ test("denied status read cannot unlock or accept a stale body; later explicit au
   ui.requests[1].resolve(json({...success, scan_session:{...active,session_id:"fixture-current",assigned:1,total:1}}));
   await b;
   assert.equal(ui.bookInput.value, "");
+});
+
+for (const language of ["de", "en"]) {
+  test(`explicit keyboard recovery returns focus to retry after 503 then active scan (${language})`, async () => {
+    const ui = scanner(language);
+    ui.delayAction(Promise.resolve({ok:false, status:503, json:async () => ({})}));
+    ui.delayRead(Promise.resolve({ok:false, status:503, json:async () => ({})}));
+    await ui.buttons.pause.event("click");
+    ui.bookInput.value = "book-b";
+    ui.recoveryButton.focus();
+    const read = deferred();
+    ui.delayRead(read.promise);
+    const recovering = ui.recoveryButton.event("click");
+    assert.equal(ui.focused(), ui.sessionStatus, "keep focus on visible status while recovery button is hidden");
+    read.resolve({ok:false, status:503, json:async () => ({})});
+    await recovering;
+    assert.equal(ui.focused(), ui.recoveryButton);
+    await ui.recoveryButton.event("click");
+    assert.equal(ui.focused(), ui.bookInput);
+    assert.equal(ui.bookInput.value, "book-b");
+    assert.deepEqual(ui.actions, ["pause"]);
+    assert.equal(ui.requests.length, 0);
+  });
+}
+
+test("explicit recovery focuses resume or start without replay; deliberate focus change is respected", async () => {
+  for (const state of [null, {...active, status:"paused"}, active]) {
+    const ui = scanner();
+    ui.delayAction(Promise.resolve({ok:false, status:503, json:async () => ({})}));
+    ui.delayRead(Promise.resolve({ok:false, status:503, json:async () => ({})}));
+    await ui.buttons.pause.event("click");
+    ui.recoveryButton.focus();
+    const read = deferred();
+    ui.delayRead(read.promise);
+    const recovering = ui.recoveryButton.event("click");
+    if (state === active) ui.selected.focus(); // explicit user navigation during GET
+    read.resolve(json({session:state}));
+    await recovering;
+    assert.equal(ui.focused(), state === active ? ui.selected : state === null ? ui.buttons.start : ui.buttons.resume);
+    assert.deepEqual(ui.actions, ["pause"]);
+    assert.equal(ui.requests.length, 0);
+  }
 });

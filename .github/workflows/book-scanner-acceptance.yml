@@ -52,6 +52,7 @@ on:
       - 'tests/*book_scan*'
       - 'tests/library_scan_pending.test.cjs'
       - 'tests/test_library_scan_recovery_http.py'
+      - 'tests/test_library_scan_recovery_browser.py'
       - 'tests/*inventory_intake*'
       - 'tests/fixtures/inventory_intake_native_dom.cjs'
       - 'tests/i18n_literal.test.cjs'
@@ -171,7 +172,7 @@ jobs:
       - name: Scan synthetic barcodes and share a reviewed PDF without reselecting it
         env:
           SIMPLEOFFICE_INTAKE_BROWSER_REQUIRED: '1'
-        run: python -m unittest -v tests.test_inventory_intake_browser tests.test_library_book_scanner_browser tests.test_inventory_nfc_browser
+        run: python -m unittest -v tests.test_inventory_intake_browser tests.test_library_book_scanner_browser tests.test_inventory_nfc_browser tests.test_library_scan_recovery_browser
       - name: Check the native scanner form in the sandboxed system Chrome
         shell: bash
         env:

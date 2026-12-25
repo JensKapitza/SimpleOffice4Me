@@ -25,7 +25,7 @@ class LibraryScanRecoveryHttpTests(PublicHttpTestCase):
             self.assertEqual(label, button.get_text(strip=True))
             self.assertEqual("button", button["type"])
             self.assertTrue(button.has_attr("hidden"))
-            self.assertIsNotNone(markup.select_one("#bulk-session-status[aria-live='polite']"))
+            self.assertIsNotNone(markup.select_one("#bulk-session-status[aria-live='polite'][tabindex='-1']"))
 
         headers = self._csrf_headers(self.client, "/library")
         url = "/library/scan-session"
