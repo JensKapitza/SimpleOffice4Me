@@ -1,5 +1,10 @@
 """Classify actual Electron startup diagnostics without launching a GUI."""
 import importlib.util
+import errno
+import os
+import subprocess
+import shutil
+from unittest.mock import Mock, patch
 import tempfile
 import unittest
 from pathlib import Path
@@ -41,6 +46,74 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
         self.assertEqual(2, step.count('sha256sum --check "$appimage.sha256"'))
         self.assertIn('smoke-linux-quick-reveal.py --appimage "$appimage"', step)
         self.assertNotIn("continue-on-error", step)
+
+    def test_session_owner_cleans_only_after_private_bus_exits(self):
+        workspace = Mock()
+        workspace.name = "/synthetic/private-profile"
+        events = []
+        def run(command, *, check):
+            self.assertTrue(check)
+            self.assertEqual(command[0:2], ["dbus-run-session", "--"])
+            self.assertIn("--session-root", command)
+            self.assertIn(workspace.name, command)
+            self.assertIn("--appimage", command)
+            events.append("bus-exited")
+            raise subprocess.CalledProcessError(7, command)
+        workspace.cleanup.side_effect = lambda: events.append("cleanup")
+        with patch.object(self.smoke.tempfile, "TemporaryDirectory", return_value=workspace), patch.object(
+            self.smoke.subprocess, "run", side_effect=run
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.smoke.run_isolated_session(Path("/synthetic/SimpleOffice4Me-Linux-x86_64.AppImage"), appimage=True)
+        self.assertEqual(events, ["bus-exited", "cleanup"])
+
+    def test_cleanup_retries_only_bounded_directory_not_empty(self):
+        workspace = Mock()
+        workspace.cleanup.side_effect = [OSError(errno.ENOTEMPTY, "late isolated write"), None]
+        with patch.object(self.smoke.time, "sleep") as pause:
+            self.smoke.cleanup_workspace(workspace)
+            self.assertEqual(workspace.cleanup.call_count, 2)
+            pause.assert_called_once()
+        workspace.cleanup.reset_mock()
+        workspace.cleanup.side_effect = OSError(errno.EACCES, "permission denied")
+        with self.assertRaises(OSError):
+            self.smoke.cleanup_workspace(workspace)
+        self.assertEqual(workspace.cleanup.call_count, 1)
+        workspace.cleanup.reset_mock()
+        workspace.cleanup.side_effect = OSError(errno.ENOTEMPTY, "persistent write")
+        with patch.object(self.smoke.time, "sleep"), self.assertRaises(OSError):
+            self.smoke.cleanup_workspace(workspace)
+        self.assertEqual(workspace.cleanup.call_count, 5)
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_TEST_REAL_DBUS") == "1" and shutil.which("dbus-run-session"),
+                         "run explicitly in the isolated Linux Desktop CI session")
+    def test_real_private_bus_child_and_workspace_cleanup(self):
+        outer = tempfile.TemporaryDirectory()
+        self.addCleanup(outer.cleanup)
+        root = Path(outer.name)
+        child = root / "synthetic_child.py"
+        child.write_text(
+            "import os, pathlib, sys\n"
+            "assert os.environ.get('DBUS_SESSION_BUS_ADDRESS')\n"
+            "root = pathlib.Path(sys.argv[sys.argv.index('--session-root') + 1])\n"
+            "(root / 'synthetic-private-state').write_text('ok')\n"
+            "pathlib.Path(sys.argv[-1]).write_text(str(root))\n",
+            encoding="utf-8",
+        )
+        receipt = root / "receipt.txt"
+        with patch.object(self.smoke, "__file__", str(child)):
+            self.smoke.run_isolated_session(receipt)
+        workspace_path = Path(receipt.read_text(encoding="utf-8"))
+        self.assertTrue(workspace_path.name.startswith("simpleoffice-native-reveal-"))
+        self.assertFalse(workspace_path.exists())
+
+    def test_bus_lifetime_is_owned_by_smoke_wrapper_not_workflow(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/desktop-build.yml").read_text()
+        calls = [line.strip() for line in workflow.splitlines() if "smoke-linux-quick-reveal.py" in line]
+        self.assertEqual(len([line for line in calls if line.startswith("xvfb-run -a python ")]), 2)
+        self.assertFalse(any("dbus-run-session -- xvfb-run" in line for line in calls))
+        self.assertIn("SIMPLEOFFICE_TEST_REAL_DBUS=1 python", workflow)
+        self.assertIn("result.testsRun != 1 or result.skipped", workflow)
 
     def test_startup_error_variants_keep_failure_classification(self):
         cases = (
