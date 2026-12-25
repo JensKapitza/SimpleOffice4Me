@@ -64,6 +64,48 @@
     status.replaceChildren(box);
   };
 
+  const renderCopyChoice = (status, pending, onChoose, onCancel, focus = false) => {
+    const box = element('div', {className: 'alert alert-warning py-2'});
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', tx('Offene Exemplarwahl', 'Pending copy choice'));
+    const heading = element('strong', {className: 'd-block',
+      text: tx('Offen: ', 'Pending: ') + pending.code + ' · ' + pending.time});
+    heading.tabIndex = -1;
+    box.append(heading);
+    const message = pending.stale
+      ? tx('Sitzung oder Ziel hat sich geändert. Prüfe den bisherigen Sitzungsverlauf; keine erneute Zuordnung hier.',
+           'The session or destination changed. Check the previous session history; do not reassign here.')
+      : pending.uncertain
+        ? tx('Antwort unklar. Nur dieselbe Auswahl bewusst erneut versuchen.', 'Response unknown. Explicitly retry only the same choice.')
+        : pending.error;
+    box.append(element('p', {className: 'small mb-2', text: message}));
+    const choices = Array.isArray(pending.choices) ? pending.choices : [];
+    if (!pending.stale) {
+      for (const row of choices) {
+        const id = String(row?.object_id ?? '');
+        if (!/^[0-9a-f-]{36}$/i.test(id) || (pending.chosen && id !== pending.chosen)) continue;
+        const button = element('button', {className: 'btn btn-outline-primary d-block text-start mb-2',
+          text: '#' + (row.display_id ?? '') + ' ' + (row.name ?? '') + ' · '
+            + (row.location || tx('Lagerort nicht bekannt', 'Location unknown'))
+            + (pending.uncertain ? ' · ' + tx('Dieselbe Auswahl erneut versuchen', 'Retry same choice') : '')});
+        button.type = 'button';
+        button.disabled = Boolean(pending.busy);
+        button.addEventListener('click', () => onChoose(id));
+        box.append(button);
+      }
+    }
+    if (!pending.chosen || pending.stale) {
+      const cancel = element('button', {className: 'btn btn-outline-secondary',
+        text: pending.stale ? tx('Offene Karte schließen', 'Close pending entry') : tx('Auswahl abbrechen', 'Cancel choice')});
+      cancel.type = 'button';
+      cancel.disabled = Boolean(pending.busy);
+      cancel.addEventListener('click', onCancel);
+      box.append(cancel);
+    }
+    status.replaceChildren(box);
+    if (focus) heading.focus({preventScroll: true});
+  };
+
   const renderPrinters = (box, printers, onSelect) => {
     box.replaceChildren();
     for (const row of Array.isArray(printers) ? printers : []) {
@@ -82,6 +124,7 @@
     alertNode,
     renderAssignedBook,
     renderCaptureLink,
+    renderCopyChoice,
     renderFindRows,
     renderPrinters,
     sameOriginHttpUrl,
