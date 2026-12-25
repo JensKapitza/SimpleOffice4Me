@@ -169,10 +169,16 @@ jobs:
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
           python -m pip install --editable '.[security,sbom]'
           python tools/generate_sbom.py --xml-output artifacts/sbom.cdx.xml
+          revision="$(git rev-parse HEAD)"
+          test "$revision" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          python tools/generate_sbom.py --browser-revision "$revision" \
+            --output artifacts/browser-js-sbom.cdx.json --xml-output artifacts/browser-js-sbom.cdx.xml
           python -m json.tool artifacts/sbom.cdx.json > /dev/null
           test -s artifacts/sbom.cdx.xml
           cp artifacts/sbom.cdx.json release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-sbom.cdx.json
           cp artifacts/sbom.cdx.xml release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-sbom.cdx.xml
+          cp artifacts/browser-js-sbom.cdx.json release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-browser-js-sbom.cdx.json
+          cp artifacts/browser-js-sbom.cdx.xml release-downloads/SimpleOffice4Me-${{ steps.version.outputs.value }}-browser-js-sbom.cdx.xml
 
       - name: Validate every CycloneDX inventory collected for the release
         shell: bash
