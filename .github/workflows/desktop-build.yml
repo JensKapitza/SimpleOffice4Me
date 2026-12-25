@@ -10,6 +10,10 @@ on:
       - 'requirements-ci-tools.txt'
       - 'pyproject.toml'
       - 'tests/test_desktop_ocr_dependencies.py'
+      - 'app/desktop_piper_python.py'
+      - 'app/optional_piper_runtime.py'
+      - 'app/optional_local_setup.py'
+      - 'tests/test_desktop_piper_python.py'
       - 'tests/test_installable_release_artifacts.py'
       - 'tests/desktop_lan_proxy.test.cjs'
       - 'tests/desktop_start_smoke.test.cjs'
@@ -121,6 +125,19 @@ jobs:
       - name: Build Python backend
         working-directory: desktop/electron
         run: npm run build:backend
+      - name: Verify ordinary Piper seed relocation and first-start admission
+        if: matrix.artifact == 'linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          SIMPLEOFFICE_TEST_REAL_PIPER_SEED=1 desktop/python-setup/.build-venv/bin/python - <<'PYTEST'
+          import unittest
+          name = "tests.test_desktop_piper_python"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 5 or result.skipped:
+              raise SystemExit("Required Piper seed and first-start contracts did not pass")
+          PYTEST
       - name: Smoke-test frozen Python backend
         shell: bash
         run: |
@@ -294,13 +311,13 @@ jobs:
           sha256sum "$OUTPUT" > "$OUTPUT.sha256"
       - name: Start exact installable Linux AppImage and reveal its imported file
         if: matrix.artifact == 'linux'
-        timeout-minutes: 8
+        timeout-minutes: 15
         shell: bash
         run: |
           set -euo pipefail
           appimage="artifacts/linux/SimpleOffice4Me-Linux-x86_64.AppImage"
           sha256sum --check "$appimage.sha256"
-          xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage --ocr "$appimage"
+          xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage --ocr --piper "$appimage"
           sha256sum --check "$appimage.sha256"
       - name: Upload installable Linux AppImage
         if: matrix.artifact == 'linux'

@@ -239,6 +239,69 @@ def startup_failure_kind(path):
     return "unclassified"
 
 
+def verify_piper_first_start(page, origin, document_home):
+    """Actual packaged startup installs its own engine; voice is an explicit action."""
+    from playwright.sync_api import expect
+    import io
+    import wave
+
+    page.goto(origin + "/setup/optional#piper-engine", wait_until="domcontentloaded")
+    expect(page.locator("#desktop-piper-first-start")).to_be_visible()
+
+    def job_ready(feature):
+        def probe():
+            state = page.evaluate("""async feature => {
+              const response = await fetch('/setup/optional/progress');
+              return response.ok ? (await response.json())[feature] : null;
+            }""", feature)
+            if state in ("failed", "cancelled"):
+                raise RuntimeError(f"Packaged Piper setup failed: {feature}")
+            if state == "ready":
+                return True
+            time.sleep(1)
+            return False
+        return probe
+
+    wait_until(job_ready("piper-engine"), "First-start Piper engine never became ready", seconds=420)
+    wrappers = list(document_home.rglob(".simpleoffice-meta/components/bin/piper"))
+    if len(wrappers) != 1 or not wrappers[0].is_file():
+        raise RuntimeError("Managed Piper wrapper was not published in the persistent profile")
+    print("simpleoffice_linux_appimage_piper_first_start=pass", flush=True)
+
+    page.reload(wait_until="domcontentloaded")
+    download = page.locator('#voice-package button[name="feature"][value="voice-package"]')
+    expect(download).to_be_visible()
+    with page.expect_navigation(wait_until="domcontentloaded"):
+        download.click()
+    wait_until(job_ready("voice-package"), "Explicit verified German voice did not become ready", seconds=180)
+    page.reload(wait_until="domcontentloaded")
+    activate = page.locator("#kids-voice form button[type=submit]")
+    expect(activate).to_be_visible()
+    csrf = page.locator('#kids-voice form input[name="_csrf_token"]').input_value()
+    with page.expect_navigation(wait_until="domcontentloaded"):
+        activate.click()
+    result = page.evaluate("""async ({csrf}) => {
+      const response = await fetch('/kids/lernen/sprache', {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf},
+        body: JSON.stringify({text: 'Gehe nach oben, dann nach links.', lang: 'de-DE', purpose: 'instructions'})
+      });
+      if (!response.ok) return {status: response.status};
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let data = '';
+      for (let offset=0; offset<bytes.length; offset+=8192)
+        data += String.fromCharCode(...bytes.slice(offset, offset+8192));
+      return {status: response.status, type: response.headers.get('Content-Type'),
+              cache: response.headers.get('Cache-Control'), wav: btoa(data)};
+    }""", {"csrf": csrf})
+    if result.get("status") != 200 or "audio/wav" not in (result.get("type") or "") or "no-store" not in (result.get("cache") or ""):
+        raise RuntimeError("Packaged Piper did not return private dynamic German speech")
+    with wave.open(io.BytesIO(base64.b64decode(result["wav"])), "rb") as audio:
+        if audio.getnframes() <= 0 or not any(audio.readframes(audio.getnframes())):
+            raise RuntimeError("Packaged Piper WAV has no speech samples")
+    print("simpleoffice_linux_appimage_piper_german_wav=pass", flush=True)
+    return wrappers[0]
+
+
 def configure_packaged_input(binary, env, *, appimage=False):
     """Distinguish a real AppImage artifact from an unpacked Electron folder."""
     if not binary.is_file() or not os.access(binary, os.X_OK):
@@ -268,7 +331,7 @@ def cleanup_workspace(workspace):
             time.sleep(0.2)
 
 
-def run_isolated_session(binary, *, appimage=False, ocr=False):
+def run_isolated_session(binary, *, appimage=False, ocr=False, piper=False):
     # Own the temporary profile outside the bus. Its activated services must
     # lose their private bus before we remove the directories they can use.
     workspace = tempfile.TemporaryDirectory(prefix="simpleoffice-native-reveal-")
@@ -279,6 +342,8 @@ def run_isolated_session(binary, *, appimage=False, ocr=False):
             command.append("--appimage")
         if ocr:
             command.append("--ocr")
+        if piper:
+            command.append("--piper")
         command.append(str(binary))
         subprocess.run(command, check=True)
     finally:
@@ -286,11 +351,11 @@ def run_isolated_session(binary, *, appimage=False, ocr=False):
     print("simpleoffice_linux_smoke_workspace_cleanup=pass", flush=True)
 
 
-def main(binary, root, *, appimage=False, ocr=False):
+def main(binary, root, *, appimage=False, ocr=False, piper=False):
     if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
         raise RuntimeError("Only for an isolated Linux GitHub Actions display")
-    if ocr and not appimage:
-        raise RuntimeError("OCR acceptance requires the exact AppImage artifact")
+    if (ocr or piper) and not appimage:
+        raise RuntimeError("OCR/Piper acceptance requires the exact AppImage artifact")
     commands = ("thunar", "dbus-monitor", "xdotool") + (("pdftoppm", "pdftotext", "tesseract") if ocr else ())
     for command in commands:
         if not shutil.which(command):
@@ -306,6 +371,7 @@ def main(binary, root, *, appimage=False, ocr=False):
     with bus_log.open("w") as bus_output, (root / "electron.log").open("w") as electron_output:
         manager = subprocess.Popen(["thunar", "--daemon"], env=env, start_new_session=True)
         monitor = app = None
+        piper_wrapper = None
         try:
             monitor = subprocess.Popen(["stdbuf", "-oL", "dbus-monitor", "--session",
                 f"type='method_call',interface='{FILE_MANAGER}',member='ShowItems'"],
@@ -331,6 +397,8 @@ def main(binary, root, *, appimage=False, ocr=False):
                     print("simpleoffice_linux_appimage_import_reveal=pass", flush=True)
                 if ocr:
                     verify_local_ocr(page, origin, root, root / "home/Documents")
+                if piper:
+                    piper_wrapper = verify_piper_first_start(page, origin, root / "home/Documents")
         except Exception:
             print("packaged_electron_failure_kind=" + startup_failure_kind(root / "electron.log"), flush=True)
             print("FileManager1 calls recorded:", bus_log.read_text(errors="replace").count("member=ShowItems"),
@@ -340,6 +408,10 @@ def main(binary, root, *, appimage=False, ocr=False):
             for process in (app, monitor, manager):
                 if process is not None:
                     stop_process(process)
+    if piper_wrapper is not None:
+        subprocess.run([str(piper_wrapper), "--help"], env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True, timeout=30)
+        print("simpleoffice_linux_appimage_piper_after_exit=pass", flush=True)
 
 
 if __name__ == "__main__":
@@ -347,6 +419,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--appimage", action="store_true")
     parser.add_argument("--ocr", action="store_true")
+    parser.add_argument("--piper", action="store_true")
     parser.add_argument("--session-root", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("binary", type=Path)
     arguments = parser.parse_args()
@@ -354,9 +427,9 @@ if __name__ == "__main__":
         raise RuntimeError("Only for an isolated Linux GitHub Actions display")
     binary = arguments.binary.resolve(strict=True)
     if arguments.session_root is None:
-        run_isolated_session(binary, appimage=arguments.appimage, ocr=arguments.ocr)
+        run_isolated_session(binary, appimage=arguments.appimage, ocr=arguments.ocr, piper=arguments.piper)
     else:
         root = arguments.session_root.resolve(strict=True)
         if not os.getenv("DBUS_SESSION_BUS_ADDRESS") or not root.is_dir() or any(root.iterdir()):
             raise RuntimeError("Expected an empty private workspace in the private bus session")
-        main(binary, root, appimage=arguments.appimage, ocr=arguments.ocr)
+        main(binary, root, appimage=arguments.appimage, ocr=arguments.ocr, piper=arguments.piper)
