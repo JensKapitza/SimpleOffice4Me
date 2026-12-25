@@ -620,7 +620,7 @@ jobs:
     if: github.event_name == 'pull_request'
     continue-on-error: true
     runs-on: ubuntu-24.04
-    # Keep the same bounded headroom as the complete suite on main.
+    # Full experimental coverage remains in the Main matrix; PRs exercise a focused smoke.
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -641,13 +641,19 @@ jobs:
           audit_status=0
           python -m pip_audit --format=json --aliases=on --desc=off > "$audit_report" || audit_status=$?
           python tools/pip_audit_pillow_exception.py "$audit_status" "$audit_report"
-      - name: Run policy, compile and complete unit-test gates
+          python -m pip check
+      - name: Run policy, compile and focused experimental runtime checks
         run: |
           python tools/check_project_policy.py .
           python tools/check_file_size.py . --limit 1000
           python tools/check_function_size.py app tools --limit 300
           python -m compileall -q app tools
-          python -m unittest discover -s tests -v
+          python -m unittest -v \
+            tests.test_ci_pr_runtime_matrix tests.test_project_policy \
+            tests.test_python_runtime_support tests.test_start_script \
+            tests.test_ci_dependency_locks tests.test_desktop_ocr_dependencies \
+            tests.test_pillow_audit_exception tests.test_password_security \
+            tests.test_v2_crypto tests.test_auth_bootstrap_security
 
   tests:
     name: Python ${{ matrix.python-version }} (${{ matrix.runtime }})
