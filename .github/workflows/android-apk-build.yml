@@ -311,6 +311,20 @@ jobs:
           echo "SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS=$jni" >> "$GITHUB_ENV"
           echo "SIMPLEOFFICE_ANDROID_FFMPEG_NOTICE=$notice" >> "$GITHUB_ENV"
 
+      - name: Restore pinned Android OCR model cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-ocr-models-v1
+          key: android-ocr-models-v1-${{ hashFiles('tools/prepare_android_ocr_models.py') }}
+
+      - name: Verify pinned OCR model cache before Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/simpleoffice-ocr-models-v1"
+          "${CHAQUOPY_BUILD_PYTHON:-python3}" tools/prepare_android_ocr_models.py --output "$cache"
+          echo "SIMPLEOFFICE_ANDROID_OCR_MODEL_CACHE=$cache" >> "$GITHUB_ENV"
+
       - name: Build debug APK and ephemeral signed release smoke APK
         working-directory: android/apk
         env:
