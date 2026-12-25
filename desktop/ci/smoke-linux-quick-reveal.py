@@ -1,6 +1,7 @@
 """Packaged Linux Quick Search -> Electron IPC -> real Thunar smoke (disposable runner)."""
 from __future__ import annotations
 
+import errno
 import os
 import re
 import secrets
@@ -185,7 +186,36 @@ def configure_packaged_input(binary, env, *, appimage=False):
     return "linux-unpacked"
 
 
-def main(binary, *, appimage=False):
+def cleanup_workspace(workspace):
+    # A private bus service or renderer can finish its final write just as
+    # dbus-run-session exits. Retry only ENOTEMPTY, never hide other failures.
+    for attempt in range(5):
+        try:
+            workspace.cleanup()
+            return
+        except OSError as exc:
+            if exc.errno != errno.ENOTEMPTY or attempt == 4:
+                raise
+            time.sleep(0.2)
+
+
+def run_isolated_session(binary, *, appimage=False):
+    # Own the temporary profile outside the bus. Its activated services must
+    # lose their private bus before we remove the directories they can use.
+    workspace = tempfile.TemporaryDirectory(prefix="simpleoffice-native-reveal-")
+    try:
+        command = ["dbus-run-session", "--", sys.executable, str(Path(__file__).resolve()),
+                   "--session-root", workspace.name]
+        if appimage:
+            command.append("--appimage")
+        command.append(str(binary))
+        subprocess.run(command, check=True)
+    finally:
+        cleanup_workspace(workspace)
+    print("simpleoffice_linux_smoke_workspace_cleanup=pass", flush=True)
+
+
+def main(binary, root, *, appimage=False):
     if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
         raise RuntimeError("Only for an isolated Linux GitHub Actions display")
     for command in ("thunar", "dbus-monitor", "xdotool"):
@@ -195,53 +225,61 @@ def main(binary, *, appimage=False):
     # importing the standard-library startup diagnosis in ordinary test jobs.
     from playwright.sync_api import sync_playwright
 
-    with tempfile.TemporaryDirectory(prefix="simpleoffice-native-reveal-") as directory:
-        root = Path(directory)
-        env = setup_environment(root)
-        input_kind = configure_packaged_input(binary, env, appimage=appimage)
-        print("packaged_electron_input=" + input_kind, flush=True)
-        bus_log = root / "file-manager.log"
-        with bus_log.open("w") as bus_output, (root / "electron.log").open("w") as electron_output:
-            manager = subprocess.Popen(["thunar", "--daemon"], env=env, start_new_session=True)
-            monitor = app = None
-            try:
-                monitor = subprocess.Popen(["stdbuf", "-oL", "dbus-monitor", "--session",
-                    f"type='method_call',interface='{FILE_MANAGER}',member='ShowItems'"],
-                    stdout=bus_output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
-                app = launch_desktop(binary, root / "profile", root, env, electron_output)
-                with sync_playwright() as playwright:
-                    try:
-                        browser = open_renderer(playwright, root / "profile", app)
-                    except RuntimeError:
-                        kind = startup_failure_kind(root / "electron.log")
-                        print("packaged_electron_startup_kind=" + kind, flush=True)
-                        if (app.poll() is None or kind != "runner-sandbox"
-                                or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
-                            raise
-                        fallback = root / "profile-fallback"
-                        fallback.mkdir()
-                        print("Retrying once in the disposable VM after a platform sandbox error.", flush=True)
-                        app = launch_desktop(binary, fallback, root, env, electron_output, isolated_fallback=True)
-                        browser = open_renderer(playwright, fallback, app)
-                    page, origin = backend_page(browser, app)
-                    verify_reveal(page, origin, root / "home/Documents", bus_log)
-                    if appimage:
-                        print("simpleoffice_linux_appimage_import_reveal=pass", flush=True)
-            except Exception:
-                print("packaged_electron_failure_kind=" + startup_failure_kind(root / "electron.log"), flush=True)
-                print("FileManager1 calls recorded:", bus_log.read_text(errors="replace").count("member=ShowItems"),
-                      flush=True)
-                raise
-            finally:
-                for process in (app, monitor, manager):
-                    if process is not None:
-                        stop_process(process)
+    env = setup_environment(root)
+    input_kind = configure_packaged_input(binary, env, appimage=appimage)
+    print("packaged_electron_input=" + input_kind, flush=True)
+    bus_log = root / "file-manager.log"
+    with bus_log.open("w") as bus_output, (root / "electron.log").open("w") as electron_output:
+        manager = subprocess.Popen(["thunar", "--daemon"], env=env, start_new_session=True)
+        monitor = app = None
+        try:
+            monitor = subprocess.Popen(["stdbuf", "-oL", "dbus-monitor", "--session",
+                f"type='method_call',interface='{FILE_MANAGER}',member='ShowItems'"],
+                stdout=bus_output, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            app = launch_desktop(binary, root / "profile", root, env, electron_output)
+            with sync_playwright() as playwright:
+                try:
+                    browser = open_renderer(playwright, root / "profile", app)
+                except RuntimeError:
+                    kind = startup_failure_kind(root / "electron.log")
+                    print("packaged_electron_startup_kind=" + kind, flush=True)
+                    if (app.poll() is None or kind != "runner-sandbox"
+                            or os.getenv("RUNNER_ENVIRONMENT") != "github-hosted"):
+                        raise
+                    fallback = root / "profile-fallback"
+                    fallback.mkdir()
+                    print("Retrying once in the disposable VM after a platform sandbox error.", flush=True)
+                    app = launch_desktop(binary, fallback, root, env, electron_output, isolated_fallback=True)
+                    browser = open_renderer(playwright, fallback, app)
+                page, origin = backend_page(browser, app)
+                verify_reveal(page, origin, root / "home/Documents", bus_log)
+                if appimage:
+                    print("simpleoffice_linux_appimage_import_reveal=pass", flush=True)
+        except Exception:
+            print("packaged_electron_failure_kind=" + startup_failure_kind(root / "electron.log"), flush=True)
+            print("FileManager1 calls recorded:", bus_log.read_text(errors="replace").count("member=ShowItems"),
+                  flush=True)
+            raise
+        finally:
+            for process in (app, monitor, manager):
+                if process is not None:
+                    stop_process(process)
 
 
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--appimage", action="store_true")
+    parser.add_argument("--session-root", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("binary", type=Path)
     arguments = parser.parse_args()
-    main(arguments.binary.resolve(strict=True), appimage=arguments.appimage)
+    if sys.platform != "linux" or os.getenv("GITHUB_ACTIONS") != "true" or not os.getenv("DISPLAY"):
+        raise RuntimeError("Only for an isolated Linux GitHub Actions display")
+    binary = arguments.binary.resolve(strict=True)
+    if arguments.session_root is None:
+        run_isolated_session(binary, appimage=arguments.appimage)
+    else:
+        root = arguments.session_root.resolve(strict=True)
+        if not os.getenv("DBUS_SESSION_BUS_ADDRESS") or not root.is_dir() or any(root.iterdir()):
+            raise RuntimeError("Expected an empty private workspace in the private bus session")
+        main(binary, root, appimage=arguments.appimage)
