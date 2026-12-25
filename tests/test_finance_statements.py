@@ -456,6 +456,29 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertEqual(2, len(after))
         self.assertIn(before[0], after)
 
+    def test_checksum_invalid_sender_never_suppresses_duplicate_warning(self):
+        valid, invalid = "DE12500105170648489890", "DE12500105170648489891"
+        def statement(sender):
+            return (
+                "IBAN: DE89370400440532013000\n"
+                "Buchungstag;Betrag;Auftraggeber-IBAN;Verwendungszweck;EndToEndId\n"
+                f"2026-09-01;10,00;{sender};Rechnung;E2E-CHECKSUM\n"
+            ).encode()
+        for first, second in ((valid, invalid), (invalid, valid)):
+            with self.subTest(first=first, second=second):
+                with tempfile.TemporaryDirectory() as root:
+                    store = FinanceStore(Path(root))
+                    store.create_account({
+                        "name": "Girokonto", "kind": "bank", "institution": "Testbank",
+                        "iban": "DE89370400440532013000", "currency": "EUR",
+                    }, "jens")
+                    importer = FinanceStatementImporter(store)
+                    self.assertEqual(1, importer.commit(statement(first), "one.csv", "jens")["created"])
+                    preview = importer.preview(statement(second), "two.csv", "jens")
+                    self.assertEqual(1, preview["summary"]["possible_duplicate"])
+                    result = importer.commit(statement(second), "two.csv", "jens")
+                    self.assertEqual((0, 1), (result["created"], result["possible_duplicates"]))
+
     def test_camt_rejects_ambiguous_receiving_account_before_import(self):
         own = b"<IBAN>DE89370400440532013000</IBAN>"
         other = b"<IBAN>DE12500105170648489890</IBAN>"

@@ -81,11 +81,33 @@ def normalize_iban(value: Any) -> str:
     return iban
 
 
+def iban_checksum_valid(iban: str) -> bool:
+    """ISO 13616 mod-97 check; form alone never proves a known sender."""
+    if not _IBAN_RE.fullmatch(iban or ""):
+        return False
+    remainder = 0
+    for character in iban[4:] + iban[:4]:
+        expanded = str(ord(character) - 55) if character.isalpha() else character
+        for digit in expanded:
+            remainder = (remainder * 10 + int(digit)) % 97
+    return remainder == 1
+
+
+def known_sender_iban(value: Any) -> str:
+    """Checksum-valid sender IBAN, else "" (unknown stays conservative)."""
+    iban = re.sub(r"\s+", "", str(value or "")).upper()
+    return iban if iban_checksum_valid(iban) else ""
+
+
 def incoming_duplicate_sender(values: dict[str, Any]) -> str:
-    """Known sender for a credit; outgoing or unknown keep heuristic behavior."""
+    """Known sender for a credit; outgoing or unknown keep heuristic behavior.
+
+    A checksum-invalid or malformed sender is unknown, never a distinct
+    identity that could suppress a duplicate warning.
+    """
     if int(values.get("amount_cents", 0)) <= 0:
         return ""
-    return normalize_iban(values.get("counterparty_iban"))
+    return known_sender_iban(values.get("counterparty_iban"))
 
 
 def transaction_fingerprint(values: dict[str, Any]) -> str:

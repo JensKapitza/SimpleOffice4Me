@@ -14,14 +14,16 @@ class FinanceStatementMt940PartyTests(unittest.TestCase):
         ).encode()
         return parse_statement_bytes(raw, "party.sta")[0].transactions[0]
 
-    def test_conflicting_candidates_remain_unknown(self):
+    def test_structured_account_wins_over_free_text_candidate(self):
         first = "DE12500105170648489890"
         second = "DE44500105175407324931"
         for a, b in ((first, second), (second, first)):
             with self.subTest(a=a, b=b):
                 details = f"105?20Ref:{a}?31:{b}?32Sender"
                 row = self._row(details)
-                self.assertEqual("", row["counterparty_iban"])
+                # ?31 is the structured counterparty account; the ?20
+                # free-text IBAN is not sender provenance.
+                self.assertEqual(b, row["counterparty_iban"])
                 self.assertEqual("Sender", row["counterparty_name"])
                 self.assertEqual(f"105 Ref:{a}", row["purpose"])
                 self.assertEqual(details, row["raw"]["mt940_86"])
@@ -36,3 +38,13 @@ class FinanceStatementMt940PartyTests(unittest.TestCase):
             with self.subTest(details=details):
                 self.assertEqual(iban, self._row(details)["counterparty_iban"])
         self.assertEqual("", self._row("105?20Ref?32Sender")["counterparty_iban"])
+
+    def test_free_text_or_checksum_invalid_iban_is_not_a_known_sender(self):
+        valid = "DE12500105170648489890"
+        invalid = "DE12500105170648489891"
+        # A purpose free-text IBAN can name anyone; only ?31 proves sender.
+        row = self._row(f"105?20Ref:{valid}?32Sender")
+        self.assertEqual("", row["counterparty_iban"])
+        self.assertIn(valid, row["purpose"])
+        # Checksum-invalid structured account stays unknown, never distinct.
+        self.assertEqual("", self._row(f"105?20Ref?31:{invalid}?32Sender")["counterparty_iban"])

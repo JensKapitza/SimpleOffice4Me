@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
-from .finance_schema import currency, incoming_duplicate_sender, text, transaction_fingerprint
+from .finance_schema import currency, incoming_duplicate_sender, known_sender_iban, text, transaction_fingerprint
 
 
 def find_bank_duplicate(db: sqlite3.Connection, row: dict[str, Any]) -> tuple[dict[str, Any] | None, str]:
@@ -18,23 +18,23 @@ def find_bank_duplicate(db: sqlite3.Connection, row: dict[str, Any]) -> tuple[di
         if existing:
             return dict(existing), "existing"
     sender = incoming_duplicate_sender(row)
-    reference_queries = (
-        ("end_to_end_id", "SELECT transaction_id FROM finance_bank_transaction "
-         "WHERE account_id=? AND end_to_end_id=? AND amount_cents=? AND booking_date=? AND currency=? "
-         "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1"),
-        ("mandate_id", "SELECT transaction_id FROM finance_bank_transaction "
-         "WHERE account_id=? AND mandate_id=? AND amount_cents=? AND booking_date=? AND currency=? "
-         "AND (?='' OR counterparty_iban IN ('', ?)) LIMIT 1"),
-    )
-    for field, query in reference_queries:
+    # Sender identity is decided in Python, not SQL: a persisted raw value
+    # can be checksum-invalid, which SQL cannot tell from a known sender.
+    # Unknown/invalid on either side stays conservative (warn); only two
+    # different checksum-valid senders prove distinct incoming payments.
+    for field in ("end_to_end_id", "mandate_id"):
         if not row[field]:
             continue
-        likely = db.execute(query, (
-            account_id, row[field], row["amount_cents"], row["booking_date"],
-            currency(row.get("currency")), sender, sender,
-        )).fetchone()
-        if likely:
-            return None, "likely_duplicate"
+        candidates = db.execute(
+            f"SELECT counterparty_iban FROM finance_bank_transaction "
+            f"WHERE account_id=? AND {field}=? AND amount_cents=? AND booking_date=? AND currency=?",
+            (account_id, row[field], row["amount_cents"], row["booking_date"],
+             currency(row.get("currency"))),
+        ).fetchall()
+        for candidate in candidates:
+            persisted = known_sender_iban(candidate["counterparty_iban"]) if sender else ""
+            if not sender or not persisted or persisted == sender:
+                return None, "likely_duplicate"
     possible = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? LIMIT 1", (account_id, row["fingerprint"])).fetchone()
     if possible:
         return None, "possible_duplicate"
