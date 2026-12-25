@@ -118,6 +118,87 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
             self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"], "")
             self.assertEqual(self.speak().status_code, 503)
 
+    def test_rendered_voice_forms_roundtrip_with_explicit_actions(self):
+        media_store = SettingsStore(self.root)
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                for action, expected in (("select", "thorsten-scratch"), ("restore", "")):
+                    page = self.client.get(SETUP)
+                    self.assertEqual(200, page.status_code)
+                    html = BeautifulSoup(page.data, "html.parser")
+                    card = html.select_one("#kids-general-voice")
+                    button = card.select_one(f'button[value="{action}"]')
+                    self.assertIsNotNone(button)
+                    self.assertEqual("submit", button["type"])
+                    self.assertEqual("action", button["name"])
+                    self.assertFalse(button.has_attr("disabled"))
+                    form = button.find_parent("form")
+                    self.assertEqual(SELECT, form["action"])
+                    self.assertEqual("post", form["method"])
+                    token = form.select_one('input[name="_csrf_token"]')["value"]
+                    response = self.client.post(form["action"], data={
+                        button["name"]: button["value"], "_csrf_token": token,
+                    })
+                    self.assertEqual(303, response.status_code)
+                    self.assertEqual(SETUP + "#kids-general-voice", response.location)
+                    self.assertEqual(200, self.client.get(response.location).status_code)
+                    self.assertEqual(expected, media_store.settings()["media"]["piper_kids_choice"])
+                self.assertEqual("", media_store.settings()["media"]["piper_reader_choice"])
+        self.assertEqual([], self.calls)
+
+    def _submit_voice_keyboard(self, page, button, origin, action, expect):
+        from urllib.parse import parse_qs
+
+        # Do not send Enter into a background tab or a still-loading document.
+        page.wait_for_load_state("load")
+        page.bring_to_front()
+        page.wait_for_function("document.hasFocus() && document.visibilityState === 'visible'")
+        expect(button).to_be_visible()
+        expect(button).to_be_enabled()
+        button.focus()
+        expect(button).to_be_focused()
+        self.assertTrue(button.evaluate("""e => {
+            const r=e.getBoundingClientRect();
+            return document.hasFocus() && document.activeElement===e &&
+                r.left>=0 && r.right<=innerWidth+1 && r.width>0;
+        }"""))
+        def is_post(response):
+            return response.url == origin + SELECT and response.request.method == "POST"
+
+        def is_redirected_get(response):
+            previous = response.request.redirected_from
+            return (response.url == origin + SETUP and response.request.method == "GET"
+                    and previous is not None and previous.url == origin + SELECT
+                    and previous.method == "POST")
+
+        # One real keyboard action; neither a retry nor a form API fallback.
+        # Wait for the actual POST response and its own redirected GET, so the
+        # next button is never focused in a document still being replaced.
+        try:
+            with page.expect_response(is_post) as posted, page.expect_response(is_redirected_get) as returned:
+                page.keyboard.press("Enter")
+        except Exception as error:
+            # Passive bounded diagnostics only; never retry the key or submit.
+            try:
+                status = button.evaluate("""e => ({
+                    focused: document.activeElement === e,
+                    documentFocused: document.hasFocus(),
+                    visibleDocument: document.visibilityState === 'visible',
+                    enabled: !e.disabled,
+                    connected: e.isConnected
+                })""", timeout=1000)
+            except Exception:
+                status = {"buttonAvailable": False}
+            error.add_note(f"Kids voice keyboard action {action}: {status}")
+            raise
+        self.assertEqual(303, posted.value.status)
+        self.assertEqual([action], parse_qs(posted.value.request.post_data or "").get("action"))
+        self.assertEqual(200, returned.value.status)
+        page.wait_for_load_state("load")
+        expect(page).to_have_url(origin + SETUP + "#kids-general-voice")
+
     @skipUnless(os.environ.get("SIMPLEOFFICE_PIPER_SETUP_BROWSER") == "1", "Requires Chromium")
     def test_kids_voice_selection_keyboard_mobile_and_desktop(self):
         from threading import Thread
@@ -142,25 +223,31 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
                         cookie=self.client.get_cookie(cookie_name)
                         for width in (390,1280):
                             with self.subTest(width=width,lang=lang), browser.new_context(viewport={"width":width,"height":850}) as ctx:
+                                # Each viewport/language starts from the same
+                                # independent fixture even if a prior subtest failed.
+                                # The final restore of this case is still mandatory.
+                                SettingsStore(self.root).save({"media": {"piper_kids_choice": ""}}, "fixture")
+                                self.assertEqual("", SettingsStore(self.root).settings()["media"]["piper_kids_choice"])
                                 ctx.add_cookies([{"name":cookie_name,"value":cookie.value,"url":origin}])
                                 ctx.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
                                 page=ctx.new_page()
+                                posted_actions = []
+                                def observe_post(request):
+                                    if request.url == origin + SELECT and request.method == "POST":
+                                        posted_actions.append(True)
+                                page.on("request", observe_post)
                                 self.assertEqual(page.goto(origin+SETUP+"#kids-general-voice").status,200)
                                 expect(page.locator("html")).to_have_attribute("lang",lang)
                                 card=page.locator("#kids-general-voice")
                                 button=card.get_by_role("button",name=select_label)
-                                button.focus()
-                                expect(button).to_be_focused()
-                                self.assertTrue(button.evaluate("""e => {
-                                    const r=e.getBoundingClientRect();
-                                    return r.left>=0 && r.right<=innerWidth+1 && r.width>0;
-                                }"""))
-                                page.keyboard.press("Enter")
+                                self.assertEqual([], posted_actions)
+                                self._submit_voice_keyboard(page, button, origin, "select", expect)
+                                self.assertEqual([True], posted_actions)
                                 restore=card.get_by_role("button",name=restore_label)
                                 expect(restore).to_be_visible()
                                 self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"],"thorsten-scratch")
-                                restore.focus()
-                                page.keyboard.press("Enter")
+                                self._submit_voice_keyboard(page, restore, origin, "restore", expect)
+                                self.assertEqual([True, True], posted_actions)
                                 expect(card.get_by_role("button",name=select_label)).to_be_visible()
                                 self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"],"")
                     browser.close()
