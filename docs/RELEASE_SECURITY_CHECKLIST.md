@@ -13,3 +13,23 @@
 - [ ] Private Sicherheitsmeldungen erreichen eine dauerhaft überwachte Herstellerstelle; CRA-Meldeverantwortliche sind benannt.
 - [ ] Der Ablauf aus `docs/CRA_REPORTING.md` wurde für das Release geprüft; Zeitstempel, Evidenzsicherung und Eskalationsweg sind organisatorisch nutzbar.
 - [ ] Falls CRA anwendbar: technische Akte, Risikoanalyse und EU-Konformitätsprozess durch verantwortliche Stelle geprüft.
+
+## Befristete Pillow-Ausnahme / temporary Pillow acceptance
+
+Preview and stable release collectors run a fresh Python audit of the actual
+installed SBOM environment. The signed Android build separately audits the
+exact embedded Chaquopy Python distribution inventory using the existing
+hash-locked security tools after signing-key cleanup. Its
+`Android-Python-Audit.json` binds the audit result and complete embedded
+inventory to the SHA-256 of the specific signed APK; collectors revalidate that
+receipt before including it in the checksums/download archive. This is Python
+distribution evidence, not an audit of every JVM/native/OS component.
+
+Both public publishers require the collector's combined audit verdict before
+changing GitHub release state. Status 1 can represent only the existing
+temporary Pillow finding, never a generic failure; publication must have
+enough of the original job runtime budget left before 2026-12-31 23:00 UTC
+(2027-01-01 00:00 CET), and each mutation checks the cutoff again. A clean
+audit is unaffected. Existing old workflows/tags and remote API operations
+already in flight are not retroactively made atomic by this guard. The manual
+SMS-import APK is an Actions artifact, not a public GitHub release.
