@@ -1,6 +1,6 @@
 # Python-Runtime-Support und Neuinstallation
 
-Stand: 2. November 2026.
+Stand: 22. Dezember 2026.
 
 **Stabile Standardversion für Builds und Neuinstallationen: CPython 3.14.**
 Im Serverbetrieb werden finale CPython-Versionen 3.11 bis 3.14 unterstützt.
@@ -54,10 +54,16 @@ nicht angeboten. Der CI-Nachweis ersetzt keinen Laufzeit-/Gerätetest.
 
 ## Prüfung
 
-Pull Requests führen die blockierende, fokussierte Regression auf CPython 3.11
-und 3.14 aus, einschließlich Datenlogger-, Android-Sensor- und bestehender
-Laufzeitprüfungen. Beide Matrix-Läufe müssen erfolgreich sein; 3.15 bleibt
-experimentell. Die vollständige stabile Testmatrix auf `main` bleibt erhalten.
+Pull Requests führen die blockierende, fokussierte Regression auf CPython 3.14
+aus, einschließlich Datenlogger-, Android-Sensor- und bestehender
+Laufzeitprüfungen. Die vollständige CI auf `main` prüft 3.14 weiterhin blockierend;
+3.15 bleibt experimentell. Für 3.11 entfällt der eigene CI-Lauf. Python 3.11
+bleibt installierbar und vorhandene 3.11-Umgebungen bleiben zugelassen. Das ist
+keine aktuelle CI-Bestätigung für 3.11.
+
+Vor dem Merge in GitHub prüfen, ob `PR regression (Python 3.11)` oder
+`Python 3.11 (stable)` noch als Pflichtcheck eingetragen ist. Falls ja, die
+Umstellung separat freigeben lassen; der bestehende 3.14-Check bleibt bestehen.
 
 ```bash
 python3.14 simpleoffice_runtime_support.py
