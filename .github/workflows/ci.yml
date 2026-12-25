@@ -60,6 +60,16 @@ jobs:
         run: python -m unittest -v tests.test_invoice_draft_exchange
       - name: Verify native Android owner auth and folder reauthentication
         run: python -m unittest -v tests.test_android_broadcast_owner
+      - name: Verify signed Android native media release contracts
+        run: >-
+          python -m unittest -v
+          tests.test_android_signed_media_stage
+          tests.test_android_signed_media_evidence
+          tests.test_android_signed_media_workflows
+          tests.test_android_piper_release_sources
+          tests.test_android_native_media_sbom
+          tests.test_project_preview_release
+          tests.test_project_release_android_payload
       - name: Run data logger regressions
         run: python -m unittest -v tests.test_datalogger tests.test_android_motion_fixture_http tests.test_android_sensor_contract
       - name: Verify Pico gateway startup and the two-node sensor flow
@@ -108,6 +118,7 @@ jobs:
           node --test tests/test_phasegrid_canvas_offline_lifecycle.cjs
           node --test tests/documents_bulk_frontend.test.cjs
           node --test tests/inventory_intake_js.test.cjs
+          node --test tests/camera_capture.test.cjs tests/finance_scan_camera_form.test.cjs tests/finance_scan_live_camera.test.cjs
           python -m unittest -v tests.test_simpleoffice_file_quantized
           if ! command -v zstd >/dev/null; then
             sudo apt-get update -qq
@@ -150,6 +161,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
           python -m unittest -v tests.test_release_updater tests.test_git_worktree_updater
+          python -m unittest -v tests.test_software_distribution tests.test_software_artifacts tests.test_software_artifact_config
           python -m unittest tests.test_inventory_station_setup -v
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
           python -m unittest -v tests.test_lot_mass_balance tests.test_lot_movements tests.test_lot_movements_http tests.test_lot_recycling_http

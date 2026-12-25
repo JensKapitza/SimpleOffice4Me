@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import sqlite3
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -33,7 +34,7 @@ from .settings_store import (
 )
 from .finance_booking_view import _bank_booking_view, booking_origins, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
-from .finance_store import FinanceStore
+from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .finance_fints import (
     FinTSAuthenticationRequired, FinTSFeatureUnavailable, FinTSUnavailable,
     discover_accounts_with_capabilities,
@@ -484,78 +485,9 @@ def statement_preview():
 @bp.route("/statements/scan-sample", methods=("GET", "POST"))
 @login_required
 def statement_scan_sample():
-    from .finance_scan_group_rules import apply_group_examples
-    from .finance_scan_profiles import FolderScanProfiles
-    from .finance_scan_sample import (
-        render_uploaded_scan_sample, ScanPreviewError, SCAN_PHOTO_MAX_PIXELS, SCAN_SAMPLE_LIMIT_BYTES,
-    )
+    from .finance_scan_upload_web import preview_uploaded_statement
 
-    profiles = FolderScanProfiles(_root())
-    owner = _scan_profile_owner()
-    limit = min(_finance_controls()[0], SCAN_SAMPLE_LIMIT_BYTES)
-
-    def show(*, result=None, error="", status=200, applied=None, photo_source=False):
-        folders = []
-        try:
-            targets = profiles.targets(owner)
-        except (OSError, ValueError):
-            targets = ()
-            error = error or "profiles"
-        for item in targets:
-            try:
-                current = profiles.read(owner, item.folder_id, item.folder_id)
-            except (OSError, ValueError):
-                error = error or "profiles"
-            else:
-                folders.append((item, current.version if current else 0))
-        return _private_finance_response(make_response(
-            render_template("finance/scan_sample.html", result=result, error=error, folders=folders,
-                            applied=applied, photo_source=photo_source,
-                            photo_max_bytes=limit, photo_max_pixels=SCAN_PHOTO_MAX_PIXELS), status,
-        ))
-
-    if request.method == "GET":
-        return show()
-    photo_source = set(request.files) == {"photo"}
-    field = "photo" if photo_source else "sample"
-    files = request.files.getlist(field)
-    pages = request.form.getlist("page")
-    if len(files) != 1 or len(pages) > 1 or set(request.files) != {field}:
-        return show(error="invalid", status=400)
-    selections = request.form.getlist("compare_folder")
-    if len(selections) > 1:
-        return show(error="invalid", status=400)
-    selection = selections[0] if selections else ""
-    comparison = None
-    if selection:
-        if len(selection) != 32 or any(ch not in "0123456789abcdef" for ch in selection):
-            return show(error="unknown_profile", status=404)
-        try:
-            target = next((item for item in profiles.targets(owner) if item.folder_id == selection), None)
-            revision = profiles.read(owner, selection, selection) if target else None
-        except (OSError, ValueError):
-            return show(error="profiles", status=503)
-        if revision is None:
-            return show(error="unknown_profile", status=404)
-        comparison = (target, revision)
-    upload = files[0]
-    page_value = pages[0] if pages else "1"
-    if upload is None or not upload.filename or not (
-        page_value.isascii() and page_value.isdecimal() and len(page_value) <= 3
-        and 1 <= int(page_value) <= 100
-    ):
-        return show(error="invalid", status=400)
-    try:
-        sample = render_uploaded_scan_sample(upload.stream, page_value, photo_source=photo_source,
-                                             limit=limit, language=g.language)
-    except ScanPreviewError as exc:
-        return show(error=exc.code, status=exc.status)
-    applied = None
-    if comparison:
-        target, revision = comparison
-        groups = apply_group_examples(revision.layout, sample.regions)
-        applied = (target.label, revision.version, groups)
-    return show(result=sample, applied=applied, photo_source=photo_source)
+    return preview_uploaded_statement(_scan_profile_owner(), _root(), _finance_controls()[0], _private_finance_response)
 
 
 @bp.route("/statements/scan-sample/from-document/<document_id>", methods=("GET", "POST"))
@@ -598,11 +530,22 @@ def statement_commit():
             account_id=request.form.get("account_id", "").strip(),
             statement_index=int(request.form.get("statement_index", "0")),
         )
+    except LegacyStatementAmbiguous:
+        flash("The earlier import cannot be reliably assigned to one statement. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Der Altimport kann keinem Auszugsabschnitt eindeutig zugeordnet werden. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+        return redirect(url_for(".index"))
+    except (OSError, sqlite3.Error):
+        flash("The statement import could not be completed. Check the current bookings before retrying."
+              if g.language == "en" else "Der Auszugsimport konnte nicht abgeschlossen werden. Bitte vor einem erneuten Versuch die aktuellen Buchungen prüfen.")
+        return redirect(url_for(".index"))
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.statement.import.failed").format(exc=exc))
         return redirect(url_for(".index"))
     account = result.get("account") or {}
-    if result["status"] == "already_imported":
+    if result["status"] == "legacy_recorded":
+        flash("An earlier import record exists for this statement. Its completeness has not been verified. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Ein Altimport ist vorhanden. Seine Vollständigkeit ist nicht nachgewiesen. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+    elif result["status"] == "already_imported":
         flash(translate(g.language, "finweb.statement.already.imported"))
     else:
         flash(
