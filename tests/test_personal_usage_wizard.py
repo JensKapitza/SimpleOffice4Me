@@ -15,6 +15,7 @@ from tests.http_api_fixture import PublicHttpTestCase
 
 SETUP = "/documents/setup"
 CLOCK = "/documents/projects/private-clock"
+PRIVATE_MANIFEST = "/static/manifest-private-project-clock.webmanifest"
 
 
 class PersonalUsageWizardTest(PublicHttpTestCase):
@@ -82,6 +83,27 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
             if table:
                 self.assertEqual(0, connection.execute("SELECT COUNT(*) FROM personal_project_timer").fetchone()[0])
 
+    def test_private_install_controls_only_render_on_the_authorized_solo_clock(self):
+        inactive = self.client.get(CLOCK, follow_redirects=True)
+        self.assertEqual("/documents/setup", inactive.request.path)
+        self.assertNotIn(PRIVATE_MANIFEST.encode(), inactive.data)
+        self.assertEqual(303, self.usage("solo_projects").status_code)
+        page = self.client.get(CLOCK)
+        self.assertEqual(200, page.status_code)
+        self.assertEqual("private, no-store", page.headers["Cache-Control"])
+        dom = BeautifulSoup(page.data, "html.parser")
+        self.assertEqual([PRIVATE_MANIFEST], [link["href"] for link in dom.select('link[rel="manifest"]')])
+        self.assertIn("Private Projekt-Stempeluhr installieren", dom.select_one("#private-clock-install summary").text)
+        button = dom.select_one("#private-clock-install-native")
+        self.assertEqual("button", button["type"])
+        self.assertIn("hidden", button.attrs)
+        for route in ("/documents/dashboard?pwa=private-project-clock", "/funktionen?pwa=private-project-clock"):
+            unrelated = self.client.get(route)
+            self.assertEqual(200, unrelated.status_code)
+            self.assertNotIn(PRIVATE_MANIFEST.encode(), unrelated.data)
+            self.assertNotIn(b'private-clock-install-native', unrelated.data)
+        self._assert_private_clock_not_started()
+
     def test_signed_out_private_clock_returns_after_language_selection_and_password(self):
         self.assertEqual(303, self.usage("solo_projects").status_code)
         guest = app.test_client()
@@ -89,6 +111,8 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         login = "/auth/login?view=project-clock"
         self.assertEqual((302, login), (first.status_code, first.location))
         page = BeautifulSoup(guest.get(login).data, "html.parser")
+        self.assertNotIn(PRIVATE_MANIFEST, [item["href"] for item in page.select('link[rel="manifest"]')])
+        self.assertIsNone(page.select_one("#private-clock-install"))
         language_form = page.select_one('form:has(button[name="language"][value="en"])')
         self.assertEqual("/auth/language?view=project-clock", language_form["action"])
         changed = guest.post(language_form["action"], data={"language": "en"},
@@ -105,6 +129,9 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         heading = BeautifulSoup(timer.data, "html.parser").select_one("main h1")
         self.assertEqual("Private project timer", heading.get_text(strip=True))
         self.assertEqual("no", heading.get("translate"))
+        authenticated = BeautifulSoup(timer.data, "html.parser")
+        self.assertEqual(PRIVATE_MANIFEST, authenticated.select_one('link[rel="manifest"]')["href"])
+        self.assertEqual("Install private project timer", authenticated.select_one("#private-clock-install summary").get_text(strip=True))
         self._assert_private_clock_not_started()
 
     def test_private_clock_return_does_not_change_default_and_employee_login(self):
@@ -174,6 +201,24 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                             expect(page).to_have_url(origin + CLOCK)
                             expect(page.get_by_role("heading", name="Private project timer", exact=True)).to_be_visible()
                             expect(page.get_by_role("button", name="Start", exact=True)).to_be_visible()
+                            expect(page.locator("link[rel=manifest]")).to_have_attribute("href", PRIVATE_MANIFEST)
+                            details = page.locator("#private-clock-install")
+                            details.locator("summary").press("Enter")
+                            expect(details.get_by_text("This depends on the browser", exact=False)).to_be_visible()
+                            # Exercise the optional prompt hook, not actual browser/OS installation.
+                            page.wait_for_load_state()
+                            page.evaluate("""() => {
+                                window.privateClockPromptCalls = 0;
+                                const event = new Event("beforeinstallprompt", {cancelable: true});
+                                event.prompt = async () => { window.privateClockPromptCalls += 1; };
+                                window.dispatchEvent(event);
+                            }""")
+                            install = details.get_by_role("button", name="Install as an app")
+                            expect(install).to_be_visible()
+                            install.press("Enter")
+                            expect(install).to_be_hidden()
+                            expect(details.locator("summary")).to_be_focused()
+                            self.assertEqual(1, page.evaluate("window.privateClockPromptCalls"))
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
@@ -295,6 +340,8 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertIn("Projektzugriff wurde entzogen".encode(), page.data)
         self.assertNotIn(b"Privates Demoprojekt", page.data)
         self.assertNotIn(b"abgeschlossene Messungen", page.data)
+        self.assertNotIn(PRIVATE_MANIFEST.encode(), page.data)
+        self.assertNotIn(b'private-clock-install', page.data)
         self.assertEqual(403, self.action(other, csrf, **data).status_code)
         self.assertEqual(404, self.action(other, csrf, action="stop", timer_id=str(int(timer) + 1)).status_code)
         stopped = self.action(other, csrf, action="stop", timer_id=timer)
