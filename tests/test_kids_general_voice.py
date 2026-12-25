@@ -4,9 +4,9 @@ import os
 import tempfile
 import wave
 from bs4 import BeautifulSoup
-from types import SimpleNamespace
-from urllib.parse import parse_qs, urldefrag, urljoin
-from unittest import TestCase, skipUnless
+from threading import Lock
+from urllib.parse import parse_qs
+from unittest import skipUnless
 from unittest.mock import patch
 
 from app import app, kids_piper_assets, optional_local_setup
@@ -18,34 +18,41 @@ SELECT = SETUP + "/kids-general-voice"
 SPEECH = "/kids/lernen/sprache"
 
 
-def _is_voice_setup_document_response(response, origin, main_frame):
-    request = response.request
-    return (urldefrag(response.url).url == origin + SETUP
-            and request.method == "GET" and request.resource_type == "document"
-            and request.is_navigation_request() and request.frame == main_frame)
+class _VoiceResponseTrace:
+    """Passive, local test-only HTTP metadata; never inspect headers/body of requests."""
+
+    def __init__(self, application):
+        self.application = application
+        self.lock = Lock()
+        self.rows = []
+
+    def snapshot(self):
+        with self.lock:
+            return tuple(self.rows)
+
+    def __call__(self, environ, start_response):
+        path = environ.get("PATH_INFO")
+        if path not in {SETUP, SELECT}:
+            return self.application(environ, start_response)
+        method = environ.get("REQUEST_METHOD")
+
+        def record_response(status, headers, exc_info=None):
+            write = start_response(status, headers, exc_info)
+            location = next((value for name, value in headers if name.lower() == "location"), None)
+            # Never retain an unexpected redirect value, which could contain
+            # private query data. The expected fixed route is still exact.
+            if location is not None and location != SETUP + "#kids-general-voice":
+                location = "<unexpected>"
+            with self.lock:
+                self.rows.append((method, path, int(status.split()[0]), location))
+            return write
+
+        return self.application(environ, record_response)
 
 
-class KidsVoiceNavigationContractTests(TestCase):
-    def test_setup_document_response_with_fragment_and_without_redirect_reference(self):
-        origin = "http://127.0.0.1:8123"
-        frame = object()
-        request = SimpleNamespace(method="GET", resource_type="document",
-                                  is_navigation_request=lambda: True, frame=frame,
-                                  redirected_from=None)
-        for suffix in ("", "#kids-general-voice"):
-            response = SimpleNamespace(url=origin + SETUP + suffix, request=request)
-            self.assertTrue(_is_voice_setup_document_response(response, origin, frame))
-        for url in (origin + SETUP + "?other=1", origin + SELECT, "http://other.test" + SETUP):
-            self.assertFalse(_is_voice_setup_document_response(
-                SimpleNamespace(url=url, request=request), origin, frame))
-        response = SimpleNamespace(url=origin + SETUP, request=request)
-        for changed in (
-            {"method": "POST"}, {"resource_type": "xhr"},
-            {"is_navigation_request": lambda: False}, {"frame": object()},
-        ):
-            wrong = SimpleNamespace(**(vars(request) | changed))
-            self.assertFalse(_is_voice_setup_document_response(
-                SimpleNamespace(url=response.url, request=wrong), origin, frame))
+def _voice_action_responses():
+    return (("POST", SELECT, 303, SETUP + "#kids-general-voice"),
+            ("GET", SETUP, 200, None))
 
 
 class KidsGeneralVoiceTests(PublicHttpTestCase):
@@ -151,6 +158,11 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
             self.assertEqual(self.speak().status_code, 503)
 
     def test_rendered_voice_forms_roundtrip_with_explicit_actions(self):
+        trace = _VoiceResponseTrace(app.wsgi_app)
+        with patch.object(app, "wsgi_app", trace):
+            self._assert_rendered_voice_forms(trace)
+
+    def _assert_rendered_voice_forms(self, trace):
         media_store = SettingsStore(self.root)
         for language in ("de", "en"):
             with self.subTest(language=language):
@@ -170,23 +182,27 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
                     self.assertEqual(SELECT, form["action"])
                     self.assertEqual("post", form["method"])
                     token = form.select_one('input[name="_csrf_token"]')["value"]
+                    before = len(trace.snapshot())
                     response = self.client.post(form["action"], data={
                         button["name"]: button["value"], "_csrf_token": token,
                     })
                     self.assertEqual(303, response.status_code)
                     self.assertEqual(SETUP + "#kids-general-voice", response.location)
                     self.assertEqual(200, self.client.get(response.location).status_code)
+                    self.assertEqual(_voice_action_responses(), trace.snapshot()[before:])
                     self.assertEqual(expected, media_store.settings()["media"]["piper_kids_choice"])
                 self.assertEqual("", media_store.settings()["media"]["piper_reader_choice"])
         self.assertEqual([], self.calls)
 
-    def _submit_voice_keyboard(self, page, button, origin, action, expect):
+    def _submit_voice_keyboard(self, page, button, next_button, origin, action, expect, trace, posted_actions):
         # Do not send Enter into a background tab or a still-loading document.
         page.wait_for_load_state("load")
         page.bring_to_front()
         page.wait_for_function("document.hasFocus() && document.visibilityState === 'visible'")
         expect(button).to_be_visible()
         expect(button).to_be_enabled()
+        expect(button).to_have_attribute("name", "action")
+        expect(button).to_have_attribute("value", action)
         button.focus()
         expect(button).to_be_focused()
         self.assertTrue(button.evaluate("""e => {
@@ -194,21 +210,15 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
             return document.hasFocus() && document.activeElement===e &&
                 r.left>=0 && r.right<=innerWidth+1 && r.width>0;
         }"""))
-        def is_post(response):
-            return response.url == origin + SELECT and response.request.method == "POST"
-
-        def is_setup_document_get(response):
-            # Playwright's intercepted navigation may not retain a redirect
-            # reference or may include the destination fragment. The actual
-            # POST Location, main-frame navigation and final URL are checked.
-            return _is_voice_setup_document_response(response, origin, page.main_frame)
-
-        # One real keyboard action; neither a retry nor a form API fallback.
-        # Wait for the actual POST response and its own redirected GET, so the
-        # next button is never focused in a document still being replaced.
+        # Snapshot actual server responses before exactly one native Enter.
+        # The changed button must appear from the new rendered document.
+        before = len(trace.snapshot())
+        observed_before = len(posted_actions)
         try:
-            with page.expect_response(is_post) as posted, page.expect_response(is_setup_document_get) as returned:
-                page.keyboard.press("Enter")
+            page.keyboard.press("Enter")
+            expect(next_button).to_be_visible()
+            page.wait_for_load_state("load")
+            expect(page).to_have_url(origin + SETUP + "#kids-general-voice")
         except Exception as error:
             # Passive bounded diagnostics only; never retry the key or submit.
             try:
@@ -223,14 +233,14 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
                 status = {"buttonAvailable": False}
             error.add_note(f"Kids voice keyboard action {action}: {status}")
             raise
-        self.assertEqual(303, posted.value.status)
-        location = posted.value.headers.get("location")
-        self.assertIsNotNone(location)
-        self.assertEqual(origin + SETUP + "#kids-general-voice", urljoin(posted.value.url, location))
-        self.assertEqual([action], parse_qs(posted.value.request.post_data or "").get("action"))
-        self.assertEqual(200, returned.value.status)
-        page.wait_for_load_state("load")
-        expect(page).to_have_url(origin + SETUP + "#kids-general-voice")
+        self.assertEqual(_voice_action_responses(), trace.snapshot()[before:])
+        # Browser request events are useful additional evidence where available,
+        # but their absence does not replace the required exact WSGI sequence.
+        observed = posted_actions[observed_before:]
+        if observed:
+            self.assertEqual([[action]], observed)
+        self.assertEqual("thorsten-scratch" if action == "select" else "",
+                         SettingsStore(self.root).settings()["media"]["piper_kids_choice"])
 
     @skipUnless(os.environ.get("SIMPLEOFFICE_PIPER_SETUP_BROWSER") == "1", "Requires Chromium")
     def test_kids_voice_selection_keyboard_mobile_and_desktop(self):
@@ -239,8 +249,9 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
         from werkzeug.serving import make_server
 
         cookie_name=app.config.get("SESSION_COOKIE_NAME","session")
+        trace = _VoiceResponseTrace(app)
         with patch.object(optional_local_setup,"queue",side_effect=AssertionError("No install action")), \
-             make_server("127.0.0.1",0,app,threaded=True) as server:
+             make_server("127.0.0.1",0,trace,threaded=True) as server:
             origin=f"http://127.0.0.1:{server.server_port}"
             thread=Thread(target=server.serve_forever,daemon=True)
             thread.start()
@@ -267,21 +278,19 @@ class KidsGeneralVoiceTests(PublicHttpTestCase):
                                 posted_actions = []
                                 def observe_post(request):
                                     if request.url == origin + SELECT and request.method == "POST":
-                                        posted_actions.append(True)
+                                        posted_actions.append(parse_qs(request.post_data or "").get("action"))
                                 page.on("request", observe_post)
                                 self.assertEqual(page.goto(origin+SETUP+"#kids-general-voice").status,200)
                                 expect(page.locator("html")).to_have_attribute("lang",lang)
                                 card=page.locator("#kids-general-voice")
                                 button=card.get_by_role("button",name=select_label)
-                                self.assertEqual([], posted_actions)
-                                self._submit_voice_keyboard(page, button, origin, "select", expect)
-                                self.assertEqual([True], posted_actions)
                                 restore=card.get_by_role("button",name=restore_label)
-                                expect(restore).to_be_visible()
-                                self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"],"thorsten-scratch")
-                                self._submit_voice_keyboard(page, restore, origin, "restore", expect)
-                                self.assertEqual([True, True], posted_actions)
-                                expect(card.get_by_role("button",name=select_label)).to_be_visible()
+                                self.assertEqual([], posted_actions)
+                                self._submit_voice_keyboard(page, button, restore, origin, "select",
+                                                            expect, trace, posted_actions)
+                                self._submit_voice_keyboard(page, restore, button, origin, "restore",
+                                                            expect, trace, posted_actions)
+                                expect(button).to_be_visible()
                                 self.assertEqual(SettingsStore(self.root).settings()["media"]["piper_kids_choice"],"")
                     browser.close()
             finally:
