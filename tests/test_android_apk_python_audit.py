@@ -269,6 +269,24 @@ class AndroidSmokeAuditWorkflowTests(unittest.TestCase):
         self.steps = self.workflow["jobs"]["apk"]["steps"]
         self.scope = next(step for step in self.steps if step.get("id") == "apk-audit-scope")
 
+    def test_workflow_yaml_parser_is_declared_in_test_extra_only(self):
+        import ast
+        import tomllib
+        from packaging.requirements import Requirement
+
+        project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
+        self.assertIn("PyYAML==6.0.3", project["optional-dependencies"]["test"])
+        self.assertNotIn("pyyaml", {Requirement(item).name.casefold() for item in project["dependencies"]})
+        legacy = ast.parse(Path("setup.py").read_text())
+        call = next(stmt.value for stmt in legacy.body if isinstance(stmt, ast.Expr)
+                    and isinstance(stmt.value, ast.Call) and getattr(stmt.value.func, "id", None) == "setup")
+        extras = ast.literal_eval(next(arg.value for arg in call.keywords if arg.arg == "extras_require"))
+        self.assertEqual(project["optional-dependencies"]["test"], extras["test"])
+        lock = Path("requirements-ci-security-tools.txt").read_text()
+        self.assertIn("pyyaml==6.0.3", lock)
+        self.assertIn("sha256:c458b6d084f9b935061bc36216e8a69a7e293a2f1e68bf956dcd9e6cbcd143f5", lock)
+        self.assertIn("3.14", self.workflow["jobs"]["apk"]["strategy"]["matrix"]["include"][0]["python"])
+
     def test_existing_release_variant_is_audited_after_cleanup_with_no_secrets(self):
         names = [step.get("name", "") for step in self.steps]
         audit_index = names.index("Audit the ephemeral signed release smoke APK Python inventory")
