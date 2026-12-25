@@ -44,7 +44,7 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
         step = step.split("      - name: Upload installable Linux AppImage", 1)[0]
         self.assertIn("if: matrix.artifact == 'linux'", step)
         self.assertEqual(2, step.count('sha256sum --check "$appimage.sha256"'))
-        self.assertIn('smoke-linux-quick-reveal.py --appimage --ocr "$appimage"', step)
+        self.assertIn('smoke-linux-quick-reveal.py --appimage --ocr --piper "$appimage"', step)
         self.assertNotIn("continue-on-error", step)
         for package in ("poppler-utils", "tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-deu"):
             self.assertIn(package, workflow)
@@ -52,6 +52,9 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
         self.assertIn("simpleoffice_linux_appimage_ocr_tools_and_languages=pass", harness)
         self.assertIn("simpleoffice_linux_appimage_photo_ocr_search=pass", harness)
         self.assertIn("simpleoffice_linux_appimage_raster_ocr_search=pass", harness)
+        self.assertIn("simpleoffice_linux_appimage_piper_first_start=pass", harness)
+        self.assertIn("simpleoffice_linux_appimage_piper_german_wav=pass", harness)
+        self.assertIn("simpleoffice_linux_appimage_piper_after_exit=pass", harness)
 
 
     @unittest.skipUnless(all(shutil.which(tool) for tool in ("pdftoppm", "pdftotext", "tesseract")),
@@ -93,6 +96,7 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
             self.assertIn(workspace.name, command)
             self.assertIn("--appimage", command)
             self.assertIn("--ocr", command)
+            self.assertIn("--piper", command)
             events.append("bus-exited")
             raise subprocess.CalledProcessError(7, command)
         workspace.cleanup.side_effect = lambda: events.append("cleanup")
@@ -100,7 +104,7 @@ class LinuxStartupDiagnosisTests(unittest.TestCase):
             self.smoke.subprocess, "run", side_effect=run
         ):
             with self.assertRaises(subprocess.CalledProcessError):
-                self.smoke.run_isolated_session(Path("/synthetic/SimpleOffice4Me-Linux-x86_64.AppImage"), appimage=True, ocr=True)
+                self.smoke.run_isolated_session(Path("/synthetic/SimpleOffice4Me-Linux-x86_64.AppImage"), appimage=True, ocr=True, piper=True)
         self.assertEqual(events, ["bus-exited", "cleanup"])
 
     def test_cleanup_retries_only_bounded_directory_not_empty(self):
