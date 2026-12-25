@@ -179,10 +179,17 @@ jobs:
           sudo apt-get "${apt_scope[@]}" install -y --no-install-recommends dbus-x11 xvfb xauth xdotool thunar poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu fonts-liberation
           # Use the same pinned client as the browser tests; Electron supplies the browser.
           python -m pip install "playwright==1.65.3"
+          SIMPLEOFFICE_TEST_REAL_DBUS=1 python - <<'PYTEST'
+          import unittest
+          name = "tests.test_linux_startup_diagnosis.LinuxStartupDiagnosisTests.test_real_private_bus_child_and_workspace_cleanup"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required private-bus cleanup acceptance did not pass")
+          PYTEST
           mapfile -t binaries < <(find desktop/electron/dist/linux-unpacked -maxdepth 1 -type f -executable \
             \( -iname simpleoffice4me -o -iname simpleoffice4me-desktop \) -print)
           test "${#binaries[@]}" -eq 1
-          dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py "${binaries[0]}"
+          xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py "${binaries[0]}"
       - name: Smoke-test packaged Windows Electron runtime
         if: matrix.artifact == 'windows'
         timeout-minutes: 5
@@ -293,7 +300,7 @@ jobs:
           set -euo pipefail
           appimage="artifacts/linux/SimpleOffice4Me-Linux-x86_64.AppImage"
           sha256sum --check "$appimage.sha256"
-          dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage --ocr "$appimage"
+          xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py --appimage --ocr "$appimage"
           sha256sum --check "$appimage.sha256"
       - name: Upload installable Linux AppImage
         if: matrix.artifact == 'linux'
