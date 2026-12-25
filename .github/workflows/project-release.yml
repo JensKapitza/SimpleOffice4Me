@@ -156,6 +156,12 @@ jobs:
           python -m tools.verify_project_release_apk --root release-downloads \
             --run-id "$ANDROID_RELEASE_RUN_ID" --apksigner "$SDK_TOOLS" --aapt "$AAPT" \
             --fingerprint "$SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256"
+          signed_dir="release-downloads/run-$ANDROID_RELEASE_RUN_ID/simpleoffice4me-android-release-signed"
+          mapfile -d '' -t apk < <(find "$signed_dir" -maxdepth 1 -type f -name '*.apk' -print0)
+          [[ "${#apk[@]}" == 1 ]]
+          "$AAPT" dump permissions "${apk[0]}" > "$RUNNER_TEMP/stable-android-permissions.txt"
+          bash tools/android_signed_media_evidence.sh verify "${apk[0]}" "$signed_dir" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/stable-android-permissions.txt"
+          test -s "$signed_dir/SimpleOffice4Me-Android-native-media.cdx.json"
 
       - name: Generate release SBOM
         run: |
