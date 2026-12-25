@@ -59,3 +59,10 @@ recipe files also matched #1709's current checkout byte-for-byte. This checks
 real archive structure and source/notice relationships, **not** the production
 APK identity or signer, complete licensing compliance, or the final signed
 receipt path; those remain the scope of the new PR rehearsal and release gates.
+
+The two staged Piper ELF libraries retain their exact bytes through Gradle
+packaging, just like the staged FFmpeg executables. The scoped
+`keepDebugSymbols` setting prevents a second strip of only these two files; it
+does not enable a debuggable APK or relax the release payload comparison.
+The emulator rehearsal must pass the production evidence gate after all
+three offline media checks.

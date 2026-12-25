@@ -117,6 +117,17 @@ bash() {
                     self.assertEqual(hashlib.sha256(data).hexdigest() + "  " + copy.name + "\n",
                                      Path(str(copy) + ".sha256").read_text())
 
+    def test_staged_piper_libraries_are_not_rewritten_by_gradle(self):
+        gradle = Path("android/apk/app/piper-native.gradle").read_text()
+        staged = gradle.split("if (piperStageDirectory) {", 1)[1].split(
+            "if (project.findProperty", 1)[0]
+        self.assertIn("android.packaging.jniLibs.keepDebugSymbols += "
+                      "['**/libsimpleoffice_piper.so', '**/libonnxruntime.so']", staged)
+        self.assertNotIn("keepDebugSymbols += ['**/*.so']", staged)
+        evidence = Path("tools/android_signed_media_evidence.sh").read_text()
+        self.assertIn('tools.check_android_piper_apk "$apk" '
+                      '"${SIMPLEOFFICE_ANDROID_PIPER_STAGE:?}" --release-inventory', evidence)
+
     def test_manual_sms_variant_still_separate_and_no_new_release_trigger(self):
         self.assertIn("SIMPLEOFFICE_ANDROID_DEVICE_SMS == '1' && 'simpleoffice4me-android-release-signed-sms-import'", SIGNED)
         self.assertIn("if: env.SIMPLEOFFICE_ANDROID_DEVICE_SMS == '0'", SIGNED)
