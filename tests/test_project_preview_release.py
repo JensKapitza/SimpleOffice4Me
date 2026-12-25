@@ -141,10 +141,22 @@ gh() {
   [[ "$1 $2" == "run download" && "$6" == "--dir" ]]
   mkdir -p "$7"
   command cp -- "$FIXTURE" "$FIXTURE.sha256" "$7/"
+  for source in SimpleOffice4Me-Android-FFmpeg-source.tar SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS \
+                SimpleOffice4Me-Android-Piper-source.tar.gz SimpleOffice4Me-Android-Piper-source.json \
+                SimpleOffice4Me-Android-native-media.cdx.json; do
+    printf 'synthetic %s' "$source" > "$7/$source"
+  done
+}
+bash() {
+  [[ "$1" == tools/android_signed_media_evidence.sh && "$2" == verify ]]
+  [[ "$3" == "$4/"* && -s "$3" && -d "$5" && -s "$6" ]]
+  [[ "$CASE" != "source failure" ]]
+  printf verified > "$RUNNER_TEMP/source-verification"
 }
 cp() {
   command cp "$@"
-  if [[ "$CASE" == "changed copy" ]]; then
+  if [[ "$CASE" == "changed copy" || ( "$CASE" == "changed source copy" && "${@: -1}" == *source.tar ) ||
+        ( "$CASE" == "changed sbom copy" && "${@: -1}" == *native-media.cdx.json ) ]]; then
     printf changed > "${@: -1}"
   fi
 }
@@ -153,7 +165,7 @@ cp() {
         digest = hashlib.sha256(fixture_bytes).hexdigest()
         name = "SimpleOffice4Me-Android-arm64-RELEASE-20261216-42.apk"
         repo = str(Path.cwd())
-        for case in ("unchanged", "changed staging", "changed copy"):
+        for case in ("unchanged", "changed staging", "changed copy", "source failure", "changed source copy", "changed sbom copy"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
                 (root / "release-files").mkdir()
@@ -173,14 +185,15 @@ cp() {
                     'case "$2" in\n'
                     "badging) printf \"%s\\n\" \"package: name='de.simpleoffice4me.android' versionCode='25390020'\" "
                     "\"native-code: 'arm64-v8a'\" ;;\n"
-                    'permissions) if [ "$CASE" = "changed staging" ]; then printf changed > "$3"; fi ;;\n'
+                    'permissions) if [ "$CASE" = "changed staging" ]; then printf changed > "$3"; fi; printf "synthetic ordinary permissions\\n" ;;\n'
                     "*) exit 1 ;; esac\n")
                 signer.chmod(0o700)
                 aapt.chmod(0o700)
                 env = {**os.environ, "PYTHONPATH": repo, "PATH": str(Path(sys.executable).parent)
                        + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture), "CASE": case,
                        "GITHUB_RUN_ID": "42", "GITHUB_SHA": "e" * 40, "GITHUB_ENV": str(root / "env"),
-                       "ANDROID_HOME": str(root / "sdk"), "SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256": "a" * 64}
+                       "ANDROID_HOME": str(root / "sdk"), "SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256": "a" * 64,
+                       "GITHUB_WORKSPACE": repo, "RUNNER_TEMP": str(root)}
                 result = subprocess.run(["bash", "-c", prologue + shell], cwd=root, env=env,
                                         capture_output=True, timeout=10)
                 if case == "unchanged":
@@ -188,8 +201,15 @@ cp() {
                     descriptor = json.loads((root / "release-files/Android-Preview.json").read_text())
                     self.assertEqual(digest, descriptor["sha256"])
                     self.assertEqual(fixture_bytes, (root / "release-files" / name).read_bytes())
+                    self.assertTrue((root / "source-verification").exists())
+                    sources = list((root / "release-files").glob("SimpleOffice4Me-Android-*-source.*"))
+                    self.assertEqual(4, len(sources))
+                    for source in sources:
+                        self.assertEqual("synthetic " + source.name, source.read_text())
                 else:
                     self.assertNotEqual(0, result.returncode, result.stdout)
+                    if case in {"changed staging", "changed copy", "source failure"}:
+                        self.assertFalse((root / "source-verification").exists())
                     if case == "changed staging":
                         self.assertFalse((root / "release-files" / name).exists())
                         self.assertEqual(b"", (root / "release-files/Android-Preview.json").read_bytes())

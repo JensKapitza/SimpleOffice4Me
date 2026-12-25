@@ -154,6 +154,16 @@ jobs:
           apk_digest="$(jq -er '.sha256 | strings' "$metadata")"
           [[ "$apk_digest" =~ ^[0-9a-f]{64}$ ]]
           (cd release-files && printf '%s  %s\n' "$apk_digest" "$apk_name" | sha256sum --strict --check)
+          signed_dir="staged/android/run-$GITHUB_RUN_ID/$artifact"
+          "$(dirname "$APKSIGNER")/aapt" dump permissions "$signed_dir/$apk_name" > "$RUNNER_TEMP/preview-android-permissions.txt"
+          bash tools/android_signed_media_evidence.sh verify "$signed_dir/$apk_name" "$signed_dir" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/preview-android-permissions.txt"
+          for source in SimpleOffice4Me-Android-FFmpeg-source.tar SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS \
+                        SimpleOffice4Me-Android-Piper-source.tar.gz SimpleOffice4Me-Android-Piper-source.json \
+                        SimpleOffice4Me-Android-native-media.cdx.json; do
+            [[ ! -e "release-files/$source" && ! -L "release-files/$source" ]]
+            cp -- "$signed_dir/$source" "release-files/$source"
+            cmp --silent "$signed_dir/$source" "release-files/$source"
+          done
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -179,6 +189,8 @@ jobs:
               --input-version v1_6 --fail-on-errors
             cp "artifacts/sbom.cdx.$kind" "release-files/SimpleOffice4Me-Preview-sbom.cdx.$kind"
           done
+          "$validator" validate --input-file release-files/SimpleOffice4Me-Android-native-media.cdx.json \
+            --input-format json --input-version v1_6 --fail-on-errors
 
       - name: Record the immutable container digest and file checksums
         shell: bash
@@ -252,6 +264,11 @@ jobs:
           tag="preview-${GITHUB_SHA:0:12}"
           cd prepared/release-files
           test -s Android-Preview.json
+          for source in SimpleOffice4Me-Android-FFmpeg-source.tar SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS \
+                        SimpleOffice4Me-Android-Piper-source.tar.gz SimpleOffice4Me-Android-Piper-source.json \
+                        SimpleOffice4Me-Android-native-media.cdx.json; do
+            test -s "$source"
+          done
           sha256sum --strict --check SHA256SUMS
           target="$(gh api --paginate --slurp "repos/$GH_REPO/releases" |
             jq -r --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | length')"

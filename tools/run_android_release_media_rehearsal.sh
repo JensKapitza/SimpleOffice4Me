@@ -126,6 +126,23 @@ printf 'Ephemeral release rehearsal APK SHA-256 before install: %s\n' "$digest"
 bash tools/run_android_piper_acceptance.sh "$apk" "$stage/test-piper.apk" "$stage/test-ffmpeg.apk" "$stage/test-pdf.apk"
 read -r checked _ < <(sha256sum -- "$apk")
 [[ "$checked" == "$digest" ]]
+
+# Exercise the exact production evidence contract with this already tested,
+# locally signed, non-public PR APK and actual source archives. Never upload
+# these private rehearsal files; the outer trap removes the entire directory.
+evidence_dir="$stage/release-evidence"
+mkdir -- "$evidence_dir"
+evidence_apk="$evidence_dir/SimpleOffice4Me-Android-arm64-RELEASE-$(date -u +%Y%m%d)-${GITHUB_RUN_ID:?}.apk"
+cp -- "$apk" "$evidence_apk"
+cmp --silent "$apk" "$evidence_apk"
+printf '%s  %s\n' "$digest" "${evidence_apk##*/}" > "$evidence_apk.sha256"
+SIMPLEOFFICE_ANDROID_DEVICE_SMS=0 SIMPLEOFFICE_ANDROID_FFMPEG_SOURCE="$ffmpeg_source" \
+    bash tools/android_signed_media_evidence.sh stage "$evidence_apk" "$evidence_dir" "$root" "$stage/permissions.txt"
+bash tools/android_signed_media_evidence.sh verify "$evidence_apk" "$evidence_dir" "$root" "$stage/permissions.txt"
+cmp --silent "$apk" "$evidence_apk"
+[[ "$(sha256sum -- "$apk" | cut -d' ' -f1)" == "$digest" ]]
+printf 'Android native-media source and SBOM evidence: verified on disposable APK\n'
+
 printf '%s\n' \
     'Ephemeral ARM64 release-variant media rehearsal, no APK or key uploaded.' \
     "Checkout: $(git rev-parse HEAD)" "APK SHA-256: $digest" "Test signer SHA-256: $certificate" \
