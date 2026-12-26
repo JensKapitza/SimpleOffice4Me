@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import json
+import math
 import os
 from pathlib import Path
 import re
 import secrets
+import stat
 import time
 import base64
 from typing import Iterable
 
 
 MAX_PROFILE_BYTES = 64 * 1024
+MAX_DRAFT_RECORD_BYTES = MAX_PROFILE_BYTES * 6 + 4096
 MAX_PROFILE_LINES = 512
 MAX_LINE_LENGTH = 4096
 DRAFT_TTL_SECONDS = 15 * 60
@@ -26,6 +29,10 @@ HOOK_KEYS = {"preup", "postup", "predown", "postdown"}
 SUPPORTED_KEYS = {
     "interface": {key.casefold() for key in (*EDITABLE_INTERFACE, "PrivateKey")},
     "peer": {key.casefold() for key in (*EDITABLE_PEER, "PresharedKey")},
+}
+CANONICAL_EDITABLE = {
+    "interface": {key.casefold(): key for key in EDITABLE_INTERFACE},
+    "peer": {key.casefold(): key for key in EDITABLE_PEER},
 }
 _KEY = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 _DRAFT_ID = re.compile(r"^[0-9a-f]{32}$")
@@ -54,6 +61,9 @@ def parse_profile(payload: bytes) -> ParsedProfile:
         text = payload.decode("utf-8-sig", errors="strict")
     except UnicodeDecodeError as exc:
         raise ProfileError("Profile must be UTF-8 text") from exc
+    if any((ord(char) < 32 and char not in "\r\n\t") or ord(char) == 127
+           or char in "\x85\u2028\u2029" for char in text):
+        raise ProfileError("Profile contains invalid control characters")
     lines = text.splitlines()
     if len(lines) > MAX_PROFILE_LINES or any(len(line) > MAX_LINE_LENGTH for line in lines):
         raise ProfileError("Profile has too many or too long lines")
@@ -98,6 +108,8 @@ def parse_profile(payload: bytes) -> ParsedProfile:
             raise ProfileError(f"Duplicate setting on line {number}")
         seen.add(marker)
         if normalized in SECRET_KEYS:
+            if normalized not in SUPPORTED_KEYS[section]:
+                raise ProfileError(f"Invalid secret setting on line {number}")
             _validate_wireguard_key(value, key)
             hidden.append(f"{section.title()} · {key}")
             continue
@@ -108,7 +120,7 @@ def parse_profile(payload: bytes) -> ParsedProfile:
         if normalized not in SUPPORTED_KEYS[section]:
             unsupported.append(f"{section.title()} · {key}")
             continue
-        target[key] = value
+        target[CANONICAL_EDITABLE[section][normalized]] = value
 
     if not has_interface or not any(key.casefold() == "privatekey" for key in _section_keys(lines, "interface")):
         raise ProfileError("Interface section with a PrivateKey is required")
@@ -206,14 +218,18 @@ def update_profile(parsed: ParsedProfile, interface: dict[str, str], peers: list
     encoded = output.encode("utf-8")
     if len(encoded) > MAX_PROFILE_BYTES:
         raise ProfileError("Edited profile exceeds the size limit")
+    parse_profile(encoded)
     return encoded
 
 
 def _validate_value(key: str, raw: object) -> str:
-    value = str(raw or "").strip()
+    raw_text = str(raw or "")
+    if any(ord(char) < 32 or ord(char) == 127 or char in "\x85\u2028\u2029" for char in raw_text):
+        raise ProfileError(f"Invalid value for {key}")
+    value = raw_text.strip()
     if not value:
         return ""
-    if len(value) > 1024 or any(char in value for char in "\r\n\x00"):
+    if len(value) > 1024:
         raise ProfileError(f"Invalid value for {key}")
     if key in {"Address", "AllowedIPs"}:
         import ipaddress
@@ -286,9 +302,9 @@ class DraftStore:
 
     def _prepare(self) -> None:
         self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(self.directory, 0o700)
-        if self.directory.is_symlink():
+        if self.directory.is_symlink() or not self.directory.is_dir():
             raise ProfileError("Unsafe draft storage")
+        os.chmod(self.directory, 0o700)
         self._purge()
 
     def _existing_path(self, draft_id: str) -> Path:
@@ -303,13 +319,20 @@ class DraftStore:
 
     def _purge(self, maximum: int = MAX_DRAFTS) -> None:
         cutoff = self.clock() - DRAFT_TTL_SECONDS
-        files = sorted(self.directory.glob("*.json"), key=lambda path: path.stat().st_mtime, reverse=True)
-        for path in files:
+        entries = []
+        for path in self.directory.glob("*.json"):
             try:
-                if path.stat().st_mtime < cutoff or files.index(path) >= maximum:
-                    path.unlink()
+                info = path.lstat()
             except FileNotFoundError:
                 continue
+            if stat.S_ISREG(info.st_mode):
+                entries.append((info.st_mtime, path))
+        for index, (modified, path) in enumerate(sorted(entries, key=lambda row: row[0], reverse=True)):
+            if modified < cutoff or index >= maximum:
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
 
     def create(self, owner_id: int, payload: bytes) -> str:
         parse_profile(payload)
@@ -337,19 +360,58 @@ class DraftStore:
         return self._read_path(self._existing_path(draft_id), owner_id)
 
     def _read_path(self, path: Path, owner_id: int) -> bytes:
+        fd = None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            checked = path.lstat()
+            if not stat.S_ISREG(checked.st_mode) or checked.st_size > MAX_DRAFT_RECORD_BYTES:
+                raise ProfileError("Draft is unavailable")
+            flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                     | getattr(os, "O_BINARY", 0))
+            fd = os.open(path, flags)
+            opened = os.fstat(fd)
+            if (not stat.S_ISREG(opened.st_mode) or (checked.st_dev, checked.st_ino) != (opened.st_dev, opened.st_ino)
+                    or opened.st_size > MAX_DRAFT_RECORD_BYTES):
+                raise ProfileError("Draft is unavailable")
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                raw = stream.read(MAX_DRAFT_RECORD_BYTES + 1)
+            after = os.fstat(fd)
+            current = path.lstat()
+            if (len(raw) > MAX_DRAFT_RECORD_BYTES or len(raw) != opened.st_size
+                    or not stat.S_ISREG(current.st_mode)
+                    or (current.st_dev, current.st_ino) != (opened.st_dev, opened.st_ino)
+                    or (after.st_size, after.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns)
+                    or (current.st_size, current.st_mtime_ns) != (opened.st_size, opened.st_mtime_ns)):
+                raise ProfileError("Draft is unavailable")
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict) or type(data.get("owner")) is not int or data["owner"] != int(owner_id):
+                raise ProfileError("Draft is unavailable")
+            created = data.get("created")
+            if type(created) not in (int, float):
+                raise ProfileError("Draft is unavailable")
+            age = self.clock() - created
+            if not math.isfinite(age) or not 0 <= age < DRAFT_TTL_SECONDS:
+                raise ProfileError("Draft is unavailable")
+            payload = data.get("payload")
+            if not isinstance(payload, str):
+                raise ProfileError("Draft is unavailable")
+            encoded = payload.encode("utf-8")
+            if len(encoded) > MAX_PROFILE_BYTES:
+                raise ProfileError("Draft is unavailable")
+            return encoded
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError) as exc:
             raise ProfileError("Draft is unavailable") from exc
-        if data.get("owner") != int(owner_id) or self.clock() - float(data.get("created", 0)) > DRAFT_TTL_SECONDS:
-            raise ProfileError("Draft is unavailable")
-        payload = data.get("payload")
-        if not isinstance(payload, str):
-            raise ProfileError("Draft is unavailable")
-        return payload.encode("utf-8")
+        finally:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError as exc:
+                    raise ProfileError("Draft is unavailable") from exc
 
     def delete(self, draft_id: str, owner_id: int) -> None:
         self._prepare()
         path = self._existing_path(draft_id)
         self._read_path(path, owner_id)
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink()
+        except FileNotFoundError as exc:
+            raise ProfileError("Draft is unavailable") from exc

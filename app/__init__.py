@@ -610,13 +610,25 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
-    if request.method == "POST" and request.endpoint == "wireguard_profiles_admin.preview":
-        # Bound multipart parsing before CSRF middleware reads request.form.
-        limit = 64 * 1024 + 128 * 1024
-        existing = request.max_content_length
-        request.max_content_length = min(existing, limit) if existing is not None else limit
-        request.max_form_parts = min(request.max_form_parts or 3, 3)
-        request.max_form_memory_size = min(request.max_form_memory_size or 64 * 1024, 64 * 1024)
+    wireguard_profiles_admin.limit_request()
+    if request.method == "POST" and request.endpoint == "reader.open_book":
+        if request.mimetype != "application/x-www-form-urlencoded":
+            abort(415)
+        if not request.content_length or request.content_length > 4096:
+            abort(413)
+        prior = request.max_content_length
+        request.max_content_length = min(prior, 4096) if prior is not None else 4096
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.source_profiles_view":
+        if request.mimetype != "application/x-www-form-urlencoded":
+            abort(415)
+        if request.content_length is None or request.content_length > 4096:
+            abort(413)
+        prior = request.max_content_length
+        request.max_content_length = min(prior, 4096) if prior is not None else 4096
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.amazon_purchase_preview":
+        from .finance_amazon_preview import limit_amazon_preview_request
+
+        limit_amazon_preview_request()
     if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_sample":
         from .finance_scan_sample import limit_scan_sample_request
 
@@ -899,7 +911,14 @@ def add_header(response):
         request.endpoint == "documents.access_navigation_proof"
         and getattr(g, "hand_nav_camera_ready", False) is True
     )
-    camera_policy = "camera=(self)" if request.endpoint in CAMERA_SCANNER_ENDPOINTS or hand_nav_camera else "camera=()"
+    finance_scan_camera = (
+        request.endpoint == "contact_audit.euer.finance.statement_scan_sample"
+        and response.status_code == 200 and getattr(g, "finance_scan_camera_ready", False) is True
+    )
+    camera_policy = (
+        "camera=(self)" if request.endpoint in CAMERA_SCANNER_ENDPOINTS or hand_nav_camera or finance_scan_camera
+        else "camera=()"
+    )
     display_policy = "display-capture=(self)" if request.blueprint == "screen" else "display-capture=()"
     syllable_mic = request.endpoint == "kids_learning.syllables" and response.status_code == 200
     microphone_policy = "microphone=(self)" if syllable_mic or request.endpoint in {

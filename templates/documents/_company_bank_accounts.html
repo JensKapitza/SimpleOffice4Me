@@ -20,7 +20,7 @@
           <td><input class="form-control form-control-sm font-monospace" name="bank_account_bic" value="{{ row.bic }}" maxlength="11"></td>
           <td><input class="form-control form-control-sm" name="bank_account_bank" value="{{ row.bank }}" maxlength="160"></td>
           <td><input class="form-control form-control-sm text-uppercase" name="bank_account_currency" value="{{ row.currency|default('EUR') }}" maxlength="3"></td>
-          <td><button type="button" class="btn btn-sm btn-outline-danger" data-remove-bank-account aria-label="Bankkonto entfernen"><i class="fa-regular fa-trash-can"></i></button></td>
+          <td><button type="button" class="btn btn-sm btn-outline-danger" data-remove-bank-account>{{ 'Remove bank account' if g.language == 'en' else 'Bankkonto entfernen' }}</button></td>
         </tr>
         {% endfor %}
       </tbody>
@@ -36,7 +36,7 @@
       <td><input class="form-control form-control-sm font-monospace" name="bank_account_bic" value="" maxlength="11"></td>
       <td><input class="form-control form-control-sm" name="bank_account_bank" value="" maxlength="160"></td>
       <td><input class="form-control form-control-sm text-uppercase" name="bank_account_currency" value="EUR" maxlength="3"></td>
-      <td><button type="button" class="btn btn-sm btn-outline-danger" data-remove-bank-account aria-label="Bankkonto entfernen"><i class="fa-regular fa-trash-can"></i></button></td>
+      <td><button type="button" class="btn btn-sm btn-outline-danger" data-remove-bank-account>{{ 'Remove bank account' if g.language == 'en' else 'Bankkonto entfernen' }}</button></td>
     </tr>
   </template>
 </div>

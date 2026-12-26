@@ -6,6 +6,7 @@
   <a href="{{ url_for('mini_services_admin.index') }}">{{ 'Back to Mini Services' if en else 'Zurück zu Mini Services' }}</a>
   <h1 class="h2 mt-3">{{ 'WireGuard profile editor' if en else 'WireGuard-Profil bearbeiten' }}</h1>
   <p>{{ 'Inspect and edit a client profile, then download a new file. Nothing is installed or activated.' if en else 'Prüfe und bearbeite ein Clientprofil und lade anschließend eine neue Datei herunter. Es wird nichts installiert oder aktiviert.' }}</p>
+  <p class="small text-body-secondary" id="wireguard-runtime-limits">{{ 'This is a profile editor, not a tunnel start. The separate Linux container runtime accepts only one IPv4 split-tunnel peer; DNS, MTU, Table, IPv6, multiple peers and default routes are not supported there. These values are not automatically removed from an export.' if en else 'Dies ist ein Profileditor, kein Tunnelstart. Die separate Linux-Container-Laufzeit unterstützt nur einen IPv4-Split-Tunnel-Peer; DNS, MTU, Table, IPv6, mehrere Peers und Default-Routen werden dort nicht unterstützt. Diese Werte werden beim Export nicht automatisch entfernt.' }}</p>
   {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
   {% if not profile %}
   <section class="card" aria-labelledby="wireguard-upload-title">
@@ -59,7 +60,7 @@
             <input class="form-control" id="peer-{{ peer_index }}-{{ field }}" name="peer_{{ peer_index }}_{{ field }}" value="{{ values.peers[peer_index].get(field, '') }}" autocomplete="off" spellcheck="false">
           </div>
           {% endfor %}
-          <p class="small text-secondary mb-0">PresharedKey: {{ 'stored, hidden and preserved' if en else 'gespeichert, verborgen und wird erhalten' }}</p>
+          <p class="small text-secondary mb-0">PresharedKey: {{ 'if present in the original, hidden and preserved' if en else 'wenn im Original vorhanden, verborgen und erhalten' }}</p>
         </div>
       </section>
       {% endfor %}
@@ -70,6 +71,7 @@
       {% endif %}
       {% if not profile.hooks %}<button class="btn btn-primary" type="submit">{{ 'Download new profile' if en else 'Neue Profildatei herunterladen' }}</button>{% else %}<button class="btn btn-primary" type="button" disabled>{{ 'Export blocked by command hooks' if en else 'Export durch Befehlshooks gesperrt' }}</button>{% endif %}
     </form>
+    <p class="mt-3"><a id="wireguard-other-profile" href="{{ url_for('wireguard_profiles_admin.index') }}">{{ 'Choose another profile' if en else 'Anderes Profil auswählen' }}</a></p>
   {% endif %}
 </main>
 {% endblock %}

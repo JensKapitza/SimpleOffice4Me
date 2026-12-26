@@ -180,7 +180,9 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
         from .document_search_excerpt import current_text_excerpt, excerpt_pattern
         from .search_query import compile_query
 
-        pattern = excerpt_pattern(compile_query(query).excerpt_terms) if include_excerpt else None
+        terms = compile_query(query).excerpt_terms if include_excerpt else ()
+        pattern = excerpt_pattern(terms)
+        literal = len(terms) == 1 and not any(terms[0][1:])
         self.initialize()
         results: list[dict[str, Any]] = []
         last_returned_rowid: int | None = None
@@ -205,6 +207,11 @@ class DocumentStore(_DocumentStorePart1, _DocumentStorePart2, _DocumentStorePart
                         metadata, pattern, image=self._is_image_name(Path(path)),
                         image_ocr_current=self._current_image_ocr(metadata),
                     )
+                    phrase = (item["excerpt"] or {}).get("match", "")
+                    if literal and 2 <= len(phrase) <= 120 and Path(path).suffix.casefold() == ".pdf":
+                        from .reading_store import reader_version
+
+                        item["reader_version"] = reader_version(metadata)
                 results.append(item)
                 last_returned_rowid = rowid
         return {

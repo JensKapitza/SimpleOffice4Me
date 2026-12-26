@@ -19,3 +19,7 @@ The page does not manage profiles already installed by Linux `wg-quick`, Network
 ## Verification
 
 `tests.test_wireguard_profile` exercises parser validation, secret redaction, unknown-field preservation, hook blocking, draft ownership/permissions/expiry, CSRF, administrator authorization and export. The named Playwright test uploads and exports a synthetic profile at 390 px and 1280 px, checks that private material is absent from page text, and verifies edited values in the downloaded file. Tests use synthetic keys and configuration only.
+
+### Compatibility is not activation
+
+The editor can preserve settings that the separate Linux container runtime (#1823) deliberately does not support. A profile that is valid for export is not proof of compatibility with that runtime. It accepts a single IPv4 split-tunnel peer and explicit permitted TCP service ports; DNS, MTU, Table, IPv6, several peers, default routes and unknown directives are outside that initial runtime's profile contract. Command hooks are blocked from export and never executed. The endpoint must remain reachable outside the configured tunnel routes. No fields are silently stripped to make an export appear runnable. Client installation, actual connectivity/handshake and LAN DHCP or relay remain separately authorized and tested. The editor never activates a tunnel.

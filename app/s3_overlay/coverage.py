@@ -23,6 +23,7 @@ PERSISTENCE_COVERAGE = {
     "eur_store": "pending-provider:receipt data requires a dedicated finance role",
     "finance_store": "pending-provider:financial records require a dedicated finance role",
     "finance_schema": "excluded:finance table schema is internal implementation detail",
+    "finance_source_profiles": "excluded:account-owned finance source identities and private labels require owner-scoped authorization outside generic S3 projections",
     "form_store": "pending-provider:form records can contain arbitrary submitted personal data",
     "personnel": "pending-provider:employee schedules and absence notes are sensitive",
     "personnel_time_clock": "pending-provider:employee punch records are sensitive",

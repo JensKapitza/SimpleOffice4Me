@@ -1,12 +1,14 @@
 "use strict";
 
 const CACHE_PREFIX = "simpleoffice-shell-";
-const CACHE_NAME = `${CACHE_PREFIX}v4`;
+const CACHE_NAME = `${CACHE_PREFIX}v5`;
 const OFFLINE_URL = "/static/offline.html";
 const CLOCK_OFFLINE_URL = "/static/offline-clock.html";
+const PROJECT_CLOCK_OFFLINE_URL = "/static/offline-project-clock.html";
 const SHELL_ASSETS = [
   OFFLINE_URL,
   CLOCK_OFFLINE_URL,
+  PROJECT_CLOCK_OFFLINE_URL,
   "/static/css/app.css",
   "/static/css/quality-wins.css",
   "/static/js/theme.js",
@@ -63,6 +65,10 @@ async function networkFirstNavigation(event, url) {
       && url.searchParams.getAll("pwa").length === 1 && url.searchParams.get("pwa") === "clock";
     if (clock) {
       const fallback = await caches.match(CLOCK_OFFLINE_URL);
+      if (fallback) return fallback;
+    }
+    if (url.pathname === "/documents/projects/private-clock") {
+      const fallback = await caches.match(PROJECT_CLOCK_OFFLINE_URL);
       if (fallback) return fallback;
     }
     return await caches.match(OFFLINE_URL) || Response.error();

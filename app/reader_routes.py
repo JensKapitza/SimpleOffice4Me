@@ -48,7 +48,7 @@ def _keep_reader_html_private(response):
     """Exclude personalized book and shelf HTML from HTTP caches."""
     if request.endpoint in {"reader.shelf", "reader.open_book", "reader.pdf_isbn"} and response.mimetype == "text/html":
         response.headers["Cache-Control"] = "private, no-store"
-        if request.endpoint == "reader.pdf_isbn":
+        if request.endpoint == "reader.pdf_isbn" or (request.endpoint == "reader.open_book" and request.method == "POST"):
             response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
@@ -220,11 +220,29 @@ def shelf():
     )
 
 
-@bp.get("/<document_id>")
+def _search_handoff_phrase(document: dict[str, Any], kind: str) -> str:
+    """Accept an explicit, version-bound literal through the form body only."""
+    if kind != "pdf":
+        abort(404)
+    if (request.content_length is None or request.content_length > 4096
+            or request.mimetype != "application/x-www-form-urlencoded"
+            or set(request.form) != {"_csrf_token", "phrase", "document_version"}
+            or any(len(request.form.getlist(key)) != 1 for key in request.form)):
+        abort(400)
+    phrase = " ".join(request.form["phrase"].split())
+    if not 2 <= len(phrase) <= 120:
+        abort(400)
+    if request.form["document_version"] != reader_version(document):
+        abort(409)
+    return phrase
+
+
+@bp.route("/<document_id>", methods=("GET", "POST"))
 @login_required
 def open_book(document_id: str):
     _require_documents()
     document, kind = _book(document_id)
+    inspection_phrase = _search_handoff_phrase(document, kind) if request.method == "POST" else ""
     state = _reading().state(document_id, _actor())
     annotations = _reading().annotations(document_id, _actor())
     attributes = document.get("attributes", {}) if isinstance(document.get("attributes"), dict) else {}
@@ -307,7 +325,13 @@ def open_book(document_id: str):
         detected_updates["reader_detected_title"] = detected_title
     if detected_author and attributes.get("reader_detected_author") != detected_author:
         detected_updates["reader_detected_author"] = detected_author
-    if detected_updates:
+    if inspection_phrase:
+        # The source was parsed outside the visibility check; re-read before
+        # rendering a query or allowing the client to look up its current text.
+        latest, latest_kind = _book(document_id)
+        if latest_kind != kind or reader_version(latest) != payload["version"]:
+            abort(409)
+    elif detected_updates:
         try:
             _documents().update_metadata(document_id, attributes=detected_updates, author=_actor())
         except (OSError, ValueError, PermissionError):
@@ -319,7 +343,8 @@ def open_book(document_id: str):
     )
     return render_template(
         "reader/book.html", document=document, book=payload, reader_state=state,
-        annotations=annotations, speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
+        annotations=annotations, inspection_phrase=inspection_phrase,
+        speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
         speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB, speech_native_pdf_ocr=android_pdf_ocr.configured(),
         pdf_isbn_available=not hasattr(sys, "getandroidapilevel"),
         pdf_highlight_available=not hasattr(sys, "getandroidapilevel"),
@@ -468,9 +493,11 @@ def find_pdf_text(document_id: str):
             raise ReadAloudError("document_changed", 409)
         hits = []
         has_text = False
+        all_pages_have_text = bool(pages)
         for number, page in enumerate(pages, start=start):
             text = " ".join(page.split())
             has_text = has_text or bool(text)
+            all_pages_have_text = all_pages_have_text and bool(text) and "\uFFFD" not in text
             match = pattern.search(text)
             if match:
                 left, right = max(0, match.start() - 70), min(len(text), match.end() + 70)
@@ -483,7 +510,8 @@ def find_pdf_text(document_id: str):
                 hits.append(hit)
         last = start + len(pages) - 1
         response = jsonify(hits=hits, first_page=start, last_page=last, total_pages=total,
-                           next_page=last + 1 if last < total else None, has_text=has_text)
+                           next_page=last + 1 if last < total else None, has_text=has_text,
+                           all_pages_have_text=all_pages_have_text)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
