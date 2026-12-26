@@ -34,6 +34,7 @@
       "renderer_recovery.js",
       "backend_shutdown.js",
       "backend_startup.js",
+      "display_capture.js",
       "lan_proxy.js",
       "preload.js",
       "reveal.js",
