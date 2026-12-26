@@ -26,6 +26,7 @@
         {% if item.receipt_label %}
           <span translate="no">{{ item.receipt_label.party }}</span>
           {% if item.receipt_label.number or item.receipt_label.date %} · <span translate="no">{{ item.receipt_label.number or item.receipt_label.date }}</span>{% endif %}
+          · <a href="{{ url_for('eur.receipt_document', receipt_id=item.receipt_label.receipt_id) }}">{{ 'Download original receipt' if g.language == 'en' else 'Originalbeleg herunterladen' }}</a>
         {% else %}
           {{ 'Receipt details unavailable' if g.language == 'en' else 'Belegdetails nicht verfügbar' }}
         {% endif %}

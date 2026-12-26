@@ -18,6 +18,34 @@ Vor Updates die bestehenden Sicherungsverfahren für das Dokumentenverzeichnis v
 Bei Schreib- oder Dateiberechtigungsfehlern müssen die Zugriffsrechte des ausführenden
 SimpleOffice-Benutzers geprüft werden.
 
+## Mehrere Auszüge in einer Datei
+
+Eine CAMT-/MT940-Datei kann mehrere Auszugsabschnitte enthalten, auch für dasselbe
+Konto. Der Original-Dateihash bleibt unverändert. Neue Import-Batches sind über
+lokales Konto, SHA-256 und den ausdrücklich gewählten, nullbasierten
+Auszugsindex eindeutig. Jeder Abschnitt wird separat bestätigt und kann ohne
+erneutes Buchen wiederholt aufgerufen werden. Bankreferenz-Deduplizierung und die
+Prüfhinweise für mögliche Dubletten bleiben wie bisher.
+
+Die Migration ergänzt den Index im bestehenden Schema, ersetzt den vorherigen
+Eindeutigkeitsschlüssel und belässt vorhandene Batches und Buchungs-IDs unverändert.
+Altimporte haben den expliziten Index `-1` (unbekannt). Bei exakt derselben
+Originaldatei darf ein alter Abschnitt nur dann als vorhanden gelten, wenn
+Format, Zeitraum, Zeilenzahl und Konto einen eindeutigen Abschnitt ergeben. Bei
+Mehrdeutigkeit wird nichts neu importiert; vorhandene Buchungen sind zuerst
+manuell zu prüfen. Auch ein eindeutig zuordenbarer Altbatch belegt nur, dass
+ein Importdatensatz vorhanden ist, nicht die Vollständigkeit seiner Buchungen.
+Dafür gibt es einen getrennten Hinweis ohne behauptete Anzahl bereits
+gespeicherter Zeilen. Eindeutige andere Abschnitte bleiben separat importierbar.
+Es gibt keine automatische Nachbuchung oder Rückstufung auf
+eine ältere Softwareversion. Vor dem Update die bestehende Datenbank sichern.
+
+Batch, Buchungen und Audit-Einträge eines neu bestätigten Abschnitts werden in
+einer SQLite-Transaktion gespeichert. Ein Fehler vor dem Abschluss rollt diesen
+Abschnitt zurück. Bereits abgeschlossene andere Abschnitte bleiben erhalten;
+nach einer Fehlermeldung bewusst erneut prüfen und auswählen. Historische
+unvollständige Altimporte werden damit nicht automatisch repariert.
+
 ## Bankumsatz-Abgleich
 
 Der Abgleich zeigt erklärbare, nicht bindende Vorschläge. Rechnungen erscheinen nur,
