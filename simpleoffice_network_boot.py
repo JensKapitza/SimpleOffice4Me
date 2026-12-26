@@ -266,6 +266,10 @@ def render_ipxe(profile_id: str, config_path: str | Path | None = None, *, reque
     if not selected or selected not in profiles: raise ValueError("Kein aktives Bootprofil ausgewählt")
     profile = profiles[selected]; base = settings["http_base_url"] or request_base.rstrip("/")
     if not base: raise ValueError("HTTP-Basis für Networkboot fehlt")
+    return _render_ipxe_profile(profile, base)
+
+
+def _render_ipxe_profile(profile: dict[str, Any], base: str) -> str:
     file_base = base + "/network-boot/files/"; lines = ["#!ipxe", f"# SimpleOffice4Me profile: {profile['label']}", "dhcp ||"]
     if profile["mode"] == "kernel":
         kernel = file_base + profile["kernel"]; args = profile["kernel_args"]
@@ -277,6 +281,111 @@ def render_ipxe(profile_id: str, config_path: str | Path | None = None, *, reque
     else:
         lines.append(f"chain {profile['chain_url']}")
     return "\n".join(lines) + "\n"
+
+
+BOOT_MENU_ARCHITECTURES = {
+    "bios": frozenset({0}),
+    "uefi-x64": frozenset({7, 9}),
+    "uefi-arm64": frozenset({11}),
+}
+
+
+def _menu_architectures(firmware: str) -> frozenset[int]:
+    if firmware not in BOOT_MENU_ARCHITECTURES:
+        raise ValueError("Unbekannte Netzwerkboot-Architektur")
+    return BOOT_MENU_ARCHITECTURES[firmware]
+
+
+def _menu_base(settings: dict[str, Any]) -> str:
+    base = settings["http_base_url"]
+    if not re.fullmatch(r"https?://(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._/-]*)?", base):
+        raise ValueError("Bitte eine feste HTTP(S)-Boot-Adresse ohne Sonderzeichen konfigurieren")
+    parsed = urlsplit(base)
+    if parsed.port == 0 or ".." in parsed.path.split("/"):
+        raise ValueError("Ungültige HTTP(S)-Boot-Adresse")
+    return base
+
+
+def _local_menu_profile(profile: dict[str, Any], arches: frozenset[int],
+                        config_path: str | Path | None) -> bool:
+    if not profile["enabled"] or arches.isdisjoint(profile["architectures"]):
+        return False
+    if profile["mode"] == "iso":
+        required = [profile["iso"]]
+    elif profile["mode"] == "kernel":
+        required = [value for value in (profile["kernel"], profile["initrd"]) if value]
+    else:
+        return False
+    try:
+        for relative in required:
+            safe_asset_path(relative, config_path)
+    except (ValueError, FileNotFoundError):
+        return False
+    return True
+
+
+def _menu_revision(profile: dict[str, Any], base: str) -> str:
+    """Bind the selection to this normalized profile and configured base, not file bytes."""
+    payload = json.dumps([profile, base], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def render_ipxe_menu(firmware: str, config_path: str | Path | None = None) -> str:
+    """List only active local profiles whose configured files currently exist."""
+    allowed_arches = _menu_architectures(firmware)
+    settings = load_boot_settings(config_path)
+    if not settings["enabled"]:
+        raise ValueError("Netzwerkboot ist deaktiviert")
+    base = _menu_base(settings)
+    rows = []
+    for profile in settings["profiles"]:
+        if not _local_menu_profile(profile, allowed_arches, config_path):
+            continue
+        label = " ".join(re.sub(r"[^A-Za-z0-9 ._()+/-]", " ", profile["label"]).split())
+        rows.append((profile["id"], label or profile["id"], _menu_revision(profile, base)))
+
+    lines = ["#!ipxe", ":boot_menu", "menu SimpleOffice - Netzwerkstart",
+             "item local Netzwerkstart verlassen"]
+    lines += [f"item profile{index} {label}" for index, (_, label, _) in enumerate(rows, 1)]
+    lines += ['choose --default local selected || goto local', 'goto ${selected} || goto local']
+    for index, (profile_id, _, revision) in enumerate(rows, 1):
+        choice = f"choice?profile={profile_id}&arch={firmware}&rev={revision}"
+        lines += [f":profile{index}", f"chain --autofree {choice} || goto refresh", "goto refresh"]
+    lines += [":refresh", f"chain --autofree --replace menu?arch={firmware} || goto local", ":local", "exit"]
+    return "\n".join(lines) + "\n"
+
+
+def render_ipxe_menu_choice(firmware: str, profile_id: str, revision: str,
+                            config_path: str | Path | None = None) -> str:
+    """Fail closed if a selected menu entry changed or vanished since rendering."""
+    allowed_arches = _menu_architectures(firmware)
+    if not PROFILE_ID.fullmatch(profile_id) or not re.fullmatch(r"[a-f0-9]{64}", revision):
+        raise ValueError("Ungültige Menüauswahl")
+    settings = load_boot_settings(config_path)
+    if not settings["enabled"]:
+        raise ValueError("Netzwerkboot ist deaktiviert")
+    base = _menu_base(settings)
+    for profile in settings["profiles"]:
+        if profile["id"] == profile_id and _local_menu_profile(profile, allowed_arches, config_path):
+            if revision == _menu_revision(profile, base):
+                return _render_ipxe_profile(profile, base)
+            break
+    raise ValueError("Menüauswahl nicht mehr verfügbar")
+
+
+def render_ipxe_usb_script(firmware: str, config_path: str | Path | None = None) -> str:
+    """Build only autoexec.ipxe, for an official iPXE USB boot image."""
+    _menu_architectures(firmware)
+    base = _menu_base(load_boot_settings(config_path))
+    return (
+        "#!ipxe\n"
+        "dhcp || goto failed\n"
+        f"chain --autofree --replace {base}/network-boot/menu?arch={firmware} || goto failed\n"
+        ":failed\n"
+        "echo SimpleOffice: Netzwerk oder Boot-Menue nicht erreichbar.\n"
+        "sleep 4\n"
+        "exit\n"
+    )
 
 
 def federation_manifest(config_path: str | Path | None = None) -> dict[str, Any]:

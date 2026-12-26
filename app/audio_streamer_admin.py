@@ -9,7 +9,8 @@ import time
 from flask import Blueprint, abort, current_app, g, jsonify, render_template, request
 
 from .access_control import audit, is_admin
-from .audio_output_discovery import WindowsFFplayUnavailable, discover_receiver_outputs, discover_microphone_inputs
+from .audio_output_discovery import (WindowsFFmpegUnavailable, WindowsFFplayUnavailable,
+                                     discover_receiver_outputs, discover_microphone_inputs)
 from .audio_streamer import WindowsReceiverOutputRequired, manager, receiver_sdp
 from .optional_local_setup import bundled_android_runtime
 from .auth import login_required
@@ -50,6 +51,8 @@ def _configuration_error(error=None):
 def _runtime_error(error=None):
     if isinstance(error, WindowsFFplayUnavailable):
         return jsonify(error=_tr("audio_streamer.error.windows_ffplay"), code="windows_ffplay_missing"), 503
+    if isinstance(error, WindowsFFmpegUnavailable):
+        return jsonify(error=_tr("audio_streamer.error.windows_ffmpeg"), code="windows_ffmpeg_missing"), 503
     return jsonify({"error": _tr("audio_streamer.error.unavailable")}), 503
 
 
@@ -75,8 +78,8 @@ def status():
 @admin_required
 def outputs():
     try:
-        result = discover_receiver_outputs()
-    except RuntimeError as exc:
+        result = discover_receiver_outputs(current_app.config.get("DOCUMENT_ROOT"))
+    except (RuntimeError, OSError) as exc:
         audit(
             "audio_output_discovery_failed",
             "audio_stream",
@@ -96,11 +99,14 @@ def outputs():
 @admin_required
 def inputs():
     try:
-        result = discover_microphone_inputs(request.args.get("backend", "auto"))
+        result = discover_microphone_inputs(request.args.get("backend", "auto"),
+                                            document_root=current_app.config.get("DOCUMENT_ROOT"))
     except ValueError:
         return jsonify(error=_tr("audio_streamer.error.backend")), 400
     except (RuntimeError, OSError) as exc:
         audit("audio_input_discovery_failed", "audio_stream", "inputs", outcome="failure", detail={"error_type": type(exc).__name__})
+        if isinstance(exc, WindowsFFmpegUnavailable):
+            return _runtime_error(exc)
         return jsonify(error=_tr("audio_streamer.error.no_inputs"), code="input_discovery_failed"), 503
     return jsonify({"inputs": result, "count": len(result), "state": "completed", "updated_at": time.time()})
 
@@ -121,7 +127,7 @@ def sender_start():
             outcome="failure",
             detail={"error_type": type(exc).__name__},
         )
-        return _runtime_error()
+        return _runtime_error(exc)
     audit("audio_stream_sender_started", "audio_stream", "sender")
     return jsonify(result), 202
 

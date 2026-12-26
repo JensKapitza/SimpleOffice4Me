@@ -66,6 +66,51 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
         for name in ("Desktop Editor", "Mobile Editor"):
             self.assertEqual(["Software"], [row["type"] for row in store.objects(name)])
 
+    def test_mobile_library_keeps_original_title_on_inventory_card(self):
+        if sync_playwright is None:
+            self.fail("Work inventory gate requires Playwright")
+        title = "Dokumente zur Zeit"
+        entry = ObjectStore(app.config["DOCUMENT_ROOT"]).create(
+            {"name": title, "type": "book", "location": "Shelf Alpha"}, "owner"
+        )
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with app_origin() as origin, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            try:
+                for language in ("de", "en"):
+                    with self.subTest(language=language):
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name)
+                        with browser.new_context(viewport={"width": 390, "height": 850}) as context:
+                            context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.goto(origin + "/library#books", wait_until="load")
+                            self.assertEqual(language, page.evaluate("window.SimpleOfficeI18n.language"))
+                            if language == "en":
+                                self.assertEqual("Documents", page.evaluate(
+                                    "window.SimpleOfficeTranslations['Dokumente']"
+                                ))
+                            target = f"/inventory/{entry['object_id']}"
+                            link = page.locator(f'a[href="{target}"]').filter(
+                                has_text=f"#{entry['display_id']}"
+                            )
+                            row = link.locator("xpath=ancestor::tr[1]")
+                            expect(row.locator("summary")).to_have_text(title)
+                            action = "select for label or export" if language == "en" else "für Etikett oder Export auswählen"
+                            choose = row.locator(f'input[type="checkbox"][name="object_id"][value="{entry["object_id"]}"]')
+                            expect(choose).to_be_visible()
+                            expect(choose).to_have_accessible_name(f"{title} {action}")
+                            choose.press("Space")
+                            expect(choose).to_be_checked()
+                            choose.press("Space")
+                            expect(choose).not_to_be_checked()
+                            link.press("Enter")
+                            expect(page).to_have_url(origin + target)
+                            expect(page.locator("main h1")).to_have_text(title)
+            finally:
+                browser.close()
+
     def test_library_reveals_exact_copies_in_the_filtered_table(self):
         if sync_playwright is None:
             self.fail("Work inventory gate requires Playwright")
@@ -283,46 +328,70 @@ class WorkInventoryBrowserTests(PublicHttpTestCase):
         if sync_playwright is None:
             self.fail("Work inventory gate requires Playwright")
         store = LibraryStore(app.config["DOCUMENT_ROOT"])
-        first = store.create_location("Regal Rot", "owner", code="SHARED-2026")
-        second = store.create_location("Regal Blau", "owner")
-        review = store.plan_location_code_change("SHARED-2026", "add", second["location_id"], "owner")
-        store.apply_location_code_change("SHARED-2026", "add", second["location_id"], "owner", expected=review["revision"])
         with app_origin() as origin, sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             try:
-                page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
-                page.goto(origin + "/auth/login")
-                username = page.locator('input[name="username"]')
-                username.fill("owner")
-                page.locator('input[name="password"]').fill("test-only-api-password")
-                with page.expect_navigation(wait_until="domcontentloaded"):
-                    page.locator("form").filter(has=username).locator('button[type="submit"]').click()
-                page.goto(origin + "/library?location=" + first["location_id"] + "#bulk-scan")
-                writes = []
-                page.on("request", lambda request: writes.append(request.url) if request.method == "POST" else None)
-                selected = page.locator("#bulk-location")
-                entry = page.locator("#location-scan-code")
-                group = page.locator("#bulk-location-choices")
-                expect(selected).to_have_value(first["location_id"])
-                entry.fill("SHARED-2026")
-                entry.press("Enter")
-                expect(group.get_by_role("button", name="Regal Rot")).to_be_visible()
-                expect(selected).to_have_value("")
-                group.get_by_role("button", name="Regal Blau").click()
-                expect(selected).to_have_value(second["location_id"])
-                expect(group).to_be_hidden()
-                for target in (first, second):
-                    proposal = store.plan_location_code_change("SHARED-2026", "deactivate", target["location_id"], "owner")
-                    store.apply_location_code_change("SHARED-2026", "deactivate", target["location_id"], "owner", expected=proposal["revision"])
-                entry.fill("")
-                entry.fill("SHARED-2026")
-                entry.press("Enter")
-                expect(page.locator("#bulk-status")).to_contain_text("Code ist inaktiv")
-                expect(selected).to_have_value("")
-                expect(group).to_be_hidden()
-                self.assertEqual([], writes)
+                for language, inactive in (
+                    ("de", "Dieser Code ist inaktiv. Bitte einen aktiven Lagerort wählen."),
+                    ("en", "This code is inactive. Please choose an active location."),
+                ):
+                    with self.subTest(language=language):
+                        self._check_shared_location_choice(browser, origin, store, language, inactive)
             finally:
                 browser.close()
+
+    def _check_shared_location_choice(self, browser, origin, store, language, inactive):
+        code = "SHARED-2026-" + language.upper()
+        first = store.create_location("Regal Rot " + language, "owner", code=code)
+        second = store.create_location("Regal Blau " + language, "owner")
+        review = store.plan_location_code_change(code, "add", second["location_id"], "owner")
+        store.apply_location_code_change(code, "add", second["location_id"], "owner", expected=review["revision"])
+        page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
+        try:
+            page.goto(origin + "/auth/login")
+            username = page.locator('input[name="username"]')
+            username.fill("owner")
+            page.locator('input[name="password"]').fill("test-only-api-password")
+            with page.expect_navigation(wait_until="domcontentloaded"):
+                page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+            page.goto(origin + "/auth/login")
+            switch = page.locator(f'form[action="/auth/language"] button[value="{language}"]')
+            if switch.is_enabled():
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    switch.click()
+            page.goto(origin + "/library?location=" + first["location_id"] + "#bulk-scan")
+            expect(page.locator("html")).to_have_attribute("lang", language)
+            writes = []
+            page.on("request", lambda request: writes.append(request.url) if request.method == "POST" else None)
+            selected = page.locator("#bulk-location")
+            entry = page.locator("#location-scan-code")
+            group = page.locator("#bulk-location-choices")
+            expect(selected).to_have_value(first["location_id"])
+            entry.fill(code)
+            with page.expect_response(lambda response: "/library/locations/resolve?" in response.url) as shared:
+                entry.press("Enter")
+            self.assertEqual("GET", shared.value.request.method)
+            self.assertEqual(409, shared.value.status)
+            expect(group.get_by_role("button", name=first["name"], exact=True)).to_be_visible()
+            expect(selected).to_have_value("")
+            group.get_by_role("button", name=second["name"], exact=True).click()
+            expect(selected).to_have_value(second["location_id"])
+            expect(group).to_be_hidden()
+            for target in (first, second):
+                proposal = store.plan_location_code_change(code, "deactivate", target["location_id"], "owner")
+                store.apply_location_code_change(code, "deactivate", target["location_id"], "owner", expected=proposal["revision"])
+            entry.fill("")
+            entry.fill(code)
+            with page.expect_response(lambda response: "/library/locations/resolve?" in response.url) as disabled:
+                entry.press("Enter")
+            self.assertEqual("GET", disabled.value.request.method)
+            self.assertEqual(409, disabled.value.status)
+            expect(page.locator("#bulk-status")).to_have_text(inactive)
+            expect(selected).to_have_value("")
+            expect(group).to_be_hidden()
+            self.assertEqual([], writes)
+        finally:
+            page.close()
 
     def _walk(self, browser, origin, width, name):
         page = browser.new_page(viewport={"width": width, "height": 900}, service_workers="block")

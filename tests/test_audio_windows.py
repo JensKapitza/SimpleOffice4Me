@@ -6,8 +6,9 @@ import shutil
 import unittest
 from unittest.mock import Mock, patch
 
-from app.audio_output_discovery import WindowsFFplayUnavailable, discover_microphone_inputs
-from app.audio_streamer import sender_command, receiver_playback_command, ReceiverSession, LiveAudioManager
+from app.audio_output_discovery import WindowsFFplayUnavailable, discover_microphone_inputs, discover_receiver_outputs
+from app.audio_streamer import (sender_command, receiver_playback_command, ReceiverSession, LiveAudioManager,
+                                WindowsReceiverOutputRequired)
 from app.audio_streamer_config import validate_settings, default_settings
 
 
@@ -26,10 +27,19 @@ class WindowsAudioTests(unittest.TestCase):
 
     def test_windows_player_rejects_named_devices_and_missing_binary(self):
         with patch("app.audio_streamer.platform.system", return_value="Windows"):
+            with self.assertRaises(WindowsReceiverOutputRequired):
+                receiver_playback_command("")
             with self.assertRaises(ValueError):
                 receiver_playback_command("speakers-123")
             with patch("app.audio_streamer.shutil.which", return_value=None), self.assertRaises(RuntimeError):
                 receiver_playback_command("default")
+
+    def test_receiver_output_discovery_uses_same_document_root_as_playback(self):
+        with patch("app.audio_output_discovery.platform.system", return_value="Windows"), patch(
+            "app.audio_output_discovery.resolve_command", return_value="ffplay.exe"
+        ) as resolve:
+            self.assertEqual("default", discover_receiver_outputs("/private/docs")[0]["id"])
+            resolve.assert_called_once_with("ffplay", "/private/docs")
 
     @unittest.skipUnless(shutil.which("ffplay"), "existing FFplay required")
     def test_real_ffplay_accepts_pcm_with_dummy_audio_driver(self):

@@ -1,0 +1,77 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('mini_services_admin.index') }}">{{ 'Back to Mini Services' if en else 'Zurück zu Mini Services' }}</a>
+  <h1 class="h2 mt-3">{{ 'WireGuard profile editor' if en else 'WireGuard-Profil bearbeiten' }}</h1>
+  <p>{{ 'Inspect and edit a client profile, then download a new file. Nothing is installed or activated.' if en else 'Prüfe und bearbeite ein Clientprofil und lade anschließend eine neue Datei herunter. Es wird nichts installiert oder aktiviert.' }}</p>
+  <p class="small text-body-secondary" id="wireguard-runtime-limits">{{ 'This is a profile editor, not a tunnel start. The separate Linux container runtime accepts only one IPv4 split-tunnel peer; DNS, MTU, Table, IPv6, multiple peers and default routes are not supported there. These values are not automatically removed from an export.' if en else 'Dies ist ein Profileditor, kein Tunnelstart. Die separate Linux-Container-Laufzeit unterstützt nur einen IPv4-Split-Tunnel-Peer; DNS, MTU, Table, IPv6, mehrere Peers und Default-Routen werden dort nicht unterstützt. Diese Werte werden beim Export nicht automatisch entfernt.' }}</p>
+  {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+  {% if not profile %}
+  <section class="card" aria-labelledby="wireguard-upload-title">
+    <div class="card-body">
+      <h2 class="h5" id="wireguard-upload-title">{{ 'Choose a profile' if en else 'Profil auswählen' }}</h2>
+      <form method="post" enctype="multipart/form-data" action="{{ url_for('wireguard_profiles_admin.preview') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <label class="form-label" for="wireguard-profile">{{ 'WireGuard .conf file (max 64 KiB)' if en else 'WireGuard-.conf-Datei (maximal 64 KiB)' }}</label>
+        <input class="form-control" id="wireguard-profile" name="profile" type="file" accept=".conf,text/plain" required>
+        <button class="btn btn-primary mt-3" type="submit">{{ 'Review profile' if en else 'Profil prüfen' }}</button>
+      </form>
+    </div>
+  </section>
+  {% else %}
+    <div class="alert alert-info" role="status" aria-live="polite">
+      {{ 'Private keys and unknown values are kept on the server for this temporary draft and are not rendered in this page.' if en else 'Private Schlüssel und unbekannte Werte bleiben nur im temporären Serverentwurf und werden nicht auf dieser Seite ausgegeben.' }}
+      {{ 'The draft expires after 15 minutes.' if en else 'Der Entwurf läuft nach 15 Minuten ab.' }}
+    </div>
+    <section class="card mb-3" aria-labelledby="wireguard-summary-title">
+      <div class="card-body">
+        <h2 class="h5" id="wireguard-summary-title">{{ 'Profile checks' if en else 'Profilprüfung' }}</h2>
+        <p>{{ profile.peers|length }} {{ 'peer(s)' if en else 'Peer(s)' }} · {{ profile.hidden_secrets|length }} {{ 'hidden key(s)' if en else 'verborgene Schlüssel' }}</p>
+        {% if profile.hidden_secrets %}<p>{{ 'Hidden fields:' if en else 'Verborgene Felder:' }} {{ profile.hidden_secrets|join(', ') }}</p>{% endif %}
+        {% if profile.unsupported %}<p class="mb-1">{{ 'Preserved unsupported fields (names only):' if en else 'Unverändert erhaltene, nicht unterstützte Felder (nur Namen):' }} {{ profile.unsupported|join(', ') }}</p>{% endif %}
+        {% if profile.hooks %}<p class="alert alert-warning mb-0">{{ 'Command hooks are present. They are never run and export is disabled until removed from the source profile.' if en else 'Das Profil enthält Befehlshooks. Sie werden nie ausgeführt; der Export ist gesperrt, bis sie außerhalb dieses Editors aus dem Profil entfernt wurden.' }} {{ profile.hooks|join(', ') }}</p>{% endif %}
+      </div>
+    </section>
+    <form method="post" action="{{ url_for('wireguard_profiles_admin.export_profile') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="draft_id" value="{{ draft_id }}">
+      <section class="card mb-3" aria-labelledby="wireguard-interface-title">
+        <div class="card-body">
+          <h2 class="h5" id="wireguard-interface-title">Interface</h2>
+          {% for field in interface_fields %}
+          <div class="mb-3">
+            <label class="form-label" for="interface-{{ field }}">{{ field }}</label>
+            <input class="form-control" id="interface-{{ field }}" name="interface_{{ field }}" value="{{ values.interface.get(field, '') }}" autocomplete="off" spellcheck="false">
+          </div>
+          {% endfor %}
+          <p class="small text-secondary mb-0">PrivateKey: {{ 'stored, hidden and preserved' if en else 'gespeichert, verborgen und wird erhalten' }}</p>
+        </div>
+      </section>
+      {% for peer in profile.peers %}
+      {% set peer_index = loop.index0 %}
+      <section class="card mb-3" aria-labelledby="wireguard-peer-{{ loop.index }}">
+        <div class="card-body">
+          <h2 class="h5" id="wireguard-peer-{{ loop.index }}">{{ 'Peer' if en else 'Peer' }} {{ loop.index }}</h2>
+          {% for field in peer_fields %}
+          <div class="mb-3">
+            <label class="form-label" for="peer-{{ peer_index }}-{{ field }}">{{ field }}</label>
+            <input class="form-control" id="peer-{{ peer_index }}-{{ field }}" name="peer_{{ peer_index }}_{{ field }}" value="{{ values.peers[peer_index].get(field, '') }}" autocomplete="off" spellcheck="false">
+          </div>
+          {% endfor %}
+          <p class="small text-secondary mb-0">PresharedKey: {{ 'if present in the original, hidden and preserved' if en else 'wenn im Original vorhanden, verborgen und erhalten' }}</p>
+        </div>
+      </section>
+      {% endfor %}
+      {% if profile.interface.get('Table', '').casefold() == 'off' %}
+      <div class="alert alert-warning">{{ 'Table = off prevents wg-quick from automatically creating routes. AllowedIPs alone does not prove a default route or kill switch.' if en else 'Table = off verhindert automatische Routen durch wg-quick. AllowedIPs allein belegt weder eine Default-Route noch einen Kill-Switch.' }}</div>
+      {% elif profile.peers|selectattr('AllowedIPs', 'defined')|list|length %}
+      <div class="alert alert-info" role="status" aria-live="polite">{{ 'AllowedIPs are profile values; actual routes and filtering depend on the selected client and platform.' if en else 'AllowedIPs sind Profilwerte; tatsächliche Routen und Filter hängen vom ausgewählten Client und Betriebssystem ab.' }}</div>
+      {% endif %}
+      {% if not profile.hooks %}<button class="btn btn-primary" type="submit">{{ 'Download new profile' if en else 'Neue Profildatei herunterladen' }}</button>{% else %}<button class="btn btn-primary" type="button" disabled>{{ 'Export blocked by command hooks' if en else 'Export durch Befehlshooks gesperrt' }}</button>{% endif %}
+    </form>
+    <p class="mt-3"><a id="wireguard-other-profile" href="{{ url_for('wireguard_profiles_admin.index') }}">{{ 'Choose another profile' if en else 'Anderes Profil auswählen' }}</a></p>
+  {% endif %}
+</main>
+{% endblock %}

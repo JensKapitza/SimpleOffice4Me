@@ -56,6 +56,10 @@ class WindowsFFplayUnavailable(RuntimeError):
     """The existing Windows FFplay executable resolver found no player."""
 
 
+class WindowsFFmpegUnavailable(RuntimeError):
+    """The Windows FFmpeg resolver found no decoder/capture executable."""
+
+
 def require_windows_ffplay(document_root: str | Path | None = None) -> str:
     player = resolve_command("ffplay", document_root)
     if not player:
@@ -63,21 +67,21 @@ def require_windows_ffplay(document_root: str | Path | None = None) -> str:
     return player
 
 
-def discover_receiver_outputs() -> list[dict[str, Any]]:
+def discover_receiver_outputs(document_root: str | Path | None = None) -> list[dict[str, Any]]:
     """Receiver targets only: never register the Windows fallback as a Pulse sink."""
     if platform.system() != "Windows":
         return discover_speaker_outputs()
-    require_windows_ffplay()
+    require_windows_ffplay(document_root)
     return [{"id": "default", "label": "Windows-Systemstandard (Hardware nicht geprüft)",
              "driver": "FFplay", "default": True, "state": "unknown"}]
 
 
-def discover_microphone_inputs(backend: str = "auto") -> list[dict[str, Any]]:
+def discover_microphone_inputs(backend: str = "auto", *, document_root: str | Path | None = None) -> list[dict[str, Any]]:
     """Monitor sources remain manually selectable, but are not microphones."""
     if backend not in {"auto", "pulse", "alsa", "dshow"}:
         raise ValueError("Unbekanntes Capture-Backend")
     if backend == "dshow" or (backend == "auto" and platform.system() == "Windows"):
-        return _dshow_microphones()
+        return _dshow_microphones(document_root)
     if backend == "alsa":
         return _alsa_microphones()
     try:
@@ -90,10 +94,12 @@ def discover_microphone_inputs(backend: str = "auto") -> list[dict[str, Any]]:
     return devices or (_alsa_microphones() if backend == "auto" else [])
 
 
-def _dshow_microphones() -> list[dict[str, Any]]:
+def _dshow_microphones(document_root: str | Path | None = None) -> list[dict[str, Any]]:
     """FFmpeg lists DirectShow devices on stderr and normally exits nonzero."""
-    ffmpeg = resolve_command("ffmpeg")
+    ffmpeg = resolve_command("ffmpeg", document_root)
     if not ffmpeg:
+        if platform.system() == "Windows":
+            raise WindowsFFmpegUnavailable("FFmpeg fehlt; Mikrofone können nicht gesucht werden")
         raise RuntimeError("FFmpeg fehlt; Mikrofone können nicht gesucht werden")
     try:
         result = subprocess.run(

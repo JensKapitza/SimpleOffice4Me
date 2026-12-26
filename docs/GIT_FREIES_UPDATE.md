@@ -33,6 +33,8 @@ Die Architektur trennt deshalb jetzt klar:
 
 Git wird für diesen Archivpfad nicht benötigt.
 
+Der lokale Datenbestand bleibt von der Archivaktualisierung getrennt. Der Standardordner `database` wird nicht als Ganzes ersetzt; nur explizit verwaltete Programmhilfen werden einzeln aktualisiert. Bestehende Datenbanken, Dokumente, Metadaten und zusätzliche Benutzerdateien bleiben erhalten. Die Versionsdatei wird vor dem Austausch vorbereitet. Ist die Wiederherstellung nach einem Fehler nicht vollständig möglich, bleibt die Sicherung erhalten und das Update meldet einen Fehler; nicht ungeprüft erneut starten. Eine externe Datensicherung bleibt empfehlenswert.
+
 ### Update in einer bestehenden Git-Arbeitskopie
 
 Während des Updates im selben Worktree keine parallelen Git-Befehle ausführen. Erkennt das Skript einen Wechsel von Branch, Upstream oder Commit, bricht es ab; eine bereits angelegte Sicherung bleibt bei geändertem Kontext erhalten.
@@ -134,13 +136,13 @@ Nicht als Programmrelease behandelt werden insbesondere:
 - `.git`, falls eine Entwicklerinstallation trotzdem eines besitzt
 - `node_modules`
 
-Dokumente, Kundendaten und andere Laufzeitdaten werden nicht Bestandteil eines Self-Deploy-Payloads.
+Dokumente, Kundendaten und andere Laufzeitdaten werden nicht Bestandteil eines Self-Deploy-Payloads. Im Standardordner `database` gehören nur die ausdrücklich verwalteten Programmhilfen zum Paket; alle anderen Dateien bleiben lokal. Frühere selbst erzeugte Softwarepakete, die nicht verwaltete Dateien enthalten, werden für Verteilung und Installation abgewiesen. Erstelle sie aus einem aktualisierten Stand neu. Der lokale Datenbestand des Zielsystems bleibt erhalten.
 
 ## Rollback bei Dateisystemfehlern
 
 Vor dem Ersetzen vorhandener verwalteter Programmordner oder Dateien wird deren vorheriger Stand temporär gesichert. Schlägt das Kopieren fehl, werden bereits ersetzte Programmteile aus diesem Backup wiederhergestellt.
 
-Der Rollback basiert damit ebenfalls auf dem Dateisystem und nicht mehr auf `git reset --hard`.
+Der Rollback basiert damit ebenfalls auf dem Dateisystem und nicht mehr auf `git reset --hard`. Die Programmsicherung bleibt bis zur erfolgreichen Versionsmarker-Übernahme bestehen. Scheitert die Wiederherstellung, bleibt die Sicherung erhalten. Bei einer fehlgeschlagenen optionalen Abhängigkeitsinstallation kann die lokale Python-Umgebung zusätzlich eine Prüfung oder Reparatur benötigen; der Programm-Rollback allein garantiert keine vollständige Wiederherstellung der Python-Umgebung.
 
 ## Schutz gegen unsichere Archive
 

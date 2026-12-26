@@ -40,7 +40,7 @@ function fixture({english = false, saved = '', windows = true, available = true}
       ], updated_at: 1} : {error: 'FFplay (ffplay.exe) was not found.'}};
     }
   });
-  return {select, search, manual, button, status, messages, startup: () => pending.shift()()};
+  return {select, search, manual, button, status, messages, setAvailable: value => { available = value; }, startup: () => pending.shift()()};
 }
 
 test('Windows startup scan leaves an explicitly empty output unchanged', async () => {
@@ -116,4 +116,60 @@ test('a Windows receiver start diagnostic survives routine status refresh and cl
   fail = false;
   await node('receiver-start').events.click();
   assert.ok(!node('stream-status').textContent.includes(message));
+});
+
+test('failed Windows scan survives filter and preserves the explicit choice', async () => {
+  const f = fixture({saved:'default',english:true});
+  await f.startup(); f.setAvailable(false); await f.button.events.click();
+  assert.match(f.status.textContent,/ffplay\.exe/);
+  f.search.value='missing'; f.search.events.input();
+  assert.match(f.status.textContent,/ffplay\.exe/); assert.equal(f.manual.value,'default');
+  f.select.value=''; f.select.events.change(); assert.equal(f.manual.value,'');
+  f.setAvailable(true); await f.button.events.click();
+  assert.doesNotMatch(f.status.textContent,/ffplay\.exe/); assert.equal(f.manual.value,'');
+  assert.ok(f.messages.every(([,method])=>method==='GET'));
+});
+
+for (const english of [false,true]) test('typed FFmpeg error and receiver evidence remain distinct, ' + (english?'en':'de'), async () => {
+  const elements = new Map(), pending = [];
+  const node = id => {
+    if (!elements.has(id)) elements.set(id, {dataset: {}, events: {}, setAttribute() {}, removeAttribute() {},
+      querySelectorAll: () => [], addEventListener(event, callback) { this.events[event] = callback; }});
+    return elements.get(id);
+  };
+  node('audio-streamer-app').dataset = {baseUrl:'/audio', windowsAudio:'true', settings:JSON.stringify({
+    sender:{destinations:[],enabled:true},receiver:{
+      enabled:true,virtual_microphone:false,speaker_devices:['default'],bind:'',port:5004
+    }
+  })};
+  let fail = true, status = {running:true,state:'waiting',health:{ok:false}};
+  const message = english ? 'FFmpeg (ffmpeg.exe) was not found.' : 'FFmpeg (ffmpeg.exe) wurde nicht gefunden.';
+  const streamer = fs.readFileSync(path.join(__dirname, '../static/js/audio_streamer.js'), 'utf8');
+  vm.runInNewContext(streamer, {
+    document:{documentElement:{lang:english?'en':'de'},getElementById:node,querySelector:()=>null},
+    window:{addEventListener() {}}, AbortController,
+    setTimeout:(callback,ms)=>{if(ms===3000)pending.push(callback);}, clearTimeout(){},
+    fetch:async(url,opts)=>{
+      if(opts.method==='POST' && fail) return {ok:false,json:async()=>({error:message,code:'windows_ffmpeg_missing'})};
+      return {ok:true,json:async()=>url.endsWith('/status')?{receiver:status}:{}};
+    }
+  });
+  const box=node('stream-status');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(box.textContent,english?/Waiting for audio data/:/Wartet auf Audiodaten/);
+  await node('sender-start').events.click();
+  assert.equal(box.textContent,message);
+  await pending.shift()();
+  assert.ok(box.textContent.includes(message));
+  fail=false;
+  await node('sender-start').events.click();
+  assert.ok(!box.textContent.includes(message));
+  status={running:true,state:'running',health:{ok:true,message:'synthetic raw diagnostic'},last_audio_at:100,bytes_received:3840};
+  await pending.shift()();
+  assert.match(box.textContent,english?/Audio data decoded; playback not confirmed/:/Audiodaten dekodiert; Wiedergabe nicht bestätigt/);
+  assert.doesNotMatch(box.textContent,/synthetic raw diagnostic/);
+  status={running:false,state:'failed',health:{ok:true,message:'synthetic raw diagnostic'},last_audio_at:100,bytes_received:3840,last_error:{message:'do not echo this'}};
+  await pending.shift()();
+  assert.doesNotMatch(box.textContent,/Audio data decoded|Audiodaten dekodiert|do not echo this/);
+  assert.match(box.textContent,english?/Failed/:/Fehler/);
 });

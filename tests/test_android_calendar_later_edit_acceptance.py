@@ -59,7 +59,7 @@ assert result.wasSuccessful() and not result.skipped and result.testsRun == expe
             finally:
                 order.append("close")
 
-        args = ["acceptance", "--serial", "emulator-5554", "--calendar-roundtrip-day", "2026-12-12"]
+        base_args = ["acceptance", "--serial", "emulator-5554", "--calendar-roundtrip-day", "2026-12-12"]
         def invoke_fixture(argv, **kwargs):
             self.assertTrue(kwargs["check"])
             stage = argv[-2]
@@ -67,12 +67,17 @@ assert result.wasSuccessful() and not result.skipped and result.testsRun == expe
             if stage == "mutate-android" and reject_mutation:
                 raise subprocess.CalledProcessError(1, ["synthetic fixture"])
 
-        for reject_mutation in (False, True):
-            with self.subTest(reject_mutation=reject_mutation):
+        for reject_mutation, content_insets in (
+            (False, False), (True, False), (False, True), (True, True),
+        ):
+            with self.subTest(reject_mutation=reject_mutation, content_insets=content_insets):
+                args = base_args + (["--content-insets"] if content_insets else [])
                 order.clear()
                 output = io.StringIO()
                 with (patch("sys.argv", args), patch.object(runner, "_adb", return_value="ranchu"),
                       patch.object(runner, "apk_webview", webview), patch.object(runner, "verify"),
+                      patch.object(runner, "verify_content_insets",
+                            side_effect=lambda _, serial: order.append(("insets", serial))),
                       patch("tools.android_calendar_roundtrip_acceptance.CalendarRoundtrip") as flow,
                       patch.object(runner.subprocess, "run", side_effect=invoke_fixture),
                       patch("tools.android_calendar_later_edit_acceptance.verify_later_android_edit",
@@ -87,7 +92,10 @@ assert result.wasSuccessful() and not result.skipped and result.testsRun == expe
                             runner.main()
                     else:
                         runner.main()
-                expected = ["open", "close", "verify-exported", "mutate-android"]
+                expected = ["open"]
+                if content_insets:
+                    expected.append(("insets", "emulator-5554"))
+                expected += ["close", "verify-exported", "mutate-android"]
                 if not reject_mutation:
                     expected += ["open", "same event 13", "close", "verify-android-edited",
                                  ("emulator-5554", "2026-12-12", "office-id")]

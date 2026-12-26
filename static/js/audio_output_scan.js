@@ -79,7 +79,7 @@
     const manual = get(manualId), button = get(prefix + '-scan');
     if (!select || !button) return;
     const windowsPlayback = prefix === 'speaker' && root.dataset.windowsAudio === 'true';
-    let devices = [], scannedAt = null, scanMessage = '';
+    let devices = [], scannedAt = null, scanMessage = '', scanError = '';
     const render = () => {
       const current = manual.value;
       const query = search.value.trim().toLocaleLowerCase();
@@ -89,7 +89,7 @@
       if (windowsPlayback) select.add(new Option(STR.windowsDefault, 'default'));
       visible.filter(item => !windowsPlayback || item.id !== 'default').forEach(item => select.add(new Option((item.label ? item.label + ' · ' : '') + item.id + (item.default ? STR.isDefault : ''), item.id)));
       if ((windowsPlayback && current === 'default') || visible.some(item => item.id === current)) select.value = current;
-      status.textContent = (scanMessage || STR.deviceCount(visible.length, devices.length)) + ' · ' + (scannedAt ? new Date(scannedAt * 1000).toLocaleTimeString() : '');
+      status.textContent = scanError || ((scanMessage || STR.deviceCount(visible.length, devices.length)) + ' · ' + (scannedAt ? new Date(scannedAt * 1000).toLocaleTimeString() : ''));
     };
     const scan = async () => {
       if (nativeAudio()) { status.textContent = STR.androidPicker; return; }
@@ -99,6 +99,7 @@
         const backendQuery = prefix === 'input' && ['alsa', 'dshow'].includes(get('capture-backend').value) ? '?backend=' + get('capture-backend').value : '';
         const data = await request(root.dataset.baseUrl + '/' + key + backendQuery);
         if (nativeAudio()) return;
+        scanError = '';
         devices = Array.isArray(data[key]) ? data[key] : [];
         scannedAt = data.updated_at;
         scanMessage = data.message || '';
@@ -114,7 +115,10 @@
         render();
         if (!devices.length) status.textContent = STR.noDevices;
       } catch (error) {
-        if (!nativeAudio()) status.textContent = error.name === 'AbortError' ? STR.slowRetry : error.message;
+        if (!nativeAudio()) {
+          scanError = error.name === 'AbortError' ? STR.slowRetry : error.message;
+          devices = []; scannedAt = null; scanMessage = ''; render();
+        }
       } finally { button.disabled = nativeAudio(); }
     };
     button.addEventListener('click', scan);

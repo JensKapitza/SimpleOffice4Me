@@ -61,7 +61,14 @@ jobs:
             echo 'Merge conflict marker found.' >&2
             exit 1
           fi
-          git diff-tree --check --no-commit-id --root -r HEAD
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # A PR checkout is a merge commit; compare against its base-side parent.
+            git diff --check HEAD^1 HEAD
+          else
+            git diff-tree --check --no-commit-id --root -r HEAD
+          fi
+      - name: Test the whitespace gate on synthetic Git merges
+        run: python -m unittest -v tests.test_extended_quality_whitespace
       - name: Validate JSON files
         shell: bash
         run: |
@@ -120,7 +127,7 @@ jobs:
       - name: Test the foreground workflow notice feed
         run: node --test tests/v3_copy_notices.test.cjs
       - name: Test expandable record tables and view preferences
-        run: node --test tests/record-table.test.cjs
+        run: node --test tests/record-table.test.cjs tests/interface_language_guard.test.cjs
       - name: Test Android sensor measurement and channel flows
         run: node --test tests/android_datalogger_motion.test.cjs
       - name: Test Pico station setup and the actual v2 firmware wire contract

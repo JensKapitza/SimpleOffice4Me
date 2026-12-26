@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from app.audio_streamer import LiveAudioManager, decoder_command
+from app.audio_streamer import LiveAudioManager, decoder_command, WindowsReceiverOutputRequired
 from app.audio_streamer_config import validate_settings, settings
 from flask import Flask, g
 from app.audio_streamer_admin import bp
@@ -188,6 +188,33 @@ class AudioLifecycleTests(unittest.TestCase):
         self.assertTrue(self.manager._receiver_alive())
 
 
+    def test_receiver_decoder_status_is_not_playback_and_expires(self):
+        receiver = Mock(port=5004, bind="127.0.0.1", outputs=["default"],
+                        virtual_sink="", module_id=None, bytes_received=3840, last_audio_at=100.0)
+        self.manager.receiver = receiver
+        self.manager.states["receiver"].state = "running"
+        try:
+            for now, alive, expected in ((100.0, True, True), (109.999, True, True),
+                                          (110.0, True, False), (99.0, True, False), (101.0, False, False)):
+                with self.subTest(now=now, alive=alive), patch.object(
+                    self.manager, "_receiver_alive", return_value=alive
+                ), patch("app.audio_streamer.time.time", return_value=now):
+                    row = self.manager.status()["receiver"]
+                    if alive:
+                        self.assertEqual(expected, row["health"]["ok"])
+                        self.assertIn("Wiedergabe nicht bestätigt" if expected else "wartet auf Audiodaten",
+                                      row["health"]["message"])
+                    else:
+                        self.assertFalse(row["running"])
+            receiver.bytes_received = 0
+            with patch.object(self.manager, "_receiver_alive", return_value=True), patch(
+                "app.audio_streamer.time.time", return_value=101.0
+            ):
+                self.assertFalse(self.manager.status()["receiver"]["health"]["ok"])
+        finally:
+            self.manager.receiver = None
+
+
 class AudioApiTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -258,6 +285,39 @@ class AudioApiTests(unittest.TestCase):
             self.assertEqual(before, self.client.get(base + "/settings").json["receiver"])
             launch.assert_not_called()
 
+    def test_windows_missing_ffmpeg_is_separate_and_preserves_settings(self):
+        base = "/admin/mini-services/audio/streamer"
+        language = "de"
+        self.app.before_request(lambda: setattr(g, "language", language))
+        self.app.config["DOCUMENT_ROOT"] = self.temp.name
+        manager = LiveAudioManager()
+        with patch("app.audio_streamer_admin.manager", manager), patch(
+            "app.audio_streamer.platform.system", return_value="Windows"
+        ), patch("app.audio_streamer.resolve_command", return_value=None), patch(
+            "app.audio_output_discovery.resolve_command", return_value=None
+        ) as discover, patch.object(manager, "_ensure_monitor"), patch(
+            "app.audio_streamer.subprocess.Popen"
+        ) as launch, patch.object(manager, "stop_receiver") as stop:
+            value = {"backend": "dshow", "source": "synthetic mic",
+                     "destinations": [{"host": "127.0.0.1", "port": 5004}]}
+            self.assertEqual(200, self.client.post(base + "/sender/settings", json=value, headers=self.headers).status_code)
+            before = self.client.get(base + "/settings").json
+            for language in ("de", "en"):
+                for method, suffix in (("GET", "/inputs?backend=dshow"), ("POST", "/receiver/start"),
+                                       ("POST", "/receiver/restart"), ("POST", "/sender/start"),
+                                       ("POST", "/sender/restart")):
+                    with self.subTest(language=language, suffix=suffix):
+                        args = {"json": {}, "headers": self.headers} if method == "POST" else {}
+                        response = self.client.open(base + suffix, method=method, **args)
+                        self.assertEqual(503, response.status_code)
+                        self.assertEqual("windows_ffmpeg_missing", response.json["code"])
+                        self.assertIn("ffmpeg.exe", response.json["error"])
+                        self.assertNotIn(self.temp.name, response.json["error"])
+            self.assertEqual(before, self.client.get(base + "/settings").json)
+            discover.assert_any_call("ffmpeg", self.temp.name)
+            launch.assert_not_called()
+            stop.assert_not_called()
+
     def test_windows_no_local_playback_is_persisted_without_starting_receiver(self):
         base = "/admin/mini-services/audio/streamer"
         manager = LiveAudioManager()
@@ -275,6 +335,8 @@ class AudioApiTests(unittest.TestCase):
             self.assertEqual(400, response.status_code)
             self.assertEqual("windows_receiver_output_required", response.json["code"])
             self.assertEqual([], self.client.get(base + "/settings").json["receiver"]["speaker_devices"])
+            with self.assertRaises(WindowsReceiverOutputRequired):
+                manager.start_receiver(port=5004, speaker_devices=[], virtual_microphone=False)
             preflight.assert_not_called()
             launch.assert_not_called()
 
@@ -286,9 +348,10 @@ class AudioApiTests(unittest.TestCase):
 
     def test_windows_scan_and_persistent_selection_are_admin_only(self):
         url = "/admin/mini-services/audio/streamer/inputs?backend=dshow"
+        self.app.config['DOCUMENT_ROOT'] = self.temp.name
         with patch("app.audio_streamer_admin.discover_microphone_inputs", return_value=[{"id": "USB Mic", "backend": "dshow"}]) as scan:
             self.assertEqual(200, self.client.get(url).status_code)
-            scan.assert_called_once_with("dshow")
+            scan.assert_called_once_with("dshow", document_root=self.temp.name)
             self.user["is_admin"] = False
             self.assertEqual(403, self.client.get(url).status_code)
             self.assertEqual(1, scan.call_count)
