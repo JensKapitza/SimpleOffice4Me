@@ -610,6 +610,90 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertEqual("no-store", response.headers["Cache-Control"])
         self.assertNotIn(b"Fiktiver Eingang", response.data)
 
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_archived_preview_rechecks_actor_document_and_acl_around_render(self):
+        from flask import render_template
+        from app.document_store import DocumentStore
+        from app.finance_scan_archived_web import _transfer_document, render_archived_statement_sample
+        from app.virtual_filesystem import VirtualFileSystem
+        from tests.finance_scan_fixtures import sample_pdf
+
+        store = DocumentStore(self.root)
+        doc = store.import_upload(io.BytesIO(sample_pdf()), "Archive-private-fixture.pdf", "scan-user")
+        url = f"{self.url}/from-document/{doc['document_id']}"
+        headers = {"X-CSRF-Token": "m" * 40}
+        with app.app_context():
+            actor_id, auth_version = db.get_db().execute(
+                "SELECT id,auth_version FROM user WHERE username='scan-user'",
+            ).fetchone()
+        original_allows = VirtualFileSystem.allows
+        for phase in ("get-render", "post-sample", "post-render"):
+            for change in ("documents", "contacts", "auth_version", "acl", "revision"):
+                with self.subTest(phase=phase, change=change):
+                    changed = []
+
+                    def mutate():
+                        changed.append(True)
+                        conn = db.get_db()
+                        if change in ("documents", "contacts"):
+                            conn.execute(
+                                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                                (actor_id, change),
+                            )
+                        elif change == "auth_version":
+                            conn.execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+                        conn.commit()
+
+                    def render_then_change(template, **context):
+                        body = render_template(template, **context)
+                        if template == "finance/scan_sample.html" and phase.endswith("render"):
+                            mutate()
+                        return body
+
+                    def sample_then_change(*args, **kwargs):
+                        sample = render_archived_statement_sample(*args, **kwargs)
+                        if phase == "post-sample":
+                            mutate()
+                        return sample
+
+                    def transfer_current(document_id):
+                        record, stored = _transfer_document(document_id)
+                        if changed and change == "revision":
+                            return {**record, "sha256": "0" * 64}, stored
+                        return record, stored
+
+                    def allows_current(vfs, actor, path, required="read"):
+                        if changed and change == "acl" and actor == "scan-user" and required == "read":
+                            return False
+                        return original_allows(vfs, actor, path, required)
+
+                    try:
+                        with patch("app.finance_scan_archived_web.render_template", side_effect=render_then_change), \
+                             patch("app.finance_scan_archived_web.render_archived_statement_sample", side_effect=sample_then_change), \
+                             patch("app.finance_scan_archived_web._transfer_document", side_effect=transfer_current), \
+                             patch.object(VirtualFileSystem, "allows", autospec=True, side_effect=allows_current):
+                            response = (self.client.get(url) if phase == "get-render" else
+                                        self.client.post(url, data={"page": "1", "source_sha256": doc["sha256"],
+                                                                    "_csrf_token": "m" * 40}, headers=headers))
+                        self.assertEqual([True], changed)
+                        self.assertEqual(404 if change == "acl" else 409 if change == "revision" else 403,
+                                         response.status_code)
+                        self.assertEqual("no-store", response.headers["Cache-Control"])
+                        self.assertEqual("no-referrer", response.headers["Referrer-Policy"])
+                        self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                        for value in (b"Archive-private-fixture", doc["sha256"].encode(), b"data:image/png", b"scan-camera-live"):
+                            self.assertNotIn(value, response.data)
+                    finally:
+                        with app.app_context():
+                            conn = db.get_db()
+                            conn.execute("DELETE FROM user_permission WHERE user_id=?", (actor_id,))
+                            conn.execute("UPDATE user SET auth_version=? WHERE id=?", (auth_version, actor_id))
+                            conn.commit()
+                        with self.client.session_transaction() as state:
+                            state["user_id"] = actor_id
+                            state["auth_version"] = auth_version
+        self.assertEqual(doc["sha256"], store.get_document(doc["document_id"])["sha256"])
+
     def test_existing_pdf_opens_read_only_without_reupload_or_changed_revision(self):
         import shutil
         from app.document_store import DocumentStore
