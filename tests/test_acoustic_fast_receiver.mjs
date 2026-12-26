@@ -154,3 +154,58 @@ test('valid QAM-16 transfer remains supported', async () => {
   assert.equal(h.calls.results, 1);
   assert.equal(h.calls.verifies, 1);
 });
+
+test('slow storage opening aborts at the bounded receive backlog and closes a late sink', async () => {
+  const opening = deferred();
+  const h = harness({opening, size: 1784 * 100});
+  h.frame(0);
+  await flush();
+  for (let i = 1; i < 64; i++) h.frame(i);
+  assert.equal(h.calls.errors.length, 0);
+  h.frame(64);
+  assert.equal(h.calls.errors.length, 1);
+  assert.equal(h.calls.errors[0].message, 'storage-backpressure');
+  h.frame(65);
+  opening.resolve();
+  await flush();
+  assert.equal(h.calls.closes, 1);
+  assert.equal(h.calls.writes.length, 0);
+  assert.equal(h.calls.results, 0);
+  assert.equal(h.timers.size, 0);
+});
+
+test('slow storage writing aborts without late progress or publication', async () => {
+  const writing = deferred();
+  const h = harness({writing, size: 1784 * 100});
+  h.frame(0);
+  await flush();
+  for (let i = 1; i <= 64; i++) h.frame(i);
+  assert.equal(h.calls.errors.length, 1);
+  assert.equal(h.calls.errors[0].message, 'storage-backpressure');
+  writing.resolve();
+  await flush();
+  assert.equal(h.calls.closes, 1);
+  assert.equal(h.calls.writes.length, 1);
+  assert.equal(h.progress.value, 0);
+  assert.equal(h.calls.verifies, 0);
+  assert.equal(h.calls.results, 0);
+});
+
+test('a drained backlog releases capacity and a large healthy transfer completes', async () => {
+  const writing = deferred();
+  const size = 1784 * 100;
+  const h = harness({writing, size});
+  h.frame(0);
+  await flush();
+  for (let i = 1; i < 64; i++) h.frame(i);
+  assert.equal(h.calls.errors.length, 0);
+  writing.resolve();
+  await flush();
+  assert.equal(h.calls.writes.length, 64);
+  for (let i = 64; i <= 100; i++) h.frame(i);
+  await flush();
+  assert.equal(h.calls.writes.length, 101);
+  assert.equal(h.progress.value, size);
+  assert.equal(h.calls.results, 1);
+  assert.equal(h.calls.errors.length, 0);
+});

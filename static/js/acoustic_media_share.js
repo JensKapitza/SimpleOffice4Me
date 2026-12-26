@@ -142,6 +142,11 @@
 
   function failure(op, error, keepPartial = false) {
     const key = error?.message;
+    if (key === 'storage-backpressure') {
+      finish(op, msg('Speicher zu langsam. Bitte die Datei vollständig erneut senden.',
+        'Storage too slow. Please send the whole file again.'));
+      return;
+    }
     finish(op, key === 'format'
       ? msg('JPEG, PNG, WebP, MP3 oder Ogg auswählen.', 'Choose JPEG, PNG, WebP, MP3 or Ogg.')
       : key === 'rate'
@@ -549,9 +554,19 @@
     const expectedMode = profile.mode === 'qam16' ? 1 : 0;
     const matchesSession = (frame, candidate) => frame.count === candidate.count
       && frame.key.length === candidate.id.length && frame.key.every((b, i) => b === candidate.id[i]);
+    // The microphone cannot pause for storage I/O. Bound outstanding frames
+    // (including the current write); never silently drop a file block.
+    const maxPendingFrames = 64;
+    let pendingFrames = 0;
     const decoder = new fast.Decoder(profile, frame => {
       if (active !== op || op.finishing) return;
-      writeChain = writeChain.then(() => onFastFrame(frame)).catch(error => failure(op, error));
+      if (pendingFrames >= maxPendingFrames) {
+        failure(op, Error('storage-backpressure'));
+        return;
+      }
+      pendingFrames++;
+      writeChain = writeChain.then(() => onFastFrame(frame)).catch(error => failure(op, error))
+        .finally(() => { pendingFrames--; });
     });
     async function onFastFrame(frame) {
       if (active !== op || op.finishing || frame.mode !== expectedMode) return;
