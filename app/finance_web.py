@@ -160,6 +160,12 @@ def index():
     selected = request.args.get("account_id", "").strip()
     if selected and selected not in {row["account_id"] for row in accounts}:
         selected = ""
+    statement_focus = request.args.get("statement_focus", "").strip()
+    if statement_focus and not selected:
+        abort(404)
+    statement_imports = store.statement_imports(selected, actor, batch_id=statement_focus) if selected else []
+    if statement_focus and not statement_imports:
+        abort(404)
     transactions, booking_view = _bank_booking_view(store, actor, selected)
     today_iso = _local_today_iso()
     reply = make_response(render_template(
@@ -172,11 +178,12 @@ def index():
         bank_connections=connections,
         bank_account_mappings=bank_account_mappings,
         selected_account_id=selected,
-        show_statement_imports=bool(selected) and request.args.get("show_statements") == "1",
+        show_statement_imports=bool(selected) and (bool(statement_focus) or request.args.get("show_statements") == "1"),
+        statement_focus=statement_focus,
         transactions=transactions,
         booking_view=booking_view,
         booking_origins=booking_origins(store, actor, selected, transactions),
-        statement_imports=store.statement_imports(selected, actor) if selected else [],
+        statement_imports=statement_imports,
         mapping_hints=suggest_unmapped_connections(connections, bank_account_mappings),
         bank_browser_enabled=_bank_browser_setting(),
         bank_browser_timeout_seconds=_bank_browser_timeout_seconds(),
