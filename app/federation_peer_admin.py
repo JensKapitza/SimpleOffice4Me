@@ -12,6 +12,7 @@ from .federation_discovery_feedback import direct_discovery_feedback, receive_de
 from .federation_discovery_lan import discover_lan, local_lan_addresses, scan_ports
 from .federation_discovery_publish import publish
 from .federation_discovery_service import discover_country, discover_direct, discover_email
+from .federation_direct_diagnostics import safe_direct_discovery_error
 from .federation_hello import report_hello_import, send_connection_invite
 from .federation_lan_receive_state import LanReceiveState
 from . import federation_local_identity
@@ -539,7 +540,7 @@ def direct():
         peer = discover_direct(_root(), request.form.get("endpoint", ""))
         flash(direct_discovery_feedback(_root(), g.language, peer, _compatibility_summary(peer)))
     except Exception as exc:
-        flash(translate(g.language, "fedpeer.direct.failed").format(exc=_safe_discovery_error(exc)))
+        flash(translate(g.language, "fedpeer.direct.failed").format(exc=safe_direct_discovery_error(exc)))
     return redirect(url_for("federation_peer_admin.dashboard"))
 
 
