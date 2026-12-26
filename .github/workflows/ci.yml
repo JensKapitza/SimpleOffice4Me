@@ -368,9 +368,18 @@ jobs:
             sudo apt-get "${apt_sources[@]}" -o APT::Get::List-Cleanup=0 update -qq
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
-          python -m unittest -v \
-            tests.test_reader_pdf_find.ReaderPdfFindTests.test_selected_pdf_page_highlight_only \
-            tests.test_reader_pdf_find.ReaderPdfFindTests.test_pdf_highlight_browser_tracks_selected_page_and_resizes
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_reader_pdf_find.ReaderPdfFindTests.' + method for method in (
+              'test_selected_pdf_page_highlight_only',
+              'test_pdf_highlight_browser_tracks_selected_page_and_resizes',
+              'test_document_search_posts_current_pdf_phrase_and_keeps_saved_position',
+              'test_document_search_to_reader_keyboard_unique_page_and_two_page_choice',
+              'test_reader_source_ranges_recheck_access_and_revision_after_staging')]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 5 or result.skipped:
+              raise SystemExit('Required Reader PDF search and authorization acceptance did not pass')
+          PYTHON
       - name: Verify private Amazon order and real receipt preview in mobile Chromium
         timeout-minutes: 5
         env:
