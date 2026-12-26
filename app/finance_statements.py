@@ -22,7 +22,10 @@ from typing import Any, Iterable
 
 from defusedxml import ElementTree as ET
 
-from .finance_schema import currency, iso_date, known_sender_iban, normalize_iban, text, transaction_fingerprint
+from .finance_schema import (
+    CSV_COUNTERPARTY_IBAN_HEADERS, CSV_SENDER_IBAN_HEADERS, csv_header as _header,
+    currency, iso_date, known_sender_iban, normalize_iban, text, transaction_fingerprint,
+)
 from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
 
@@ -130,12 +133,6 @@ def _date_value(value: Any) -> str:
     raise ValueError(f"Nicht unterstütztes Datum: {raw}")
 
 
-def _header(value: str) -> str:
-    value = value.strip().casefold()
-    value = value.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
-    return re.sub(r"[^a-z0-9]+", "", value)
-
-
 _CSV_ALIASES: dict[str, tuple[str, ...]] = {
     "booking_date": ("buchungstag", "buchungsdatum", "bookingdate", "date"),
     "value_date": ("valuta", "valutadatum", "wertstellung", "valuedate"),
@@ -144,8 +141,8 @@ _CSV_ALIASES: dict[str, tuple[str, ...]] = {
     "counterparty_name": ("auftraggeberempfaenger", "empfaengerzahlungspflichtiger", "gegenpartei", "name"),
     "sender_name": ("auftraggeber", "zahlungspflichtiger", "absender", "payer"),
     "recipient_name": ("empfaenger", "beguenstigter", "payee"),
-    "counterparty_iban": ("gegenkontoiban", "counterpartyiban"),
-    "sender_iban": ("auftraggeberiban", "zahlungspflichtigeriban", "absenderiban", "payeriban"),
+    "counterparty_iban": CSV_COUNTERPARTY_IBAN_HEADERS,
+    "sender_iban": CSV_SENDER_IBAN_HEADERS,
     "recipient_iban": ("empfaengeriban", "beguenstigteriban", "payeeiban"),
     "generic_iban": ("iban",),
     "purpose": ("verwendungszweck", "buchungstext", "beschreibung", "purpose", "memo", "description"),
@@ -691,7 +688,8 @@ class FinanceStatementImporter:
         totals = {"new": 0, "existing": 0, "possible_duplicate": 0, "unmatched_account": 0}
         for index, statement in enumerate(statements):
             account = self._match_account(statement, actor, account_id)
-            states = (self.store.preview_bank_transaction_states(account["account_id"], actor, statement.transactions)
+            preview_rows = [{**row, "source_type": statement.format} for row in statement.transactions]
+            states = (self.store.preview_bank_transaction_states(account["account_id"], actor, preview_rows)
                       if account else ["unmatched_account"] * len(statement.transactions))
             transaction_rows: list[dict[str, Any]] = []
             for transaction, state in zip(statement.transactions, states, strict=True):

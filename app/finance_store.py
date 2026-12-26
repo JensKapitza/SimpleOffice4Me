@@ -320,9 +320,11 @@ class FinanceStore:
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (account_id,)).fetchone()
             if not account or str(account["owner"]) != actor: raise ValueError("account not found")
             if row["import_batch_id"]:
-                batch = db.execute("SELECT account_id FROM finance_import_batch WHERE batch_id=?", (row["import_batch_id"],)).fetchone()
+                batch = db.execute("SELECT account_id, source_type FROM finance_import_batch WHERE batch_id=?", (row["import_batch_id"],)).fetchone()
                 if not batch or str(batch["account_id"]) != account_id: raise ValueError("import batch does not belong to account")
+                row["source_type"] = batch["source_type"]
             existing, duplicate_state = find_bank_duplicate(db, row)
+            row.pop("source_type", None)
             if existing is not None:
                 return existing, "existing"
             row["duplicate_state"] = duplicate_state

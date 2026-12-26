@@ -166,6 +166,36 @@ def known_sender_iban(value: Any) -> str:
     return iban if iban_checksum_valid(iban) else ""
 
 
+CSV_SENDER_IBAN_HEADERS = ("auftraggeberiban", "zahlungspflichtigeriban", "absenderiban", "payeriban")
+CSV_COUNTERPARTY_IBAN_HEADERS = ("gegenkontoiban", "counterpartyiban")
+
+
+def csv_header(value: str) -> str:
+    value = value.strip().casefold()
+    value = value.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    return re.sub(r"[^a-z0-9]+", "", value)
+
+
+def _csv_explicit_sender(values: dict[str, Any], sender: str) -> bool:
+    """Only explicit, unambiguous CSV source columns establish a sender."""
+    raw = values.get("raw")
+    if raw is None:
+        try:
+            raw = json.loads(values.get("raw_json", ""))
+        except (ValueError, TypeError):
+            return False
+    if not isinstance(raw, dict):
+        return False
+    claims = [
+        known_sender_iban(value)
+        for key, value in raw.items()
+        if isinstance(key, str)
+        and csv_header(key) in CSV_SENDER_IBAN_HEADERS + CSV_COUNTERPARTY_IBAN_HEADERS
+        and str(value or "").strip()
+    ]
+    return bool(claims) and all(claim == sender for claim in claims)
+
+
 def incoming_duplicate_sender(values: dict[str, Any]) -> str:
     """Known sender for a credit; outgoing or unknown keep heuristic behavior.
 
@@ -174,7 +204,10 @@ def incoming_duplicate_sender(values: dict[str, Any]) -> str:
     """
     if int(values.get("amount_cents", 0)) <= 0:
         return ""
-    return known_sender_iban(values.get("counterparty_iban"))
+    sender = known_sender_iban(values.get("counterparty_iban"))
+    if sender and values.get("source_type") == "csv" and not _csv_explicit_sender(values, sender):
+        return ""
+    return sender
 
 
 def transaction_fingerprint(values: dict[str, Any]) -> str:

@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -264,6 +265,47 @@ class FinanceStatementTests(unittest.TestCase):
                f"30.09.2026;119,00;{sender}\n01.10.2026;30,00;{own}\n").encode()
         rows = parse_statement_bytes(raw, "legacy.csv")[0].transactions
         self.assertEqual([sender, ""], [row["counterparty_iban"] for row in rows])
+
+    def test_csv_sender_provenance_warns_in_both_import_orders(self):
+        own = "DE89370400440532013000"
+        sender = "DE12500105170648489890"
+        other = "DE44500105175407324931"
+
+        def statement(header, iban):
+            return (f"Buchungstag;Betrag;{header};EndToEndId\n"
+                    f"2026-09-01;10,00;{iban};E2E-PROVENANCE\n").encode()
+
+        explicit = statement("Auftraggeber-IBAN", sender)
+        for uncertain in (statement("IBAN", own), statement("IBAN", other),
+                          statement("Auftraggeber-IBAN;Gegenkonto-IBAN", f"{other};{own}")):
+            for first, second in ((explicit, uncertain), (uncertain, explicit)):
+                with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as root:
+                    store = FinanceStore(Path(root))
+                    account = store.create_account({"name": "Test", "kind": "bank", "iban": own}, "jens")
+                    importer = FinanceStatementImporter(store)
+                    account_id = account["account_id"]
+                    self.assertEqual(1, importer.commit(first, "one.csv", "jens", account_id=account_id)["created"])
+                    before = store.bank_transactions(account_id, "jens")
+                    preview = importer.preview(second, "two.csv", "jens", account_id=account_id)
+                    self.assertEqual(1, preview["summary"]["possible_duplicate"])
+                    self.assertEqual(before, store.bank_transactions(account_id, "jens"))
+                    result = importer.commit(second, "two.csv", "jens", account_id=account_id)
+                    self.assertEqual((0, 1), (result["created"], result["possible_duplicates"]))
+                    self.assertEqual(2, len(store.bank_transactions(account_id, "jens")))
+                    self.assertIn(before[0], store.bank_transactions(account_id, "jens"))
+                    self.assertEqual(preview["statements"][0]["transactions"][0]["raw"],
+                                     json.loads(result["transactions"][0]["raw_json"]))
+
+    def test_csv_explicit_distinct_senders_still_separate(self):
+        for header, iban in (("Auftraggeber-IBAN", "DE12500105170648489890"),
+                             ("Gegenkonto-IBAN", "DE44500105175407324931")):
+            raw = (f"Buchungstag;Betrag;{header};EndToEndId\n"
+                   f"2026-09-01;10,00;{iban};E2E-EXPLICIT\n").encode()
+            account_id = self.account["account_id"]
+            self.assertEqual(1, self.importer.preview(raw, "explicit.csv", "jens",
+                                                     account_id=account_id)["summary"]["new"])
+            self.assertEqual(1, self.importer.commit(raw, "explicit.csv", "jens",
+                                                    account_id=account_id)["created"])
 
     def test_camt_total_has_no_single_sender_or_component_reference(self):
         raw = b"""<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>
