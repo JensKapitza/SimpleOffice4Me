@@ -12,6 +12,26 @@ from tests.http_api_fixture import PublicHttpTestCase
 URL = "/documents/business/bookkeeping/finances"
 
 
+CSV_PREVIEW_FIXTURES = (
+    ("explicit.csv", (
+        "Buchungstag;Betrag;Auftraggeber;Auftraggeber-IBAN;Gegenkonto-IBAN;Verwendungszweck;EndToEndId\n"
+        "2026-09-01;10,00;FIXTURE-A;;DE12500105170648489890;FIXTURE-01;REF-UI\n"
+        "2026-09-01;10,00;FIXTURE-B;DE44500105175407324931;DE89370400440532013000;FIXTURE-02;REF-UI\n"
+    ).encode(), (("FIXTURE-A", "DE12…9890", False, False), ("FIXTURE-B", "DE44…4931", True, True))),
+    ("generic.csv", (
+        "Buchungstag;Betrag;Auftraggeber;IBAN;Verwendungszweck\n"
+        "2026-09-02;12,00;FIXTURE-C;DE89370400440532013000;FIXTURE-03\n"
+    ).encode(), (("FIXTURE-C", "DE89…3000", True, False),)),
+)
+CSV_PREVIEW_LOCALES = (
+    ("de", "Kontoauszug prüfen", "Gegenpartei", "Unbestätigte CSV-IBAN", "neu", "prüfen",
+     "Buchungen des Auszugs 1", "Abbrechen", "Import prüfen", "Diesen Auszug importieren"),
+    ("en", "Review bank statement", "Counterparty", "Unverified CSV IBAN", "new", "review",
+     "Statement bookings 1", "Cancel", "Check import", "Import this statement"),
+)
+CSV_PREVIEW_IBANS = ("DE12500105170648489890", "DE44500105175407324931", "DE89370400440532013000")
+
+
 class FinanceStatementSegmentHTTPTests(PublicHttpTestCase):
     def _raw(self, *, ambiguous=False):
         from tests.test_finance_statements import FinanceStatementTests
@@ -99,3 +119,39 @@ class FinanceStatementSegmentHTTPTests(PublicHttpTestCase):
                 self.assertEqual([], store.bank_transactions(own, "owner"))
         self._commit(forms[1], "de")
         self.assertEqual(["SECOND-FIXTURE"], [r["bank_transaction_id"] for r in store.bank_transactions(own, "owner")])
+
+    def test_csv_counterparty_labels_and_keyboard_region(self):
+        store = FinanceStore(app.config["DOCUMENT_ROOT"])
+        own = store.create_account({"name": "Own fixture"}, "owner")["account_id"]
+        foreign = store.create_account({"name": "Foreign fixture"}, "other")["account_id"]
+        for lang, heading, party, warning, fresh, review, region, *_ in CSV_PREVIEW_LOCALES:
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = lang
+            for filename, raw, expected in CSV_PREVIEW_FIXTURES:
+                with self.subTest(lang=lang, filename=filename):
+                    response = self.client.post(URL + "/statements/preview", data={
+                        "statement": (BytesIO(raw), filename), "account_id": own,
+                    }, headers=self._csrf_headers(self.client, URL))
+                    self.assertEqual(200, response.status_code)
+                    main = BeautifulSoup(response.data, "html.parser").select_one("main#main-content")
+                    table_region = main.select_one('[role="region"][tabindex="0"]')
+                    self.assertIsNotNone(table_region)
+                    self.assertEqual(heading, main.select_one("h1").get_text(strip=True))
+                    self.assertEqual(region, table_region["aria-label"])
+                    self.assertEqual(party, table_region.select("thead th")[1].get_text(strip=True))
+                    rows = table_region.select("tbody tr")
+                    self.assertEqual(len(expected), len(rows))
+                    for row, (marker, masked, unverified, duplicate) in zip(rows, expected):
+                        cells = row.select("td")
+                        self.assertIn(marker, cells[1].get_text(" ", strip=True))
+                        self.assertEqual((warning + ": " if unverified else "") + masked,
+                                         cells[1].select_one("small").get_text(" ", strip=True))
+                        self.assertEqual(review if duplicate else fresh, cells[3].get_text(strip=True))
+                    select = main.select_one("#account-0")
+                    self.assertEqual(own, select.select_one("option[selected]")["value"])
+                    self.assertNotIn(foreign, [option.get("value") for option in select.select("option")])
+                    for iban in CSV_PREVIEW_IBANS:
+                        self.assertNotIn(iban, main.get_text(" ", strip=True))
+        for account, actor in ((own, "owner"), (foreign, "other")):
+            self.assertEqual([], store.bank_transactions(account, actor))
+            self.assertEqual([], store.statement_imports(account, actor))
