@@ -147,6 +147,8 @@ final class AndroidDeviceImportFlow {
                 .append(msg(journey, "Your SimpleOffice address book", "Dein SimpleOffice-Adressbuch"))
                 .append("\n\n").append(msg(journey, "Import creates new contacts only. Android data stays unchanged.",
                         "Nur neue Kontakte werden beim Import angelegt. Android-Daten bleiben unverändert."))
+                .append("\n").append(msg(journey, "Imports names, phone numbers, emails and one unambiguous birthday only. No addresses, photos, notes or organisations.",
+                        "Importiert nur Namen, Telefonnummern, E-Mail-Adressen und einen eindeutigen Geburtstag. Keine Adressen, Fotos, Notizen oder Organisationen."))
                 .append("\n").append(msg(journey, "Confirm contact updates or resolve a birthday conflict under Review updates.",
                         "Kontaktdaten bestätigen oder einen Geburtstagskonflikt lösen: Änderungen prüfen."))
                 .append("\n").append(msg(journey, "Skipped: ", "Übersprungen: ")).append(page.skipped())
@@ -522,14 +524,19 @@ final class AndroidDeviceImportFlow {
 
     private void contactImportOptions(Journey journey, ContactSelection selection, ContactConfirmation result) {
         boolean fresh = result.reviewed != null && result.reviewed.importReview.fresh() > 0;
-        choose(journey, msg(journey, "Only new contacts from this account; later pages will not be shown individually",
-                        "Nur neue Kontakte dieses Kontos; weitere Seiten werden nicht einzeln angezeigt"),
-                new String[]{msg(journey, "Import all remaining new contacts", "Alle verbleibenden neuen Kontakte übernehmen"),
-                        fresh ? msg(journey, "Import only this page", "Nur diese Seite übernehmen")
-                                : msg(journey, "Next page", "Nächste Seite")}, index -> {
+        String bulk = msg(journey, "Import new contacts in this window", "Neue Kontakte in diesem Fenster übernehmen");
+        String next = msg(journey, "Next page", "Nächste Seite");
+        String[] options = fresh
+                ? new String[]{bulk, msg(journey, "Import only this page", "Nur diese Seite übernehmen"),
+                        msg(journey, "Skip this page", "Diese Seite überspringen")}
+                : new String[]{bulk, next};
+        choose(journey, msg(journey,
+                        "Only new contacts from this account, up to 10,000 records in each window. Later pages are reviewed by the server, not shown individually.",
+                        "Nur neue Kontakte dieses Kontos, bis zu 10.000 Datensätze je Fenster. Weitere Seiten werden serverseitig geprüft, nicht einzeln angezeigt."),
+                options, index -> {
                     if (index == 0) commitBulkContacts(journey, selection, result, result.enrollment,
                             AndroidContactBulkImport.Progress.start(selection.after));
-                    else if (fresh) commitContacts(journey, selection, result);
+                    else if (index == 1 && fresh) commitContacts(journey, selection, result);
                     else contactPreview(journey, new ContactSelection(selection.source, result.page.after()));
                 });
     }
@@ -567,15 +574,25 @@ final class AndroidDeviceImportFlow {
                             if (approved != null && !batch.equals(approved.batch))
                                 throw new AndroidDeviceImportClient.Rejected(409);
                             checkWorker(journey, signal);
-                            if (approval.fresh() == 0)
-                                return new AndroidContactBulkImport.Receipt(0, approval.linked());
-                            if (approved == null && !page.value().equals(contacts.read(selection.source, progress.after(), signal)))
+                            if (!enrollment.equals(enrollment(s.source))
+                                    || !page.value().equals(contacts.read(selection.source, progress.after(), signal)))
                                 throw new AndroidDeviceImportClient.Rejected(409);
                             checkWorker(journey, signal);
+                            if (!enrollment.equals(enrollment(s.source)))
+                                throw new SecurityException("Android contact enrollment changed");
+                            if (approval.fresh() == 0)
+                                return new AndroidContactBulkImport.Receipt(0, approval.linked());
                             var receipt = AndroidDeviceImportClient.commit(batch, approval, s.cookie, s.csrf, s.userAgent);
                             return new AndroidContactBulkImport.Receipt(receipt.created(), receipt.unchanged());
                         }), step -> {
-                    if (step.more()) {
+                    if (step.needsNextWindow()) {
+                        show(journey, builder(journey).setTitle(msg(journey, "Contact import window complete", "Kontaktimportfenster beendet"))
+                                .setMessage(bulkProgress(journey, step.progress()) + "\n\n" + msg(journey,
+                                        "More contacts remain. Review the next window before continuing.",
+                                        "Weitere Kontakte sind vorhanden. Prüfe das nächste Fenster vor dem Fortsetzen."))
+                                .setPositiveButton(msg(journey, "Review next window", "Nächstes Fenster prüfen"),
+                                        (ignored, which) -> contactPreview(journey, new ContactSelection(selection.source, step.progress().after()))));
+                    } else if (step.more()) {
                         commitBulkContacts(journey, selection, null, enrollment, step.progress());
                     } else {
                         show(journey, builder(journey).setTitle(msg(journey, "Contact import complete", "Kontaktimport abgeschlossen"))

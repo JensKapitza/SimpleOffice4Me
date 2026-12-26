@@ -555,10 +555,10 @@ class ContactStore(ContactRecovery):
             released &= {str(field).strip() for field in selected_fields if str(field).strip()}
 
         def value(key: str) -> str:
-            return str(fields.get(key, "")).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+            return text(fields.get(key, ""))
 
         def text(raw_value: str) -> str:
-            return str(raw_value).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+            return str(raw_value).replace("\r\n", "\n").replace("\r", "\n").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
         categories = ",".join(text(item) for item in contact.get("tags", []))
         groups = ",".join(text(item) for item in contact.get("groups", []))
@@ -604,7 +604,7 @@ class ContactStore(ContactRecovery):
             lines.append("FN:")
         for line in raw_lines[3:]:
             name = self._vcard_property_name(line)
-            field = property_to_field.get(name)
+            field = property_to_field.get(name) or VCARD_EXTENSION_FIELDS.get(name)
             if field is not None:
                 if field in released:
                     lines.append(line)
@@ -740,9 +740,8 @@ class ContactStore(ContactRecovery):
     def _preserve_carddav_fields(self, incoming: dict[str, str], existing: dict[str, str], released: set[str]) -> dict[str, str]:
         """Keep fields a CardDAV client could not see or cannot represent."""
         merged = dict(incoming)
-        field_policy = {
-            "first_name": "name", "last_name": "name", "department": "department", "vcard_n_tail": "name", "vcard_org_tail": "department",
-        }
+        field_policy = {"first_name": "name", "last_name": "name", "department": "department",
+                        "vcard_n_tail": "name", "vcard_org_tail": "department"}
         existing_raw = {key: safe for key, value in existing.items()
                         if key.startswith("vcard_") and (safe := self._safe_stored_raw_vcard_line(key, value))}
         incoming_raw = (safe for key, value in incoming.items()
@@ -757,17 +756,19 @@ class ContactStore(ContactRecovery):
                 safe = existing_raw.get(key)
                 if key in matched_keys:
                     continue
-                name = self._vcard_property_name(safe) if safe else "RAW"  # Never promote hidden legacy FN slots.
-                raw_policy = {"FN": "display_name", "EMAIL": "email", "TEL": "phone", "ADR": "addresses", "URL": "website",
-                              "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role", "NOTE": "note", "ORG": "company"}
+                name = self._vcard_property_name(safe) if safe else "RAW"
+                raw_policy = {"FN": "display_name", "EMAIL": "email", "TEL": "phone", "ADR": "addresses",
+                              "URL": "website", "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role",
+                              "NOTE": "note", "ORG": "company"}
                 standard_raw = {
                     "PHOTO", "IMPP", "GEO", "LANG", "TZ", "GENDER", "ANNIVERSARY",
                     "KEY", "KIND", "MEMBER", "RELATED", "SOURCE", "XML", "LOGO",
                     "SOUND", "FBURL", "CALADRURI", "CALURI", "REV", "PRODID",
                 }
-                policy_key = raw_policy.get(name, "unknown_properties")
-                client_can_manage = bool(existing_raw.get(key)) and (
-                    (name in raw_policy and policy_key in released and (name != "ORG" or "department" in released))
+                policy_key = raw_policy.get(name) or VCARD_EXTENSION_FIELDS.get(name) or "unknown_properties"
+                client_can_manage = bool(safe) and (
+                    (policy_key in released and (name in raw_policy or name in VCARD_EXTENSION_FIELDS)
+                     and (name != "ORG" or "department" in released))
                     or (name in standard_raw and "unknown_properties" in released)
                 )
                 if client_can_manage:

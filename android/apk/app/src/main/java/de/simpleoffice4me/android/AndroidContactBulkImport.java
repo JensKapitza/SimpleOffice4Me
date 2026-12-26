@@ -14,7 +14,10 @@ final class AndroidContactBulkImport {
         }
         int processed() { return created + unchanged + skipped; }
     }
-    record Step(Progress progress, boolean more) {}
+    record Step(Progress progress, boolean more) {
+        // Leave the next page intact if its maximum size could exceed the window.
+        boolean needsNextWindow() { return more && progress.processed() > MAX_RECORDS - MAX_PAGE_ROWS; }
+    }
 
     interface Reader<T> { Page<T> read(long after) throws Exception; }
     interface Writer<T> { Receipt commit(Page<T> page) throws Exception; }
@@ -22,6 +25,11 @@ final class AndroidContactBulkImport {
     private AndroidContactBulkImport() {}
 
     static <T> Step next(Progress previous, Page<T> approved, Reader<T> reader, Writer<T> writer) throws Exception {
+        long alreadyProcessed = (long) previous.created() + previous.unchanged() + previous.skipped();
+        if (previous.after() < 0 || previous.created() < 0 || previous.unchanged() < 0 || previous.skipped() < 0
+                || previous.conflicts() < 0 || previous.conflicts() > previous.skipped()
+                || alreadyProcessed >= MAX_RECORDS)
+            throw new IllegalStateException("Invalid or completed Android contact import window");
         Page<T> page = reader.read(previous.after());
         if (approved != null && !approved.equals(page))
             throw new IllegalStateException("Android contacts changed after preview");

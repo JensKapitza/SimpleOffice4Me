@@ -78,4 +78,34 @@ public final class AndroidContactBulkImportTest {
                 page -> new AndroidContactBulkImport.Receipt(0, 21));
         check(retry.progress().created() == 0 && retry.progress().unchanged() == 21);
     }
+
+    @Test
+    public void nextWindowRequiredWithoutReadingBeyondTenThousand() throws Exception {
+        var almost = new AndroidContactBulkImport.Progress(9_975, 9_975, 0, 0, 0);
+        var step = AndroidContactBulkImport.next(almost, null,
+                after -> new AndroidContactBulkImport.Page<>("source", after + 25, true, 25, 0, 0),
+                page -> new AndroidContactBulkImport.Receipt(25, 0));
+        check(step.more() && step.needsNextWindow() && step.progress().processed() == 10_000);
+        try {
+            AndroidContactBulkImport.next(step.progress(), null,
+                    after -> { throw new AssertionError("Must not read beyond window"); },
+                    page -> { throw new AssertionError("Must not write beyond window"); });
+            throw new AssertionError("Completed window accepted");
+        } catch (IllegalStateException expected) { check(step.progress().processed() == 10_000); }
+    }
+
+    @Test
+    public void shortPageLeavesNextPageIntactForExplicitFreshWindow() throws Exception {
+        var near = new AndroidContactBulkImport.Progress(9_974, 9_974, 0, 0, 0);
+        var step = AndroidContactBulkImport.next(near, null,
+                after -> new AndroidContactBulkImport.Page<>("source", after + 3, true, 0, 3, 1),
+                page -> { throw new AssertionError("Skipped rows must not write"); });
+        check(step.needsNextWindow() && step.progress().processed() == 9_977);
+        var next = AndroidContactBulkImport.next(AndroidContactBulkImport.Progress.start(step.progress().after()), null,
+                after -> {
+                    check(after == 9_977);
+                    return new AndroidContactBulkImport.Page<>("source", after + 25, false, 25, 0, 0);
+                }, page -> new AndroidContactBulkImport.Receipt(20, 5));
+        check(!next.more() && !next.needsNextWindow() && next.progress().processed() == 25);
+    }
 }
