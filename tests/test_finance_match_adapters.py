@@ -82,6 +82,39 @@ class FinanceMatchAdapterTests(unittest.TestCase):
         self.assertTrue(proposals[0]["reasons"])
 
 
+    def test_csv_match_score_requires_explicit_directional_iban_evidence(self):
+        iban = "DE89370400440532013000"
+        obligation = self.store.create_obligation({
+            "name": "Fixture", "kind": "subscription", "direction": "expense",
+            "amount_cents": 1000, "recurrence_unit": "monthly",
+            "starts_on": "2026-01-01", "counterparty_iban": iban,
+        }, "jens")
+        batch, _ = self.store.create_import_batch(
+            self.account["account_id"], {"source_type": "csv", "source_name": "fixture.csv"}, "jens",
+        )
+        for index, (amount, raw, expected) in enumerate((
+            (1000, {"IBAN": iban}, False),
+            (-1000, {"IBAN": iban}, False),
+            (1000, {"Auftraggeber-IBAN": iban}, True),
+            (-1000, {"Empfänger-IBAN": iban}, True),
+            (1000, {"Empfänger-IBAN": iban}, False),
+            (1000, {"Auftraggeber-IBAN": iban, "Gegenkonto-IBAN": "DE12500105170648489890"}, False),
+            (1000, {"Auftraggeber-IBAN": iban, "Z": "a" * 100000}, False),
+        )):
+            with self.subTest(index=index):
+                tx, _ = self.store.import_bank_transaction({
+                    "account_id": self.account["account_id"], "import_batch_id": batch["batch_id"],
+                    "booking_date": "2026-09-18", "amount_cents": amount,
+                    "bank_transaction_id": f"fixture-{index}", "counterparty_iban": iban, "raw": raw,
+                }, "jens")
+                before = self.store.bank_transaction(tx["transaction_id"], "jens")
+                with patch("app.finance_match_adapters.invoices", return_value=[]):
+                    proposals = proposals_for_transaction(self.root, self.store, tx["transaction_id"], "jens")
+                proposal = next(p for p in proposals if p["source_id"] == obligation["obligation_id"])
+                self.assertEqual(expected, "IBAN stimmt überein" in proposal["reasons"])
+                self.assertEqual(70 if expected else 50, proposal["score"])
+                self.assertEqual(before, self.store.bank_transaction(tx["transaction_id"], "jens"))
+
     @patch("app.finance_match_adapters.RentalBillingStore")
     @patch("app.finance_match_adapters.ContactStore")
     def test_rental_candidates_respect_contact_acl(self, contact_store, rental_store):

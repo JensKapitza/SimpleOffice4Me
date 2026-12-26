@@ -83,6 +83,7 @@ SYNTHETIC_INPUT = r"""(() => {
         if (n < 0 || n >= duration) continue;
         if (kind === 'clap') v += noise() * .8 * Math.exp(-n / 10);
         if (kind === 'noise') v += noise() * .24;
+        if (kind === 'loud-noise') v += noise() * .6;
         if (kind === 'voice') {
           const phase = n * 2 * Math.PI * hz / 1000;
           v += amplitude * Math.min(1, n / 12, (duration - n) / 12) *
@@ -250,6 +251,50 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
                             pause.focus()
                             page.keyboard.press("Enter")
                         self.assertEqual(page.evaluate("micFixture.current.track.readyState"), "ended")
+                    finally:
+                        context.close()
+
+    def test_sustained_level_guidance_shares_existing_live_region(self):
+        with sync_playwright() as pw, self._launch(pw) as browser:
+            for width in (390, 1280):
+                with self.subTest(width=width):
+                    context, page, outside = self._game(browser, viewport={"width": width, "height": 844})
+                    try:
+                        hint = page.locator("[data-syll-mic-voice-hint]")
+                        expect(hint).to_have_count(1)
+                        expect(page.locator("[data-syll-mic-hint]")).to_have_count(0)
+                        expect(hint).to_have_text("")
+                        page.evaluate("""() => {
+                          const hint = document.querySelector('[data-syll-mic-voice-hint]');
+                          window.levelHintUpdates = [];
+                          new MutationObserver(() => window.levelHintUpdates.push(hint.textContent))
+                            .observe(hint, {childList:true, characterData:true, subtree:true});
+                        }""")
+                        clap = page.locator('[data-syll-mic-mode="clap"]')
+                        if width == 390:
+                            clap.tap()
+                        else:
+                            clap.focus()
+                            page.keyboard.press("Enter")
+                        expect(page.locator("[data-syll-mic-status]")).to_contain_text("Jetzt bist du dran")
+                        quiet = "Noch ganz leise hier. Sprich oder klatsche etwas lauter – dann bewegt sich der Balken."
+                        loud = "Hier ist es gerade sehr laut. Versuch es in einem ruhigeren Moment – oder tippe einfach auf die Hände."
+                        expect(hint).to_have_text(quiet, timeout=10000)
+                        expect(hint).to_be_visible()
+                        page.evaluate("micFixture.feed([[120,7600,'loud-noise']], 8000)")
+                        expect(hint).to_have_text(loud, timeout=10000)
+                        expect(page.locator("[data-syll-mic-count]")).to_have_text("0")
+                        self.assertTrue(page.locator("[data-syll-next]").is_hidden())
+                        pause = page.locator("[data-syll-mic-pause]")
+                        if width == 390:
+                            pause.tap()
+                        else:
+                            pause.focus()
+                            page.keyboard.press("Enter")
+                        expect(hint).to_have_text("")
+                        self.assertEqual([quiet, "", loud, ""], page.evaluate("window.levelHintUpdates"))
+                        self.assertEqual(page.evaluate("micFixture.current.track.readyState"), "ended")
+                        self.assertEqual(outside, [])
                     finally:
                         context.close()
 

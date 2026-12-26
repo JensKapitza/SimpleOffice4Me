@@ -22,7 +22,11 @@ from typing import Any, Iterable
 
 from defusedxml import ElementTree as ET
 
-from .finance_schema import currency, normalize_iban, text, transaction_fingerprint
+from .finance_schema import (
+    CSV_COUNTERPARTY_IBAN_HEADERS, CSV_RECIPIENT_IBAN_HEADERS, CSV_SENDER_IBAN_HEADERS,
+    confirmed_csv_counterparty_iban, csv_header as _header, currency, iso_date,
+    known_sender_iban, normalize_iban, text, transaction_fingerprint,
+)
 from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
 
@@ -95,6 +99,20 @@ def _amount_cents(value: Any) -> int:
     return cents
 
 
+def _csv_amount_cents(value: Any) -> int:
+    raw = str(value or "").strip()
+    # Never strip unknown characters or malformed grouping into a different amount.
+    if not re.fullmatch(
+        r"[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+"
+        r"|[0-9]{1,3}(?:\.[0-9]{3})+,[0-9]+"
+        r"|[0-9]{1,3}(?:,[0-9]{3})+\.[0-9]+"
+        r"|[0-9]{1,3}(?:[ \u00a0][0-9]{3})+(?:[.,][0-9]+)?)",
+        raw,
+    ):
+        raise ValueError("CSV-Betrag ist ungültig")
+    return _amount_cents(raw)
+
+
 def _date_value(value: Any) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -110,16 +128,10 @@ def _date_value(value: Any) -> str:
         else:
             day, month, year = map(int, parts)
         try:
-            return date(year, month, day).isoformat()
+            return iso_date(date(year, month, day).isoformat(), "statement date")
         except ValueError as exc:
             raise ValueError(f"Ungültiges Datum: {raw}") from exc
     raise ValueError(f"Nicht unterstütztes Datum: {raw}")
-
-
-def _header(value: str) -> str:
-    value = value.strip().casefold()
-    value = value.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
-    return re.sub(r"[^a-z0-9]+", "", value)
 
 
 _CSV_ALIASES: dict[str, tuple[str, ...]] = {
@@ -130,9 +142,9 @@ _CSV_ALIASES: dict[str, tuple[str, ...]] = {
     "counterparty_name": ("auftraggeberempfaenger", "empfaengerzahlungspflichtiger", "gegenpartei", "name"),
     "sender_name": ("auftraggeber", "zahlungspflichtiger", "absender", "payer"),
     "recipient_name": ("empfaenger", "beguenstigter", "payee"),
-    "counterparty_iban": ("gegenkontoiban", "counterpartyiban"),
-    "sender_iban": ("auftraggeberiban", "zahlungspflichtigeriban", "absenderiban", "payeriban"),
-    "recipient_iban": ("empfaengeriban", "beguenstigteriban", "payeeiban"),
+    "counterparty_iban": CSV_COUNTERPARTY_IBAN_HEADERS,
+    "sender_iban": CSV_SENDER_IBAN_HEADERS,
+    "recipient_iban": CSV_RECIPIENT_IBAN_HEADERS,
     "generic_iban": ("iban",),
     "purpose": ("verwendungszweck", "buchungstext", "beschreibung", "purpose", "memo", "description"),
     "bank_transaction_id": ("transaktionsid", "transactionid", "banktransactionid", "umsatzid"),
@@ -142,12 +154,20 @@ _CSV_ALIASES: dict[str, tuple[str, ...]] = {
 
 
 def _csv_column_map(fieldnames: Iterable[str]) -> dict[str, str]:
-    normalized = {_header(name): name for name in fieldnames if name is not None}
+    names = [name for name in fieldnames if name is not None]
+    if len(set(names)) != len(names):
+        raise ValueError("CSV enthält mehrdeutige Spaltenüberschriften")
+    normalized = [(_header(name), name) for name in names]
     result: dict[str, str] = {}
     for target, aliases in _CSV_ALIASES.items():
+        matches = [name for key, name in normalized if key in aliases]
+        # Names and purposes may legitimately have multiple descriptive columns.
+        if len(matches) > 1 and target not in {"counterparty_name", "sender_name", "recipient_name", "purpose"}:
+            raise ValueError("CSV enthält mehrdeutige Spaltenüberschriften")
         for alias in aliases:
-            if alias in normalized:
-                result[target] = normalized[alias]
+            matching = [name for key, name in normalized if key == alias]
+            if matching:
+                result[target] = matching[-1]
                 break
     if "booking_date" not in result or "amount" not in result:
         raise ValueError("CSV benötigt mindestens Buchungstag und Betrag")
@@ -155,14 +175,15 @@ def _csv_column_map(fieldnames: Iterable[str]) -> dict[str, str]:
 
 
 def _csv_preamble_and_body(text_value: str) -> tuple[list[str], str]:
-    lines = text_value.splitlines()
+    # Only CR/LF delimit physical CSV lines; preserve the original body verbatim.
+    lines = io.StringIO(text_value, newline="").readlines()
     for index, line in enumerate(lines[:50]):
         if not line.strip():
             continue
         for delimiter in (";", ",", "\t"):
             cells = [_header(cell) for cell in line.split(delimiter)]
             if any(cell in _CSV_ALIASES["booking_date"] for cell in cells) and any(cell in _CSV_ALIASES["amount"] for cell in cells):
-                return lines[:index], "\n".join(lines[index:])
+                return [item.rstrip("\r\n") for item in lines[:index]], "".join(lines[index:])
     return [], text_value
 
 
@@ -205,6 +226,10 @@ def _csv_counterparty(source, columns, amount, account_iban):
     name = next((source.get(columns.get(key, ""), "") for key in (f"{party}_name", "counterparty_name")
                  if text(source.get(columns.get(key, ""), ""), 300)), "")
     field = columns.get(f"{party}_iban") or columns.get("counterparty_iban")
+    # A blank directional cell is not a claim; an explicit counterparty
+    # cell can supply it. Never fall back from a nonempty malformed claim.
+    if field and not str(source.get(field, "") or "").strip():
+        field = columns.get("counterparty_iban") or field
     generic = not field and not ({"sender_iban", "recipient_iban", "counterparty_iban"} & columns.keys())
     if generic:
         field = columns.get("generic_iban")
@@ -218,16 +243,24 @@ def _csv_counterparty(source, columns, amount, account_iban):
 
 
 def parse_csv(raw: bytes) -> list[ParsedStatement]:
+    try:
+        return _parse_csv(raw)
+    except csv.Error as exc:
+        raise ValueError("CSV-Format ist ungültig") from exc
+
+
+def _parse_csv(raw: bytes) -> list[ParsedStatement]:
     text_value = _decode_text(raw)
     preamble, body = _csv_preamble_and_body(text_value)
-    sample = body[:8192]
+    # Sniffer expects LF-separated lines; normalize only its sample, not the data.
+    sample = body[:8192].replace("\r\n", "\n").replace("\r", "\n")
     try:
         dialect = csv.Sniffer().sniff(sample, delimiters=";,\t,")
     except csv.Error:
         class Semi(csv.excel):
             delimiter = ";"
         dialect = Semi
-    reader = csv.DictReader(io.StringIO(body), dialect=dialect)
+    reader = csv.DictReader(io.StringIO(body, newline=""), dialect=dialect, strict=True)
     if not reader.fieldnames:
         raise ValueError("CSV enthält keine Kopfzeile")
     columns = _csv_column_map(reader.fieldnames)
@@ -237,9 +270,13 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
         candidate_iban = _preamble_iban(line)
         if candidate_iban:
             try:
-                account_iban = normalize_iban(candidate_iban)
+                candidate_iban = normalize_iban(candidate_iban)
             except ValueError:
-                pass
+                candidate_iban = ""
+            if candidate_iban:
+                if account_iban and account_iban != candidate_iban:
+                    raise ValueError("CSV enthaelt widerspruechliche Konto-IBANs")
+                account_iban = candidate_iban
         if not account_reference and re.search(r"konto|account", line, re.IGNORECASE):
             account_reference = text(line.split(":", 1)[-1], 100)
     rows: list[dict[str, Any]] = []
@@ -250,10 +287,17 @@ def parse_csv(raw: bytes) -> list[ParsedStatement]:
             raise ValueError("CSV enthält zu viele Buchungen")
         if not any(str(value or "").strip() for value in source.values()):
             continue
+        if None in source or any(value is None for value in source.values()):
+            raise ValueError(f"CSV-Zeile {number} hat eine abweichende Spaltenanzahl")
         booking_date = _date_value(source.get(columns["booking_date"], ""))
+        if not booking_date:
+            raise ValueError(f"CSV-Zeile {number} ohne Buchungsdatum")
         value_date = _date_value(source.get(columns.get("value_date", ""), "")) if columns.get("value_date") and source.get(columns["value_date"], "") else ""
-        amount = _amount_cents(source.get(columns["amount"], ""))
-        row_currency = currency(source.get(columns.get("currency", ""), detected_currency) or detected_currency)
+        amount = _csv_amount_cents(source.get(columns["amount"], ""))
+        row_currency = (source.get(columns.get("currency", ""), "") or detected_currency).strip()
+        if not re.fullmatch(r"[A-Za-z]{3}", row_currency):
+            raise ValueError(f"CSV-Zeile {number} mit ungültiger Währung")
+        row_currency = row_currency.upper()
         detected_currency = row_currency
         counterparty_name, counterparty_iban = _csv_counterparty(source, columns, amount, account_iban)
         rows.append({
@@ -307,11 +351,17 @@ def _desc_text(node: ET.Element | None, name: str) -> str:
 
 
 def _camt_date(node: ET.Element, container: str) -> str:
-    parent = next((child for child in list(node) if _local(child.tag) == container), None)
-    if parent is None:
+    parents = [child for child in node if _local(child.tag) == container]
+    if not parents:
         return ""
-    value = _desc_text(parent, "Dt") or _desc_text(parent, "DtTm")
-    return _date_value(value) if value else ""
+    if len(parents) != 1 or len(parents[0]) != 1:
+        raise ValueError("CAMT-Buchung ohne eindeutiges Datum")
+    value = parents[0][0]
+    if (_local(value.tag) not in {"Dt", "DtTm"} or len(value)
+            or not (value.text or "").strip() or (parents[0].text or "").strip()
+            or (value.tail or "").strip()):
+        raise ValueError("CAMT-Buchung ohne eindeutiges Datum")
+    return _date_value(text(value.text, 2000))
 
 
 def _camt_party(tx: ET.Element | None, credit: bool) -> tuple[str, str]:
@@ -320,17 +370,62 @@ def _camt_party(tx: ET.Element | None, credit: bool) -> tuple[str, str]:
     # For incoming credits the counterparty is the debtor, for outgoing debits the creditor.
     party_name = "Dbtr" if credit else "Cdtr"
     account_name = "DbtrAcct" if credit else "CdtrAcct"
-    related = next((child for child in tx.iter() if _local(child.tag) == "RltdPties"), None)
-    if related is None:
+    related = [child for child in tx if _local(child.tag) == "RltdPties"]
+    if len(related) != 1:
         return "", ""
-    party = next((child for child in list(related) if _local(child.tag) == party_name), None)
-    account = next((child for child in list(related) if _local(child.tag) == account_name), None)
-    name = _desc_text(party, "Nm")
-    iban = _desc_text(account, "IBAN")
+    parties = [child for child in related[0] if _local(child.tag) == party_name]
+    accounts = [child for child in related[0] if _local(child.tag) == account_name]
+    name = text(_desc_text(parties[0], "Nm"), 300) if len(parties) == 1 else ""
+    if len(accounts) != 1:
+        return name, ""
     try:
-        return text(name, 300), normalize_iban(iban)
+        iban, _ = _camt_account_identity(accounts[0])
     except ValueError:
-        return text(name, 300), ""
+        # An uncertain optional counterparty must not suppress a duplicate warning.
+        iban = ""
+    return name, iban
+
+
+def _camt_currency(value: str) -> str:
+    code = value.strip()
+    if not re.fullmatch(r"[A-Za-z]{3}", code):
+        raise ValueError("CAMT-Buchung mit ungueltiger Waehrung")
+    return code.upper()
+
+
+def _camt_account_currency(account: ET.Element | None) -> str:
+    nodes = [child for child in account if _local(child.tag) == "Ccy"] if account is not None else []
+    if not nodes:
+        return "EUR"
+    if len(nodes) != 1 or len(nodes[0]):
+        raise ValueError("CAMT-Konto ohne eindeutige Waehrung")
+    return _camt_currency(nodes[0].text or "")
+
+
+def _camt_account_identity(account: ET.Element | None) -> tuple[str, str]:
+    ids = [child for child in account if _local(child.tag) == "Id"] if account is not None else []
+    if not ids:
+        return "", ""
+    if len(ids) != 1 or len(ids[0]) > 1:
+        raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+    identity = ids[0]
+    if not len(identity):
+        # Legacy plain account references still require explicit account selection.
+        return "", text(identity.text, 100)
+    choice = identity[0]
+    if (identity.text or "").strip() or (choice.tail or "").strip():
+        raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+    if _local(choice.tag) == "Othr":
+        return "", _first_text(choice, "Id") or text(choice.text, 100)
+    if _local(choice.tag) != "IBAN" or len(choice):
+        raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+    try:
+        iban = normalize_iban(choice.text)
+    except ValueError as exc:
+        raise ValueError("CAMT-Konto mit ungueltiger IBAN") from exc
+    if not iban:
+        raise ValueError("CAMT-Konto mit ungueltiger IBAN")
+    return iban, ""
 
 
 def parse_camt(raw: bytes) -> list[ParsedStatement]:
@@ -343,29 +438,37 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
         raise ValueError("Kein CAMT.052/053-Kontoauszug gefunden")
     statements: list[ParsedStatement] = []
     for container in containers:
-        account = next((child for child in list(container) if _local(child.tag) == "Acct"), None)
-        iban = _desc_text(account, "IBAN")
-        try:
-            iban = normalize_iban(iban)
-        except ValueError:
-            iban = ""
-        account_ref = _desc_text(account, "Othr") or _desc_text(account, "Id")
+        accounts = [child for child in container if _local(child.tag) == "Acct"]
+        if len(accounts) > 1:
+            raise ValueError("CAMT-Konto ohne eindeutige Identifikation")
+        account = accounts[0] if accounts else None
+        iban, account_ref = _camt_account_identity(account)
         statement_id = _first_text(container, "Id")
         rows: list[dict[str, Any]] = []
         dates: list[str] = []
-        statement_currency = _desc_text(account, "Ccy") or "EUR"
+        statement_currency = _camt_account_currency(account)
         for entry in [node for node in list(container) if _local(node.tag) == "Ntry"]:
-            amount_node = next((child for child in list(entry) if _local(child.tag) == "Amt"), None)
-            if amount_node is None or not text(amount_node.text, 100):
-                continue
-            cents = _amount_cents(amount_node.text)
-            indicator = _first_text(entry, "CdtDbtInd").upper()
+            amount_nodes = [child for child in entry if _local(child.tag) == "Amt"]
+            if len(amount_nodes) != 1 or len(amount_nodes[0]):
+                raise ValueError("CAMT-Buchung ohne eindeutigen Betrag")
+            amount_node = amount_nodes[0]
+            amount_text = (amount_node.text or "").strip()
+            # XML decimal amounts are unsigned here; CdtDbtInd supplies the direction.
+            if len(amount_text) > 100 or not re.fullmatch(r"\+?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)", amount_text):
+                raise ValueError("CAMT-Buchung mit ungueltigem Betrag")
+            cents = _amount_cents(amount_text)
+            indicator_nodes = [child for child in entry if _local(child.tag) == "CdtDbtInd"]
+            if len(indicator_nodes) != 1 or len(indicator_nodes[0]):
+                raise ValueError("CAMT-Buchung ohne eindeutige Soll-/Haben-Kennzeichnung")
+            indicator = text(indicator_nodes[0].text, 2000).upper()
+            if indicator not in {"CRDT", "DBIT"}:
+                raise ValueError("CAMT-Buchung ohne gueltige Soll-/Haben-Kennzeichnung")
             credit = indicator == "CRDT"
             if not credit:
                 cents = -abs(cents)
             else:
                 cents = abs(cents)
-            row_currency = currency(amount_node.attrib.get("Ccy", statement_currency) or statement_currency)
+            row_currency = _camt_currency(amount_node.attrib.get("Ccy", statement_currency))
             booking_date = _camt_date(entry, "BookgDt") or _camt_date(entry, "ValDt")
             value_date = _camt_date(entry, "ValDt")
             if not booking_date:
@@ -399,7 +502,7 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
         if rows:
             statements.append(ParsedStatement(
                 format="camt", account_iban=iban, account_reference=text(account_ref, 100),
-                currency=currency(statement_currency), period_start=min(dates), period_end=max(dates),
+                currency=statement_currency, period_start=min(dates), period_end=max(dates),
                 statement_id=text(statement_id, 200), transactions=rows,
             ))
     if not statements:
@@ -407,33 +510,68 @@ def parse_camt(raw: bytes) -> list[ParsedStatement]:
     return statements
 
 
-def _mt940_date(value: str, year_hint: int | None = None) -> str:
+def _mt940_date(value: str) -> str:
     if re.fullmatch(r"\d{6}", value):
         year = 2000 + int(value[:2]) if int(value[:2]) < 70 else 1900 + int(value[:2])
         return date(year, int(value[2:4]), int(value[4:6])).isoformat()
-    if re.fullmatch(r"\d{4}", value) and year_hint:
-        return date(year_hint, int(value[:2]), int(value[2:4])).isoformat()
     raise ValueError("Ungültiges MT940-Datum")
+
+
+def _mt940_booking_date(entry: str | None, value_date: str) -> str:
+    # Field 61 supplies the value date with year, but only MMDD for booking.
+    if not entry:
+        return value_date
+    effective = date.fromisoformat(value_date)
+    candidates = []
+    for year in (effective.year, effective.year - 1, effective.year + 1):
+        try:
+            candidate = date(year, int(entry[:2]), int(entry[2:]))
+        except ValueError:
+            continue
+        if abs((candidate - effective).days) <= 183:
+            candidates.append(candidate)
+    if not candidates:
+        raise ValueError("Ungültiges MT940-Buchungsdatum")
+    return min(candidates, key=lambda candidate: abs((candidate - effective).days)).isoformat()
 
 
 def _mt940_purpose(raw: str) -> tuple[str, str, str]:
     fields: dict[str, list[str]] = {}
     current = "20"
-    for part in re.split(r"\?(\d{2})", raw):
+    parts = re.split(r"\?(\d{2})", raw)
+    for part in parts:
         if re.fullmatch(r"\d{2}", part):
             current = part
         elif part:
             fields.setdefault(current, []).append(part.strip())
     name = " ".join(fields.get("32", []) + fields.get("33", []))
-    iban = ""
-    for candidate in re.findall(r"\b[A-Z]{2}[0-9A-Z]{13,32}\b", raw.replace(" ", "").upper()):
-        try:
-            iban = normalize_iban(candidate)
-            break
-        except ValueError:
-            pass
+    # Only the structured ?31 counterparty account proves the sender. An
+    # IBAN in free-text purpose subfields (?20-?29) can name anyone, so it
+    # must not become a known identity that suppresses a duplicate warning;
+    # it stays visible in purpose/raw. Ambiguous or checksum-invalid ?31
+    # values likewise stay unknown.
+    # Validate each complete occurrence, including empty or malformed ones.
+    # Dropping an invalid occurrence would make a conflicting field look known.
+    ibans = {known_sender_iban(value.strip().removeprefix(":"))
+             for field, value in zip(parts[1::2], parts[2::2]) if field == "31"}
+    iban = next(iter(ibans)) if len(ibans) == 1 else ""
     purpose = " ".join(fields.get("20", []) + fields.get("21", []) + fields.get("22", []) + fields.get("23", []) + fields.get("24", []) + fields.get("25", []) + fields.get("26", []) + fields.get("27", []) + fields.get("28", []) + fields.get("29", []))
     return text(name, 300), iban, text(purpose or raw, 2000)
+
+
+def _mt940_statement_currency(tags: list[re.Match[str]]) -> str:
+    codes: set[str] = set()
+    for tag in tags:
+        if tag.group(1) not in {"60F", "60M", "62F", "62M"}:
+            continue
+        match = re.match(r"^[CD][0-9]{6}([A-Z]{3})[0-9]", tag.group(2).strip())
+        if not match:
+            raise ValueError("Ungültige MT940-Saldowährung")
+        codes.add(match.group(1))
+    if len(codes) > 1:
+        raise ValueError("Widersprüchliche MT940-Saldowährungen")
+    # Retain the existing default for abbreviated exports without balance tags.
+    return next(iter(codes), "EUR")
 
 
 def parse_mt940(raw: bytes) -> list[ParsedStatement]:
@@ -454,6 +592,7 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
         except ValueError:
             iban = ""
         tags = list(re.finditer(r"^:(\d{2}[A-Z]?):(.*?)(?=^:\d{2}[A-Z]?:|\Z)", block, re.MULTILINE | re.DOTALL))
+        statement_currency = _mt940_statement_currency(tags)
         rows: list[dict[str, Any]] = []
         dates: list[str] = []
         index = 0
@@ -465,15 +604,21 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
             match = re.match(r"(?P<date>\d{6})(?P<value>\d{4})?(?P<mark>[R]?[DC])(?P<funds>[A-Z])?(?P<amount>[0-9,]+)(?P<rest>.*)", payload, re.DOTALL)
             if not match:
                 raise ValueError("Nicht unterstützte MT940-:61:-Buchung")
-            booking_date = _mt940_date(match.group("date"))
-            value_date = _mt940_date(match.group("value"), int(booking_date[:4])) if match.group("value") else ""
+            value_date = _mt940_date(match.group("date"))
+            booking_date = _mt940_booking_date(match.group("value"), value_date)
+            # Do not let a malformed decimal suffix become part of the reference.
+            # The type code marks the end of the booked amount in field 61.
+            amount = match.group("amount")
+            if (not re.fullmatch(r"[0-9]+(?:,[0-9]*)?", amount)
+                    or not re.match(r"[NFS][A-Z0-9]{3}", match.group("rest"))):
+                raise ValueError("Ungültiger MT940-:61:-Betrag oder Buchungsschlüssel")
             cents = abs(_amount_cents(match.group("amount")))
-            if match.group("mark").endswith("D"):
+            if match.group("mark") in {"D", "RC"}:
                 cents = -cents
             rest = text(match.group("rest"), 2000)
-            bank_id = ""
-            if "//" in rest:
-                bank_id = text(rest.split("//", 1)[1].splitlines()[0], 300)
+            # Field 61 supplementary details start on a separate line.
+            reference_line = match.group("rest").partition("\n")[0]
+            bank_id = text(reference_line.partition("//")[2], 300)
             details = ""
             if index + 1 < len(tags) and tags[index + 1].group(1) == "86":
                 details = tags[index + 1].group(2).strip()
@@ -483,7 +628,7 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
                 "booking_date": booking_date,
                 "value_date": value_date,
                 "amount_cents": cents,
-                "currency": "EUR",
+                "currency": statement_currency,
                 "counterparty_name": name,
                 "counterparty_iban": counterparty_iban,
                 "purpose": purpose,
@@ -497,7 +642,7 @@ def parse_mt940(raw: bytes) -> list[ParsedStatement]:
         if rows:
             statements.append(ParsedStatement(
                 format="mt940", account_iban=iban, account_reference=account_ref,
-                currency="EUR", period_start=min(dates), period_end=max(dates),
+                currency=statement_currency, period_start=min(dates), period_end=max(dates),
                 statement_id=text(statement_match.group(1) if statement_match else "", 200),
                 transactions=rows,
             ))
@@ -540,34 +685,6 @@ class FinanceStatementImporter:
             return self.store.account_by_iban(statement.account_iban, actor)
         return None
 
-    @staticmethod
-    def _classify(rows: list[dict[str, Any]], account_id: str, transaction: dict[str, Any]) -> str:
-        bank_id = text(transaction.get("bank_transaction_id"), 300)
-        if bank_id and any(text(row.get("bank_transaction_id"), 300) == bank_id for row in rows):
-            return "existing"
-        probe = dict(transaction)
-        probe["account_id"] = account_id
-        fingerprint = transaction_fingerprint(probe)
-        if any(str(row.get("fingerprint", "")) == fingerprint for row in rows):
-            return "possible_duplicate"
-        end_to_end = text(transaction.get("end_to_end_id"), 300)
-        if end_to_end and any(
-            text(row.get("end_to_end_id"), 300) == end_to_end
-            and int(row.get("amount_cents", 0)) == int(transaction.get("amount_cents", 0))
-            and str(row.get("booking_date", "")) == str(transaction.get("booking_date", ""))
-            for row in rows
-        ):
-            return "possible_duplicate"
-        mandate = text(transaction.get("mandate_id"), 300)
-        if mandate and any(
-            text(row.get("mandate_id"), 300) == mandate
-            and int(row.get("amount_cents", 0)) == int(transaction.get("amount_cents", 0))
-            and str(row.get("booking_date", "")) == str(transaction.get("booking_date", ""))
-            for row in rows
-        ):
-            return "possible_duplicate"
-        return "new"
-
     def preview(self, data: bytes, filename: str, actor: str, *, account_id: str = "") -> dict[str, Any]:
         raw = _checked_bytes(data)
         digest = hashlib.sha256(raw).hexdigest()
@@ -576,12 +693,19 @@ class FinanceStatementImporter:
         totals = {"new": 0, "existing": 0, "possible_duplicate": 0, "unmatched_account": 0}
         for index, statement in enumerate(statements):
             account = self._match_account(statement, actor, account_id)
-            existing_rows = self.store.bank_transactions(account["account_id"], actor, limit=5000) if account else []
+            preview_rows = [{**row, "source_type": statement.format} for row in statement.transactions]
+            states = (self.store.preview_bank_transaction_states(account["account_id"], actor, preview_rows)
+                      if account else ["unmatched_account"] * len(statement.transactions))
             transaction_rows: list[dict[str, Any]] = []
-            for transaction in statement.transactions:
-                state = self._classify(existing_rows, account["account_id"], transaction) if account else "unmatched_account"
+            for transaction, state in zip(statement.transactions, states, strict=True):
                 totals[state] += 1
-                transaction_rows.append({**transaction, "preview_state": state})
+                unverified = (
+                    statement.format == "csv" and bool(transaction.get("counterparty_iban"))
+                    and not confirmed_csv_counterparty_iban(transaction)
+                )
+                transaction_rows.append({
+                    **transaction, "preview_state": state, "counterparty_iban_unverified": unverified,
+                })
             result.append({
                 "statement_index": index,
                 "format": statement.format,

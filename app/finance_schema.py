@@ -20,6 +20,66 @@ BANK_CONNECTION_STATUSES = {"configured", "authentication_required", "connected"
 TAG_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _IBAN_RE = re.compile(r"^[A-Z]{2}[0-9A-Z]{13,32}$")
+# ISO 13616 country lengths, SWIFT registry release 103 (September 2026).
+# Source: https://www.moersbergerit.de/iban-formate/ (CC BY 4.0 table,
+# derived from https://www.swift.com/de/node/301396).
+# Unknown/new prefixes remain unknown for duplicate detection, not rejected
+# from storage. This check is not proof of account existence or ownership.
+_IBAN_LENGTHS = {
+    code: length
+    for length, countries in (
+        (15, "NO"), (16, "BE"), (18, "DK FK FI FO GL NL SD"),
+        (19, "MK SI"), (20, "AT BA EE KZ XK LT LU MN"),
+        (21, "CH HR LV LI"), (22, "BH BG CR GE DE IE ME RS GB VA"),
+        (23, "GI IQ IL OM SO TL AE"), (24, "AD VG MD PK RO SA SE SK ES CZ TN"),
+        (25, "LY PT ST"), (26, "IS TR"), (27, "BI DJ FR GR IT MR MC SM"),
+        (28, "AL AZ BY DO SV GT HN LB NI PL HU CY"), (29, "EG BR QA PS UA"),
+        (30, "YE JO KW MU"), (31, "MT SC"), (32, "LC"), (33, "RU"),
+    )
+    for code in countries.split()
+}
+
+# National BBAN character classes from SWIFT IBAN Registry release 103.
+# n = ASCII digit, a = ASCII letter, c = either. Adjacent equal classes
+# are combined; no domestic account checksum or ownership check is implied.
+# Cross-check: https://www.ibanwise.com/iban-countries/ (2026-12-09).
+_BBAN_FORMATS = {
+    code: re.compile(pattern)
+    for pattern, countries in (
+        (r"[0-9]{11}", "NO"), (r"[0-9]{12}", "BE"),
+        (r"[0-9]{14}", "DK FI FO GL SD"), (r"[0-9]{15}", "SI"),
+        (r"[0-9]{16}", "AT BA EE LT MN XK"), (r"[0-9]{17}", "HR"),
+        (r"[0-9]{18}", "CR DE ME RS VA"), (r"[0-9]{19}", "AE IL SO TL"),
+        (r"[0-9]{20}", "CZ ES SE SK TN"), (r"[0-9]{21}", "LY PT ST"),
+        (r"[0-9]{22}", "IS"), (r"[0-9]{23}", "BI DJ MR"),
+        (r"[0-9]{24}", "HU PL"), (r"[0-9]{25}", "EG"),
+        (r"[A-Z]{2}[0-9]{12}", "FK"), (r"[A-Z]{2}[0-9]{16}", "GE"),
+        (r"[A-Z]{4}[0-9]{10}", "NL"), (r"[A-Z]{4}[0-9]{14}", "GB IE"),
+        (r"[A-Z]{4}[0-9]{15}", "IQ"), (r"[A-Z]{4}[0-9]{16}", "VG"),
+        (r"[A-Z]{4}[0-9]{20}", "HN NI SV"),
+        (r"[A-Z]{4}[0-9A-Z]{13}", "LV"), (r"[A-Z]{4}[0-9A-Z]{14}", "BH"),
+        (r"[A-Z]{4}[0-9A-Z]{15}", "GI"), (r"[A-Z]{4}[0-9A-Z]{16}", "PK RO"),
+        (r"[A-Z]{4}[0-9A-Z]{20}", "AZ"), (r"[A-Z]{4}[0-9A-Z]{21}", "PS QA"),
+        (r"[A-Z]{4}[0-9A-Z]{22}", "KW"), (r"[A-Z]{4}[0-9A-Z]{24}", "LC"),
+        (r"[A-Z]{4}[0-9]{6}[0-9A-Z]{8}", "BG"),
+        (r"[A-Z]{4}[0-9]{4}[0-9A-Z]{18}", "JO YE"),
+        (r"[A-Z]{4}[0-9]{5}[0-9A-Z]{18}", "MT"),
+        (r"[A-Z]{4}[0-9]{19}[A-Z]{3}", "MU"), (r"[A-Z]{4}[0-9]{20}[A-Z]{3}", "SC"),
+        (r"[A-Z]{1}[0-9]{10}[0-9A-Z]{12}", "IT SM"),
+        (r"[0-9]{2}[0-9A-Z]{18}", "SA"),
+        (r"[0-9]{3}[0-9A-Z]{13}", "KZ LU"), (r"[0-9]{3}[0-9A-Z]{16}", "OM"),
+        (r"[0-9]{3}[0-9A-Z]{10}[0-9]{2}", "MK"),
+        (r"[0-9]{4}[0-9A-Z]{20}", "LB"), (r"[0-9]{5}[0-9A-Z]{12}", "CH LI"),
+        (r"[0-9]{6}[0-9A-Z]{16}", "TR"), (r"[0-9]{6}[0-9A-Z]{19}", "UA"),
+        (r"[0-9]{7}[0-9A-Z]{16}", "GR"), (r"[0-9]{8}[0-9A-Z]{12}", "AD"),
+        (r"[0-9]{8}[0-9A-Z]{16}", "AL CY"), (r"[0-9]{10}[0-9A-Z]{11}[0-9]{2}", "FR MC"),
+        (r"[0-9]{14}[0-9A-Z]{15}", "RU"),
+        (r"[0-9A-Z]{4}[0-9]{4}[0-9A-Z]{16}", "BY"),
+        (r"[0-9A-Z]{4}[0-9]{20}", "DO"), (r"[0-9A-Z]{8}[0-9]{15}[0-9A-Z]{2}", "BR"),
+        (r"[0-9A-Z]{20}", "MD"), (r"[0-9A-Z]{24}", "GT"),
+    )
+    for code in countries.split()
+}
 
 
 def new_id(prefix: str) -> str:
@@ -79,6 +139,94 @@ def normalize_iban(value: Any) -> str:
     if iban and not _IBAN_RE.fullmatch(iban):
         raise ValueError("IBAN is invalid")
     return iban
+
+
+def iban_checksum_valid(iban: str) -> bool:
+    """Check registered country length, BBAN structure and ISO 13616 mod-97."""
+    if not _IBAN_RE.fullmatch(iban or ""):
+        return False
+    if _IBAN_LENGTHS.get(iban[:2]) != len(iban):
+        return False
+    bban_pattern = _BBAN_FORMATS.get(iban[:2])
+    if bban_pattern is None or not bban_pattern.fullmatch(iban[4:]):
+        return False
+    if not re.fullmatch(r"[0-9]{2}", iban[2:4]) or not 2 <= int(iban[2:4]) <= 98:
+        return False
+    remainder = 0
+    for character in iban[4:] + iban[:4]:
+        expanded = str(ord(character) - 55) if character.isalpha() else character
+        for digit in expanded:
+            remainder = (remainder * 10 + int(digit)) % 97
+    return remainder == 1
+
+
+def known_sender_iban(value: Any) -> str:
+    """Structurally and checksum-valid sender, else "" (unknown stays conservative)."""
+    iban = re.sub(r"\s+", "", str(value or "")).upper()
+    return iban if iban_checksum_valid(iban) else ""
+
+
+CSV_SENDER_IBAN_HEADERS = ("auftraggeberiban", "zahlungspflichtigeriban", "absenderiban", "payeriban")
+CSV_COUNTERPARTY_IBAN_HEADERS = ("gegenkontoiban", "counterpartyiban")
+CSV_RECIPIENT_IBAN_HEADERS = ("empfaengeriban", "beguenstigteriban", "payeeiban")
+
+
+def csv_header(value: str) -> str:
+    value = value.strip().casefold()
+    value = value.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    return re.sub(r"[^a-z0-9]+", "", value)
+
+
+def bank_raw_json(value: Any) -> str:
+    """Use the existing stored raw-data limit consistently in preview and commit."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))[:100000]
+
+
+def confirmed_csv_counterparty_iban(values: dict[str, Any]) -> str:
+    """Return a valid direction-specific IBAN only with consistent CSV evidence.
+
+    The stored IBAN may be a generic raw value kept for legacy compatibility.
+    Never promote it to a match signal without evidence in the original fields.
+    """
+    iban = known_sender_iban(values.get("counterparty_iban"))
+    amount = int(values.get("amount_cents", 0))
+    if not iban or not amount:
+        return ""
+    headers = (CSV_SENDER_IBAN_HEADERS if amount > 0 else CSV_RECIPIENT_IBAN_HEADERS)
+    try:
+        raw = values.get("raw")
+        serialized = bank_raw_json(raw) if raw is not None else values.get("raw_json", "")
+        raw = json.loads(serialized)
+    except (ValueError, TypeError, RecursionError):
+        return ""
+    if not isinstance(raw, dict):
+        return ""
+    claims = [
+        known_sender_iban(value)
+        for key, value in raw.items()
+        if isinstance(key, str)
+        and csv_header(key) in headers + CSV_COUNTERPARTY_IBAN_HEADERS
+        and str(value or "").strip()
+    ]
+    return iban if claims and all(claim == iban for claim in claims) else ""
+
+
+def incoming_duplicate_sender(values: dict[str, Any]) -> str:
+    """Known sender for a credit; outgoing or unknown keep heuristic behavior.
+
+    A checksum-invalid or malformed sender is unknown, never a distinct
+    identity that could suppress a duplicate warning.
+    """
+    if int(values.get("amount_cents", 0)) <= 0:
+        return ""
+    # A missing or cross-account batch cannot establish the source format.
+    # Batchless manual/FinTS rows retain their existing semantics.
+    if values.get("import_batch_id") and not values.get("source_type"):
+        return ""
+    sender = known_sender_iban(values.get("counterparty_iban"))
+    if sender and values.get("source_type") == "csv":
+        return confirmed_csv_counterparty_iban(values)
+    return sender
 
 
 def transaction_fingerprint(values: dict[str, Any]) -> str:

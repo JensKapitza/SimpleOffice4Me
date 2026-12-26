@@ -5,6 +5,8 @@
   const RESUME_TIMEOUT_MS = 5000;
   const WINDOW_MS = 32;
   const VOICE_HINT_MS = 1200;
+  const LEVEL_HINT_MS = 5000;
+  const LOUD_LEVEL = 70;
 
   // A relative display scale, not a calibrated sound pressure measurement.
   function levelPercent(rms) {
@@ -13,7 +15,7 @@
   }
 
   function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {},
-    onVoiceHint = () => {}, scheduleTimeout = (callback, delay) => setTimeout(callback, delay),
+    onVoiceHint = () => {}, onHint = () => {}, scheduleTimeout = (callback, delay) => setTimeout(callback, delay),
     cancelTimeout = (id) => clearTimeout(id)}) {
     let generation = 0, owned = null;
     const stopTracks = (stream) => stream?.getTracks().forEach(track => track.stop());
@@ -21,6 +23,12 @@
       if (!session?.voiceHint) return;
       session.voiceHint = false;
       onVoiceHint(false);
+    }
+    function publishHint(session) {
+      const next = session.levelHint || (session.voiceHint ? 'voice' : null);
+      if (session.hint === next) return;
+      session.hint = next;
+      onHint(next);
     }
     function stop(reason = 'paused') {
       generation += 1;
@@ -36,6 +44,8 @@
       try { Promise.resolve(session.context?.close()).catch(() => {}); } catch { /* closed */ }
       session.samples?.fill(0);
       clearVoiceHint(session);
+      session.levelHint = null;
+      publishHint(session);
       onLevel(0);
       onState(reason);
       return true;
@@ -43,7 +53,7 @@
     async function start(mode) {
       if (owned || !active()) return;
       const version = ++generation;
-      const session = {frame: null, state: 'permission', voiceHint: false};
+      const session = {frame: null, state: 'permission', voiceHint: false, levelHint: null, hint: null};
       const fresh = () => generation === version && owned === session && active();
       owned = session;
       onState('permission');
@@ -90,6 +100,11 @@
         const filter = detector(mode, context.sampleRate);
         let lastHit = clock(), lastRead = null, level = 0;
         let firstSound = null, lastSound = null, audibleMs = 0;
+        let levelCondition = null, levelSince = null, levelRead = null;
+        function resetLevelHint() {
+          levelCondition = levelSince = levelRead = null;
+          session.levelHint = null;
+        }
         function resetVoiceHint() {
           firstSound = lastSound = null;
           audibleMs = 0;
@@ -111,6 +126,7 @@
               if (outcome.state === 'noisy') { stop('noisy'); return; }
               if (outcome.state !== session.state) {
                 resetVoiceHint();
+                resetLevelHint();
                 session.state = outcome.state;
                 onState(outcome.state);
               }
@@ -118,6 +134,16 @@
                 const heard = levelPercent(measure(samples).rms);
                 const next = Math.max(heard, level - 4);
                 if (next !== level) { level = next; onLevel(level); }
+                if (outcome.state === 'listening' && fresh()) {
+                  const condition = outcome.hit ? null : heard === 0 ? 'quiet' : heard >= LOUD_LEVEL ? 'loud' : null;
+                  if (condition === null || condition !== levelCondition || levelRead === null || now - levelRead > 48) {
+                    levelCondition = condition;
+                    levelSince = condition ? now : null;
+                    session.levelHint = null;
+                  }
+                  levelRead = now;
+                  if (levelSince !== null && now - levelSince >= LEVEL_HINT_MS) session.levelHint = condition;
+                }
                 if (mode === 'voice' && outcome.state === 'listening' && fresh()) {
                   if (outcome.hit || (lastSound !== null && now - lastSound > VOICE_HINT_MS)) resetVoiceHint();
                   if (heard > 0 && !outcome.hit) {
@@ -131,6 +157,7 @@
                   }
                 }
               }
+              if (fresh()) publishHint(session);
               if (outcome.hit && fresh()) { lastHit = now; onHit(); }
             } catch {
               stop('unavailable');
@@ -154,10 +181,16 @@
     const controls = [...panel.querySelectorAll('[data-syll-mic-mode]')];
     const status = find('status'), review = find('review'), countLabel = find('count'), targetLabel = find('target');
     const levelBox = find('level-box'), meter = find('level'), voiceHint = find('voice-hint');
-    const voiceHintText = text('Ton kommt an. Sprich das Wort langsam mit kurzen Pausen oder tippe auf die Hände.',
-      'Sound is coming through. Try saying the word slowly, with short pauses, or tap the hands.');
-    function showVoiceHint(shown) {
-      const message = shown ? voiceHintText : '';
+    const hints = {
+      voice: text('Ton kommt an. Sprich das Wort langsam mit kurzen Pausen oder tippe auf die Hände.',
+        'Sound is coming through. Try saying the word slowly, with short pauses, or tap the hands.'),
+      quiet: text('Noch ganz leise hier. Sprich oder klatsche etwas lauter – dann bewegt sich der Balken.',
+        'Still very quiet here. Speak or clap a little louder – then the bar will move.'),
+      loud: text('Hier ist es gerade sehr laut. Versuch es in einem ruhigeren Moment – oder tippe einfach auf die Hände.',
+        'It is very loud here right now. Try again in a quieter moment – or just tap the hands.'),
+    };
+    function showHint(name) {
+      const message = hints[name] || '';
       if (voiceHint && voiceHint.textContent !== message) voiceHint.textContent = message;
     }
     const add = find('add'), subtract = find('subtract'), use = find('use'), pause = find('pause');
@@ -191,7 +224,7 @@
     function message(reason) {
       status.textContent = reasons[reason] || '';
       levelBox.hidden = !['calibrating', 'listening'].includes(reason);
-      if (reason !== 'listening') showVoiceHint(false);
+      if (reason !== 'listening') showHint(null);
       render();
     }
     function change(by) {
@@ -210,7 +243,7 @@
       detector: scope.KidsSyllableSignal.createDetector,
       measure: scope.KidsSyllableSignal.frameFeatures,
       onLevel: (level) => { meter.value = level; },
-      onVoiceHint: showVoiceHint,
+      onHint: showHint,
     });
 
     function setTask(replacement) {
