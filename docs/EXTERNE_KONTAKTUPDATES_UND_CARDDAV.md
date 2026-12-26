@@ -47,3 +47,11 @@ Damit überlebt zum Beispiel der Ablauf
 
 auch mit mehreren `EMAIL`, `TEL`, `ADR`, `IMPP` und unbekannten
 Thunderbird-Eigenschaften ohne stillen Feldverlust.
+
+## Zeilenumbrüche beim vCard-Export
+
+Kanonische Kontaktfelder, Erweiterungswerte und Adresskomponenten verwenden
+beim Export dieselbe Textkodierung: CRLF, CR und LF werden als ein logischer
+Zeilenumbruch (`\n`) nach [RFC 6350 §4.1](https://www.rfc-editor.org/rfc/rfc6350.html#section-4.1)
+ausgegeben. Dadurch bleiben Textwerte innerhalb ihrer Eigenschaft. Gespeicherte
+Originalwerte, Feldfreigaben und Zugriffsrechte werden beim Export nicht geändert.
