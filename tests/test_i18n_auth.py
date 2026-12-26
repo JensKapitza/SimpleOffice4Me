@@ -273,6 +273,52 @@ class AuthLanguageWebTest(unittest.TestCase):
         self.assertEqual(400, invalid.status_code)
         self.assertNotIn("Location", invalid.headers)
 
+    def test_receipt_language_guard_status_is_accurate_and_native_in_both_languages(self):
+        from bs4 import BeautifulSoup
+
+        client = self.login()
+        url = "/documents/settings/language"
+        receipt_url = "/documents/accounting/receipts?language-guard-fixture=1"
+        headers = {"X-SimpleOffice-Language-Reload": "1"}
+        for language, submit, pending, failure in (
+            ("de", "Übernehmen",
+             "Speichere oder verwirf deine offenen Änderungen, bevor du die Sprache wechselst.",
+             "Der Sprachwechsel konnte nicht bestätigt werden. Schließe erst offene Änderungen ab und versuche dann erneut, die Sprache zu wechseln."),
+            ("en", "Apply",
+             "Save or discard your unsaved changes before switching languages.",
+             "Could not confirm the language change. Finish any unsaved edits, then try changing the language again."),
+        ):
+            with self.subTest(language=language):
+                token = self.csrf(client, "/documents/settings")
+                changed = client.post(url, data={"_csrf_token": token, "language": language}, headers=headers)
+                self.assertEqual(204, changed.status_code)
+                response = client.get(receipt_url)
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertEqual(language, page.html["lang"])
+                guard = page.select_one("form[data-interface-language-change]")
+                self.assertEqual(url, guard["action"])
+                self.assertEqual("post", guard["method"])
+                self.assertTrue(guard.select_one('input[name="_csrf_token"]')["value"])
+                choice = guard.select_one('select[name="language"]')
+                self.assertEqual(language, choice.select_one("option[selected]")["value"])
+                button = guard.select_one('button[type="submit"]')
+                self.assertEqual(submit, button.get_text(strip=True))
+                for field in (choice, button):
+                    self.assertFalse(field.has_attr("disabled"))
+                    self.assertFalse(field.has_attr("tabindex"))
+                for marker, expected in (("pending", pending), ("error", failure)):
+                    hint = guard.select_one(f"[data-interface-language-{marker}]")
+                    self.assertTrue(hint.has_attr("hidden"))
+                    self.assertEqual("status", hint["role"])
+                    self.assertEqual(expected, hint.get_text(strip=True))
+                gross = page.select_one("#gross")
+                receipt_file = page.select_one("#receipt-file")
+                self.assertIsNotNone(gross)
+                self.assertEqual("file", receipt_file["type"])
+                self.assertIsNot(gross.find_parent("form"), guard)
+                self.assertIs(gross.find_parent("form"), receipt_file.find_parent("form"))
+
     def test_invalid_language_and_external_destination_do_not_change_preference(self):
         client = self.login()
         token = self.csrf(client, "/documents/settings")

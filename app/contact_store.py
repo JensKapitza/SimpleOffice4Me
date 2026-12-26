@@ -23,10 +23,17 @@ from .v3_activity import emit_activity_best_effort
 from .vcard_utils import (
     MAX_CONTACT_PHOTO_BYTES,
     MAX_RAW_PHOTO_LINE_CHARS,
+    address_type_tokens,
+    has_disallowed_control,
+    matched_raw_property_keys,
+    structured_tail_for_export,
     property_name as vcard_property_name,
+    property_signature,
+    retain_structured_tail,
     safe_resource_id,
     serialize_folded,
     split_content_line,
+    split_vcard_file,
     validate_single_vcard,
 )
 
@@ -216,7 +223,7 @@ class ContactStore(ContactRecovery):
                 key = str(key).strip()
                 if not key or key.startswith("__"):
                     continue
-                normalized = str(value).strip()
+                normalized = self._field_text(key, value)
                 if normalized:
                     merged[key] = normalized
                 else:
@@ -468,22 +475,32 @@ class ContactStore(ContactRecovery):
         return {key: value for key, value in matches.items() if key and len(value) > 1}
 
     @staticmethod
-    def _safe_raw_vcard_line(line: str) -> str:
+    def _safe_raw_vcard_line(line: str, *, allow_additional_name: bool = False) -> str:
         raw = str(line)
-        if "\r" in raw or "\n" in raw:
+        if has_disallowed_control(raw):
             return ""
-        line = raw.strip()
-        if "BEGIN:VCARD" in line.upper() or "END:VCARD" in line.upper():
-            return ""
-        key, sep, _ = line.partition(":")
+        line = raw.lstrip()
+        # Reject structural property names below, not literal marker text in values.
+        # A colon inside a quoted parameter cannot introduce a property value.
+        _, sep, _ = split_content_line(line)
         name = vcard_property_name(line)
         if not sep or not re.fullmatch(r"[A-Z0-9-]{1,80}", name):
             return ""
-        if name in {"BEGIN", "END", "VERSION", "UID", "FN", "N", "BDAY", "ORG", "NICKNAME", "TITLE", "ROLE", "URL", "NOTE", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
+        if name in {"BEGIN", "END", "VERSION", "UID", "N", "BDAY", "CATEGORIES", "X-SIMPLEOFFICE-GROUP"}:
+            return ""
+        if name == "FN" and not allow_additional_name:
             return ""
         if name == "PHOTO":
             return line if len(line) <= MAX_RAW_PHOTO_LINE_CHARS else ""
         return line[:4000]
+
+    @staticmethod
+    def _safe_stored_raw_vcard_line(key: str, line: str) -> str:
+        # UID is canonical; only numbered FN slots may contain additional names.
+        safe = "" if key in {"vcard_uid", "vcard_n_tail", "vcard_org_tail"} else ContactStore._safe_raw_vcard_line(
+            line, allow_additional_name=bool(re.fullmatch(r"vcard_(?:preserved_)?[0-9]+_fn", key))
+        )
+        return safe if safe == line else ""
 
     @staticmethod
     def _decode_embedded_photo_line(raw: str) -> tuple[bytes, str]:
@@ -515,11 +532,11 @@ class ContactStore(ContactRecovery):
     def photo(self, contact_id: str, actor: str = "") -> tuple[bytes, str]:
         """Decode a safe raster PHOTO property retained from a vCard."""
         fields = self.get(contact_id, actor).get("fields", {})
-        raw = next((str(value) for key, value in fields.items() if key.startswith("vcard_") and self._vcard_property_name(str(value)) == "PHOTO"), "")
+        raw = next((str(value) for key, value in fields.items() if key.startswith("vcard_") and key not in {"vcard_uid", "vcard_n_tail", "vcard_org_tail"} and self._vcard_property_name(str(value)) == "PHOTO"), "")
         return self._decode_embedded_photo_line(raw)
 
     def has_photo(self, contact: dict[str, Any]) -> bool:
-        return any(key.startswith("vcard_") and self._vcard_property_name(str(value)) == "PHOTO" for key, value in contact.get("fields", {}).items())
+        return any(key.startswith("vcard_") and key not in {"vcard_uid", "vcard_n_tail", "vcard_org_tail"} and self._vcard_property_name(str(value)) == "PHOTO" for key, value in contact.get("fields", {}).items())
 
     @staticmethod
     def _vcard_property_name(line: str) -> str:
@@ -528,10 +545,7 @@ class ContactStore(ContactRecovery):
     @staticmethod
     def _vcard_property_signature(line: str) -> str:
         """Return a stable property/parameter signature without its value."""
-        header = line.partition(":")[0]
-        property_part, *parameters = header.split(";")
-        normalized_parameters = sorted(parameter.strip().upper() for parameter in parameters if parameter.strip())
-        return ";".join((property_part.strip().upper(), *normalized_parameters))
+        return property_signature(line)
 
     def vcard(self, contact_id: str, actor: str = "", selected_fields: set[str] | None = None) -> str:
         contact = self.get(contact_id, actor)
@@ -541,28 +555,30 @@ class ContactStore(ContactRecovery):
             released &= {str(field).strip() for field in selected_fields if str(field).strip()}
 
         def value(key: str) -> str:
-            return str(fields.get(key, "")).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+            return text(fields.get(key, ""))
 
         def text(raw_value: str) -> str:
-            return str(raw_value).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+            return str(raw_value).replace("\r\n", "\n").replace("\r", "\n").replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
 
         categories = ",".join(text(item) for item in contact.get("tags", []))
         groups = ",".join(text(item) for item in contact.get("groups", []))
         extras = []
         for key in sorted(fields):
             if key.startswith("vcard_"):
-                raw = self._safe_raw_vcard_line(fields[key])
+                raw = self._safe_stored_raw_vcard_line(key, fields[key])
+                if raw and self._vcard_property_name(raw) == "ORG" and "department" not in released:
+                    continue
                 if raw and not (self._vcard_property_name(raw) == "ADR" and contact.get("addresses")):
                     extras.append(raw)
-        org = value("company")
-        if fields.get("department"):
-            org += ";" + value("department")
+        org_tail = structured_tail_for_export(fields.get("vcard_org_tail", ""), "ORG")
+        org = value("company") + (";" + value("department") if fields.get("department") or org_tail is not None else "") + (";" + org_tail if org_tail is not None else "")
 
         external_uid = str(fields.get("vcard_uid") or contact["contact_id"]).replace("\r", "").replace("\n", "")
         birthday = vcard4_birthday(fields.get("birthday")) or value("birthday")
+        name_tail = structured_tail_for_export(fields.get("vcard_n_tail", ""), "N") or ";;"
         raw_lines = [
             "BEGIN:VCARD", "VERSION:4.0", f"UID:{external_uid}", f"FN:{value('display_name')}",
-            f"N:{value('last_name')};{value('first_name')};;;",
+            f"N:{value('last_name')};{value('first_name')};{name_tail}",
             *([f"NICKNAME:{value('nickname')}"] if fields.get("nickname") else []),
             *([f"EMAIL:{value('email')}"] if fields.get("email") else []),
             *([f"TEL:{value('phone')}"] if fields.get("phone") else []),
@@ -584,12 +600,12 @@ class ContactStore(ContactRecovery):
             "ADR": "addresses", "X-SIMPLEOFFICE-GROUP": "groups",
         }
         lines = ["BEGIN:VCARD", "VERSION:4.0", f"UID:{external_uid}"]
+        if "display_name" not in released:
+            lines.append("FN:")
         for line in raw_lines[3:]:
             name = self._vcard_property_name(line)
             field = property_to_field.get(name) or VCARD_EXTENSION_FIELDS.get(name)
-            if name == "FN" and "display_name" not in released:
-                lines.append("FN:")
-            elif field is not None:
+            if field is not None:
                 if field in released:
                     lines.append(line)
             elif "unknown_properties" in released:
@@ -634,31 +650,31 @@ class ContactStore(ContactRecovery):
         return "".join(self.vcard(contact["contact_id"], actor) for contact in self.contacts(actor))
 
     def import_vcards(self, content: str, actor: str) -> int:
-        """Import vCards; an existing UID updates the existing contact."""
+        """Preflight all file targets under the write lock before changing contacts."""
         self._require_actor(actor)
-        cards: list[str] = []
-        current: list[str] | None = None
-        for line in content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-            if line.upper() == "BEGIN:VCARD":
-                if current is not None:
-                    raise ValueError("nested BEGIN:VCARD is not allowed")
-                current = [line]
-            elif current is not None:
-                current.append(line)
-                if line.upper() == "END:VCARD":
-                    cards.append("\r\n".join(current) + "\r\n")
-                    current = None
-            elif line.strip():
-                raise ValueError("unexpected data outside vCard records")
-        if current is not None:
-            raise ValueError("unterminated vCard record")
-        if not cards:
-            raise ValueError("no vCard records found")
-        for card in cards:
-            values, _contact_id, _metadata = self._vcard_values(card)
-            self._validated_fields(values)
-        for card in cards:
-            self.upsert_vcard(card, actor)
+        cards = split_vcard_file(content)
+        schema = self.schema()
+        prepared = []
+        seen_ids: set[str] = set()
+        for record_number, card in enumerate(cards, start=1):
+            values, contact_id, metadata = self._vcard_values(card)
+            fields = self._validated_fields(values, schema=schema)
+            if contact_id:
+                if contact_id in seen_ids:
+                    raise ValueError(f"duplicate vCard target at record {record_number}; resolve repeated UIDs before import")
+                seen_ids.add(contact_id)
+            prepared.append((fields, contact_id, metadata))
+        with exclusive_file_lock(self.control / ".contacts-write.lock"):
+            payload = self._read(self.contacts_path, {"contacts": []})
+            existing = {}
+            for item in payload["contacts"]:
+                existing.setdefault(item.get("contact_id"), item)
+            principal = self._principal(actor)
+            for record_number, (_, contact_id, _) in enumerate(prepared, start=1):
+                if contact_id and contact_id in existing and not self._can_manage(existing[contact_id], principal):
+                    raise ValueError(f"vCard target unavailable at record {record_number}; no contacts imported")
+            for fields, contact_id, metadata in prepared:
+                self._upsert_locked(fields, actor, contact_id, payload=payload, metadata=metadata)
         self.history.record("contacts_imported", actor, "contacts", "vcard-import", {"count": len(cards)})
         return len(cards)
 
@@ -724,47 +740,35 @@ class ContactStore(ContactRecovery):
     def _preserve_carddav_fields(self, incoming: dict[str, str], existing: dict[str, str], released: set[str]) -> dict[str, str]:
         """Keep fields a CardDAV client could not see or cannot represent."""
         merged = dict(incoming)
-        field_policy = {
-            "first_name": "name", "last_name": "name", "department": "department",
-        }
-        incoming_by_signature: dict[str, list[str]] = {}
-        for key, value in incoming.items():
-            if key.startswith("vcard_") and self._safe_raw_vcard_line(value):
-                incoming_by_signature.setdefault(self._vcard_property_signature(value), []).append(value)
-        remaining_incoming = {signature: list(values) for signature, values in incoming_by_signature.items()}
+        field_policy = {"first_name": "name", "last_name": "name", "department": "department",
+                        "vcard_n_tail": "name", "vcard_org_tail": "department"}
+        existing_raw = {key: safe for key, value in existing.items()
+                        if key.startswith("vcard_") and (safe := self._safe_stored_raw_vcard_line(key, value))}
+        incoming_raw = (safe for key, value in incoming.items()
+                        if key.startswith("vcard_") and (safe := self._safe_stored_raw_vcard_line(key, value)))
+        matched_keys = matched_raw_property_keys(existing_raw, incoming_raw)
         preserved_index = 0
         for key, value in existing.items():
-            if key in merged:
-                if not key.startswith("vcard_"):
+            if key == "vcard_uid" or (key in merged and not key.startswith("vcard_")):
+                merged.setdefault(key, value)
+                continue
+            if key.startswith("vcard_") and key not in {"vcard_n_tail", "vcard_org_tail"}:
+                safe = existing_raw.get(key)
+                if key in matched_keys:
                     continue
-                if merged[key] == value:
-                    signature = self._vcard_property_signature(value)
-                    candidates = remaining_incoming.get(signature, [])
-                    if value in candidates:
-                        candidates.remove(value)
-                    continue
-            if key.startswith("vcard_"):
-                safe = self._safe_raw_vcard_line(value)
-                if not safe:
-                    continue
-                signature = self._vcard_property_signature(safe)
-                candidates = remaining_incoming.get(signature, [])
-                if safe in candidates:
-                    candidates.remove(safe)
-                    continue
-                if candidates:
-                    candidates.pop(0)
-                    continue
-                name = self._vcard_property_name(safe)
-                raw_policy = {"EMAIL": "email", "TEL": "phone", "ADR": "addresses"}
+                name = self._vcard_property_name(safe) if safe else "RAW"
+                raw_policy = {"FN": "display_name", "EMAIL": "email", "TEL": "phone", "ADR": "addresses",
+                              "URL": "website", "NICKNAME": "nickname", "TITLE": "title", "ROLE": "role",
+                              "NOTE": "note", "ORG": "company"}
                 standard_raw = {
                     "PHOTO", "IMPP", "GEO", "LANG", "TZ", "GENDER", "ANNIVERSARY",
                     "KEY", "KIND", "MEMBER", "RELATED", "SOURCE", "XML", "LOGO",
                     "SOUND", "FBURL", "CALADRURI", "CALURI", "REV", "PRODID",
                 }
                 policy_key = raw_policy.get(name) or VCARD_EXTENSION_FIELDS.get(name) or "unknown_properties"
-                client_can_manage = (
-                    (policy_key in released and (name in raw_policy or name in VCARD_EXTENSION_FIELDS))
+                client_can_manage = bool(safe) and (
+                    (policy_key in released and (name in raw_policy or name in VCARD_EXTENSION_FIELDS)
+                     and (name != "ORG" or "department" in released))
                     or (name in standard_raw and "unknown_properties" in released)
                 )
                 if client_can_manage:
@@ -773,10 +777,10 @@ class ContactStore(ContactRecovery):
                 while target in merged:
                     preserved_index += 1
                     target = f"vcard_preserved_{preserved_index:03d}_{name.casefold()}"
-                merged[target] = safe
+                merged[target] = value
                 continue
             policy_key = field_policy.get(key, key)
-            if key in set(VCARD_EXTENSION_FIELDS.values()) or policy_key not in released:
+            if key in set(VCARD_EXTENSION_FIELDS.values()) or policy_key not in released or (key in {"department", "vcard_org_tail"} and "company" not in released) or (key == "vcard_org_tail" and key not in merged and structured_tail_for_export(value, "ORG") is None):
                 merged[key] = value
         return merged
 
@@ -786,19 +790,11 @@ class ContactStore(ContactRecovery):
         if not separator:
             raise ValueError("ADR property is malformed")
         parts = ContactStore._split_vcard_components(raw_value)
-        parts += [""] * (7 - len(parts))
-        components = {
-            key: parts[index]
-            for index, key in enumerate(("po_box", "extended", "street", "city", "state", "postal", "country"))
-            if parts[index]
-        }
-        address_types: list[str] = []
-        for parameter in header.split(";")[1:]:
-            name, equals, value = parameter.partition("=")
-            if equals and name.strip().upper() == "TYPE":
-                address_types.extend(item.strip().casefold() for item in value.split(",") if item.strip())
-            elif not equals and parameter.strip():
-                address_types.append(parameter.strip().casefold())
+        if len(parts) > 7:
+            raise ValueError("ADR contains more than seven components")
+        keys = ("po_box", "extended", "street", "city", "state", "postal", "country")
+        components = {key: value for key, value in zip(keys, parts, strict=False) if value}
+        address_types = address_type_tokens(header)
         if "work" in address_types:
             label = "Arbeit"
         elif "home" in address_types:
@@ -820,8 +816,6 @@ class ContactStore(ContactRecovery):
         values: dict[str, str] = {}
         metadata: dict[str, Any] = {"tags": [], "addresses": []}
         lines, _version = validate_single_vcard(card)
-        seen_email = False
-        seen_phone = False
         seen_uid = False
         extra_index = 0
         for raw in lines[2:-1]:
@@ -830,49 +824,54 @@ class ContactStore(ContactRecovery):
                 raise ValueError("vCard property is malformed")
             name = vcard_property_name(raw)
             value = ContactStore._unescape_vcard_text(raw_value)
-            if name == "FN":
+            if name == "FN" and "display_name" not in values:
                 values["display_name"] = value
-            elif name == "N":
+            elif name == "N" and "last_name" not in values:
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["last_name"] = parts[0] if parts else ""
                 values["first_name"] = parts[1] if len(parts) > 1 else ""
-            elif name == "NICKNAME":
+                if (tail := retain_structured_tail(raw_value, "N")):
+                    values["custom_vcard_n_tail"] = tail
+            elif name == "NICKNAME" and "nickname" not in values:
                 values["nickname"] = value
-            elif name == "EMAIL" and not seen_email:
+            elif name == "EMAIL" and "email" not in values:
                 values["email"] = value
-                seen_email = True
-            elif name == "TEL" and not seen_phone:
+            elif name == "TEL" and "phone" not in values:
                 values["phone"] = value
-                seen_phone = True
             elif name == "BDAY":
                 values["birthday"] = normal_birthday(value) or value
-            elif name == "ORG":
+            elif name == "ORG" and "company" not in values:
                 parts = ContactStore._split_vcard_components(raw_value)
                 values["company"] = parts[0] if parts else ""
                 values["department"] = parts[1] if len(parts) > 1 else ""
-            elif name == "TITLE":
+                if (tail := retain_structured_tail(raw_value, "ORG")):
+                    values["custom_vcard_org_tail"] = tail
+            elif name == "TITLE" and "title" not in values:
                 values["title"] = value
-            elif name == "ROLE":
+            elif name == "ROLE" and "role" not in values:
                 values["role"] = value
-            elif name == "URL":
+            elif name == "URL" and "website" not in values:
                 values["website"] = value
-            elif name == "NOTE":
+            elif name == "NOTE" and "note" not in values:
                 values["note"] = value
             elif name == "ADR":
                 metadata["addresses"].append(ContactStore._vcard_address(raw))
             elif name == "CATEGORIES":
-                metadata["tags"] = ContactStore._split_vcard_list(raw_value)
+                metadata["tags"].extend(ContactStore._split_vcard_list(raw_value))
             elif name == "X-SIMPLEOFFICE-GROUP":
-                metadata["groups"] = ContactStore._split_vcard_list(raw_value)
+                metadata.setdefault("groups", []).extend(ContactStore._split_vcard_list(raw_value))
             elif name in VCARD_EXTENSION_FIELDS:
-                values[f"custom_{VCARD_EXTENSION_FIELDS[name]}"] = value
+                key = f"custom_{VCARD_EXTENSION_FIELDS[name]}"
+                if key in values:
+                    raise ValueError("repeated scalar vCard extension cannot be preserved without loss")
+                values[key] = value
             elif name == "UID":
                 if seen_uid:
                     raise ValueError("vCard contains more than one UID")
                 seen_uid = True
-                uid = value.strip()
-                if "\r" in uid or "\n" in uid:
+                if "\r" in value or "\n" in value:
                     raise ValueError("vCard UID must not contain line breaks")
+                uid = value.strip()
                 if uid:
                     mapped_uid = safe_resource_id(uid)
                     values["custom_vcard_uid"] = uid
@@ -885,7 +884,11 @@ class ContactStore(ContactRecovery):
                     params = header.upper().split(";")[1:]
                     if any(item in {"ENCODING=B", "ENCODING=BASE64"} for item in params) or raw_value.casefold().startswith("data:image/"):
                         ContactStore._decode_embedded_photo_line(raw)
-                safe = ContactStore._safe_raw_vcard_line(raw)
+                safe = ContactStore._safe_raw_vcard_line(
+                    raw, allow_additional_name=name == "FN" and "display_name" in values
+                )
+                if safe != raw:
+                    raise ValueError("vCard property cannot be preserved without loss")
                 if safe:
                     values[f"custom_vcard_{extra_index:03d}_{name.casefold()}"] = safe
                     extra_index += 1
@@ -953,6 +956,10 @@ class ContactStore(ContactRecovery):
         return "".join(result)
 
     @staticmethod
+    def _field_text(key: str, value: str) -> str:
+        return str(value).lstrip() if key.startswith("vcard_") and key != "vcard_uid" else str(value).strip()
+
+    @staticmethod
     def _normalize(values: dict[str, str], schema: dict[str, Any]) -> dict[str, str]:
         result: dict[str, str] = {}
         for canonical, aliases in schema.get("aliases", {}).items():
@@ -962,7 +969,7 @@ class ContactStore(ContactRecovery):
                 if str(values.get(key, "")).strip():
                     result[canonical] = str(values[key]).strip()
                     break
-        result.update({key[7:]: str(value).strip() for key, value in values.items() if key.startswith("custom_") and str(value).strip()})
+        result.update({key[7:]: ContactStore._field_text(key[7:], value) for key, value in values.items() if key.startswith("custom_") and str(value).strip()})
         return result
 
     @staticmethod

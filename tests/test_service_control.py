@@ -7,6 +7,7 @@ import tempfile
 import uuid
 import unittest
 from pathlib import Path
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from tools import service_control
@@ -50,6 +51,147 @@ class ServiceControlTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 service_control.strict_running_roles()
             self.assertEqual("invalid",path.read_text())
+
+    def test_strict_reader_size_boundary_and_bad_pid_format(self):
+        record = {"version": 1, "role": "web", "pid": 1234, "marker": "synthetic"}
+        raw = json.dumps(record).encode("utf-8")
+        cap = 64 * 1024
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control, "RUN_DIR", Path(temp)):
+            path = Path(temp) / "web.json"
+            exact = raw + b" " * (cap - len(raw))
+            path.write_bytes(exact)
+            self.assertEqual(record, service_control.read("web"))
+            path.write_bytes(exact + b" ")
+            with patch.object(service_control, "_process_state") as probe, patch.object(service_control.os, "kill") as kill:
+                self.assertIsNone(service_control.read("web"))
+                with self.assertRaises(RuntimeError):
+                    service_control.strict_running_roles(["web"])
+                probe.assert_not_called()
+                kill.assert_not_called()
+            for invalid in (True, 1.25, "1234", float("nan"), float("inf"),
+                            float("-inf"), 0, -1, 2**31, 10**100):
+                with self.subTest(pid=invalid), patch.object(service_control, "_process_state") as probe, patch.object(service_control.os, "kill") as kill:
+                    path.write_text(json.dumps({**record, "pid": invalid}), encoding="utf-8")
+                    self.assertIsNone(service_control.read("web"))
+                    with self.assertRaises(RuntimeError):
+                        service_control.strict_running_roles(["web"])
+                    probe.assert_not_called()
+                    kill.assert_not_called()
+            for invalid in ({**record, "version": True}, {**record, "marker": None},
+                            {**record, "marker": ""}, {**record, "marker": "a\x00b"}):
+                path.write_text(json.dumps(invalid), encoding="utf-8")
+                self.assertIsNone(service_control.read("web"))
+
+    def test_reader_refuses_short_eof_or_file_mutation(self):
+        record = {"version": 1, "role": "web", "pid": 1234, "marker": "synthetic"}
+        raw = json.dumps(record).encode("utf-8")
+        padded = raw + b" " * 64
+        real_fdopen = os.fdopen
+        # Actual concurrent file mutations here are POSIX fixtures; the complete
+        # record and short-read checks still run with Windows sharing semantics.
+        scenarios = ("short-eof", "grow", "shrink", "mtime") if os.name == "posix" else ("short-eof",)
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control, "RUN_DIR", Path(temp)):
+            path = Path(temp) / "web.json"
+            for scenario in scenarios:
+                with self.subTest(scenario=scenario):
+                    path.write_bytes(padded)
+                    @contextmanager
+                    def fdopen(fd, mode, *, closefd):
+                        self.assertFalse(closefd)
+                        with real_fdopen(fd, mode, closefd=False) as handle:
+                            def read(amount):
+                                self.assertEqual(64 * 1024 + 1, amount)
+                                result = handle.read(amount)
+                                if scenario == "short-eof":
+                                    return raw
+                                if scenario == "grow":
+                                    with path.open("ab") as writer:
+                                        writer.write(b" ")
+                                elif scenario == "shrink":
+                                    path.write_bytes(raw)
+                                else:
+                                    info = path.stat()
+                                    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 2_000_000_000))
+                                return result
+                            yield MagicMock(read=read)
+                    with patch.object(service_control.os, "fdopen", side_effect=fdopen):
+                        self.assertIsNone(service_control.read("web"))
+
+    def test_reader_rejects_directory_before_open(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control, "RUN_DIR", Path(temp)):
+            (Path(temp) / "web.json").mkdir()
+            with patch.object(service_control.os, "open", side_effect=AssertionError("nonregular open")):
+                self.assertIsNone(service_control.read("web"))
+                with self.assertRaises(RuntimeError):
+                    service_control.strict_running_roles(["web"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX symlink fixture")
+    def test_reader_rejects_symlink_before_open(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control, "RUN_DIR", Path(temp)):
+            target = Path(temp) / "target.json"
+            target.write_bytes(b"not a service record")
+            (Path(temp) / "web.json").symlink_to(target)
+            with patch.object(service_control.os, "open", side_effect=AssertionError("symlink open")):
+                self.assertIsNone(service_control.read("web"))
+            self.assertEqual(b"not a service record", target.read_bytes())
+
+    def test_reader_rejects_replaced_regular_inode_before_read(self):
+        record = {"version": 1, "role": "web", "pid": 1234, "marker": "synthetic"}
+        real_open = os.open
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control, "RUN_DIR", Path(temp)):
+            path = Path(temp) / "web.json"
+            replacement = Path(temp) / "replacement.json"
+            path.write_text(json.dumps(record), encoding="utf-8")
+            replacement.write_text(json.dumps(record), encoding="utf-8")
+            def swapped_open(name, flags, *args, **kwargs):
+                os.replace(replacement, path)
+                return real_open(name, flags, *args, **kwargs)
+            with patch.object(service_control.os, "open", side_effect=swapped_open), patch.object(service_control.os, "fdopen", side_effect=AssertionError("wrong inode read")):
+                self.assertIsNone(service_control.read("web"))
+
+    @unittest.skipUnless(os.name == "posix" and hasattr(os, "mkfifo") and hasattr(os, "O_NONBLOCK"), "POSIX nonblocking FIFO fixture")
+    def test_reader_fifo_and_fifo_replacement_are_bounded(self):
+        program = '''
+import json, os, tempfile
+from pathlib import Path
+from unittest.mock import patch
+from tools import service_control as service
+with tempfile.TemporaryDirectory() as temp, patch.object(service, 'RUN_DIR', Path(temp)):
+    path = Path(temp) / 'web.json'
+    os.mkfifo(path)
+    with patch.object(service.os, 'open', side_effect=AssertionError('FIFO open')):
+        assert service.read('web') is None
+    path.unlink()
+    path.write_text(json.dumps({'version':1, 'role':'web', 'pid':1234, 'marker':'synthetic'}))
+    real_open = os.open
+    def swapped_open(name, flags, *args, **kwargs):
+        assert flags & os.O_NONBLOCK
+        path.unlink()
+        os.mkfifo(path)
+        return real_open(name, flags, *args, **kwargs)
+    with patch.object(service.os, 'open', side_effect=swapped_open), patch.object(service.os, 'fdopen', side_effect=AssertionError('FIFO read')):
+        assert service.read('web') is None
+'''
+        result = subprocess.run([sys.executable, "-c", program],
+                                cwd=Path(__file__).resolve().parents[1],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=False)
+        self.assertEqual(0, result.returncode, result.stderr.decode(errors="replace"))
+
+    def test_reader_closes_descriptor_when_fdopen_fails(self):
+        real_open = os.open
+        descriptors = []
+        with tempfile.TemporaryDirectory() as temp, patch.object(service_control, "RUN_DIR", Path(temp)):
+            path = Path(temp) / "web.json"
+            path.write_text(json.dumps({"version": 1, "role": "web", "pid": 1234, "marker": "synthetic"}))
+            def tracked_open(*args, **kwargs):
+                fd = real_open(*args, **kwargs)
+                descriptors.append(fd)
+                return fd
+            with patch.object(service_control.os, "open", side_effect=tracked_open), patch.object(service_control.os, "fdopen", side_effect=OSError("synthetic fdopen failure")):
+                self.assertIsNone(service_control.read("web"))
+            self.assertEqual(1, len(descriptors))
+            with self.assertRaises(OSError):
+                os.fstat(descriptors[0])
 
     def test_windows_probe_never_signals_a_process(self):
         record={"pid":1234,"marker":"synthetic"}

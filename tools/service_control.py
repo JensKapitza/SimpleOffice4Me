@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -24,6 +25,7 @@ RUN_DIR = default_config_path().parent / "run"
 ROLES = ("index", "web", "sftp", "mini")
 LOGGER = logging.getLogger(__name__)
 WINDOWS_QUERY_TIMEOUT = 15
+MAX_RECORD_BYTES = 64 * 1024
 
 
 @contextmanager
@@ -170,29 +172,66 @@ def unregister(role: str, pid: int | None = None) -> None:
     path.unlink(missing_ok=True)
 
 
+def _valid_pid(pid):
+    return type(pid) is int and 0 < pid <= 2_147_483_647
+
+
+def _record_identity(info):
+    return info.st_dev, info.st_ino
+
+
+def _invalid_constant(_value):
+    raise ValueError("Invalid JSON number")
+
+
 def read(role: str) -> dict[str, object] | None:
     path = _path(role)
-    if path.is_symlink():
-        return None
+    descriptor = None
     try:
-        if path.stat().st_size > 64 * 1024:
+        before = path.lstat()
+        if not stat.S_ISREG(before.st_mode) or before.st_size > MAX_RECORD_BYTES:
             return None
-        value = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(value, dict) or value.get("version") != 1 or value.get("role") != _role(role):
+        flags = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                 | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        descriptor = os.open(path, flags)
+        opened = os.fstat(descriptor)
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_size > MAX_RECORD_BYTES
+                or _record_identity(opened) != _record_identity(before)):
             return None
-        pid = int(value.get("pid", 0))
-        marker = str(value.get("marker", ""))
-        if pid <= 0 or not marker or len(marker) > 512 or "\x00" in marker:
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            raw = handle.read(MAX_RECORD_BYTES + 1)
+        after = os.fstat(descriptor)
+        current = path.lstat()
+        if (len(raw) > MAX_RECORD_BYTES or len(raw) != opened.st_size
+                or after.st_size > MAX_RECORD_BYTES
+                or not stat.S_ISREG(after.st_mode) or not stat.S_ISREG(current.st_mode)
+                or _record_identity(after) != _record_identity(opened)
+                or _record_identity(current) != _record_identity(opened)
+                or after.st_size != opened.st_size or after.st_mtime_ns != opened.st_mtime_ns
+                or current.st_size != after.st_size or current.st_mtime_ns != after.st_mtime_ns):
             return None
-        value["pid"] = pid
+        value = json.loads(raw.decode("utf-8"), parse_constant=_invalid_constant)
+        if (not isinstance(value, dict) or type(value.get("version")) is not int
+                or value["version"] != 1 or value.get("role") != _role(role)):
+            return None
+        pid, marker = value.get("pid"), value.get("marker")
+        if (not _valid_pid(pid) or not isinstance(marker, str)
+                or not marker or len(marker) > 512 or "\x00" in marker):
+            return None
         return value
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    except (OSError, ValueError, TypeError, OverflowError, RecursionError):
         return None
+    finally:
+        if descriptor is not None:
+            try:
+                os.close(descriptor)
+            except OSError:
+                LOGGER.warning("Service record descriptor close failed")
 
 
 def _windows_process_command(pid: int) -> tuple[str, str]:
     """Read-only process identity; Windows signal zero is not a liveness probe."""
-    if not isinstance(pid, int) or pid <= 0:
+    if not _valid_pid(pid):
         return "unknown", ""
     # Windows PowerShell -Command treats following tokens as command text.
     # Pass the checked integer in the child environment, not as script text.
@@ -232,11 +271,8 @@ def _windows_process_command(pid: int) -> tuple[str, str]:
 
 
 def _process_state(record: dict[str, object]) -> str:
-    try:
-        pid = int(record["pid"])
-        if pid <= 0:
-            return "unknown"
-    except (KeyError, TypeError, ValueError):
+    pid = record.get("pid")
+    if not _valid_pid(pid):
         return "unknown"
     if os.name == "nt":
         state, command = _windows_process_command(pid)
@@ -257,8 +293,8 @@ def _process_state(record: dict[str, object]) -> str:
             if current_start != recorded_start:
                 return "absent"
         command = _command_line(pid)
-    marker = str(record.get("marker", ""))
-    return "running" if marker and command and marker in command else "unknown"
+    marker = record.get("marker")
+    return "running" if isinstance(marker, str) and marker and command and marker in command else "unknown"
 
 
 def _strict_records(roles=None):

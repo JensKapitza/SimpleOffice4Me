@@ -112,6 +112,79 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.assertNotIn(b"scan-camera-photo", response.data)
 
+    def test_error_response_offers_fresh_live_camera_page_without_enabling_camera(self):
+        from bs4 import BeautifulSoup
+
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.submit(b"not a PDF")
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                self.assertIsNotNone(html.select_one("#scan-camera-photo"))
+                self.assertIsNotNone(html.select_one("#scan-camera-file"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
+                self.assertEqual("scan-camera-retry-hint", retry["aria-describedby"])
+                self.assertEqual("Opens the preview. Start the camera there when ready." if language == "en" else "Öffnet die Vorschau. Die Kamera startest du erst dort.", html.select_one("#scan-camera-retry-hint").get_text(" ", strip=True))
+                self.assertEqual("Return to live camera" if language == "en" else "Zur Live-Kamera zurück", retry.get_text(" ", strip=True))
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                fresh_html = BeautifulSoup(fresh.data, "html.parser")
+                self.assertIsNotNone(fresh_html.select_one("#scan-camera-live"))
+                self.assertEqual("-1", fresh_html.select_one("#scan-camera-title")["tabindex"])
+
+    def test_repeated_error_retry_always_changes_the_navigation_url(self):
+        from bs4 import BeautifulSoup
+
+        for current, expected in (("1", "2"), ("2", "1")):
+            with self.subTest(current=current):
+                current_url = self.url + "?camera_retry=" + current
+                response = self.client.post(current_url, data={"sample": (io.BytesIO(b"not a PDF"), "Muster.pdf"), "page": "1"},
+                                            headers={"X-CSRF-Token": "m" * 40})
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                link = BeautifulSoup(response.data, "html.parser").select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=" + expected + "#scan-camera-title", link["href"])
+                self.assertNotEqual(current_url, link["href"].split("#", 1)[0])
+                fresh = self.client.get(link["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+
+    def test_error_return_remains_read_only_and_respects_revocation(self):
+        from app.finance_scan_sample import ScanPreviewError
+        from bs4 import BeautifulSoup
+
+        for code, status in (("photo_large", 413), ("unreadable", 422), ("busy", 503)):
+            with self.subTest(code=code):
+                with patch("app.finance_scan_upload_web.render_uploaded_scan_sample",
+                           side_effect=ScanPreviewError(code, status)) as reader:
+                    response = self.submit(b"%PDF-1.6")
+                    reader.assert_called_once()
+                self.assertEqual(status, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                self.assertNotIn("public", fresh.headers["Cache-Control"])
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        revoked = self.client.get(self.url + "?camera_retry=1#scan-camera-title")
+        self.assertEqual(403, revoked.status_code)
+        self.assertIn("camera=()", revoked.headers["Permissions-Policy"])
+        self.assertNotIn(b"scan-camera-live", revoked.data)
+
     def test_requires_login_and_csrf_protection(self):
         self.assertEqual(app.test_client().get(self.url).status_code, 302)
         with patch("app.finance_scan_sample.render_scan_sample") as sample:
@@ -536,6 +609,90 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertEqual(403, response.status_code)
         self.assertEqual("no-store", response.headers["Cache-Control"])
         self.assertNotIn(b"Fiktiver Eingang", response.data)
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_archived_preview_rechecks_actor_document_and_acl_around_render(self):
+        from flask import render_template
+        from app.document_store import DocumentStore
+        from app.finance_scan_archived_web import _transfer_document, render_archived_statement_sample
+        from app.virtual_filesystem import VirtualFileSystem
+        from tests.finance_scan_fixtures import sample_pdf
+
+        store = DocumentStore(self.root)
+        doc = store.import_upload(io.BytesIO(sample_pdf()), "Archive-private-fixture.pdf", "scan-user")
+        url = f"{self.url}/from-document/{doc['document_id']}"
+        headers = {"X-CSRF-Token": "m" * 40}
+        with app.app_context():
+            actor_id, auth_version = db.get_db().execute(
+                "SELECT id,auth_version FROM user WHERE username='scan-user'",
+            ).fetchone()
+        original_allows = VirtualFileSystem.allows
+        for phase in ("get-render", "post-sample", "post-render"):
+            for change in ("documents", "contacts", "auth_version", "acl", "revision"):
+                with self.subTest(phase=phase, change=change):
+                    changed = []
+
+                    def mutate():
+                        changed.append(True)
+                        conn = db.get_db()
+                        if change in ("documents", "contacts"):
+                            conn.execute(
+                                "INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                                (actor_id, change),
+                            )
+                        elif change == "auth_version":
+                            conn.execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+                        conn.commit()
+
+                    def render_then_change(template, **context):
+                        body = render_template(template, **context)
+                        if template == "finance/scan_sample.html" and phase.endswith("render"):
+                            mutate()
+                        return body
+
+                    def sample_then_change(*args, **kwargs):
+                        sample = render_archived_statement_sample(*args, **kwargs)
+                        if phase == "post-sample":
+                            mutate()
+                        return sample
+
+                    def transfer_current(document_id):
+                        record, stored = _transfer_document(document_id)
+                        if changed and change == "revision":
+                            return {**record, "sha256": "0" * 64}, stored
+                        return record, stored
+
+                    def allows_current(vfs, actor, path, required="read"):
+                        if changed and change == "acl" and actor == "scan-user" and required == "read":
+                            return False
+                        return original_allows(vfs, actor, path, required)
+
+                    try:
+                        with patch("app.finance_scan_archived_web.render_template", side_effect=render_then_change), \
+                             patch("app.finance_scan_archived_web.render_archived_statement_sample", side_effect=sample_then_change), \
+                             patch("app.finance_scan_archived_web._transfer_document", side_effect=transfer_current), \
+                             patch.object(VirtualFileSystem, "allows", autospec=True, side_effect=allows_current):
+                            response = (self.client.get(url) if phase == "get-render" else
+                                        self.client.post(url, data={"page": "1", "source_sha256": doc["sha256"],
+                                                                    "_csrf_token": "m" * 40}, headers=headers))
+                        self.assertEqual([True], changed)
+                        self.assertEqual(404 if change == "acl" else 409 if change == "revision" else 403,
+                                         response.status_code)
+                        self.assertEqual("no-store", response.headers["Cache-Control"])
+                        self.assertEqual("no-referrer", response.headers["Referrer-Policy"])
+                        self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                        for value in (b"Archive-private-fixture", doc["sha256"].encode(), b"data:image/png", b"scan-camera-live"):
+                            self.assertNotIn(value, response.data)
+                    finally:
+                        with app.app_context():
+                            conn = db.get_db()
+                            conn.execute("DELETE FROM user_permission WHERE user_id=?", (actor_id,))
+                            conn.execute("UPDATE user SET auth_version=? WHERE id=?", (auth_version, actor_id))
+                            conn.commit()
+                        with self.client.session_transaction() as state:
+                            state["user_id"] = actor_id
+                            state["auth_version"] = auth_version
+        self.assertEqual(doc["sha256"], store.get_document(doc["document_id"])["sha256"])
 
     def test_existing_pdf_opens_read_only_without_reupload_or_changed_revision(self):
         import shutil

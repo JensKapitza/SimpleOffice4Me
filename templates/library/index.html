@@ -13,13 +13,13 @@
     </div>
     <a class="btn btn-outline-primary" href="{{ url_for('library.book_scan') }}">{{ 'Scan book pages' if g.language == 'en' else 'Buchseiten scannen' }}</a>
     <a class="btn btn-outline-secondary" href="{{ url_for('reader.shelf') }}"><i class="fa-solid fa-book-open me-1" aria-hidden="true"></i>PDF-/EPUB-Reader</a>
-    <a class="btn btn-primary" href="#bulk-scan"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Massen-Scan starten</a>
+    <a class="btn btn-primary" href="#bulk-scan">{{ 'Start bulk scan' if g.language == 'en' else 'Massen-Scan starten' }}</a>
     {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}<a class="btn btn-outline-primary" href="{{ url_for('library.export_books_csv') }}"><i class="fa-solid fa-file-export me-1" aria-hidden="true"></i>CSV</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_owned_books_json') }}">{{ 'Own books (JSON)' if g.language == 'en' else 'Eigene Bücher (JSON)' }}</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_ris') }}">RIS (Zitavi)</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_bibtex') }}">BibTeX</a><a class="btn btn-outline-secondary" href="{{ url_for('library.export_books_calibre') }}">Calibre CSV/OPF</a>{% endif %}
     <a class="btn btn-outline-secondary" href="{{ url_for('inventory.index') }}"><i class="fa-solid fa-barcode me-1" aria-hidden="true"></i>Inventar-Schnellerfassung</a>
     {% if g.user and g.user["is_admin"] and not g.user["is_disabled"] %}
     <a class="btn btn-outline-primary" href="{{ url_for('library.physical_copy_presence') }}">{{ 'Take or return a copy' if g.language == 'en' else 'Exemplar entnehmen oder zurücklegen' }}</a>
     {% endif %}
-    <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Fotoeingang</a>
+    <a class="btn btn-outline-secondary" href="{{ url_for('inventory.capture_inbox') }}">{{ 'Photo inbox' if g.language == 'en' else 'Fotoeingang' }}</a>
   </div>
 
   {% if g.user.is_admin %}<p><a class="btn btn-outline-primary" href="{{ url_for('library.lot_movements') }}">Chargen und Gewichte</a></p>{% endif %}
@@ -111,26 +111,27 @@
     </div>
   </section>
 
-  <section class="card shadow-sm mb-3" id="bulk-scan">
-    <div class="card-header"><strong>3 · Ein Regal voller Bücher erfassen</strong></div>
+  <section class="card shadow-sm mb-3" id="bulk-scan" tabindex="-1" aria-label="{{ 'Bulk scan' if g.language == 'en' else 'Massen-Scan' }}">
+    <div class="card-header"><strong>{{ '3 · Scan a shelf of books' if g.language == 'en' else '3 · Ein Regal voller Bücher erfassen' }}</strong></div>
     <div class="card-body">
-      <div class="alert alert-secondary py-2">Einmal das Regal wählen oder dessen Etikett scannen. Danach eine Sitzung starten und Buch für Buch den ISBN-/Barcode scannen. Die Sitzung kann pausiert und nach einer Neuanmeldung sicher fortgesetzt werden.</div>
+      <div class="alert alert-secondary py-2">{{ 'Choose a shelf once or scan its label. Then start a session and scan the ISBN or barcode of each book. You can pause the session and safely resume after signing in again.' if g.language == 'en' else 'Einmal das Regal wählen oder dessen Etikett scannen. Danach eine Sitzung starten und Buch für Buch den ISBN-/Barcode scannen. Die Sitzung kann pausiert und nach einer Neuanmeldung sicher fortgesetzt werden.' }}</div>
       <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
-        <button type="button" class="btn btn-success" id="bulk-session-start">Sitzung starten</button>
-        <button type="button" class="btn btn-outline-secondary" id="bulk-session-pause" hidden>Pause</button>
-        <button type="button" class="btn btn-success" id="bulk-session-resume" hidden>Fortsetzen</button>
-        <button type="button" class="btn btn-outline-danger" id="bulk-session-finish" hidden>Abschließen</button>
-        <span id="bulk-session-status" class="small text-secondary" role="status" aria-live="polite">Sitzung wird geladen…</span>
+        <button type="button" class="btn btn-success" id="bulk-session-start">{{ 'Start session' if g.language == 'en' else 'Sitzung starten' }}</button>
+        <button type="button" class="btn btn-outline-secondary" id="bulk-session-pause" hidden>{{ 'Pause' if g.language == 'en' else 'Pause' }}</button>
+        <button type="button" class="btn btn-success" id="bulk-session-resume" hidden>{{ 'Resume' if g.language == 'en' else 'Fortsetzen' }}</button>
+        <button type="button" class="btn btn-outline-danger" id="bulk-session-finish" hidden>{{ 'Finish' if g.language == 'en' else 'Abschließen' }}</button>
+        <button type="button" class="btn btn-outline-warning" id="bulk-session-recovery" hidden>{{ 'Check session status' if g.language == 'en' else 'Sitzungsstatus prüfen' }}</button>
+        <span id="bulk-session-status" class="small text-secondary" role="status" aria-live="polite" tabindex="-1">{{ 'Loading session…' if g.language == 'en' else 'Sitzung wird geladen…' }}</span>
       </div>
       <div class="row g-2 align-items-end">
-        <div class="col-md-6"><label class="form-label" for="bulk-location">Aktives Regal</label><select class="form-select form-select-lg" id="bulk-location"><option value="">– Regal auswählen –</option>{% for location in locations %}<option value="{{ location.location_id }}" data-code="{{ location.code }}" {% if selected_location == location.location_id %}selected{% endif %}>{{ location.name }} · {{ location.code }}</option>{% endfor %}</select></div>
-        <div class="col-md-4"><label class="form-label" for="location-scan-code">Regalcode scannen</label><input class="form-control form-control-lg" id="location-scan-code" data-resolve-url="{{ url_for('library.resolve_location') }}" autocomplete="off" placeholder="LIB-L…"></div>
+        <div class="col-md-6"><label class="form-label" for="bulk-location">{{ 'Active shelf' if g.language == 'en' else 'Aktives Regal' }}</label><select class="form-select form-select-lg" id="bulk-location"><option value="">{{ '– Select shelf –' if g.language == 'en' else '– Regal auswählen –' }}</option>{% for location in locations %}<option value="{{ location.location_id }}" data-code="{{ location.code }}" {% if selected_location == location.location_id %}selected{% endif %}>{{ location.name }} · {{ location.code }}</option>{% endfor %}</select></div>
+        <div class="col-md-4"><label class="form-label" for="location-scan-code">{{ 'Scan shelf code' if g.language == 'en' else 'Regalcode scannen' }}</label><input class="form-control form-control-lg" id="location-scan-code" data-resolve-url="{{ url_for('library.resolve_location') }}" autocomplete="off" placeholder="LIB-L…"></div>
         <div class="col-md-2 d-grid"><button type="button" class="btn btn-outline-primary btn-lg" data-scan-target="location-scan-code">{{ 'Scan shelf code' if g.language == 'en' else 'Regalcode scannen' }}</button></div>
-        <div class="col-md-9"><label class="form-label" for="bulk-book-code">Nächstes Buch</label><input class="form-control form-control-lg" id="bulk-book-code" autocomplete="off" inputmode="text" placeholder="ISBN/Barcode scannen"></div>
-        <div class="col-md-3 d-grid"><button type="button" class="btn btn-primary btn-lg" id="bulk-scan-book">Scannen</button></div>
+        <div class="col-md-9"><label class="form-label" for="bulk-book-code">{{ 'Next book' if g.language == 'en' else 'Nächstes Buch' }}</label><input class="form-control form-control-lg" id="bulk-book-code" autocomplete="off" inputmode="text" placeholder="{{ 'Scan ISBN/barcode' if g.language == 'en' else 'ISBN/Barcode scannen' }}"></div>
+        <div class="col-md-3 d-grid"><button type="button" class="btn btn-primary btn-lg" id="bulk-scan-book">{{ 'Scan' if g.language == 'en' else 'Scannen' }}</button></div>
       </div>
-      <div id="bulk-location-choices" class="mt-2" role="group" aria-label="Mögliche Lagerorte" hidden></div>
-      <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-outline-primary" data-scan-target="bulk-book-code"><i class="fa-solid fa-camera me-1" aria-hidden="true"></i>Kamera starten</button><span class="small text-secondary align-self-center">USB-/Bluetooth-Barcodescanner können einfach in das Feld schreiben und Enter senden.</span></div>
+      <div id="bulk-location-choices" class="mt-2" role="group" aria-label="{{ 'Possible locations' if g.language == 'en' else 'Mögliche Lagerorte' }}" hidden></div>
+      <div class="d-flex flex-wrap gap-2 mt-2"><button type="button" class="btn btn-outline-primary" data-scan-target="bulk-book-code">{{ 'Start camera' if g.language == 'en' else 'Kamera starten' }}</button><span class="small text-secondary align-self-center">{{ 'USB or Bluetooth barcode scanners can type into the field and send Enter.' if g.language == 'en' else 'USB-/Bluetooth-Barcodescanner können einfach in das Feld schreiben und Enter senden.' }}</span></div>
       <div class="border rounded p-3 mt-3" id="ocr-page-tools">
         <h2 class="h6">Buchseite für OCR vorbereiten</h2>
         <form id="library-ocr-optimize-form" method="post" data-url="{{ url_for('library.optimize_ocr_image') }}" data-analyze-url="{{ url_for('library.analyze_ocr_upload') }}">
@@ -191,7 +192,9 @@
 
   <section class="row g-3" id="books">
     <div class="col-lg-8"><div class="card shadow-sm h-100" data-record-view="books.{{ g.user.username }}">
-      <div class="card-header"><strong>Bücher &amp; Standorte</strong></div>
+      <div class="card-header d-flex flex-wrap align-items-center gap-2 justify-content-between"><strong>{{ 'Books and locations' if g.language == 'en' else 'Bücher & Standorte' }}</strong>
+        {% if captured_item %}<a class="btn btn-sm btn-outline-primary" data-capture-return-to-scan href="#bulk-scan">{{ 'Return to bulk scan' if g.language == 'en' else 'Zum Massen-Scan zurück' }}</a>{% endif %}
+      </div>
       <div class="p-2">{{ record_mode('books-default-detail', g.language == 'en', lazy=true) }}</div>
       {% set en = g.language == 'en' %}
       {% set book_fields = [('publisher', 'Publisher' if en else 'Verlag'),
@@ -299,6 +302,8 @@
     location: selected,
     input: bookInput,
     scanButton: bulkScanButton,
+    cameraButton: document.querySelector('[data-scan-target="bulk-book-code"]'),
+    recoveryButton: document.getElementById('bulk-session-recovery'),
     status: document.getElementById('bulk-session-status'),
     history: document.getElementById('bulk-history'),
     buttons: {
@@ -530,38 +535,90 @@
     target.className = 'list-group mt-3';
   });
 
-  const assignBook = async () => {
-    const code = bookInput.value.trim(); const locationId = selected.value;
+  let pendingCopy = null;
+  const bulkText = (de, en) => window.SimpleOfficeI18n?.text(de, en)
+    ?? (document.documentElement?.lang === 'en' ? en : de);
+  const showCopyChoice = (focus = false) => {
+    if (!pendingCopy) return;
+    safeDom.renderCopyChoice(document.getElementById('bulk-status'), pendingCopy,
+      id => assignBook(id), () => {
+        if (!pendingCopy || pendingCopy.busy || (pendingCopy.chosen && !pendingCopy.stale)) return;
+        pendingCopy = null;
+        document.getElementById('bulk-status').replaceChildren(safeDom.alertNode(
+          bulkText('Offene Auswahl geschlossen. Keine neue Zuordnung gestartet.',
+                   'Pending choice closed. No new assignment started.'), 'alert alert-info py-2'));
+        bookInput.focus();
+      }, focus);
+  };
+  const assignBook = async (choiceId = null) => {
+    const pending = pendingCopy;
+    const code = choiceId && pending ? pending.code : bookInput.value.trim();
+    const locationId = selected.value;
     const status = document.getElementById('bulk-status');
+    if (!choiceId && pending) { showCopyChoice(true); return; }
+    if (choiceId && (!pending || pending.busy || pending.stale
+        || (pending.chosen && pending.chosen !== choiceId)
+        || !pending.choices.some(item => item?.object_id === choiceId))) return;
     if (!scanController?.requireActive()) return;
-    if (!locationId) { status.replaceChildren(safeDom.alertNode('Bitte zuerst ein Regal auswählen oder scannen.')); return; }
+    if (!locationId) { status.replaceChildren(safeDom.alertNode(bulkText('Bitte zuerst ein Regal auswählen oder scannen.', 'Select or scan a shelf first.'))); return; }
     if (!code) return;
     const form = new FormData(); form.append('_csrf_token', csrf); form.append('book_code', code); form.append('location_id', locationId);
-    scanController.addRequestFields(form);
-    bulkScanButton.disabled = true;
+    if (choiceId) form.set('selected_copy_id', choiceId);
+    const requestRevision = scanController.addRequestFields(form, choiceId ? pending.context : null);
+    if (requestRevision == null) {
+      if (choiceId && scanController.requireActive()) { pending.stale = true; showCopyChoice(true); }
+      return;
+    }
+    const context = {sessionId: form.get('scan_session_id'), scanId: form.get('scan_id'), locationId};
+    const time = pending?.time ?? new Date().toLocaleTimeString();
+    if (choiceId) { pending.chosen = choiceId; pending.busy = true; showCopyChoice(); }
+    else status.replaceChildren(safeDom.alertNode(
+      bulkText('Offen: ', 'Pending: ') + code + ' · ' + time, 'alert alert-info py-2'));
     try {
       const response = await fetch({{ url_for('library.assign_book')|tojson }}, {method:'POST', body:form, headers:{'Accept':'application/json'}});
       const data = await response.json().catch(() => ({}));
-      if (data.scan_session) scanController.accept(data.scan_session);
-      if (data.replayed) {
+      if (!scanController.isCurrent(requestRevision)) {
+        if (choiceId) { pending.busy = false; pending.stale = true; showCopyChoice(true); }
+        else status.replaceChildren(safeDom.alertNode(window.SimpleOfficeI18n?.text(
+          'Die Scan-Antwort gehört zu einem früheren Sitzungsstand. Bitte Sitzungsverlauf prüfen.',
+          'The scan response belongs to an earlier session state. Please check the session history.',
+        ) ?? 'Die Scan-Antwort gehört zu einem früheren Sitzungsstand. Bitte Sitzungsverlauf prüfen.', 'alert alert-info py-2'));
+        return;
+      }
+      if (data.scan_session) scanController.accept(data.scan_session, requestRevision);
+      if (response.status === 409 && data.ambiguous === true) {
+        pendingCopy = {code, context, time, choices: Array.isArray(data.choices) ? data.choices : [],
+          error: data.error, chosen: null, busy: false, stale: false, uncertain: false};
+        showCopyChoice(true);
+      } else if (data.replayed) {
+        pendingCopy = null;
         status.replaceChildren(safeDom.alertNode('Dieser Scan wurde bereits verarbeitet.', 'alert alert-info py-2'));
-        bookInput.value = ''; bookInput.focus();
+        if (bookInput.value.trim() === code) { bookInput.value = ''; bookInput.focus(); }
+        else if (choiceId) bookInput.focus();
       } else if (data.ok) {
+        pendingCopy = null;
         safeDom.renderAssignedBook(status, document.getElementById('bulk-history'), data);
         if (data.duplicate) status.append(safeDom.alertNode('Dublettenhinweis: Dieses Exemplar war bereits diesem Standort zugeordnet.', 'alert alert-warning py-2'));
-        bookInput.value = ''; bookInput.focus();
+        if (bookInput.value.trim() === code) { bookInput.value = ''; bookInput.focus(); }
+        else if (choiceId) bookInput.focus();
+      } else if (choiceId && (response.status >= 500 || !data.error)) {
+        pending.busy = false; pending.uncertain = true; showCopyChoice(true);
       } else if (data.not_found) {
+        pendingCopy = null;
         safeDom.renderCaptureLink(status, data);
       } else {
+        pendingCopy = null;
         status.replaceChildren(safeDom.alertNode(data.error || 'Zuordnung fehlgeschlagen', 'alert alert-danger py-2'));
       }
     } catch (_) {
-      status.replaceChildren(safeDom.alertNode('Netzwerkfehler. Der Sitzungsstand kann nach dem Neuladen geprüft werden.', 'alert alert-danger py-2'));
+      if (choiceId) { pending.busy = false; pending.uncertain = true; showCopyChoice(true); }
+      else status.replaceChildren(safeDom.alertNode('Netzwerkfehler. Der Sitzungsstand kann nach dem Neuladen geprüft werden.', 'alert alert-danger py-2'));
     } finally {
-      if (scanController.requireActive()) bulkScanButton.disabled = false;
+      if (pending) pending.busy = false;
+      await scanController.finishRequest(requestRevision);
     }
   };
-  document.getElementById('bulk-scan-book')?.addEventListener('click', assignBook);
+  document.getElementById('bulk-scan-book')?.addEventListener('click', () => assignBook());
   bookInput?.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); assignBook(); } });
 
   let stream = null, scanTimer = null, scanTarget = null, scanGeneration = 0;
@@ -574,7 +631,9 @@
   const stopCamera = () => { scanGeneration += 1; if (scanTimer) clearInterval(scanTimer); scanTimer = null; if (stream) stream.getTracks().forEach(track => track.stop()); stream = null; const video = document.getElementById('library-camera'); if (video) video.srcObject = null; };
   modalElement?.addEventListener('hidden.bs.modal', stopCamera);
   document.querySelectorAll('[data-scan-target]').forEach(button => button.addEventListener('click', async () => {
-    scanTarget = document.getElementById(button.dataset.scanTarget); if (!scanTarget) return;
+    const target = document.getElementById(button.dataset.scanTarget); if (!target) return;
+    if (target.id === 'bulk-book-code' && !scanController?.requireActive()) return;
+    scanTarget = target;
     stopCamera();
     const generation = scanGeneration;
     getModal()?.show(); const status = document.getElementById('scanner-status');
@@ -647,6 +706,9 @@
             }
           }
           if (generation !== scanGeneration || !found.length) return;
+          if (scanTarget.id === 'bulk-book-code' && !scanController?.requireActive()) {
+            stopCamera(); getModal()?.hide(); return;
+          }
           scanTarget.value = found[0].rawValue || '';
           scanTarget.dispatchEvent(new Event('change', {bubbles: true}));
           if (isLabelScanner) {
