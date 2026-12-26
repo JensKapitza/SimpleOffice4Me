@@ -6,13 +6,21 @@
       {% if setup_status.optional_skipped %}
       <small>{{ 'Optional setup skipped for your account.' if g.language == 'en' else 'Optionale Einrichtung für dein Konto übersprungen.' }}</small>
       {% else %}
+      {% set piper_setting_up = optional_setup.piper_install_status in ('queued', 'downloading', 'cancelling') %}
       <ul class="d-flex gap-2 flex-wrap list-unstyled small mb-0">
-        <li>Reader &amp; Mail {% with status=optional_setup.piper %}{% include 'optional_setup/_status.html' %}{% endwith %} {% with status=optional_setup.reader_default %}{% include 'optional_setup/_status.html' %}{% endwith %}</li>
+        <li>Reader &amp; Mail {% if not piper_setting_up %}{% with status=optional_setup.piper %}{% include 'optional_setup/_status.html' %}{% endwith %}{% endif %} {% with status=optional_setup.reader_default %}{% include 'optional_setup/_status.html' %}{% endwith %}</li>
         <li>{{ 'Thorsten voice files' if g.language == 'en' else 'Thorsten-Stimmdateien' }} {% with status=optional_setup.voice_package %}{% include 'optional_setup/_status.html' %}{% endwith %}</li>
-        <li>{{ 'Kids maze voice (experimental)' if g.language == 'en' else 'Kids-Labyrinthstimme (experimentell)' }} {% with status=optional_setup.kids_voice %}{% include 'optional_setup/_status.html' %}{% endwith %}</li>
+        <li>{{ 'Kids maze voice (experimental)' if g.language == 'en' else 'Kids-Labyrinthstimme (experimentell)' }} {% if not (piper_setting_up and optional_setup.kids_voice == 'engine-missing') %}{% with status=optional_setup.kids_voice %}{% include 'optional_setup/_status.html' %}{% endwith %}{% else %}<span class="text-secondary">{{ 'Waiting for Piper' if g.language == 'en' else 'Wartet auf Piper' }}</span>{% endif %}</li>
         <li>Fingerzauber {% with status=optional_setup.kids_hand %}{% include 'optional_setup/_status.html' %}{% endwith %}</li>
       </ul>
       <p class="small mb-0 text-secondary">{{ 'Kids installs do not enable Reader or Mail speech.' if g.language == 'en' else 'Die Kids-Installation aktiviert nicht das Vorlesen in Reader oder Mail.' }}</p>
+      {% endif %}
+      {% if optional_setup.piper_install_status %}
+      <div class="mt-2 small" id="dashboard-piper-install">
+        <strong>{{ 'Piper setup' if g.language == 'en' else 'Piper-Einrichtung' }}</strong>
+        {% with status=optional_setup.piper_install_status %}{% include 'optional_setup/_status.html' %}{% endwith %}
+        <a class="ms-1" href="{{ url_for('optional_setup.index', _anchor='piper-engine') }}">{{ 'Check Piper setup' if g.language == 'en' else 'Piper-Einrichtung prüfen' }}</a>
+      </div>
       {% endif %}
     </div>
     <a class="btn btn-sm btn-outline-primary" href="{{ url_for('optional_setup.index') }}">{{ 'Open optional setup' if g.language == 'en' else 'Optionale Einrichtung öffnen' }}</a>

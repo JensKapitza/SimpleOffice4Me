@@ -16,7 +16,12 @@
     const layoutHeight = Math.max(document.documentElement.clientHeight, window.innerHeight || 0);
     const visualHeight = viewport ? viewport.height : layoutHeight;
     const offsetTop = viewport ? viewport.offsetTop : 0;
-    const rawInset = Math.max(0, layoutHeight - visualHeight - offsetTop);
+    const rawScale = viewport?.scale;
+    const scale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : 1;
+    // Pinch zoom shrinks the visual viewport even without a keyboard.
+    // Normalize its height first; zoom panning is not a keyboard inset.
+    const insetOffset = Math.abs(scale - 1) < 0.01 ? offsetTop : 0;
+    const rawInset = Math.max(0, layoutHeight - visualHeight * scale - insetOffset);
     const keyboardInset = activeEditable() && rawInset >= 80 ? Math.round(rawInset) : 0;
     root.style.setProperty("--so-visual-viewport-height", `${Math.round(visualHeight)}px`);
     root.style.setProperty("--so-keyboard-inset", `${keyboardInset}px`);

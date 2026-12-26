@@ -21,7 +21,8 @@ def booking_period_choices(today: date) -> dict[str, tuple[str, str]]:
 
 
 def _bank_booking_view(store, actor, selected, args=None):
-    if args is None:
+    display = args is None
+    if display:
         args = request.args
     start, end = (args.get(field, "").strip() for field in ("booking_from", "booking_to"))
     raw_page = args.get("booking_page", "1")
@@ -52,7 +53,21 @@ def _bank_booking_view(store, actor, selected, args=None):
     rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
                                    booking_from=start, booking_to=end, import_batch_id=batch_id)
     view.update(page=page, more=len(rows) > size)
-    return rows[:size], view
+    rows = rows[:size]
+    if display:
+        allocations = store.booking_match_amounts(selected, actor, {row["transaction_id"] for row in rows})
+        for row in rows:
+            allocated = allocations.get(row["transaction_id"])
+            if allocated is None:
+                continue
+            total = abs(int(row["amount_cents"]))
+            row["allocation"] = {
+                "allocated": allocated, "remaining": max(0, total - allocated),
+                "state": ("review" if allocated < 0 or allocated > total else
+                          "zero" if not total else "open" if not allocated else
+                          "full" if allocated == total else "partial"),
+            }
+    return rows, view
 
 _FILE_ORIGINS = {"file", "csv", "camt", "mt940"}
 

@@ -169,6 +169,25 @@ jobs:
           test -x "$SDK_MANAGER"
           "$SDK_MANAGER" --sdk_root="$SDK_ROOT" 'ndk;30.0.16248370' 'cmake;3.22.1'
 
+      - name: Stage ordinary release media before restoring the signing key
+        if: env.SIMPLEOFFICE_ANDROID_DEVICE_SMS == '0'
+        shell: bash
+        run: bash tools/stage_android_signed_media.sh
+
+      - name: Restore pinned Android OCR model cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-ocr-models-v1
+          key: android-ocr-models-v1-${{ hashFiles('tools/prepare_android_ocr_models.py') }}
+
+      - name: Verify pinned OCR model cache before Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/simpleoffice-ocr-models-v1"
+          "${CHAQUOPY_BUILD_PYTHON:-python3}" tools/prepare_android_ocr_models.py --output "$cache"
+          echo "SIMPLEOFFICE_ANDROID_OCR_MODEL_CACHE=$cache" >> "$GITHUB_ENV"
+
       - name: Run debug unit tests before signing
         working-directory: android/apk
         run: gradle --no-daemon testDebugUnitTest
@@ -263,7 +282,39 @@ jobs:
             VERSIONED_OUTPUT="${VERSIONED_OUTPUT%.apk}-SMS-IMPORT.apk"
           fi
           cp "$APK" "artifacts/android/${VERSIONED_OUTPUT}"
+          cmp --silent "$APK" "artifacts/android/${VERSIONED_OUTPUT}"
           sha256sum "artifacts/android/${VERSIONED_OUTPUT}" > "artifacts/android/${VERSIONED_OUTPUT}.sha256"
+
+      - name: Bind ordinary signed APK to native media and corresponding sources
+        if: env.SIMPLEOFFICE_ANDROID_DEVICE_SMS == '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="artifacts/android/SimpleOffice4Me-Android-arm64-RELEASE-${SIMPLEOFFICE_BUILD_DATE}-${SIMPLEOFFICE_BUILD_SEQUENCE}.apk"
+          bash tools/android_signed_media_evidence.sh stage "$apk" artifacts/android "$GITHUB_WORKSPACE" /tmp/release-apk-permissions.txt
+
+      - name: Set up locked Android audit Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Audit the signed APK's embedded Python inventory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/android-release-audit"
+          audit_python="$RUNNER_TEMP/android-release-audit/bin/python"
+          "$audit_python" -m pip install --require-hashes --only-binary=:all: -r requirements-ci-security-tools.txt
+          mapfile -d '' -t apk < <(find artifacts/android -maxdepth 1 -type f -name '*.apk' -print0)
+          [[ "${#apk[@]}" == 1 ]]
+          inventory="$RUNNER_TEMP/android-apk-requirements.txt"
+          report="$RUNNER_TEMP/android-apk-audit.json"
+          "$audit_python" -m tools.android_apk_python_audit inventory "${apk[0]}" "$inventory"
+          status=0
+          "$audit_python" -m pip_audit --strict --disable-pip --no-deps -r "$inventory" \
+            --format=json --aliases=on --desc=off --output "$report" || status=$?
+          "$audit_python" -m tools.android_apk_python_audit receipt "${apk[0]}" \
+            artifacts/android/Android-Python-Audit.json --report "$report" --status "$status"
 
       - name: Upload signed release APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

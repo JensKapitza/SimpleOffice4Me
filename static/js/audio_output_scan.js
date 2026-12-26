@@ -21,6 +21,7 @@
     offline: EN ? '○ Offline: ' : '○ Offline: ',
     outputsSaved: (n, time) => EN ? `${n} outputs found and saved · ${time}` : `${n} Ausgänge gefunden und gespeichert · ${time}`,
     noLocalPlayback: EN ? 'No local playback' : 'Keine lokale Wiedergabe',
+    windowsDefault: EN ? 'Windows system default' : 'Windows-Systemstandard',
     systemDefault: EN ? 'System default' : 'Systemstandard',
   };
   const nativeAudio = () => Boolean(window.SimpleOfficeNativeAudio);
@@ -77,16 +78,18 @@
     const select = get(prefix + '-select'), search = get(prefix + '-search'), status = get(prefix + '-scan-status');
     const manual = get(manualId), button = get(prefix + '-scan');
     if (!select || !button) return;
-    let devices = [], scannedAt = null, scanMessage = '';
+    const windowsPlayback = prefix === 'speaker' && root.dataset.windowsAudio === 'true';
+    let devices = [], scannedAt = null, scanMessage = '', scanError = '';
     const render = () => {
       const current = manual.value;
       const query = search.value.trim().toLocaleLowerCase();
       const visible = devices.filter(item => !query || String(item.id + ' ' + item.driver + ' ' + (item.label || '')).toLocaleLowerCase().includes(query));
       clear(select);
       select.add(new Option(noneLabel, prefix === 'input' ? 'default' : ''));
-      visible.forEach(item => select.add(new Option((item.label ? item.label + ' · ' : '') + item.id + (item.default ? STR.isDefault : ''), item.id)));
-      if (visible.some(item => item.id === current)) select.value = current;
-      status.textContent = (scanMessage || STR.deviceCount(visible.length, devices.length)) + ' · ' + (scannedAt ? new Date(scannedAt * 1000).toLocaleTimeString() : '');
+      if (windowsPlayback) select.add(new Option(STR.windowsDefault, 'default'));
+      visible.filter(item => !windowsPlayback || item.id !== 'default').forEach(item => select.add(new Option((item.label ? item.label + ' · ' : '') + item.id + (item.default ? STR.isDefault : ''), item.id)));
+      if ((windowsPlayback && current === 'default') || visible.some(item => item.id === current)) select.value = current;
+      status.textContent = scanError || ((scanMessage || STR.deviceCount(visible.length, devices.length)) + ' · ' + (scannedAt ? new Date(scannedAt * 1000).toLocaleTimeString() : ''));
     };
     const scan = async () => {
       if (nativeAudio()) { status.textContent = STR.androidPicker; return; }
@@ -96,6 +99,7 @@
         const backendQuery = prefix === 'input' && ['alsa', 'dshow'].includes(get('capture-backend').value) ? '?backend=' + get('capture-backend').value : '';
         const data = await request(root.dataset.baseUrl + '/' + key + backendQuery);
         if (nativeAudio()) return;
+        scanError = '';
         devices = Array.isArray(data[key]) ? data[key] : [];
         scannedAt = data.updated_at;
         scanMessage = data.message || '';
@@ -103,14 +107,18 @@
         const preferred = devices.find(item => item.id === current) || devices.find(item => item.default) || devices[0];
         // Preserve explicitly chosen manual/ALSA sources. An empty output gets
         // the discovered default; a removed previously-discovered device falls back.
-        if (preferred && (!current || current === 'default' || manual.dataset.discovered === 'true')) {
+        // A Windows scan reports capability only. It never enables local output.
+        if (!windowsPlayback && preferred && (!current || current === 'default' || manual.dataset.discovered === 'true')) {
           manual.value = preferred.id; manual.dataset.discovered = 'true';
           if (prefix === 'input' && preferred.backend) get('capture-backend').value = preferred.backend;
         }
         render();
         if (!devices.length) status.textContent = STR.noDevices;
       } catch (error) {
-        if (!nativeAudio()) status.textContent = error.name === 'AbortError' ? STR.slowRetry : error.message;
+        if (!nativeAudio()) {
+          scanError = error.name === 'AbortError' ? STR.slowRetry : error.message;
+          devices = []; scannedAt = null; scanMessage = ''; render();
+        }
       } finally { button.disabled = nativeAudio(); }
     };
     button.addEventListener('click', scan);

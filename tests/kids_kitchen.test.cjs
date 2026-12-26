@@ -98,3 +98,59 @@ test('new kitchen code carries no judgement words at all', () => {
     assert.ok(!content.includes('attempt'), 'no attempt counting');
   }
 });
+
+test('one speech controller follows active kitchen card without extra synthesis', () => {
+  const vm = require('node:vm');
+  const events = [];
+  function element(dataset = {}) {
+    const handlers = {};
+    return {
+      dataset, hidden:false, textContent:'', parentElement:null,
+      classList:{add(){},remove(){},toggle(){}},
+      addEventListener(type, fn){ handlers[type] = fn; },
+      click(){ handlers.click?.({currentTarget:this}); },
+      focus(){events.push(['focus',this]);}, scrollIntoView(){}, setAttribute(){},
+      appendChild(child){ child.parentElement=this; events.push(['move',this]); },
+    };
+  }
+  const controls = element(), speech = element(), setupSlot = element(), playSlot = element(), resultSlot = element();
+  controls.parentElement = setupSlot;
+  const setup=element(),play=element(),result=element(),help=element({step:'fetch-adult'}),level=element({level:'2-3'}),
+    back=element(),resultBack=element(),playAgain=element(),repeat=element(),resultTitle=element(),title=element();
+  const map = new Map([
+    ['[data-kids-kitchen]',null],['[data-setup]',setup],['[data-play]',play],['[data-result]',result],
+    ['[data-prompt]',element()],['[data-level="2-3"]',level],['[data-step="fetch-adult"]',help],
+    ['[data-title]',title],['[data-result-title]',resultTitle],['[data-repeat]',repeat],['[data-back]',back],
+    ['[data-play-again]',playAgain],['[data-result-back]',resultBack],['[data-speech-status]',speech],
+    ['[data-kitchen-speech-controls]',controls],['[data-kitchen-speech-slot="setup"]',setupSlot],
+    ['[data-kitchen-speech-slot="play"]',playSlot],['[data-kitchen-speech-slot="result"]',resultSlot],
+  ]);
+  const root={dataset:{language:'de'},querySelector:s=>map.get(s)||null,
+    querySelectorAll:s=>s==='[data-level]'?[level]:s==='[data-step]'?[help]:[]};
+  const spoken=[]; let stopped=0;
+  vm.runInNewContext(domSource,{document:{querySelector:()=>root},window:{SimpleOfficeKidsKitchen:logic,
+    KidsShared:{speak:(value,language,status)=>spoken.push({value,language,status,slot:controls.parentElement}),stopAudio:()=>{stopped++;}}}});
+  level.click();
+  assert.equal(controls.parentElement,playSlot);
+  assert.equal(spoken.length,1);
+  assert.equal(spoken[0].status,speech);
+  assert.equal(spoken[0].slot,playSlot);
+  assert.ok(events.some(e=>e[0]==='focus' && e[1]===help));
+  help.click();
+  assert.equal(controls.parentElement,resultSlot);
+  assert.equal(spoken.length,2);
+  assert.equal(spoken[1].status,speech);
+  assert.equal(spoken[1].slot,resultSlot);
+  assert.ok(events.some(e=>e[0]==='focus' && e[1]===resultTitle));
+  resultBack.click();
+  assert.equal(controls.parentElement,setupSlot);
+  assert.equal(spoken.length,2);
+  assert.equal(stopped,1);
+  assert.deepEqual(events.at(-1),['focus',level]);
+  level.click();
+  back.click();
+  assert.equal(controls.parentElement,setupSlot);
+  assert.equal(spoken.length,3);
+  assert.equal(stopped,2);
+  assert.deepEqual(events.at(-1),['focus',level]);
+});

@@ -270,6 +270,62 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_SMART_STATUS_BROWSER") == "1", "SMART status Chromium gate")
+    def test_smart_snapshot_refresh_in_mobile_and_desktop_browser(self) -> None:
+        from datetime import datetime, timezone
+        from playwright.sync_api import expect, sync_playwright
+        from tests.test_inventory_work_hub_browser import app_origin
+
+        self._promote_test_admin()
+        report = Path(self.temp.name) / "smart-browser-fixture.json"
+        with (
+            patch.dict(os.environ, {"SIMPLEOFFICE_SMART_STATUS_FILE": str(report)}),
+            patch("app.local_system_status.time") as clock,
+            app_origin(drain_requests=True) as origin,
+            sync_playwright() as pw,
+        ):
+            browser = pw.chromium.launch()
+            try:
+                for width, language, refresh in ((390, "de", "Status aktualisieren"), (1280, "en", "Refresh status")):
+                    with self.subTest(width=width, language=language):
+                        with app.app_context():
+                            db = database.get_db()
+                            db.execute("UPDATE user SET interface_language=? WHERE id=?", (language, self.user_id))
+                            db.commit()
+                        measured = int(time.time()) - 119
+                        clock.time.return_value = measured + 119
+                        report.write_text(json.dumps({"schema": 1, "checked_at": measured, "healthy": 0}))
+                        context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block")
+                        try:
+                            page = context.new_page()
+                            page.goto(origin + "/auth/login")
+                            user = page.locator('input[name="username"]')
+                            user.fill("ordinary-user")
+                            page.locator('input[name="password"]').fill("Remote-App-Test-Passphrase-42")
+                            with page.expect_navigation(wait_until="domcontentloaded"):
+                                page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                            page.goto(origin + "/remote/apps")
+                            expect(page.locator("html")).to_have_attribute("lang", language)
+                            expect(page.locator('[data-smart-health="0"]')).to_be_visible()
+                            utc = datetime.fromtimestamp(measured, timezone.utc).isoformat(timespec="seconds")
+                            expect(page.locator("[data-smart-checked-at]")).to_have_text(utc)
+                            expect(page.locator("[data-smart-checked-at]")).to_have_attribute("datetime", utc)
+                            link = page.get_by_role("link", name=refresh)
+                            expect(link).to_be_visible()
+                            status = page.locator("[data-smart-status]")
+                            self.assertLessEqual(status.evaluate("el => el.scrollWidth"), status.evaluate("el => el.clientWidth"))
+                            clock.time.return_value = measured + 120
+                            link.focus()
+                            with page.expect_navigation(wait_until="domcontentloaded"):
+                                link.press("Enter")
+                            expect(page.locator('[data-smart-status="unavailable"]')).to_be_visible()
+                            expect(page.locator("[data-smart-checked-at]")).to_have_count(0)
+                            expect(page.locator("[data-smart-health]")).to_have_count(0)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
     def test_linux_remote_preset_configuration_rejects_non_admin_and_non_linux(self) -> None:
         url = "/admin/remote/linux-profiles/gimp"
         path = self.root / ".simpleoffice-meta/linux-remote-presets.json"

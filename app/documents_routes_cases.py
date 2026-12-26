@@ -218,13 +218,13 @@ def download_case_archive(case_id):
     if size > ZIP_INPUT_LIMIT:
         from .documents_routes_simpleoffice_file import _archive_limit_error
 
-        _archive_limit_error(None, size, ZIP_INPUT_LIMIT, is_bundle=True)
+        _archive_limit_error(None, size, ZIP_INPUT_LIMIT, is_bundle=True, case_id=case_id)
     if any(stored.size < 0 for _, stored in entries):
         abort(404)
     if not ZIP_SLOT.acquire(blocking=False):
         from .documents_routes_simpleoffice_file import _archive_busy_error
 
-        _archive_busy_error()
+        _archive_busy_error(case_id=case_id)
     payload = None
     try:
         payload = build_case_zip(entries, storage)

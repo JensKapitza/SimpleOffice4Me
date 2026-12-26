@@ -486,6 +486,9 @@ app.register_blueprint(admin_error_reporting_settings.bp)
 from . import admin_error_relay_settings
 app.register_blueprint(admin_error_relay_settings.bp)
 
+from . import wireguard_profiles_admin
+app.register_blueprint(wireguard_profiles_admin.bp)
+
 from . import v3_finance_routes
 app.register_blueprint(v3_finance_routes.bp)
 
@@ -607,6 +610,14 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    wireguard_profiles_admin.limit_request()
+    if request.method == "POST" and request.endpoint == "reader.open_book":
+        if request.mimetype != "application/x-www-form-urlencoded":
+            abort(415)
+        if not request.content_length or request.content_length > 4096:
+            abort(413)
+        prior = request.max_content_length
+        request.max_content_length = min(prior, 4096) if prior is not None else 4096
     if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.source_profiles_view":
         if request.mimetype != "application/x-www-form-urlencoded":
             abort(415)

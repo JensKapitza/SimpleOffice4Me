@@ -24,18 +24,60 @@
     active?.finish(false);
   }
 
-  function playMedia(source, run, statusElement) {
+  function playMedia(source, run, statusElement, synthesizedLang) {
     return new Promise(resolve => {
       let player;
+      let waiting = false;
+      let retried = false;
+      const retryButton = synthesizedLang && statusElement?.parentElement?.querySelector?.('[data-kids-retry-audio]');
+      function clearRetry() {
+        if (retryButton) {
+          retryButton.hidden = true;
+          retryButton.onclick = null;
+        }
+        if (waiting && statusElement) statusElement.textContent = '';
+        waiting = false;
+      }
       const finish = ok => {
         if (run.release !== finish) return;
         run.release = null;
+        clearRetry();
         if (player) {
           try { player.pause(); } catch {}
           try { player.removeAttribute?.('src'); player.load?.(); } catch {}
         }
         resolve(ok);
       };
+      function failed(error) {
+        if (active !== run || run.release !== finish) return;
+        if (synthesizedLang && error?.name === 'NotAllowedError') {
+          if (retryButton && !retried) {
+            waiting = true;
+            statusElement.textContent = synthesizedLang === 'en-US'
+              ? 'Your audio is ready. Tap Play.'
+              : 'Dein Ton ist bereit. Tippe auf Abspielen.';
+            retryButton.hidden = false;
+            retryButton.onclick = () => {
+              if (active !== run || run.release !== finish || !waiting) return;
+              retried = true;
+              // Keep keyboard focus usable when the explicit retry button
+              // disappears. Do not steal focus on an asynchronous error.
+              if (document.activeElement === retryButton) {
+                statusElement.parentElement.querySelector('[data-kids-stop-audio]')?.focus?.();
+              }
+              clearRetry();
+              attempt();
+            };
+            return;
+          }
+          run.failureCode = 'playback_blocked';
+        }
+        finish(false);
+      }
+      function attempt() {
+        try { player.play()?.catch(failed); }
+        catch (error) { failed(error); }
+      }
       run.release = finish;
       try {
         player = new window.Audio(source);
@@ -45,7 +87,7 @@
         player.addEventListener('ended', () => finish(true), {once: true});
         player.addEventListener('error', () => finish(false), {once: true});
         player.addEventListener('pause', () => finish(false), {once: true});
-        player.play()?.catch(() => finish(false));
+        attempt();
       } catch {
         finish(false);
       }
@@ -86,7 +128,7 @@
       if (active !== run || !blob.size) return false;
       url = window.URL.createObjectURL(blob);
       run.objectURL = url;
-      return await playMedia(url, run, statusElement);
+      return await playMedia(url, run, statusElement, lang);
     } catch {
       return false;
     } finally {
@@ -101,6 +143,8 @@
     if (!status) return;
     const english = language === 'en-US';
     const hints = {
+      playback_blocked: english ? 'Playback was blocked. Tap Hear again or read the question.'
+        : 'Wiedergabe wurde blockiert. Tippe auf Nochmal hören oder lies die Aufgabe.',
       speech_disabled: english ? 'Reading aloud is turned off. Ask a grown-up to check speech settings.'
         : 'Vorlesen ist ausgeschaltet. Bitte einen Erwachsenen, die Sprachausgabe zu prüfen.',
       piper_unavailable: english ? 'Ask a grown-up to set up a local voice in Settings → Optional components.'

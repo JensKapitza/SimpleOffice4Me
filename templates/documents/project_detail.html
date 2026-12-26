@@ -107,6 +107,9 @@
     <div class="project-section-header"><h2 class="project-section-title" id="quick-actions-title"><i class="fas fa-bolt" aria-hidden="true"></i>{{ 'Quick actions' if g.language == 'en' else 'Schnellaktionen' }}</h2></div>
     <div class="project-section-body">
       <div class="project-quick-actions">
+        {% if simpleoffice_usage_mode == 'solo_projects' and feature_enabled('projects') %}
+        <a class="project-quick-action" data-private-project-clock href="{{ url_for('documents.personal_project_clock', project_id=project.project_id) }}"><span>{{ 'Open private project time' if g.language == 'en' else 'Private Projektzeit öffnen' }}</span></a>
+        {% endif %}
         <a class="project-quick-action" href="{{ url_for('documents.project_tasks', project_id=project.project_id) }}#new-task"><i class="fas fa-circle-plus" aria-hidden="true"></i><span>{{ 'Create task' if g.language == 'en' else 'Aufgabe anlegen' }}</span></a>
         <button class="project-quick-action" type="button" data-project-summary-copy><i class="far fa-copy" aria-hidden="true"></i><span>{{ 'Copy summary' if g.language == 'en' else 'Zusammenfassung kopieren' }}</span></button>
         <a class="project-quick-action" href="#akte"><i class="far fa-file" aria-hidden="true"></i><span>{{ 'Files' if g.language == 'en' else 'Dateien' }}</span></a>

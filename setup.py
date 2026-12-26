@@ -23,7 +23,7 @@ RUNTIME_DEPENDENCIES = [
     "defusedxml>=0.7,<1",
     "Pillow>=13.0.0,<14",
     "reportlab>=4.0,<6",
-    "pypdf>=6.21.4,<8",
+    "pypdf>=7.4.2,<8",
     "waitress>=3.0,<4",
     "cryptography>=50.0.2,<52",
     "watchdog>=6,<8",
@@ -99,6 +99,7 @@ setup(
         "sftp": ["paramiko>=3.5,<6"],
         "banking": ["fints>=4.2,<6"],
         "erasure": ["zfec>=1.6.0.0,<2"],
+        "test": ["beautifulsoup4>=4.12,<5", "PyYAML==6.0.3"],
     },
     entry_points={
         "console_scripts": [

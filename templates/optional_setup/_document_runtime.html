@@ -1,0 +1,35 @@
+{% if document_runtime %}
+<section class="border rounded p-3 mb-3" id="document-runtime-check" aria-labelledby="document-runtime-check-title">
+  <h3 class="h5" id="document-runtime-check-title">{{ 'Document import and OCR' if en else 'Dokumentenimport und OCR' }}</h3>
+  <p class="small">{{ 'These functions are separate. Missing OCR does not prevent saving an original. No document is imported or recognized on this status page.' if en else 'Diese Funktionen sind getrennt. Fehlende OCR verhindert nicht das Speichern eines Originals. Auf dieser Statusseite wird kein Dokument importiert oder erkannt.' }}</p>
+  {% set statuses = {'not_tested': ('Function not tested' if en else 'Funktion nicht getestet'), 'unavailable': ('Required tool unavailable' if en else 'Benötigtes Werkzeug nicht verfügbar'), 'partial': ('Language packs incomplete' if en else 'Sprachpakete unvollständig'), 'partial_component': ('Partially detected' if en else 'Teilweise erkannt'), 'detected': ('Detected, not tested' if en else 'Erkannt, nicht getestet'), 'checked': ('CLI check passed, not recognition' if en else 'CLI-Prüfung bestanden, keine Texterkennung'), 'missing': ('Missing' if en else 'Fehlt'), 'failed': ('CLI check failed' if en else 'CLI-Prüfung fehlgeschlagen'), 'timeout': ('Check timed out' if en else 'Zeitlimit überschritten'), 'unknown': ('Not checked' if en else 'Nicht geprüft'), 'present': ('Listed' if en else 'Aufgeführt')} %}
+  <dl class="row small mb-2">
+    <dt class="col-sm-5">{{ 'Import original' if en else 'Original importieren' }}</dt><dd class="col-sm-7" data-document-check="import" data-state="{{ document_runtime['import'] }}">{{ statuses[document_runtime['import']] }} · <a href="{{ url_for('documents.index') }}">{{ 'Open documents' if en else 'Dokumente öffnen' }}</a></dd>
+    <dt class="col-sm-5">{{ 'Photo OCR' if en else 'Foto-OCR' }}</dt><dd class="col-sm-7" data-document-check="photo" data-state="{{ document_runtime.photo }}">{{ statuses[document_runtime.photo] }}
+      <ul class="list-unstyled mb-0">
+        <li data-document-check="tesseract" data-state="{{ document_runtime.tools.tesseract }}">Tesseract: {{ statuses[document_runtime.tools.tesseract] }}</li>
+        {% for language, label in [('deu', 'Deutsch (deu)' if not en else 'German (deu)'), ('eng', 'Englisch (eng)' if not en else 'English (eng)')] %}
+        <li data-document-check="{{ language }}" data-state="{{ document_runtime.languages[language] }}">{{ label }}: {{ statuses[document_runtime.languages[language]] }}</li>
+        {% endfor %}
+      </ul>
+      <span class="text-secondary">{{ 'Photo OCR requires system Tesseract. With English only, recognition may fall back to English; German is not confirmed.' if en else 'Foto-OCR benötigt System-Tesseract. Mit Englisch allein kann die Erkennung auf Englisch ausweichen; Deutsch ist nicht bestätigt.' }}</span>
+    </dd>
+    <dt class="col-sm-5">{{ 'Scanned PDF OCR' if en else 'Scan-PDF-OCR' }}</dt><dd class="col-sm-7" data-document-check="scan_pdf" data-state="{{ document_runtime.scan_pdf }}">{{ statuses[document_runtime.scan_pdf] }}
+      <ul class="list-unstyled mb-0">
+        <li data-document-check="pdftoppm" data-state="{{ document_runtime.tools.pdftoppm }}">Poppler / pdftoppm: {{ statuses[document_runtime.tools.pdftoppm] }}</li>
+        <li data-document-check="rapidocr" data-state="{{ document_runtime.rapidocr }}">RapidOCR / ONNX: {{ statuses[document_runtime.rapidocr] }}</li>
+      </ul>
+      {% if document_runtime.tools.pdftoppm == 'missing' %}<p class="small mb-1">{{ 'PDF page renderer missing (Poppler / pdftoppm). Original import and photo OCR are separate.' if en else 'PDF-Seitenrenderer fehlt (Poppler / pdftoppm). Originalimport und Foto-OCR sind davon getrennt.' }}</p>{% endif %}
+      <span class="text-secondary">{{ 'Scanned PDFs need a renderer and at least one OCR engine. PDFs with a text layer do not need OCR.' if en else 'Scan-PDFs benötigen einen Renderer und mindestens eine OCR-Engine. PDFs mit Textebene benötigen keine OCR.' }}</span> <a href="#ocr-runtime">{{ 'OCR component setup' if en else 'OCR-Komponenten einrichten' }}</a>
+    </dd>
+  </dl>
+  {% if document_runtime.busy %}<p role="status">{{ 'A check is already running. Try again shortly.' if en else 'Eine Prüfung läuft bereits. Versuche es gleich erneut.' }}</p>{% endif %}
+  {% if manage %}
+  <form method="post" action="{{ url_for('optional_setup.document_check', _anchor='document-runtime-check') }}">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <button class="btn btn-outline-primary btn-sm" type="submit">{{ 'Check tools and language packs' if en else 'Werkzeuge und Sprachpakete prüfen' }}</button>
+    <p class="small text-secondary mb-0 mt-1">{{ 'Runs only fixed local CLI checks. No downloads, installation, document access or OCR inference.' if en else 'Startet nur feste lokale CLI-Prüfungen. Kein Download, keine Installation, kein Dokumentzugriff und keine Texterkennung.' }}</p>
+  </form>
+  {% else %}<p class="small mb-0">{{ 'An administrator can run the local CLI check.' if en else 'Die Administration kann die lokale CLI-Prüfung starten.' }}</p>{% endif %}
+</section>
+{% endif %}

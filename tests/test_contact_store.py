@@ -203,6 +203,113 @@ class ContactStoreTest(unittest.TestCase):
                 store.import_vcards(content, "admin")
             self.assertEqual([], store.contacts("admin"))
 
+
+    @staticmethod
+    def _bulk_card(uid=None, name="Synthetic"):
+        identity = f"UID:{uid}\r\n" if uid is not None else ""
+        return f"BEGIN:VCARD\r\nVERSION:4.0\r\n{identity}FN:{name}\r\nEND:VCARD\r\n"
+
+    def test_bulk_vcard_rejects_read_only_target_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            store.upsert_vcard(self._bulk_card("foreign", "Original"), "other")
+            store.share("foreign", [], "other", readers=["admin"])
+            before = store.contacts_path.read_bytes()
+            cards = "".join(self._bulk_card(f"new-{index}") for index in range(20))
+            with self.assertRaisesRegex(ValueError, "record 21; no contacts imported"):
+                store.import_vcards(cards + self._bulk_card("foreign", "Changed"), "admin")
+            self.assertEqual(before, store.contacts_path.read_bytes())
+            self.assertEqual("Original", store.get("foreign", "other")["fields"]["display_name"])
+
+    def test_bulk_vcard_preflights_before_shared_updates(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            store.upsert_vcard(self._bulk_card("shared", "Original"), "other")
+            store.share("shared", ["admin"], "other")
+            store.upsert_vcard(self._bulk_card("foreign"), "other")
+            before = store.contacts_path.read_bytes()
+            changed = self._bulk_card("shared", "Changed")
+            with self.assertRaisesRegex(ValueError, "record 2; no contacts imported"):
+                store.import_vcards(changed + self._bulk_card("foreign"), "admin")
+            self.assertEqual(before, store.contacts_path.read_bytes())
+            self.assertEqual(2, store.import_vcards(changed + self._bulk_card("new"), "admin"))
+            shared = store.get("shared", "other")
+            self.assertEqual("Changed", shared["fields"]["display_name"])
+            self.assertEqual("other", shared["owner"])
+            self.assertEqual(["admin"], shared["managers"])
+            self.assertEqual("admin", store.get("new", "admin")["owner"])
+
+    def test_bulk_vcard_rejects_repeated_uid_before_any_write(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            before = store.upsert_vcard(self._bulk_card("demo-0", "Existing"), "admin")
+            cards = "".join(self._bulk_card(f"demo-{index}") for index in range(20))
+            with self.assertRaisesRegex(ValueError, "record 21"):
+                store.import_vcards(cards + self._bulk_card("demo-0", "Changed"), "admin")
+            self.assertEqual([before], store.contacts("admin"))
+
+    def test_bulk_vcard_rejects_identical_and_mapped_uid_collisions(self):
+        from app.vcard_utils import safe_resource_id
+
+        uri = "urn:uuid:00000000-0000-4000-8000-000000000001"
+        for first, second in (
+            (self._bulk_card("same"), self._bulk_card("same")),
+            (self._bulk_card(uri), self._bulk_card(safe_resource_id(uri))),
+        ):
+            with self.subTest(first=first), tempfile.TemporaryDirectory() as temp:
+                store = ContactStore(temp)
+                with self.assertRaisesRegex(ValueError, "record 2"):
+                    store.import_vcards(first + second, "admin")
+                self.assertEqual([], store.contacts("admin"))
+
+    def test_bulk_vcard_distinct_and_uidless_records_are_not_dropped(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            cards = "".join(self._bulk_card(f"demo-{index}") for index in range(21))
+            cards += self._bulk_card() + self._bulk_card()
+            self.assertEqual(23, store.import_vcards(cards, "admin"))
+            self.assertEqual(23, len(store.contacts("admin")))
+
+    def test_bulk_vcard_rejects_unretainable_raw_property_before_writing(self):
+        cases = (
+            ("X-DETAIL:" + "a" * 4000, "without loss"),
+            ("item.BEGIN;X-LABEL=x:VCARD", "envelope property"),
+            ("X-DETAIL:a\x00b", "control character"),
+        )
+        for raw, error in cases:
+            with self.subTest(error=error), tempfile.TemporaryDirectory() as temp:
+                store = ContactStore(temp)
+                existing = store.upsert({"display_name": "Existing"}, "admin")
+                before = store.contacts("admin")
+                bad = self._bulk_card("bad-extra", "Bad").replace("END:VCARD", raw + "\r\nEND:VCARD")
+                with self.assertRaisesRegex(ValueError, error):
+                    store.import_vcards(self._bulk_card("first", "First") + bad, "admin")
+                self.assertEqual(before, store.contacts("admin"))
+                self.assertEqual(existing, store.get(existing["contact_id"], "admin"))
+
+    def test_bulk_vcard_literal_marker_is_data(self):
+        from app.vcard_utils import unfold_vcard_lines
+
+        raw = "X-DETAIL:BEGIN:VCARD"
+        second = self._bulk_card("literal", "Synthetic").replace("END:VCARD", raw + "\r\nEND:VCARD")
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            self.assertEqual(2, store.import_vcards(self._bulk_card("first") + second, "admin"))
+            self.assertIn(raw, store.get("literal", "admin")["fields"].values())
+            self.assertIn(raw, unfold_vcard_lines(store.vcard("literal", "admin")))
+
+    def test_vcard_raw_property_at_limit_roundtrips(self):
+        from app.vcard_utils import unfold_vcard_lines
+
+        raw = "X-DETAIL:" + "a" * (4000 - len("X-DETAIL:"))
+        card = self._bulk_card("raw-limit", "Synthetic").replace("END:VCARD", raw + "\r\nEND:VCARD")
+        with tempfile.TemporaryDirectory() as temp:
+            store = ContactStore(temp)
+            self.assertEqual(1, store.import_vcards(card, "admin"))
+            contact = store.get("raw-limit", "admin")
+            self.assertIn(raw, contact["fields"].values())
+            self.assertIn(raw, unfold_vcard_lines(store.vcard("raw-limit", "admin")))
+
     def test_invalid_embedded_photo_is_rejected_during_import(self):
         with tempfile.TemporaryDirectory() as temp:
             store = ContactStore(Path(temp))

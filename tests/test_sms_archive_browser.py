@@ -1,7 +1,8 @@
-"""Exercise repeated downloads on the same real archive page in Chromium."""
+"""Exercise archive preview and repeated downloads on a real archive page in Chromium."""
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 from threading import Thread
 import unittest
@@ -16,7 +17,7 @@ from tests.http_api_fixture import PublicHttpTestCase
 @unittest.skipUnless(importlib.util.find_spec("playwright"), "install the optional web-export extra")
 class SmsArchiveBrowserTests(PublicHttpTestCase):
     def test_attachment_does_not_leave_export_controls_locked(self):
-        from playwright.sync_api import Error, sync_playwright
+        from playwright.sync_api import Error, expect, sync_playwright
 
         root = Path(app.config["DOCUMENT_ROOT"])
         first = {"source": "a" * 32, "provider_id": 1, "date_ms": 1750000001000,
@@ -36,20 +37,60 @@ class SmsArchiveBrowserTests(PublicHttpTestCase):
             thread.start()
             try:
                 origin = f"http://127.0.0.1:{server.server_port}"
-                context = browser.new_context(service_workers="block", accept_downloads=True)
+                context = browser.new_context(service_workers="block", accept_downloads=True,
+                                              viewport={"width": 390, "height": 844})
                 context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                 page = context.new_page()
                 page.set_default_timeout(12000)
                 page.goto(origin + "/communication/sms", wait_until="load")
-                page.locator("#sms-direction").select_option("inbox")
-                page.locator("#sms-date-from").fill("2025-06-15")
-                page.locator("#sms-date-to").fill("2025-06-15")
-                page.locator('button[name="page"][value="0"]').click()
-                page.wait_for_load_state("load")
-                self.assertEqual(origin + "/communication/sms", page.url)
-                self.assertEqual("inbox", page.locator("#sms-direction").input_value())
-                self.assertEqual(1, page.locator('input[name="selected"]').count())
+                def search_inbox():
+                    page.locator("#sms-direction").select_option("inbox")
+                    page.locator("#sms-date-from").fill("2025-06-14")
+                    page.locator("#sms-date-to").fill("2025-06-15")
+                    page.locator('button[name="page"][value="0"]').click()
+                    page.wait_for_load_state("load")
+                    self.assertEqual(origin + "/communication/sms", page.url)
+                    self.assertEqual("inbox", page.locator("#sms-direction").input_value())
+                    self.assertEqual(1, page.locator('input[name="selected"]').count())
+                    self.assertNotIn("Other message", page.locator("main").inner_text())
+
+                search_inbox()
+                range_form = page.locator("[data-sms-search-range-preview]")
+                expect(range_form.locator("#sms-range-preview-scope")).to_have_text(
+                    re.compile(r"alle archivierten SMS in diesem Zeitraum|all archived messages in these dates", re.I)
+                )
+                # Posting a search applies the date range. An unapplied edit
+                # in the visible search form must not silently change it.
+                page.locator("#sms-date-from").fill("2025-06-20")
+                page.locator("#sms-date-to").fill("2025-06-21")
+                expect(page.locator("#sms-date-from")).to_have_value("2025-06-20")
+                expect(page.locator("#sms-date-to")).to_have_value("2025-06-21")
+                applied = range_form.locator("#sms-applied-search-range")
+                expect(applied).to_be_visible()
+                expect(applied).to_contain_text(re.compile(r"last search|letzten Suche", re.I))
+                expect(applied.locator("time")).to_have_text(["2025-06-14", "2025-06-15"])
+                preview_button = range_form.locator('button[value="preview"]')
+                departures = []
+
+                def on_download(download):
+                    departures.append(download)
+
+                page.on("download", on_download)
+                with page.expect_response(lambda reply: reply.url.endswith("/communication/sms/backup-range")
+                                          and reply.request.method == "POST") as preview:
+                    preview_button.press("Enter")
+                self.assertEqual(200, preview.value.status)
+                self.assertNotIn("content-disposition", preview.value.headers)
+                expect(page.locator("[data-sms-range-count]")).to_have_text("2")
+                expect(page.locator("p:has([data-sms-range-count]) time")).to_have_text(
+                    ["2025-06-14", "2025-06-15"]
+                )
                 self.assertNotIn("Other message", page.locator("main").inner_text())
+                page.locator('main a[href="/communication/sms"]').click()
+                page.wait_for_url(origin + "/communication/sms")
+                self.assertEqual([], departures, "opening or leaving the preview must not save a file")
+                page.remove_listener("download", on_download)
+                search_inbox()
                 page.evaluate("window.archivePageDidNotNavigate = true")
                 form = page.locator('form[action="/communication/sms/export"]')
                 form.locator("li").filter(has_text=first["body"]).locator('input[name="selected"]').check()

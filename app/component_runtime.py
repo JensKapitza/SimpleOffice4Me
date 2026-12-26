@@ -217,6 +217,15 @@ def resolve_command(name: str, document_root: str | Path | None = None) -> str |
         from .android_ffmpeg_tools import resolve_apk_tool
 
         return resolve_apk_tool(name)
+    if name == "piper":
+        # Linux also ships a completely unrelated graphical mouse configurator
+        # named piper. The AppImage promises its own verified private TTS
+        # runtime: do not infer availability from an arbitrary host PATH name,
+        # and never execute that unknown program just to probe readiness.
+        from .desktop_piper_python import first_start_enabled
+
+        if first_start_enabled():
+            return managed_command(name, document_root)
     system = shutil.which(name)
     if system:
         return system

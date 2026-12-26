@@ -60,6 +60,7 @@ def preview_uploaded_statement(owner, root, maximum, private_response):
             render_template("finance/scan_sample.html", result=result, error=error, folders=folders,
                             upload_profiles=choices, selected_upload_profile=selection,
                             applied=applied, photo_source=photo_source,
+                            live_camera_allowed=status == 200,
                             photo_max_bytes=limit, photo_max_pixels=SCAN_PHOTO_MAX_PIXELS), status,
         ))
         check_actor()

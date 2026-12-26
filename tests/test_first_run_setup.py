@@ -51,6 +51,32 @@ class FirstRunSetupTest(unittest.TestCase):
         self.assertIn("Schreiben", body)
         self.assertIn("Verwalten", body)
 
+    def test_optional_setup_distinguishes_appimage_start_from_page_downloads(self):
+        from unittest.mock import patch
+        for language, page_notice, engine_notice, link_name in (
+            ("de", "Beim Öffnen dieser Seite wird nichts heruntergeladen.",
+             "Das Linux-AppImage kann beim ersten Start einmal die Piper-Engine im Hintergrund einrichten. Stimmen bleiben optional.",
+             "Optionale Einrichtung öffnen"),
+            ("en", "Opening this page does not start a download.",
+             "The Linux AppImage may prepare the Piper engine once in the background on first start. Voices remain optional.",
+             "Open optional setup"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction(base_url=self.base_url) as session:
+                    session["simpleoffice_language"] = language
+                with patch("app.optional_local_setup.queue", side_effect=AssertionError("GET must not queue installation")):
+                    response = self.client.get("/documents/setup", base_url=self.base_url)
+                self.assertEqual(response.status_code, 200)
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertEqual(page.html["lang"], language)
+                notice = page.select_one("#setup-optional-extras")
+                self.assertIsNotNone(notice)
+                self.assertIn(page_notice, notice.get_text(" ", strip=True))
+                self.assertIn(engine_notice, notice.get_text(" ", strip=True))
+                link = notice.find("a", string=link_name)
+                self.assertEqual(link["href"], "/setup/optional")
+                self.assertIsNotNone(notice.select_one('a[href="/setup/optional#component-manager"]'))
+
     def test_mobile_setup_styles_load_from_the_head_only_on_setup(self):
         asset_url = "/static/css/document-setup.css"
         for path in ("/documents/setup", "/documents/setup/access"):

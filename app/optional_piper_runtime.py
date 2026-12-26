@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .component_runtime import parse_component_manifest
+from . import desktop_piper_python
 from .document_store_core import CONTROL_DIR
 from .file_lock import exclusive_file_lock
 
@@ -103,8 +104,8 @@ def wheel_python_version() -> str:
     return "3.14" if _runtime_tag() == "cp314" else "3.12"
 
 
-def install_supported() -> bool:
-    """Only ordinary CPython on supported Linux x86_64 ABIs."""
+def _platform_supported() -> bool:
+    """Only compatible Linux CPython ABIs (including the frozen desktop)."""
     libc_name, libc_version = platform.libc_ver()
     try:
         glibc = tuple(int(part) for part in libc_version.split(".")[:2])
@@ -120,6 +121,11 @@ def install_supported() -> bool:
         and glibc >= (2, 28)
         and not hasattr(sys, "getandroidapilevel")
     )
+
+
+def install_supported() -> bool:
+    return _platform_supported() and (not getattr(sys, "frozen", False)
+                                      or desktop_piper_python.bundle_path() is not None)
 
 
 def manifest() -> tuple[Wheel, ...]:
@@ -193,7 +199,7 @@ def managed_launcher_usable(wrapper: Path, components: Path, *, recovering: bool
         if content == _launcher_content(runtime):
             python = runtime / "bin" / "python"
             cli = runtime / "bin" / "piper"
-            if not (install_supported() and tag == _runtime_tag()
+            if not ((install_supported() or (getattr(sys, 'frozen', False) and _platform_supported())) and tag == _runtime_tag()
                     and not runtime.is_symlink() and not python.parent.is_symlink()
                     and not cli.is_symlink() and python.is_file() and cli.is_file()
                     and python.stat().st_size > 0 and cli.stat().st_size > 0
@@ -246,9 +252,9 @@ def _download(wheel: Wheel, destination: Path, deadline: float, *, progress=None
     destination.chmod(0o600)
 
 
-def _run(args: list[str], *, cancel_event=None, timeout: int = 300) -> None:
+def _run(args: list[str], *, cancel_event=None, timeout: int = 300, env=None) -> None:
     process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              shell=False)
+                              shell=False, env=env)
     deadline = time.monotonic() + timeout
     while process.poll() is None:
         if cancel_event is not None and cancel_event.is_set():
@@ -559,7 +565,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                         return "failed"
                     # This exact version directory carries our pre-promotion
                     # marker, so it is safe to discard and retry after a crash.
-                if shutil.disk_usage(components).free < _REQUIRED_SPACE:
+                if shutil.disk_usage(components).free < (_REQUIRED_SPACE + (128 * 1024 * 1024 if getattr(sys, "frozen", False) else 0)):
                     return "insufficient-space"
                 if cancel_event is not None and cancel_event.is_set():
                     return "cancelled"
@@ -584,7 +590,19 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     runtime_stage = stage / "runtime"
                     if progress is not None:
                         progress("Preparing Piper environment", 0, 0, "prepare")
-                    _run([sys.executable, "-m", "venv", str(runtime_stage)], cancel_event=cancel_event, timeout=60)
+                    bundled = desktop_piper_python.bundle_path()
+                    base = None
+                    child_env = None
+                    executable = sys.executable
+                    if getattr(sys, "frozen", False):
+                        if bundled is None:
+                            return "unsupported"
+                        base = desktop_piper_python.persist_seed(
+                            bundled, components, stage, expected_version=wheel_python_version())
+                        executable = str(base / "bin" / "python")
+                        child_env = desktop_piper_python.child_environment(base)
+                    _run([executable, "-m", "venv", str(runtime_stage)], cancel_event=cancel_event,
+                         timeout=90, env=child_env)
                     requirements = stage / "requirements.txt"
                     requirements.write_text("\n".join(
                         wheel.requirement + " --hash=sha256:" + wheel.digest for wheel in wheels
@@ -594,12 +612,14 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                         progress("Installing Piper runtime", 0, 0, "install")
                     _run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "--no-index",
                           "--no-deps", "--require-hashes", "--find-links", str(wheelhouse), "-r",
-                          str(requirements)], cancel_event=cancel_event)
+                          str(requirements)], cancel_event=cancel_event, env=child_env)
                     if progress is not None:
                         progress("Checking Piper runtime", 0, 0, "check")
-                    _run([str(python), "-m", "pip", "check"], cancel_event=cancel_event, timeout=30)
+                    _run([str(python), "-m", "pip", "check"], cancel_event=cancel_event, timeout=30, env=child_env)
                     piper_cli = runtime_stage / "bin" / "piper"
-                    _run([str(piper_cli), "--help"], cancel_event=cancel_event, timeout=30)
+                    _run([str(python), str(piper_cli), "--help"], cancel_event=cancel_event, timeout=30, env=child_env)
+                    if base is not None:
+                        desktop_piper_python.prepare_venv_launcher(runtime_stage, base)
                     if cancel_event is not None and cancel_event.is_set():
                         return "cancelled"
                     marker = runtime_stage / _INCOMPLETE_MARKER
@@ -610,6 +630,9 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                         os.fsync(marker_file.fileno())
                     os.replace(runtime_stage, runtime)
                     promoted_runtime = True
+                    if base is not None:
+                        _run([str(runtime / "bin" / "python"), str(runtime / "bin" / "piper"), "--help"],
+                             cancel_event=cancel_event, timeout=30, env=child_env)
                     wrapper = components / "bin" / "piper"
                     _write_manifest(components, wrapper, runtime)
                     (runtime / _INCOMPLETE_MARKER).unlink()
