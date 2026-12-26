@@ -53,7 +53,7 @@
     <p class="form-text mb-0" data-intake-tab-count hidden aria-live="polite"
        data-singular="{{ 'This tab: 1 confirmed draft.' if g.language == 'en' else 'In diesem Tab: 1 bestätigter Entwurf.' }}"
        data-plural="{{ 'This tab: {count} confirmed drafts.' if g.language == 'en' else 'In diesem Tab: {count} bestätigte Entwürfe.' }}"></p>
-    <button type="button" data-intake-open-saved hidden class="btn btn-outline-primary align-self-start mt-2">Gespeicherten Entwurf öffnen</button>
+    <button type="button" data-intake-open-saved hidden class="btn btn-outline-primary align-self-start mt-2">{{ 'Open saved draft' if g.language == 'en' else 'Gespeicherten Entwurf öffnen' }}</button>
   </div>
   <h2 class="h4">Erfasste Entwürfe</h2>
   {% if not drafts %}<p>Noch keine Entwürfe erfasst.</p>{% endif %}
@@ -79,6 +79,7 @@
     <p class="small mb-0" data-intake-filter-status role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
   {% endif %}
+  <p id="intake-confirmation-summary" class="small mb-0" role="status" tabindex="-1"></p>
   <div id="intake-draft-cards" class="row g-3">
     {% for draft in drafts %}
     {% include "inventory/_intake_card.html" %}

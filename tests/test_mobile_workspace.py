@@ -41,6 +41,14 @@ class MobileWorkspaceTests(PublicHttpTestCase):
         self.assertTrue(menu.has_attr("hidden"))
         order = page.select("[data-mobile-fab-toggle], [data-mobile-action]")
         self.assertIs(toggle, order[0])
+        self.assertIs(toggle.parent, menu.parent)
+        self.assertEqual("button", toggle["type"])
+        self.assertEqual(["event", "capture", "task", "resubmit", "copy", "share"],
+                         [node["data-mobile-action"] for node in order[1:]])
+        self.assertFalse(any(node.has_attr("tabindex") for node in order))
+        links = {node["data-mobile-action"]: node.get("href") for node in menu.select("a[data-mobile-action]")}
+        self.assertEqual({"event": "/documents/calendar", "capture": "/documents/#capture-first",
+                          "task": "/tasks/", "resubmit": "/tasks/#new-task"}, links)
 
     def test_fab_lists_contextual_actions(self):
         html = self.client.get("/documents/").get_data(as_text=True)

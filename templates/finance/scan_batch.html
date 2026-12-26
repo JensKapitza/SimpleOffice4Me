@@ -2,6 +2,7 @@
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
 {% set en = g.language == 'en' %}
+{% from 'finance/_scan_amount.html' import scan_decimal %}
 <main id="main-content" class="container py-4">
   <h1 class="h2">{{ 'Review saved statement PDFs' if en else 'Gespeicherte Auszugs-PDFs prüfen' }}</h1>
   <p>{{ 'Select up to four physical PDF pages per review. This does not save or book anything.' if en else 'Wähle höchstens vier physische PDF-Seiten pro Prüfung. Es wird nichts gespeichert oder gebucht.' }}</p>
@@ -87,28 +88,44 @@
          {% if result.scan.missing_pages %}{{ result.scan.missing_pages|join(', ') }}{% endif %}</p>
       <p id="batch-identity-note">{{ 'The account, statement number, and month come from your entries. They were not verified against the PDFs. Amounts and balances are not confirmed.' if en else 'Konto, Auszugsnummer und Monat stammen aus deinen Angaben. Sie wurden nicht mit den PDFs abgeglichen. Beträge und Salden sind nicht bestätigt.' }}</p>
       {% for page in result.pages %}
+      {% set physical_page = ('PDF page' if en else 'PDF-Seite') ~ ' ' ~ page.source.physical_page %}
       <article class="card card-body mb-3">
         <h3 class="h5"><a href="{{ url_for('documents.detail', document_id=page.source.document_id) }}">{{ labels[page.source] }}</a></h3>
-        <p>{{ 'PDF page' if en else 'PDF-Seite' }} {{ page.source.physical_page }}
+        <p>{{ physical_page }}
           {% if page.scan.folio %}· {{ 'Printed' if en else 'Gedruckt' }} {{ page.scan.folio.number }}/{{ page.scan.folio.total }}{% endif %}
           · {{ page.rows|length }} {{ 'recognized rows' if en else 'erkannte Zeilen' }}</p>
         {% for balance in page.balances %}
-          <p>{{ ('Opening balance (cents)' if en else 'Anfangssaldo (Cent)') if balance.kind == 'opening'
-                else ('Closing balance (cents)' if en else 'Endsaldo (Cent)') }}:
-              {{ balance.cents }} · {{ 'Unconfirmed' if en else 'Unbestätigt' }} ·
+          <p>{{ ('Opening balance' if en else 'Anfangssaldo') if balance.kind == 'opening'
+                else ('Closing balance' if en else 'Endsaldo') }}:
+              {{ scan_decimal(balance.cents, en) }} · {{ 'Unconfirmed' if en else 'Unbestätigt' }} ·
               {{ 'Line' if en else 'Zeile' }} {{ balance.row_number }}</p>
         {% endfor %}
         {% if page.rows|length > 60 %}<p>{{ 'Only the first 60 rows are shown.' if en else 'Nur die ersten 60 Zeilen werden angezeigt.' }}</p>{% endif %}
         <div class="table-responsive"><table class="table table-sm">
-          <caption>{{ 'Recognized suggestions, not bookings' if en else 'Erkannte Vorschläge, keine Buchungen' }}</caption>
+          <caption>{{ 'Recognized suggestions, not bookings' if en else 'Erkannte Vorschläge, keine Buchungen' }}
+            <span class="visually-hidden">· <span translate="no">{{ labels[page.source] }}</span> · {{ physical_page }}</span>
+          </caption>
           {% set show_running_balance = page.rows|rejectattr("balance_cents", "none")|list|length > 0 %}
-          <thead><tr><th scope="col">{{ 'Date' if en else 'Datum' }}</th><th scope="col">{{ 'Counterparty / purpose' if en else 'Gegenpartei / Zweck' }}</th><th scope="col">{{ 'Cents' if en else 'Cent' }}</th>{% if show_running_balance %}<th scope="col">{{ 'Running balance in cents' if en else 'Laufender Saldo in Cent' }}</th>{% endif %}<th scope="col">{{ 'Source / lines' if en else 'Quelle / Zeilen' }}</th></tr></thead>
+          <thead><tr><th scope="col">{{ 'Date' if en else 'Datum' }}</th><th scope="col">{{ 'Counterparty / purpose' if en else 'Gegenpartei / Zweck' }}</th><th scope="col">{{ 'Amount' if en else 'Betrag' }}</th>{% if show_running_balance %}<th scope="col">{{ 'Running balance' if en else 'Laufender Saldo' }}</th>{% endif %}<th scope="col">{{ 'Source / lines' if en else 'Quelle / Zeilen' }}</th></tr></thead>
           <tbody>{% for row in page.rows[:60] %}<tr>
             <td>{{ row.booking_date or '—' }}</td>
-            <td>{{ row.cells.get('counterparty', '')|truncate(160) }} {{ row.cells.get('purpose', '')|truncate(160) }}{% if row.warnings %}<small class="d-block text-warning">{{ 'Check row' if en else 'Zeile prüfen' }}</small>{% endif %}</td>
-            <td>{{ row.amount_cents if row.amount_cents is not none else '—' }}</td>
-            {% if show_running_balance %}<td>{{ row.balance_cents if row.balance_cents is not none else '—' }}</td>{% endif %}
-            <td>{{ ('PDF text' if en else 'PDF-Text') if row.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }} · {{ row.evidence|map(attribute='row_number')|join(', ') }}</td>
+            <td>
+              {% set purpose = row.cells.get('purpose', '') %}
+              {% set preview = purpose|truncate(160) %}
+              <span translate="no">{{ row.cells.get('counterparty', '')|truncate(160) }}</span>
+              {% if purpose != preview %}
+              <details>
+                <summary><span translate="no">{{ preview }}</span> <span class="visually-hidden">{{ 'Show full purpose' if en else 'Vollständigen Zweck anzeigen' }}</span></summary>
+                <div class="text-break" translate="no">{{ purpose }}</div>
+              </details>
+              {% else %}<span translate="no">{{ purpose }}</span>{% endif %}
+              {% if row.warnings %}<small class="d-block text-warning">{{ 'Check row' if en else 'Zeile prüfen' }}</small>{% endif %}
+            </td>
+            <td>{{ scan_decimal(row.amount_cents, en) }}</td>
+            {% if show_running_balance %}<td>{{ scan_decimal(row.balance_cents, en) }}</td>{% endif %}
+            <td>{{ physical_page }} · {{ ('PDF text' if en else 'PDF-Text') if row.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}
+              · {{ ('line' if en else 'Zeile') if row.evidence|length == 1 else ('lines' if en else 'Zeilen') }}
+              {{ row.evidence|map(attribute='row_number')|join(', ') }}</td>
           </tr>{% endfor %}</tbody>
         </table></div>
       </article>

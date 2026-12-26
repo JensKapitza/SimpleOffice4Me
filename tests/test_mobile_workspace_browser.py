@@ -150,6 +150,81 @@ class MobileWorkspaceBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_fab_landscape_native_tab_scrolls_to_actions(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=self.chromium_path, headless=True, args=["--no-sandbox"],
+            )
+            context = None
+            try:
+                context = self._context(browser, viewport={"width": 740, "height": 360},
+                                        is_mobile=True, has_touch=True)
+                page = context.new_page()
+                page.goto(self.origin + "/tasks/", wait_until="domcontentloaded")
+                start_url = page.url
+                toggle = page.locator("[data-mobile-fab-toggle]")
+                menu = page.locator("[data-mobile-fab-menu]")
+                self.assertTrue(toggle.is_visible())
+                self.assertFalse(menu.is_visible())
+                page.evaluate("""() => {
+                    const fab = document.querySelector('[data-mobile-fab]');
+                    const probe = document.createElement('button');
+                    probe.type = 'button'; probe.id = 'workspace-after-probe';
+                    probe.textContent = 'After workspace (test only)';
+                    fab.after(probe);
+                    window.workspaceActionClicks = 0;
+                    fab.addEventListener('click', event => {
+                        if (event.target instanceof Element && event.target.closest('[data-mobile-action]'))
+                            window.workspaceActionClicks++;
+                    }, true);
+                }""")
+                probe = page.locator("#workspace-after-probe")
+                def focused(locator):
+                    return locator.evaluate("node => node === document.activeElement")
+                toggle.focus()
+                page.keyboard.press("Enter")
+                self.assertTrue(menu.is_visible())
+                self.assertEqual("true", toggle.get_attribute("aria-expanded"))
+                actions = menu.locator("[data-mobile-action]:not([hidden])")
+                self.assertEqual(["resubmit", "task", "copy", "share"], actions.evaluate_all(
+                    "nodes => nodes.map(node => node.dataset.mobileAction)"))
+                self.assertTrue(menu.evaluate("node => node.scrollHeight > node.clientHeight"))
+                for index in range(4):
+                    page.keyboard.press("Tab")
+                    self.assertTrue(focused(actions.nth(index)), f"native Tab action {index}")
+                    self.assertGreaterEqual(actions.nth(index).bounding_box()["height"], 48)
+                self.assertGreater(menu.evaluate("node => node.scrollTop"), 0)
+                last_box, menu_box = actions.last.bounding_box(), menu.bounding_box()
+                self.assertLessEqual(last_box["y"] + last_box["height"], menu_box["y"] + menu_box["height"])
+                page.keyboard.press("Tab")
+                self.assertTrue(focused(probe), "open menu must not trap native Tab")
+                for index in range(3, -1, -1):
+                    page.keyboard.press("Shift+Tab")
+                    self.assertTrue(focused(actions.nth(index)), f"native reverse Tab action {index}")
+                page.keyboard.press("Shift+Tab")
+                self.assertTrue(focused(toggle))
+                page.keyboard.press("Tab")
+                self.assertTrue(focused(actions.first))
+                page.keyboard.press("Escape")
+                self.assertFalse(menu.is_visible())
+                self.assertEqual("false", toggle.get_attribute("aria-expanded"))
+                self.assertTrue(focused(toggle))
+                page.keyboard.press("Tab")
+                self.assertTrue(focused(probe), "closed actions must leave natural Tab order")
+                page.keyboard.press("Shift+Tab")
+                self.assertTrue(focused(toggle))
+                toggle.tap()
+                self.assertTrue(menu.is_visible())
+                probe.click()
+                self.assertFalse(menu.is_visible())
+                self.assertEqual("false", toggle.get_attribute("aria-expanded"))
+                self.assertEqual(start_url, page.url)
+                self.assertEqual(0, page.evaluate("window.workspaceActionClicks"))
+            finally:
+                if context is not None:
+                    context.close()
+                browser.close()
+
     def test_desktop_hides_mobile_workspace(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(

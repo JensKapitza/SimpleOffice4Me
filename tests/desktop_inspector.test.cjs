@@ -125,3 +125,15 @@ test('connected transport errors cancel requests and event waits before close', 
   assert.equal(closes, 1);
   await assert.rejects(inspector.send('Runtime.enable'), /Inspector disconnected/);
 });
+
+test('evaluation honors its own timeout and ignores a late reply on the next query', async () => {
+  const socket = new FakeSocket();
+  const inspector = new Inspector(socket);
+  await assert.rejects(inspector.evaluate('true', undefined, 5), /Inspector timeout: Runtime.evaluate/);
+  const next = inspector.evaluate('false', undefined, 500);
+  socket.message({id: 1, result: {result: {value: true}}});
+  socket.message({id: 2, result: {result: {value: false}}});
+  assert.equal(await next, false);
+  assert.equal(inspector.pending.size, 0);
+  inspector.close();
+});

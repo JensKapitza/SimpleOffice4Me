@@ -301,6 +301,65 @@ test('packaged Windows survives delayed extraction but still requires HTTP readi
   assert.equal(elapsed, 0);
 });
 
+test('Linux desktop loading treats HTTP errors as not ready and retains sign-in redirect', async () => {
+  for (const [status, ready] of [[200, true], [302, true], [403, false], [404, false], [429, false], [500, false], [503, false]]) {
+    let elapsed = 0;
+    const pending = waitForApplicationBackend({
+      getBackend: () => ({exitCode: null}), url: 'http://127.0.0.1:1234',
+      packaged: true, platform: 'linux', now: () => elapsed,
+      delay: async ms => { elapsed += ms; }, request: async () => ({status}),
+    });
+    if (ready) {
+      await pending;
+      assert.equal(elapsed, 0);
+    } else {
+      await assert.rejects(pending, new RegExp(`Startlimits.*HTTP-Antwort: ${status}`));
+      assert.equal(elapsed, 30000);
+    }
+  }
+});
+
+test('desktop readiness polls an actual loopback HTTP error before accepting a login redirect', async () => {
+  const http = require('node:http');
+  const seen = [];
+  let persistentFailure = false;
+  const server = http.createServer((request, response) => {
+    const status = persistentFailure ? 404 : [404, 429, 302][seen.length];
+    seen.push([request.url, status]);
+    response.writeHead(status || 500, {
+      Connection: 'close',
+      ...(status === 302 ? {Location: '/auth/login'} : {}),
+    });
+    response.end('synthetic private response body');
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    let elapsed = 0;
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    const options = {
+      getBackend: () => ({exitCode: null}), url, packaged: true, platform: 'linux',
+      now: () => elapsed, delay: async ms => { elapsed += ms; },
+    };
+    await waitForApplicationBackend(options);
+    assert.deepEqual(seen, [['/', 404], ['/', 429], ['/', 302]]);
+    assert.equal(elapsed, 400);
+    persistentFailure = true;
+    elapsed = 0;
+    await assert.rejects(waitForApplicationBackend({...options, delay: async () => { elapsed = 30000; }}),
+      error => /Startlimits.*HTTP-Antwort: 404/.test(error.message) &&
+        !error.message.includes(url) && !error.message.includes('synthetic private response body'));
+    assert.deepEqual(seen.at(-1), ['/', 404]);
+  } finally {
+    await new Promise(resolve => {
+      server.close(resolve);
+      server.closeAllConnections();
+    });
+  }
+});
+
 test('macOS smoke distinguishes readiness from quit inspector failures', async () => {
   const {evaluateForStage} = require('../desktop/ci/smoke-macos.cjs');
   const cause = new Error('Inspector timeout: Runtime.evaluate');
@@ -330,4 +389,32 @@ test('macOS smoke preserves the primary failure if cleanup or reporting fails', 
   assert.equal(await withSmokeCleanup(async () => 42, async () => { cleaned = true; },
     () => assert.fail('unexpected secondary report')), 42);
   assert.equal(cleaned, true);
+});
+
+const {windowReadinessProbe} = require('../desktop/ci/smoke-macos.cjs');
+
+test('macOS retries one read-only readiness timeout within the existing deadline', async () => {
+  const checks = [];
+  const request = async (timeout) => {
+    checks.push(timeout);
+    if (checks.length === 1) throw new Error('Inspector timeout: Runtime.evaluate');
+    return {windows: ['verified by caller']};
+  };
+  const warnings = [];
+  const probe = windowReadinessProbe(request, error => warnings.push(error.message));
+  assert.equal(await probe(80000), null);
+  assert.deepEqual(await probe(2250), {windows: ['verified by caller']});
+  assert.deepEqual(checks, [10000, 2250]);
+  assert.equal(warnings.length, 1);
+});
+
+test('macOS readiness still fails on repeated timeout, final budget and other errors', async () => {
+  const timeoutError = new Error('Inspector timeout: Runtime.evaluate');
+  const repeated = windowReadinessProbe(async () => { throw timeoutError; }, () => {});
+  assert.equal(await repeated(50000), null);
+  await assert.rejects(repeated(39200), /window readiness evaluation: Inspector timeout/);
+  const final = windowReadinessProbe(async () => { throw timeoutError; }, () => assert.fail('must not retry'));
+  await assert.rejects(final(8000), /window readiness evaluation: Inspector timeout/);
+  const disconnected = windowReadinessProbe(async () => { throw new Error('Inspector disconnected'); }, () => assert.fail('must not retry'));
+  await assert.rejects(disconnected(50000), /window readiness evaluation: Inspector disconnected/);
 });
