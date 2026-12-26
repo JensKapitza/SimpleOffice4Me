@@ -389,7 +389,7 @@ public class MainActivity extends Activity {
                 if (offlineWorksetStore != null) offlineWorksetStore.unbindOwner();
                 if (!localPageVisible) return;
                 mainFrameLoadFailed = false;
-                showStatus("SimpleOffice4Me wird geladen …", true);
+                showStatus(getString(R.string.webview_loading), true);
             }
 
             @Override
@@ -449,7 +449,7 @@ public class MainActivity extends Activity {
                     localPageVisible = false;
                     stopNfcReader();
                     webPermissionFlow.denyPending();
-                    showStatus("Seite konnte nicht geladen werden:\n" + error.getDescription(), false);
+                    showStatus(getString(R.string.webview_load_failed, error.getErrorCode()), false);
                 }
             }
 
@@ -468,7 +468,7 @@ public class MainActivity extends Activity {
                 if (request.isForMainFrame() && errorResponse.getStatusCode() >= 500) {
                     mainFrameLoadFailed = true;
                     webPermissionFlow.denyPending();
-                    showStatus("Lokaler Serverfehler: HTTP " + errorResponse.getStatusCode(), false);
+                    showStatus(getString(R.string.webview_http_server_error, errorResponse.getStatusCode()), false);
                 }
             }
         });
@@ -2201,16 +2201,18 @@ public class MainActivity extends Activity {
         SharedPreferences preferences = getSharedPreferences(RUNTIME_PREFS, MODE_PRIVATE);
         int installedVersion = preferences.getInt(RUNTIME_VERSION, -1);
         if (installedVersion == BuildConfig.VERSION_CODE && runtimeRoot.isDirectory()) return;
-        showStatus("Lokale Programmdateien werden aktualisiert …", true);
+        showStatus(getString(R.string.startup_assets), true);
         copyAssetTree(getAssets(), "simpleoffice", runtimeRoot);
         preferences.edit().putInt(RUNTIME_VERSION, BuildConfig.VERSION_CODE).apply();
     }
 
     private void prepareAndStartBackend() {
+        String startupPhase = "ASSETS";
         try {
             File runtimeRoot = new File(getFilesDir(), "simpleoffice-runtime");
             syncRuntimeAssets(runtimeRoot);
-            showStatus("Python-Laufzeit wird gestartet …", true);
+            startupPhase = "PYTHON";
+            showStatus(getString(R.string.startup_python), true);
             AndroidSmsDeviceImport.initialize(this);
             if (!Python.isStarted()) Python.start(new AndroidPlatform(this));
             Python python = Python.getInstance();
@@ -2224,7 +2226,8 @@ public class MainActivity extends Activity {
                     AndroidLanNetwork.localIpv4Addresses(),
                     false,
                     getApplicationInfo().nativeLibraryDir);
-            showStatus("Lokales Backend wird geprüft …", true);
+            startupPhase = "BACKEND";
+            showStatus(getString(R.string.startup_backend), true);
             waitForBackend();
             mainHandler.post(() -> {
                 if (webView == null || isDestroyed()) return;
@@ -2238,9 +2241,7 @@ public class MainActivity extends Activity {
                 webView.loadUrl(LOCAL_URL);
             });
         } catch (Exception error) {
-            String detail = error.getMessage();
-            if (detail == null || detail.trim().isEmpty()) detail = error.getClass().getSimpleName();
-            showStatus("Start fehlgeschlagen:\n" + detail, false);
+            showStatus(getString(R.string.startup_failed, startupPhase, BuildConfig.VERSION_NAME), false);
         }
     }
 
@@ -2289,7 +2290,7 @@ public class MainActivity extends Activity {
                 connection.setUseCaches(false);
                 connection.setRequestProperty("Connection", "close");
                 int statusCode = connection.getResponseCode();
-                if (statusCode >= 200 && statusCode < 500) return;
+                if (AndroidBackendReadiness.isReady(statusCode, connection.getHeaderField("Location"))) return;
                 lastError = new IOException("HTTP " + statusCode);
             } catch (Exception error) {
                 lastError = error;

@@ -345,6 +345,33 @@ jobs:
           SIMPLEOFFICE_RELEASE_KEY_PASSWORD: ${{ steps.release-smoke.outputs.key_password }}
         run: gradle --no-daemon testDebugUnitTest assembleDebug assembleRelease
 
+      - name: Verify native backend readiness decisions
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          expected = {
+              "successfulHttpIsReady", "knownRootRedirectsAreReady",
+              "otherRedirectCodesAreNotReady", "unverifiedRedirectTargetsAreNotReady",
+              "clientErrorsDoNotIndicateBackendReadiness",
+              "serverErrorsAndInformationalResponsesAreNotReady",
+          }
+          reports = sorted(Path("android/apk/app/build/test-results").glob(
+              "test*DebugUnitTest/TEST-de.simpleoffice4me.android.AndroidBackendReadinessTest.xml"
+          ))
+          if not reports:
+              raise SystemExit("Native backend readiness JUnit report not found")
+          for report in reports:
+              suite = ET.parse(report).getroot()
+              methods = {case.get("name") for case in suite.findall("testcase")}
+              if methods != expected or int(suite.get("tests", "0")) != len(expected) or any(
+                  int(suite.get(key, "0")) for key in ("errors", "failures", "skipped")
+              ):
+                  raise SystemExit("Native backend readiness tests did not all succeed")
+              print(f"Native readiness: {len(expected)} passed ({report.parent.name})")
+          PY
+
       - name: Verify resolved release signature scheme flags
         run: |
           python - <<'PY'
