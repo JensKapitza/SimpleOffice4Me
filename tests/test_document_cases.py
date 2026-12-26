@@ -723,14 +723,39 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                 tag.press("Enter")
                                 document = page.locator("[data-case-candidate] input")
                                 expect(document).to_have_count(1)
-                                document.press("Space")
-                                document.press("Tab")
-                                # The layout inserts a keyboard-reachable help button after each checkbox.
-                                page.keyboard.press("Tab")
-                                expect(page.get_by_role("button", name=(
+                                checkbox_help = page.locator(
+                                    "[data-case-candidate] .so-field-help[role='button'][tabindex='0']"
+                                )
+                                link_button = page.get_by_role("button", name=(
                                     "Ausgewählte Dokumente verknüpfen" if language == "de"
                                     else "Link selected documents"
-                                ))).to_be_focused()
+                                ))
+                                try:
+                                    expect(checkbox_help).to_have_count(1)
+                                    expect(checkbox_help).to_be_visible()
+                                    document.press("Space")
+                                    expect(document).to_be_checked()
+                                    document.press("Tab")
+                                    expect(checkbox_help).to_be_focused()
+                                    page.keyboard.press("Tab")
+                                    expect(link_button).to_be_focused()
+                                except AssertionError as exc:
+                                    state = page.evaluate("""() => {
+                                        const active = document.activeElement;
+                                        const checkbox = document.querySelector('[data-case-candidate] input');
+                                        const help = document.querySelector('[data-case-candidate] .so-field-help');
+                                        const link = document.querySelector('[data-case-candidate]')?.closest('fieldset')
+                                          ?.querySelector('button[name=action][value=add]');
+                                        const visible = node => !!(node && node.getClientRects().length
+                                          && getComputedStyle(node).visibility !== 'hidden');
+                                        return {ready: document.readyState,
+                                          activeTag: active?.tagName, activeType: active?.getAttribute('type'),
+                                          activeRole: active?.getAttribute('role'), activeTabIndex: active?.tabIndex,
+                                          activeIsCheckbox: active === checkbox, activeIsHelp: active === help,
+                                          activeIsLink: active === link, checkboxChecked: checkbox?.checked,
+                                          helpVisible: visible(help), linkVisible: visible(link)};
+                                    }""")
+                                    raise AssertionError(f"{exc}\nCase link keyboard focus: {state}") from exc
                                 page.keyboard.press("Enter")
                                 expect(page.locator("[data-case-member]")).to_contain_text("rechnung-a.txt")
                                 download_button = page.get_by_role("button", name=(
