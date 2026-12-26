@@ -116,7 +116,9 @@
       if (op.trackEnded) track.removeEventListener('ended', op.trackEnded);
       track.stop();
     });
-    if (op.sink) op.sink.close().catch(() => {});
+    if (op.sink) op.sink.close().catch(() => {
+      console.warn('Acoustic media temporary storage could not be removed.');
+    });
     if (op.ctx && op.ctx.state !== 'closed') op.ctx.close().catch(() => {});
     status.textContent = result;
     if (keepPartial) storePartial(op.assembly);
@@ -446,49 +448,68 @@
     } catch { /* Fall through to IndexedDB. */ }
     try {
       if (window.indexedDB) {
+        // A transfer ID comes from the sender; use a local random namespace
+        // so concurrent receptions cannot overwrite or delete each other's chunks.
+        const prefix = name + ':' + hexId(crypto.getRandomValues(new Uint8Array(16))) + ':';
         const db = await new Promise((resolve, reject) => {
           const req = indexedDB.open('acoustic-media-fast', 1);
           req.onupgradeneeded = () => { req.result.createObjectStore('chunks'); };
           req.onsuccess = () => resolve(req.result);
           req.onerror = () => reject(req.error);
         });
-        const store = mode => db.transaction('chunks', mode).objectStore('chunks');
-        const put = (key, value) => new Promise((resolve, reject) => {
-          const req = store('readwrite').put(value, key);
-          req.onsuccess = () => resolve(); req.onerror = () => reject(req.error);
+        let closing = null;
+        const transact = (mode, action) => new Promise((resolve, reject) => {
+          const tx = db.transaction('chunks', mode);
+          const req = action(tx.objectStore('chunks'));
+          // Request success is not a committed transaction.
+          tx.oncomplete = () => resolve(req.result);
+          tx.onabort = () => reject(tx.error || Error('storage-transaction'));
         });
-        const get = key => new Promise((resolve, reject) => {
-          const req = store('readonly').get(key);
-          req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
-        });
+        const get = index => closing ? Promise.reject(Error('storage-closed'))
+          : transact('readonly', store => store.get(prefix + index));
         return {
           kind: 'idb',
-          async write(index, bytes) { await put(name + ':' + index, bytes.slice()); },
+          async write(index, bytes) {
+            if (closing) throw Error('storage-closed');
+            await transact('readwrite', store => store.put(bytes.slice(), prefix + index));
+          },
           async verify(hash) {
             const sha = new fast.Sha256();
-            for (let i = 0; i < meta.count; i++) sha.update(await get(name + ':' + i));
+            for (let i = 0; i < meta.count; i++) sha.update(await get(i));
             return sha.digest().every((b, i) => b === hash[i]);
           },
           async toBlob(mime) {
             const parts = [];
-            for (let i = 0; i < meta.count; i++) parts.push(await get(name + ':' + i));
+            for (let i = 0; i < meta.count; i++) parts.push(await get(i));
             return new Blob(parts, {type: mime});
           },
-          async close() { db.close(); },
+          async close() {
+            // The delete transaction follows all earlier writes on this store.
+            // No later operation may use this sink once closing begins.
+            if (!closing) closing = transact('readwrite', store =>
+              store.delete(IDBKeyRange.bound(prefix, prefix + '\uffff'))).finally(() => db.close());
+            return closing;
+          },
         };
       }
     } catch { /* Fall through to memory. */ }
     const parts = new Map();
+    let closed = false;
+    const requireOpen = () => { if (closed) throw Error('storage-closed'); };
     return {
       kind: 'memory',
-      async write(index, bytes) { parts.set(index, bytes.slice()); },
+      async write(index, bytes) { requireOpen(); parts.set(index, bytes.slice()); },
       async verify(hash) {
+        requireOpen();
         const sha = new fast.Sha256();
         for (const index of [...parts.keys()].sort((a, b) => a - b)) sha.update(parts.get(index));
         return sha.digest().every((b, i) => b === hash[i]);
       },
-      async toBlob(mime) { return new Blob([...parts.keys()].sort((a, b) => a - b).map(i => parts.get(i)), {type: mime}); },
-      async close() {},
+      async toBlob(mime) {
+        requireOpen();
+        return new Blob([...parts.keys()].sort((a, b) => a - b).map(i => parts.get(i)), {type: mime});
+      },
+      async close() { closed = true; parts.clear(); },
     };
   }
 
