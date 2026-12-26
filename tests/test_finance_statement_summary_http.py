@@ -167,6 +167,8 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
         older_booking, _ = store.import_bank_transaction(
             {"account_id": own, "import_batch_id": previous["batch_id"], "booking_date": "2026-01-05",
              "amount_cents": -2300, "bank_transaction_id": "other-browser-fixture"}, "owner")
+        before_bookings = store.bank_transactions(own, "owner")
+        self.assertEqual(2, len(before_bookings))
         store.create_import_batch(other, {"source_type": "csv", "source_name": "foreign.csv",
                 "period_start": "2026-07-01", "period_end": "2026-07-31"}, "other")
         with make_server("127.0.0.1", 0, app, threaded=True) as server:
@@ -247,4 +249,4 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
-        self.assertEqual([], store.bank_transactions(own, "owner"))
+        self.assertEqual(before_bookings, store.bank_transactions(own, "owner"))
