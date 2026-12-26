@@ -288,6 +288,8 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
             self.assertIsNone(BeautifulSoup(clock.data, "html.parser").select_one("#private-clock-project option[selected]"))
             self._assert_private_clock_not_started()
         self.assertEqual(303, self.action(action="start", project_id=second).status_code)
+        with app.app_context():
+            running_before = _timer_snapshot(db.get_db())
         for lang, notice in (("de", "Eine andere Projektzeit läuft bereits. Stoppe sie zuerst. Wähle anschließend das gewünschte Projekt und starte es."),
                              ("en", "Another project timer is already running. Stop it first. Then choose the project you want and start it.")):
             with self.subTest(lang=lang):
@@ -301,10 +303,26 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                 self.assertIsNotNone(message)
                 self.assertEqual(notice, message.get_text(strip=True))
                 self.assertEqual("no-referrer", running.headers["Referrer-Policy"])
+                href = dom.select_one("#private-clock-elapsed a")["href"]
+                self.assertEqual(CLOCK, urlsplit(href).path)
+                self.assertEqual({"project_id": [first]}, parse_qs(urlsplit(href).query))
+                refreshed = self.client.get(href)
+                self.assertEqual(200, refreshed.status_code)
+                self.assertIn("no-store", refreshed.headers["Cache-Control"])
+                self.assertEqual("no-referrer", refreshed.headers["Referrer-Policy"])
+                refreshed_dom = BeautifulSoup(refreshed.data, "html.parser")
+                self.assertEqual(notice, refreshed_dom.select_one("#private-clock-other-active").get_text(strip=True))
+                self.assertIsNone(refreshed_dom.select_one("#private-clock-project"))
+                self.assertIn("Zweites Demoprojekt", refreshed.get_data(as_text=True))
+                self.assertEqual(CLOCK, refreshed_dom.select_one('input[name="timer_id"]').find_parent("form")["action"])
+                with app.app_context():
+                    self.assertEqual(running_before, _timer_snapshot(db.get_db()))
                 for query in ({}, {"project_id": second}, {"project_id": "unavailable"},
                               [("project_id", first), ("project_id", second)]):
                     neutral = self.client.get(CLOCK, query_string=query)
-                    self.assertIsNone(BeautifulSoup(neutral.data, "html.parser").select_one("#private-clock-other-active"))
+                    neutral_dom = BeautifulSoup(neutral.data, "html.parser")
+                    self.assertIsNone(neutral_dom.select_one("#private-clock-other-active"))
+                    self.assertEqual(CLOCK, neutral_dom.select_one("#private-clock-elapsed a")["href"])
 
         with app.app_context():
             rows = db.get_db().execute("SELECT project_id,stopped FROM personal_project_timer").fetchall()
@@ -430,6 +448,11 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual(303, self.usage("solo_projects", other, csrf).status_code)
         data = {"action": "start", "project_id": self.project["project_id"]}
         self.assertEqual(303, self.action(other, csrf, **data).status_code)
+        wanted = ProjectStore(self.root).create_project({"title": "Other synthetic project"}, "owner")["project_id"]
+        conflict = BeautifulSoup(other.get(CLOCK, query_string={"project_id": wanted}).data, "html.parser")
+        self.assertIsNotNone(conflict.select_one("#private-clock-other-active"))
+        refresh_url = conflict.select_one("#private-clock-elapsed a")["href"]
+        self.assertEqual(CLOCK + "?project_id=" + wanted, refresh_url)
         with app.app_context():
             connection = db.get_db()
             user = connection.execute("SELECT id FROM user WHERE username=?", ("revoked",)).fetchone()[0]
@@ -457,6 +480,16 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
         self.assertEqual("no-referrer", revoked_link.headers["Referrer-Policy"])
         self.assertNotIn(b"id=\"private-clock-other-active\"", revoked_link.data)
         self.assertNotIn(b"Privates Demoprojekt", revoked_link.data)
+        stale = other.get(refresh_url)
+        self.assertEqual(200, stale.status_code)
+        self.assertEqual("no-referrer", stale.headers["Referrer-Policy"])
+        self.assertIn("no-store", stale.headers["Cache-Control"])
+        self.assertNotIn(b"Privates Demoprojekt", stale.data)
+        self.assertNotIn(b"Other synthetic project", stale.data)
+        stale_dom = BeautifulSoup(stale.data, "html.parser")
+        self.assertIsNone(stale_dom.select_one("#private-clock-elapsed, #private-clock-other-active, #private-clock-project"))
+        self.assertEqual(CLOCK, stale_dom.select_one('input[name="timer_id"]').find_parent("form")["action"])
+        self.assertIsNone(stale_dom.select_one('form[action="' + CLOCK + '"] input[name="project_id"]'))
         self.assertNotIn(PRIVATE_MANIFEST.encode(), page.data)
         self.assertNotIn(b'private-clock-install', page.data)
         self.assertEqual(403, self.action(other, csrf, **data).status_code)
@@ -620,7 +653,27 @@ class PersonalUsageWizardTest(PublicHttpTestCase):
                                     active = db.get_db().execute(
                                         "SELECT project_id FROM personal_project_timer WHERE stopped IS NULL").fetchall()
                                     self.assertEqual([second], [row["project_id"] for row in active])
+                                    before_refresh = _timer_snapshot(db.get_db())
+                                    started = db.get_db().execute(
+                                        "SELECT started FROM personal_project_timer WHERE stopped IS NULL").fetchone()[0]
+                                refresh_name = "Zeit aktualisieren" if language == "de" else "Refresh time"
+                                refresh = page.get_by_role("link", name=refresh_name, exact=True)
+                                expect(refresh).to_have_attribute("href", CLOCK + "?project_id=" + first)
+                                tab_to(page, refresh)
+                                expect(refresh).to_be_focused()
+                                with patch("app.documents_routes_personal_project_clock.time", return_value=started + 60):
+                                    with page.expect_response(lambda response: response.request.method == "GET"
+                                                              and urlsplit(response.url).path == CLOCK
+                                                              and urlsplit(response.url).query == "project_id=" + first):
+                                        page.keyboard.press("Enter")
+                                    expect(page.locator("#private-clock-elapsed")).to_contain_text("0:01:00")
+                                    expect(page.locator("#private-clock-other-active")).to_be_visible()
+                                expect(page.locator("#private-clock-project")).to_have_count(0)
+                                self.assertEqual([], writes)
+                                with app.app_context():
+                                    self.assertEqual(before_refresh, _timer_snapshot(db.get_db()))
                                 stop = page.get_by_role("button", name=stop_name, exact=True)
+                                expect(stop.locator("xpath=ancestor::form")).to_have_attribute("action", CLOCK)
                                 tab_to(page, stop)
                                 page.keyboard.press("Enter")
                                 expect(page).to_have_url(origin + CLOCK)

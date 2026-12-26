@@ -59,6 +59,9 @@ on:
       - 'tools/check_android_piper_apk.py'
       - 'tests/test_check_android_piper_apk.py'
       - 'tools/run_android_joint_media_acceptance.sh'
+      - 'tools/run_android_release_media_rehearsal.sh'
+      - 'tools/android_release_media_inventory.py'
+      - 'tests/test_android_release_media_inventory.py'
       - 'tools/android_photo_ocr_acceptance.py'
       - 'tools/android_pdf_reader_acceptance.py'
       - 'static/js/document_reader.js'
@@ -99,6 +102,15 @@ on:
       - 'requirements-ci-android-wheels.in'
       - 'requirements-ci-android-wheels.txt'
       - 'tools/android_apk_python_sbom.py'
+      - 'tools/android_apk_python_audit.py'
+      - 'tests/test_android_apk_python_audit.py'
+      - 'tools/pip_audit_pillow_exception.py'
+      - 'tests/test_pillow_audit_exception.py'
+      - 'requirements-ci-security-tools.in'
+      - 'requirements-ci-security-tools.txt'
+      - '.github/workflows/android-apk-release.yml'
+      - '.github/workflows/project-preview-release.yml'
+      - '.github/workflows/project-release.yml'
       - 'tools/android_elf_diagnostics.py'
       - 'tools/check_chaquopy_wheels.py'
       - 'tools/check_gradle_sbom.py'
@@ -267,9 +279,11 @@ jobs:
           key_password="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
           echo "::add-mask::$store_password"
           echo "::add-mask::$key_password"
-          keytool -genkeypair -noprompt -storetype JKS \
-            -keystore "$key_store" -storepass "$store_password" \
-            -keypass "$key_password" -alias release-smoke \
+          # Keep random values out of the Java launcher's argument parsing.
+          store_password="$store_password" key_password="$key_password" \
+            keytool -genkeypair -noprompt -storetype JKS \
+            -keystore "$key_store" -storepass:env store_password \
+            -keypass:env key_password -alias release-smoke \
             -keyalg RSA -keysize 2048 -validity 2 \
             -dname 'CN=SimpleOffice4Me CI Release Smoke'
           {
@@ -307,6 +321,20 @@ jobs:
           cp "$native/source/"* artifacts/android/ffmpeg-source/
           echo "SIMPLEOFFICE_ANDROID_FFMPEG_JNILIBS=$jni" >> "$GITHUB_ENV"
           echo "SIMPLEOFFICE_ANDROID_FFMPEG_NOTICE=$notice" >> "$GITHUB_ENV"
+
+      - name: Restore pinned Android OCR model cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-ocr-models-v1
+          key: android-ocr-models-v1-${{ hashFiles('tools/prepare_android_ocr_models.py') }}
+
+      - name: Verify pinned OCR model cache before Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/simpleoffice-ocr-models-v1"
+          "${CHAQUOPY_BUILD_PYTHON:-python3}" tools/prepare_android_ocr_models.py --output "$cache"
+          echo "SIMPLEOFFICE_ANDROID_OCR_MODEL_CACHE=$cache" >> "$GITHUB_ENV"
 
       - name: Build debug APK and ephemeral signed release smoke APK
         working-directory: android/apk
@@ -476,6 +504,107 @@ jobs:
         shell: bash
         run: rm -rf "$RUNNER_TEMP/android-release-smoke"
 
+      - name: Check whether signed APK Python audit acceptance is affected
+        id: apk-audit-scope
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Missing/unknown merge ancestry must not skip the audit.
+          run=true
+          if [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]] &&
+             [[ "$(git rev-parse --verify HEAD^2 2>/dev/null || true)" == "$PR_HEAD" ]]; then
+            if changed="$(git diff --name-only HEAD^1 HEAD -- \
+              'tools/android_apk_python_audit.py' \
+              'tests/test_android_apk_python_audit.py' \
+              'tools/pip_audit_pillow_exception.py' \
+              'tests/test_pillow_audit_exception.py' \
+              'requirements-ci-security-tools.in' \
+              'requirements-ci-security-tools.txt' \
+              '.github/workflows/android-apk-release.yml' \
+              '.github/workflows/project-preview-release.yml' \
+              '.github/workflows/project-release.yml' \
+              'tools/android_apk_python_sbom.py' \
+              'tests/test_android_apk_python_sbom.py' \
+              'tools/check_chaquopy_wheels.py' \
+              'tools/generate_sbom.py' \
+              'simpleoffice_version.py' \
+              'android/apk/app/build.gradle' \
+              'android/apk/build.gradle' \
+              'android/apk/settings.gradle' \
+              'android/apk/gradle.properties' \
+              'android/apk/gradle/**' \
+              'requirements-ci-android-apk.in' \
+              'requirements-ci-android-apk.txt' \
+              'requirements-ci-android-wheels.in' \
+              'requirements-ci-android-wheels.txt' \
+              'requirements-ci-tools.txt' \
+              '.github/workflows/android-apk-build.yml' \
+              '.github/workflows/android-native-wheels.yml' \
+              '.github/workflows/android-ssh-wheel-probe.yml' \
+              'pyproject.toml' \
+              'tools/stage_android_ssh_pure_wheels.sh')"; then
+              [[ -n "$changed" ]] || run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "Signed APK Python audit acceptance required: $run"
+
+      - name: Set up locked Android smoke audit Python
+        id: apk-audit-python
+        if: github.event_name == 'pull_request' && steps.apk-audit-scope.outputs.run != 'false'
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          update-environment: false
+
+      - name: Audit the ephemeral signed release smoke APK Python inventory
+        if: github.event_name == 'pull_request' && steps.apk-audit-scope.outputs.run != 'false'
+        shell: bash
+        env:
+          AUDIT_PYTHON: ${{ steps.apk-audit-python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          apk=android/apk/app/build/outputs/apk/release/app-release.apk
+          test -s "$apk"
+          test -x "$AUDIT_PYTHON"
+          test ! -e "$RUNNER_TEMP/android-release-smoke"
+          out="$RUNNER_TEMP/android-release-smoke-python-audit"
+          mkdir "$out"
+          sha256sum -- "$apk" > "$out/APK-SHA256SUMS"
+          "$AUDIT_PYTHON" -m venv "$RUNNER_TEMP/android-smoke-audit-venv"
+          audit_python="$RUNNER_TEMP/android-smoke-audit-venv/bin/python"
+          "$audit_python" -m pip install --require-hashes --only-binary=:all: -r requirements-ci-security-tools.txt
+          inventory="$out/embedded-python-requirements.txt"
+          report="$RUNNER_TEMP/android-smoke-audit-report.json"
+          "$audit_python" -m tools.android_apk_python_audit inventory "$apk" "$inventory"
+          status=0
+          "$audit_python" -m pip_audit --strict --disable-pip --no-deps -r "$inventory" \
+            --format=json --aliases=on --desc=off --output "$report" || status=$?
+          # Print only bounded finding identities, even when the policy will block.
+          "$audit_python" -m tools.android_apk_python_audit diagnose-smoke "$apk" \
+            "$report" --status "$status"
+          "$audit_python" -m tools.android_apk_python_audit receipt "$apk" \
+            "$out/Android-Python-Audit.json" --report "$report" --status "$status"
+          verified="$("$audit_python" -m tools.android_apk_python_audit verify "$apk" "$out/Android-Python-Audit.json")"
+          [[ "$verified" = "$status" ]]
+          sha256sum --strict --check "$out/APK-SHA256SUMS"
+          echo "Ephemeral signed ARM64 release-variant APK audit receipt verified (status $verified)."
+
+      - name: Upload the ephemeral APK Python audit proof (no APK)
+        if: github.event_name == 'pull_request' && steps.apk-audit-scope.outputs.run != 'false'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-release-smoke-python-audit-${{ matrix.abi }}
+          path: |
+            ${{ runner.temp }}/android-release-smoke-python-audit/APK-SHA256SUMS
+            ${{ runner.temp }}/android-release-smoke-python-audit/embedded-python-requirements.txt
+            ${{ runner.temp }}/android-release-smoke-python-audit/Android-Python-Audit.json
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Generate CycloneDX SBOM from resolved Android JVM dependencies
         working-directory: android/apk
         run: gradle --no-daemon :app:cyclonedxDirectBom
@@ -611,6 +740,13 @@ jobs:
             'android/apk/app/build.gradle' 'android/apk/app/src/main/cpp/**' \
             'tools/android_photo_ocr_acceptance.py' 'tools/prepare_android_ocr_models.py' \
             'tools/check_android_photo_ocr_apk.py' 'licenses/android-ocr/**' 'licenses/TESSDATA-FAST-APACHE-2.0.txt')"
+          content_insets="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidContentInsets.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/BootstrapActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/test/java/de/simpleoffice4me/android/AndroidContentInsetsTest.java' \
+            'android/apk/app/src/androidTest/java/de/simpleoffice4me/android/AndroidBootstrapInsetsAcceptance.java' \
+            'tools/android_nfc_fallback_acceptance.py' 'tools/run_android_nfc_fallback_acceptance.sh')"
           photo_capture_changed="$(git diff --name-only HEAD^1 HEAD -- \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidPhotoCapture.java' \
@@ -663,10 +799,11 @@ jobs:
           if [[ -n "$folder_picker" ]]; then echo 'folder-picker=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$acoustic_media" ]]; then echo 'acoustic-media=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
+          if [[ -n "$content_insets" ]]; then echo 'content-insets=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_ocr_changed" ]]; then echo 'photo-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_ocr_changed" ]]; then echo 'pdf-ocr=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$pdf_reader_changed" ]]; then echo 'pdf-reader=true' >> "$GITHUB_OUTPUT"; fi
-          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$pdf_ocr_changed" || -n "$pdf_reader_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" || -n "$acoustic_media" ]]; then
+          if [[ -n "$changed" || -n "$motion" || -n "$photo_ocr_changed" || -n "$photo_capture_changed" || -n "$content_insets" || -n "$pdf_ocr_changed" || -n "$pdf_reader_changed" || -n "$device_dialogs" || -n "$contact_preview" || -n "$folder_picker" || -n "$acoustic_media" ]]; then
             echo 'needed=true' >> "$GITHUB_OUTPUT"
           fi
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
@@ -676,8 +813,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Build contact fixture instrumentation APK for the disposable emulator
-        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
+      - name: Build contact and bootstrap fixture instrumentation APK for the disposable emulator
+        if: steps.nfc-fallback.outputs.contact-preview == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true' || steps.nfc-fallback.outputs.content-insets == 'true'
         working-directory: android/apk
         run: |
           set -euo pipefail
@@ -696,6 +833,7 @@ jobs:
         env:
           MOTION_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.motion }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE: ${{ steps.nfc-fallback.outputs.photo-capture }}
+          SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS: ${{ steps.nfc-fallback.outputs.content-insets }}
           SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR: ${{ steps.nfc-fallback.outputs.photo-ocr }}
           SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER: ${{ steps.nfc-fallback.outputs.pdf-reader }}
           PDF_OCR_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.pdf-ocr }}
@@ -708,6 +846,9 @@ jobs:
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
           if [[ "$PDF_OCR_ACCEPTANCE" == true ]]; then
             export SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK=android/apk/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          fi
+          if [[ "$SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS" == true ]]; then
+            export SIMPLEOFFICE_ANDROID_BOOTSTRAP_INSETS_TEST_APK="$RUNNER_TEMP/simpleoffice-contact-preview-test.apk"
           fi
           if [[ "$CONTACT_PREVIEW_ACCEPTANCE" == true ]]; then
             python -m unittest -v tests.test_android_contact_preview_acceptance tests.test_android_contact_later_edit_acceptance
@@ -916,7 +1057,10 @@ jobs:
         run: |
           set -euo pipefail
           changed=$(git diff --name-only HEAD^1 HEAD)
-          if grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/run_android_joint_media_acceptance\.sh$|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
+          if grep -Eq '(^tools/run_android_release_media_rehearsal\.sh$|^tools/android_release_media_inventory\.py$|^tests/test_android_release_media_inventory\.py$)' <<<"$changed"; then
+            echo "release-rehearsal=true" >> "$GITHUB_OUTPUT"
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          elif grep -Eq '(^app/android_piper_.*\.py$|^android/apk/app/piper-native\.gradle$|^android/apk/app/src/(main/cpp/piper/|androidTest/.*[Pp]iper)|^tools/run_android_joint_media_acceptance\.sh$|^tools/.*android_piper.*\.(sh|py)$|^tests/test_check_android_piper_apk\.py$)' <<<"$changed"; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -927,8 +1071,9 @@ jobs:
           path: ${{ runner.temp }}/simpleoffice-piper-onnx-v1
           key: piper-onnx-test-v1-${{ runner.os }}-${{ hashFiles('tools/fetch_android_piper_onnx.sh') }}
 
-      - name: Verify FFmpeg, photo OCR and Piper on the same staged ARM64 app
+      - name: Stage media fixtures and exercise the ordinary ARM64 app or release rehearsal inputs
         env:
+          RELEASE_MEDIA_REHEARSAL: ${{ steps.piper-acceptance.outputs.release-rehearsal }}
           SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE: ${{ github.event_name == 'pull_request' && format('{0}/simpleoffice-piper-onnx-v1', runner.temp) || '' }}
         if: steps.piper-acceptance.outputs.needed == 'true'
         timeout-minutes: 60
@@ -955,6 +1100,9 @@ jobs:
           chmod a-w "$stage/app-debug.apk" "$stage/piper-androidTest.apk"
           (cd android/apk && gradle --no-daemon assembleDebugAndroidTest)
           cp "$test_apk" "$stage/ffmpeg-androidTest.apk"
+          if [[ "$RELEASE_MEDIA_REHEARSAL" == true ]]; then
+            exit 0
+          fi
           bash tools/run_android_joint_media_acceptance.sh "$stage/app-debug.apk" \
             "$stage/ffmpeg-androidTest.apk" "$stage/piper-androidTest.apk" "${receipt%% *}"
           cp "$stage/app-debug.apk" "$out/SimpleOffice4Me-Android-Piper-arm64-debug-tested.apk"
@@ -969,8 +1117,18 @@ jobs:
             > "$out/README.txt"
           (cd "$out" && sha256sum ./*.apk ./*.tar.gz > SHA256SUMS)
 
+      - name: Rehearse all three media engines in one disposable signed release-variant APK
+        if: steps.piper-acceptance.outputs.release-rehearsal == 'true'
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          export SIMPLEOFFICE_ANDROID_PIPER_STAGE="$RUNNER_TEMP/simpleoffice-piper-ordinary"
+          stage="$RUNNER_TEMP/simpleoffice-joint-acceptance"
+          bash tools/run_android_release_media_rehearsal.sh "$stage/piper-androidTest.apk" "$stage/ffmpeg-androidTest.apk"
+
       - name: Upload the tested Android ARM64 Piper debug APK and corresponding source
-        if: steps.piper-acceptance.outputs.needed == 'true'
+        if: steps.piper-acceptance.outputs.needed == 'true' && steps.piper-acceptance.outputs.release-rehearsal != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: simpleoffice4me-android-piper-arm64-debug-tested

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="270" viewBox="0 0 760 270" role="img" aria-labelledby="title description">
+  <title id="title">Entwurf: Browser-JavaScript-SBOM im Release</title>
+  <desc id="description">Aus einem geprüften Checkout entstehen zwei Inventare: Browser-JavaScript und Python. Beide werden validiert und gemeinsam an Vorschau und Release angehängt.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto" viewBox="0 0 6 6">
+      <path d="M0 0L6 3L0 6Z" fill="#334155"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="758" height="268" rx="14" fill="#f8fafc" stroke="#cbd5e1"/>
+  <g font-family="system-ui,sans-serif" fill="#0f172a">
+    <text x="24" y="35" font-size="21" font-weight="700">Browser-JavaScript im Release</text>
+    <text x="24" y="59" font-size="14">Ablaufskizze, kein Screenshot oder Testnachweis</text>
+    <rect x="24" y="124" width="143" height="60" rx="9" fill="#e2e8f0"/>
+    <text x="37" y="149" font-weight="700">Ein Checkout</text>
+    <text x="37" y="171" font-size="13">Exakter Commit</text>
+    <rect x="207" y="86" width="225" height="60" rx="9" fill="#dbeafe"/>
+    <text x="220" y="111" font-weight="700">Browser-Inventar (neu)</text>
+    <text x="220" y="133" font-size="13">static/ → Pfad, SHA-256, Herkunft</text>
+    <rect x="207" y="162" width="225" height="60" rx="9" fill="#e2e8f0"/>
+    <text x="220" y="187" font-weight="700">Python-SBOM (unverändert)</text>
+    <text x="220" y="209" font-size="13">Installierte Abhängigkeiten</text>
+    <rect x="477" y="124" width="108" height="60" rx="9" fill="#e0e7ff"/>
+    <text x="490" y="149" font-weight="700">Validieren</text>
+    <text x="490" y="171" font-size="13">JSON + XML</text>
+    <rect x="626" y="124" width="110" height="60" rx="9" fill="#dcfce7"/>
+    <text x="639" y="149" font-weight="700">Anhängen</text>
+    <text x="639" y="171" font-size="13">Preview + Release</text>
+  </g>
+  <g fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M167 154H187V116H203"/>
+    <path d="M167 154H187V192H203"/>
+    <path d="M432 116H451V148H473"/>
+    <path d="M432 192H451V160H473"/>
+    <path d="M585 154H622"/>
+  </g>
+</svg>

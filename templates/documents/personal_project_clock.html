@@ -26,10 +26,10 @@
   <p id="private-clock-elapsed">{{ 'Elapsed at page load' if en else 'Laufzeit zum Abruf' }}:
     <strong>{{ running_elapsed // 3600 }}:{{ '%02d'|format(running_elapsed // 60 % 60) }}:{{ '%02d'|format(running_elapsed % 60) }}</strong>
     <span class="text-body-secondary">(h:mm:ss)</span>
-    <a href="{{ url_for('documents.personal_project_clock') }}">{{ 'Refresh time' if en else 'Zeit aktualisieren' }}</a>
+    <a href="{{ url_for('documents.personal_project_clock', project_id=refresh_project) }}">{{ 'Refresh time' if en else 'Zeit aktualisieren' }}</a>
   </p>
   {% endif %}
-  <form method="post">
+  <form method="post" action="{{ url_for('documents.personal_project_clock') }}">
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="action" value="stop">
     <input type="hidden" name="timer_id" value="{{ running.id }}">

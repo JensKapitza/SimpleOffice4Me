@@ -139,6 +139,7 @@ def personal_project_clock():
         "documents/personal_project_clock.html", projects=projects.values(), completed=completed,
         running=running, stopping_only=not project_access,
         preferred_project=preferred_project, other_project_running=other_project_running,
+        refresh_project=requested_project if other_project_running else None,
         running_project=label(running) if running and project_access else "",
         running_start=shown(running["started"]) if running and project_access else "",
         running_elapsed=max(0, int(time()) - running["started"]) if running and project_access else None,

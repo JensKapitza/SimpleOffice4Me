@@ -19,15 +19,21 @@
        data-format="{{ book.format }}"
        data-document-id="{{ document.document_id }}"
        data-document-version="{{ book.version }}"
+       {% if inspection_phrase %}data-document-search-entry="true"{% endif %}
        data-progress-api="{{ url_for('reader.save_progress', document_id=document.document_id) }}"
        data-annotation-api="{{ url_for('reader.add_annotation', document_id=document.document_id) }}"
-       data-pdf-url="{{ url_for('documents.image_preview', document_id=document.document_id) }}"
+       data-pdf-url="{{ url_for('documents.image_preview', document_id=document.document_id, reader_version=book.version if inspection_phrase else none) }}"
        data-epub-url="{{ url_for('reader.epub_chapter', document_id=document.document_id, index=0).rsplit('/',1)[0] }}"
        data-page-count="{{ book.page_count }}"
        {% if book.format == 'epub' %}data-chapter-count="{{ book.chapters }}"{% endif %}
        data-saved-percent="{{ reader_state.percent }}"
        data-saved-locator='{{ reader_state.locator|tojson }}'>
-    {% if reader_state.stale %}
+    {% if inspection_phrase %}
+    <div class="d-flex flex-wrap align-items-center gap-2 mb-3" data-reader-inspection>
+      <p class="alert alert-info py-2 mb-0" role="status" aria-live="polite">{{ 'Search preview. Your reading position will not change.' if g.language == 'en' else 'Suchvorschau. Deine Leseposition bleibt unverändert.' }}</p>
+      <a class="btn btn-sm btn-outline-primary" href="{{ url_for('reader.open_book', document_id=document.document_id) }}">{{ 'Resume reading' if g.language == 'en' else 'Lesen fortsetzen' }}</a>
+    </div>
+    {% elif reader_state.stale %}
     <div class="alert alert-warning" data-reader-stale-progress>
       <p class="mb-2">Das Dokument wurde geändert. Beim Öffnen und Blättern bleibt die bisherige Leseposition gespeichert. Erst wenn du die ausgewählte Seite oder das geöffnete Kapitel speicherst, wird sie ersetzt.</p>
       <button class="btn btn-sm btn-outline-dark" type="button" data-reader-save-new-progress disabled>Neue Leseposition speichern</button>
@@ -59,6 +65,8 @@
                 data-hits-label="{{ 'Pages with a match:' if g.language == 'en' else 'Seiten mit Treffer:' }}"
                 data-range-label="{{ 'Pages searched:' if g.language == 'en' else 'Durchsuchte Seiten:' }}"
                 data-searching="{{ 'Searching PDF…' if g.language == 'en' else 'PDF wird durchsucht…' }}"
+                data-more-matches="{{ 'Choose a page from the results.' if g.language == 'en' else 'Wähle eine Seite aus den Treffern.' }}"
+                data-incomplete="{{ 'Not all pages could be verified. No page was selected automatically.' if g.language == 'en' else 'Nicht alle Seiten konnten geprüft werden. Keine Seite wurde automatisch gewählt.' }}"
                 data-no-hits="{{ 'No match in this range.' if g.language == 'en' else 'Kein Treffer in diesem Bereich.' }}"
                 data-no-text="{{ 'No searchable text in this range. Scanned pages need an OCR text layer.' if g.language == 'en' else 'Kein durchsuchbarer Text in diesem Bereich. Gescannte Seiten brauchen eine OCR-Textebene.' }}"
                 data-unavailable="{{ 'PDF text search is unavailable on this host.' if g.language == 'en' else 'Die PDF-Textsuche ist auf diesem Host nicht verfügbar.' }}"
@@ -67,7 +75,7 @@
             <label class="form-label" for="reader-find-query">{{ 'Find in PDF' if g.language == 'en' else 'Im PDF suchen' }}</label>
             <div class="d-flex flex-wrap gap-2">
               <input id="reader-find-query" data-reader-find-query class="form-control flex-grow-1 w-auto"
-                     type="search" minlength="2" maxlength="120" required autocomplete="off">
+                     type="search" minlength="2" maxlength="120" required autocomplete="off"{% if inspection_phrase %} value="{{ inspection_phrase }}"{% endif %}>
               <button class="btn btn-outline-primary" data-reader-find-start type="submit">{{ 'Find' if g.language == 'en' else 'Suchen' }}</button>
               <button class="btn btn-outline-secondary" data-reader-find-next type="button" hidden>{{ 'Search more pages' if g.language == 'en' else 'Weitere Seiten durchsuchen' }}</button>
             </div>
