@@ -565,6 +565,18 @@ jobs:
           python -m unittest -v
           tests.test_acoustic_protocol
           tests.test_acoustic_share_browser.AcousticShareBrowserTests.test_mobile_media_receives_and_downloads_a_real_png_without_upload
+      - name: Verify mobile quick-action geometry in short Chromium windows
+        env:
+          SIMPLEOFFICE_SHORT_WORKSPACE_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_mobile_workspace_short_viewport.CompactActionMenuTests.test_short_viewport_keeps_scroll_inside_the_menu',
+                   'tests.test_mobile_workspace_short_viewport.CompactActionMenuLayoutTests.test_short_window_keeps_first_and_last_actions_reachable']
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
+              raise SystemExit('Required short-workspace acceptance did not pass')
+          PYTHON
       - name: Install Firefox for document-import acceptance
         timeout-minutes: 8
         run: python -m playwright install --with-deps firefox
