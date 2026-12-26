@@ -7,7 +7,7 @@
   <h1 class="h3 mb-3">{{ 'Remote applications' if english else 'Remote-Anwendungen' }}</h1>
   <section class="mb-4" aria-labelledby="local-services-title">
     <h2 class="h5" id="local-services-title">{{ 'This SimpleOffice instance' if english else 'Diese SimpleOffice-Instanz' }}</h2>
-    <p class="text-secondary">{{ 'Measurements from the running instance, including its container view if containerized. No physical host measurements.' if english else 'Messwerte aus Sicht der laufenden Instanz, bei Containerbetrieb aus dessen Sicht. Keine Messung des physischen Hosts.' }}</p>
+    <p class="text-secondary">{{ 'Local time and document filesystem from the running instance, including its container view if containerized.' if english else 'Lokale Zeit und Dokument-Dateisystem aus Sicht der laufenden Instanz, bei Containerbetrieb aus dessen Sicht.' }}</p>
     <dl class="row">
       <dt class="col-sm-4">{{ 'Local date and time' if english else 'Lokales Datum und Uhrzeit' }}</dt>
       <dd class="col-sm-8"><time data-local-clock datetime="{{ local.clock.value.time }}">{{ local.clock.value.time }}</time> {{ local.clock.value.timezone }}</dd>
@@ -27,7 +27,11 @@
             {% if local.smart.value.healthy == 1 %}{{ 'SMART reports passed' if english else 'SMART meldet bestanden' }}
             {% else %}{{ 'SMART reports failure' if english else 'SMART meldet einen Fehler' }}{% endif %}
           </span>
-          <span class="small text-secondary">{{ 'Operator-configured drive, measured less than 2 minutes ago; not a check of all drives.' if english else 'Vom Betreiber konfiguriertes Laufwerk, Messung vor weniger als 2 Minuten; keine Prüfung aller Laufwerke.' }}</span>
+          <div class="small text-secondary">{{ 'Operator-configured drive; not a check of all drives. Measurement (UTC):' if english else 'Vom Betreiber konfiguriertes Laufwerk; keine Prüfung aller Laufwerke. Messzeit (UTC):' }}
+            <time data-smart-checked-at datetime="{{ smart_checked_at }}">{{ smart_checked_at }}</time>.
+            {{ 'Snapshot at page load.' if english else 'Stand beim Seitenaufruf.' }}
+            <a href="{{ url_for('remote_apps.index') }}" data-smart-refresh>{{ 'Refresh status' if english else 'Status aktualisieren' }}</a>
+          </div>
         {% else %}{{ 'Unavailable: no verified SMART telemetry' if english else 'Nicht verfügbar: keine verifizierte SMART-Telemetrie' }}{% endif %}
       </dd>
     </dl>

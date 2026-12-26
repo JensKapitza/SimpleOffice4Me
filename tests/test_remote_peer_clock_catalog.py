@@ -1,4 +1,5 @@
 """Remote clock catalog tests with isolated application and peer state."""
+from datetime import datetime, timezone
 import os
 import time
 import unittest
@@ -75,6 +76,48 @@ class PeerClockCatalogTests(FederationAdminUiFixture, unittest.TestCase):
                                  denied.get_json()["capabilities"]["smart"])
             report.write_text('{"schema":1,"checked_at":1,"healthy":1}', encoding="utf-8")
             self.assertNotIn(b"data-smart-health", self.client.get(self.path).data)
+
+    @unittest.skipUnless(os.name == "posix", "Deployment report uses POSIX file guards")
+    def test_smart_snapshot_timestamp_and_exact_ttl_refresh_in_both_languages(self):
+        report = self.root / "smart-utc-fixture.json"
+        measured = int(time.time()) - 119
+        report.write_text(f'{{"schema":1,"checked_at":{measured},"healthy":0}}', encoding="utf-8")
+        stamp = datetime.fromtimestamp(measured, timezone.utc).isoformat(timespec="seconds")
+        with patch.dict(os.environ, {"SIMPLEOFFICE_SMART_STATUS_FILE": str(report)}), patch(
+                "app.local_system_status.time") as clock:
+            for language, snapshot, refresh in (("de", "Stand beim Seitenaufruf", "Status aktualisieren"),
+                                                ("en", "Snapshot at page load", "Refresh status")):
+                with self.subTest(language=language):
+                    with self.client.session_transaction() as state:
+                        state["simpleoffice_language"] = language
+                    clock.time.return_value = measured + 119
+                    page = self.client.get(self.path)
+                    self.assertTrue(page.cache_control.no_store)
+                    soup = BeautifulSoup(page.data, "html.parser")
+                    status = soup.select_one('[data-smart-status="available"]')
+                    self.assertIsNotNone(status)
+                    timestamp = status.select_one("time[data-smart-checked-at]")
+                    self.assertIsNotNone(timestamp)
+                    self.assertEqual(stamp, timestamp["datetime"])
+                    self.assertEqual(stamp, timestamp.get_text(strip=True))
+                    self.assertIn(snapshot, status.get_text())
+                    self.assertNotIn("less than 2 minutes", status.get_text())
+                    self.assertNotIn("weniger als 2 Minuten", status.get_text())
+                    link = status.select_one("a[data-smart-refresh]")
+                    self.assertIsNotNone(link)
+                    self.assertEqual(self.path, link["href"])
+                    self.assertEqual(refresh, link.get_text(strip=True))
+                    self.assertEqual({"healthy": 0, "checked_at": measured}, self.client.get(
+                        self.path + "/capabilities").get_json()["capabilities"]["smart"]["value"])
+                    clock.time.return_value = measured + 120
+                    expired = self.client.get(link["href"])
+                    self.assertTrue(expired.cache_control.no_store)
+                    fresh_dom = BeautifulSoup(expired.data, "html.parser")
+                    self.assertIsNotNone(fresh_dom.select_one('[data-smart-status="unavailable"]'))
+                    self.assertIsNone(fresh_dom.select_one("[data-smart-checked-at]"))
+                    self.assertIsNone(fresh_dom.select_one("[data-smart-health]"))
+                    self.assertEqual({"kind": "status", "status": "unavailable"}, self.client.get(
+                        self.path + "/capabilities").get_json()["capabilities"]["smart"])
 
     def test_explicit_clock_request_is_separate_from_local_clock(self):
         self.configure(True)

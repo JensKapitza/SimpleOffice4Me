@@ -131,7 +131,9 @@ Der Dateizugriff ist auf reguläre Dateien, maximal 4096 Byte, striktes Schema,
 gültige Zeit und zulässige Gesundheitswerte begrenzt. Symlink/FIFO, alte,
 zukünftige oder fehlerhafte Berichte bleiben nicht verfügbar. Es wird kein
 Laufwerksname, Pfad, Seriennummer oder Rohbericht veröffentlicht.
-Der Bericht ist eine vom Betreiber bereitgestellte Messung für genau das
+Die Oberfläche zeigt die absolute UTC-Messzeit als Stand beim Seitenaufruf.
+Der Link „Status aktualisieren“ lädt die bestehende GET-Seite erneut; kein
+Hintergrundscan. Der Bericht ist eine vom Betreiber bereitgestellte Messung für genau das
 konfigurierte Laufwerk, keine unabhängige kryptografische Bestätigung, keine
 Zuordnung zum Dokument-Dateisystem und keine Garantie für alle Datenträger.
 Echte Hardwaremessung, weitere Geräte und Freigabe an Peers bleiben offen.
