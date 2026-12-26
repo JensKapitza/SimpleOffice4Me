@@ -8,6 +8,7 @@ from typing import Any
 
 from .business_documents import invoice_state, invoices
 from .finance_matching import MatchCandidate, propose_matches
+from .finance_schema import confirmed_csv_counterparty_iban
 from .finance_store import FinanceStore
 from .finance_eur_receipts import SOURCE_TYPE as EUR_RECEIPT_SOURCE, candidates as eur_receipt_candidates, confirmed_receipt_labels
 from .euer_store import EuerStore
@@ -122,6 +123,16 @@ def confirmed_match_details(root: Path, actor: str, rows: list[dict[str, Any]],
 
 def proposals_for_transaction(root: Path, store: FinanceStore, transaction_id: str, actor: str, *, limit: int = 12, include_eur_receipts: bool = True) -> list[dict[str, Any]]:
     transaction = store.bank_transaction(transaction_id, actor)
+    batch_id = transaction.get("import_batch_id")
+    if batch_id and transaction.get("counterparty_iban"):
+        origins = store.booking_import_origins(transaction["account_id"], actor, {batch_id})
+        origin = origins.get(batch_id)
+        if not origin or (
+            origin["source_type"] == "csv" and not confirmed_csv_counterparty_iban(transaction)
+        ):
+            # A proposal may use the amount and reference, but not an unproven
+            # counterparty account. Do not change the original row/fingerprint.
+            transaction = {**transaction, "counterparty_iban": ""}
     allocated: dict[str, int] = {}
     for match in store.eur_receipt_matches(actor) if include_eur_receipts else []:
         key = match["source_id"]

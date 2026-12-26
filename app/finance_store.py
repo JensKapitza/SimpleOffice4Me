@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .document_store import CONTROL_DIR
+from .finance_duplicates import find_bank_duplicate, preview_bank_transaction_states
 from .finance_schema import (
     ACCOUNT_KINDS, ALLOCATION_TARGETS, ENTRY_DIRECTIONS, ENTRY_STATUSES, SCHEMA,
-    SOURCE_TYPES, TAG_RE, OBLIGATION_KINDS, RECURRENCE_UNITS, TAX_YEAR_STATUSES, BANK_CONNECTION_STATUSES, currency, iso_date, new_id, normalize_iban,
+    SOURCE_TYPES, TAG_RE, OBLIGATION_KINDS, RECURRENCE_UNITS, TAX_YEAR_STATUSES, BANK_CONNECTION_STATUSES, bank_raw_json, currency, iso_date, new_id, normalize_iban,
     positive_cents, signed_cents, text, transaction_fingerprint,
 )
 
@@ -304,28 +305,30 @@ class FinanceStore:
             self._audit(db, actor, "import_batch_created", "import_batch", row["batch_id"], {"account_id": row["account_id"], "file_sha256": digest})
         return row, True
 
+
+    def preview_bank_transaction_states(self, account_id: str, actor: str, transactions: list[dict[str, Any]]) -> list[str]:
+        return preview_bank_transaction_states(self, account_id, actor, transactions)
+
+
     def import_bank_transaction(self, values: dict[str, Any], actor: str, *,
                                 _transaction: sqlite3.Connection | None = None) -> tuple[dict[str, Any], str]:
         """Append bank raw data; fingerprints warn but never silently deduplicate."""
         actor = self._actor(actor); account_id = text(values.get("account_id"), 100)
-        row = {"transaction_id": new_id("tx"), "account_id": account_id, "import_batch_id": text(values.get("import_batch_id"), 100), "booking_date": iso_date(values.get("booking_date"), "booking_date"), "value_date": iso_date(values.get("value_date"), "value_date", allow_empty=True), "amount_cents": signed_cents(values.get("amount_cents")), "currency": currency(values.get("currency", "EUR")), "counterparty_name": text(values.get("counterparty_name"), 300), "counterparty_iban": normalize_iban(values.get("counterparty_iban")), "purpose": text(values.get("purpose"), 2000), "bank_transaction_id": text(values.get("bank_transaction_id"), 300), "end_to_end_id": text(values.get("end_to_end_id"), 300), "mandate_id": text(values.get("mandate_id"), 300), "duplicate_state": "distinct", "raw_json": json.dumps(values.get("raw", {}), ensure_ascii=False, sort_keys=True, separators=(",", ":"))[:100000], "created_at": _now()}
+        row = {"transaction_id": new_id("tx"), "account_id": account_id, "import_batch_id": text(values.get("import_batch_id"), 100), "booking_date": iso_date(values.get("booking_date"), "booking_date"), "value_date": iso_date(values.get("value_date"), "value_date", allow_empty=True), "amount_cents": signed_cents(values.get("amount_cents")), "currency": currency(values.get("currency", "EUR")), "counterparty_name": text(values.get("counterparty_name"), 300), "counterparty_iban": normalize_iban(values.get("counterparty_iban")), "purpose": text(values.get("purpose"), 2000), "bank_transaction_id": text(values.get("bank_transaction_id"), 300), "end_to_end_id": text(values.get("end_to_end_id"), 300), "mandate_id": text(values.get("mandate_id"), 300), "duplicate_state": "distinct", "raw_json": bank_raw_json(values.get("raw", {})), "created_at": _now()}
         row["fingerprint"] = transaction_fingerprint(row)
         with (nullcontext(_transaction) if _transaction is not None else self._db()) as db:
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (account_id,)).fetchone()
             if not account or str(account["owner"]) != actor: raise ValueError("account not found")
             if row["import_batch_id"]:
-                batch = db.execute("SELECT account_id FROM finance_import_batch WHERE batch_id=?", (row["import_batch_id"],)).fetchone()
+                batch = db.execute("SELECT account_id, source_type FROM finance_import_batch WHERE batch_id=?", (row["import_batch_id"],)).fetchone()
                 if not batch or str(batch["account_id"]) != account_id: raise ValueError("import batch does not belong to account")
-            if row["bank_transaction_id"]:
-                existing = db.execute("SELECT * FROM finance_bank_transaction WHERE account_id=? AND bank_transaction_id=? ORDER BY created_at LIMIT 1", (account_id, row["bank_transaction_id"])).fetchone()
-                if existing: return dict(existing), "existing"
-            likely = None
-            if row["end_to_end_id"]: likely = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND end_to_end_id=? AND amount_cents=? AND booking_date=? LIMIT 1", (account_id, row["end_to_end_id"], row["amount_cents"], row["booking_date"])).fetchone()
-            if not likely and row["mandate_id"]: likely = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND mandate_id=? AND amount_cents=? AND booking_date=? LIMIT 1", (account_id, row["mandate_id"], row["amount_cents"], row["booking_date"])).fetchone()
-            possible = db.execute("SELECT transaction_id FROM finance_bank_transaction WHERE account_id=? AND fingerprint=? LIMIT 1", (account_id, row["fingerprint"])).fetchone()
-            if likely: row["duplicate_state"], result = "likely_duplicate", "possible_duplicate"
-            elif possible: row["duplicate_state"], result = "possible_duplicate", "possible_duplicate"
-            else: result = "created"
+                row["source_type"] = batch["source_type"]
+            existing, duplicate_state = find_bank_duplicate(db, row)
+            row.pop("source_type", None)
+            if existing is not None:
+                return existing, "existing"
+            row["duplicate_state"] = duplicate_state
+            result = "created" if duplicate_state == "distinct" else "possible_duplicate"
             db.execute("INSERT INTO finance_bank_transaction(transaction_id,account_id,import_batch_id,booking_date,value_date,amount_cents,currency,counterparty_name,counterparty_iban,purpose,bank_transaction_id,end_to_end_id,mandate_id,fingerprint,duplicate_state,raw_json,created_at) VALUES(:transaction_id,:account_id,:import_batch_id,:booking_date,:value_date,:amount_cents,:currency,:counterparty_name,:counterparty_iban,:purpose,:bank_transaction_id,:end_to_end_id,:mandate_id,:fingerprint,:duplicate_state,:raw_json,:created_at)", row)
             self._audit(db, actor, "bank_transaction_imported", "bank_transaction", row["transaction_id"], {"account_id": account_id, "duplicate_state": row["duplicate_state"]})
         return row, result
