@@ -464,6 +464,7 @@ class FinanceStatementTests(unittest.TestCase):
             "DE3600000000000000000",   # mod-97 passes, too short for DE
             "DE360000000000000000000", # mod-97 passes, too long for DE
             "DEF7000000000000000000",  # mod-97 passes, alphabetic check digit
+            "DE58A00000000000000000",  # mod-97 passes, alphabetic German BBAN
         )
         def statement(sender):
             return (

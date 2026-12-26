@@ -48,3 +48,17 @@ class FinanceStatementMt940PartyTests(unittest.TestCase):
         self.assertIn(valid, row["purpose"])
         # Checksum-invalid structured account stays unknown, never distinct.
         self.assertEqual("", self._row(f"105?20Ref?31:{invalid}?32Sender")["counterparty_iban"])
+
+    def test_conflicting_structured_occurrences_stay_unknown(self):
+        valid = "DE12500105170648489890"
+        for other in ("DE12500105170648489891", "DE3600000000000000000",
+                      "DE58A00000000000000000", "", "DE44500105175407324931"):
+            for first, second in ((valid, other), (other, valid)):
+                with self.subTest(first=first, second=second):
+                    details = f"105?20Ref?31:{first}?31:{second}?32Sender"
+                    row = self._row(details)
+                    self.assertEqual("", row["counterparty_iban"])
+                    self.assertEqual(details, row["raw"]["mt940_86"])
+        self.assertEqual(valid, self._row(
+            f"105?20Ref?31:{valid}?31:{valid.lower()}?32Sender"
+        )["counterparty_iban"])

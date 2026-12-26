@@ -105,6 +105,9 @@ def iban_checksum_valid(iban: str) -> bool:
         return False
     if _IBAN_LENGTHS.get(iban[:2]) != len(iban):
         return False
+    # A German BBAN consists of an eight-digit bank code and ten-digit account.
+    if iban.startswith("DE") and not re.fullmatch(r"[0-9]{18}", iban[4:]):
+        return False
     if not re.fullmatch(r"[0-9]{2}", iban[2:4]) or not 2 <= int(iban[2:4]) <= 98:
         return False
     remainder = 0

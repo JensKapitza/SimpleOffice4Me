@@ -22,12 +22,16 @@ def find_bank_duplicate(db: sqlite3.Connection, row: dict[str, Any]) -> tuple[di
     # can be checksum-invalid, which SQL cannot tell from a known sender.
     # Unknown/invalid on either side stays conservative (warn); only two
     # different checksum-valid senders prove distinct incoming payments.
-    for field in ("end_to_end_id", "mandate_id"):
+    for field, query in (
+        ("end_to_end_id", "SELECT counterparty_iban FROM finance_bank_transaction "
+         "WHERE account_id=? AND end_to_end_id=? AND amount_cents=? AND booking_date=? AND currency=?"),
+        ("mandate_id", "SELECT counterparty_iban FROM finance_bank_transaction "
+         "WHERE account_id=? AND mandate_id=? AND amount_cents=? AND booking_date=? AND currency=?"),
+    ):
         if not row[field]:
             continue
         candidates = db.execute(
-            f"SELECT counterparty_iban FROM finance_bank_transaction "
-            f"WHERE account_id=? AND {field}=? AND amount_cents=? AND booking_date=? AND currency=?",
+            query,
             (account_id, row[field], row["amount_cents"], row["booking_date"],
              currency(row.get("currency"))),
         )

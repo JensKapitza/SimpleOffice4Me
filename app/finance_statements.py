@@ -536,7 +536,8 @@ def _mt940_booking_date(entry: str | None, value_date: str) -> str:
 def _mt940_purpose(raw: str) -> tuple[str, str, str]:
     fields: dict[str, list[str]] = {}
     current = "20"
-    for part in re.split(r"\?(\d{2})", raw):
+    parts = re.split(r"\?(\d{2})", raw)
+    for part in parts:
         if re.fullmatch(r"\d{2}", part):
             current = part
         elif part:
@@ -547,10 +548,10 @@ def _mt940_purpose(raw: str) -> tuple[str, str, str]:
     # must not become a known identity that suppresses a duplicate warning;
     # it stays visible in purpose/raw. Ambiguous or checksum-invalid ?31
     # values likewise stay unknown.
-    structured = " ".join(fields.get("31", [])).replace(" ", "").upper()
-    ibans = {known_sender_iban(candidate) for candidate in
-             re.findall(r"\b[A-Z]{2}[0-9A-Z]{13,32}\b", structured)}
-    ibans.discard("")
+    # Validate each complete occurrence, including empty or malformed ones.
+    # Dropping an invalid occurrence would make a conflicting field look known.
+    ibans = {known_sender_iban(value.strip().removeprefix(":"))
+             for field, value in zip(parts[1::2], parts[2::2]) if field == "31"}
     iban = next(iter(ibans)) if len(ibans) == 1 else ""
     purpose = " ".join(fields.get("20", []) + fields.get("21", []) + fields.get("22", []) + fields.get("23", []) + fields.get("24", []) + fields.get("25", []) + fields.get("26", []) + fields.get("27", []) + fields.get("28", []) + fields.get("29", []))
     return text(name, 300), iban, text(purpose or raw, 2000)
