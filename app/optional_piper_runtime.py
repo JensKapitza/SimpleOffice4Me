@@ -23,6 +23,8 @@ from threading import Event
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from .component_runtime import parse_component_manifest
+from . import desktop_piper_python
 from .document_store_core import CONTROL_DIR
 from .file_lock import exclusive_file_lock
 
@@ -102,8 +104,8 @@ def wheel_python_version() -> str:
     return "3.14" if _runtime_tag() == "cp314" else "3.12"
 
 
-def install_supported() -> bool:
-    """Only ordinary CPython on supported Linux x86_64 ABIs."""
+def _platform_supported() -> bool:
+    """Only compatible Linux CPython ABIs (including the frozen desktop)."""
     libc_name, libc_version = platform.libc_ver()
     try:
         glibc = tuple(int(part) for part in libc_version.split(".")[:2])
@@ -119,6 +121,11 @@ def install_supported() -> bool:
         and glibc >= (2, 28)
         and not hasattr(sys, "getandroidapilevel")
     )
+
+
+def install_supported() -> bool:
+    return _platform_supported() and (not getattr(sys, "frozen", False)
+                                      or desktop_piper_python.bundle_path() is not None)
 
 
 def manifest() -> tuple[Wheel, ...]:
@@ -182,17 +189,32 @@ def _launcher_content(runtime: Path) -> bytes:
     ).encode("utf-8")
 
 
-def managed_launcher_usable(wrapper: Path, components: Path) -> bool:
-    """Do not advertise our old venv after a container Python ABI upgrade."""
+def managed_launcher_usable(wrapper: Path, components: Path, *, recovering: bool = False) -> bool:
+    """Only advertise a compatible, fully published installer runtime."""
     if wrapper.stat().st_size > 4096:
         return True  # A separately managed native binary is not our shell launcher.
     content = wrapper.read_bytes()
     for tag in PYTHON_VERSIONS.values():
         runtime = components / f"piper-{VERSION}-{tag}-linux-x86_64"
         if content == _launcher_content(runtime):
-            return ((not install_supported() or tag == _runtime_tag())
-                    and not runtime.is_symlink() and (runtime / "bin" / "python").is_file()
-                    and (runtime / "bin" / "piper").is_file())
+            python = runtime / "bin" / "python"
+            cli = runtime / "bin" / "piper"
+            if not ((install_supported() or (getattr(sys, 'frozen', False) and _platform_supported())) and tag == _runtime_tag()
+                    and not runtime.is_symlink() and not python.parent.is_symlink()
+                    and not cli.is_symlink() and python.is_file() and cli.is_file()
+                    and python.stat().st_size > 0 and cli.stat().st_size > 0
+                    and os.access(wrapper, os.X_OK) and os.access(python, os.X_OK)
+                    and os.access(cli, os.R_OK)):
+                return False
+            if recovering:
+                return True  # Installer has validated the marker under its lock.
+            try:
+                (runtime / _INCOMPLETE_MARKER).lstat()
+            except FileNotFoundError:
+                return True
+            except OSError:
+                return False
+            return False
     return True
 
 
@@ -230,9 +252,9 @@ def _download(wheel: Wheel, destination: Path, deadline: float, *, progress=None
     destination.chmod(0o600)
 
 
-def _run(args: list[str], *, cancel_event=None, timeout: int = 300) -> None:
+def _run(args: list[str], *, cancel_event=None, timeout: int = 300, env=None) -> None:
     process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                              shell=False)
+                              shell=False, env=env)
     deadline = time.monotonic() + timeout
     while process.poll() is None:
         if cancel_event is not None and cancel_event.is_set():
@@ -272,10 +294,7 @@ def _write_manifest(components: Path, wrapper: Path, runtime: Path) -> None:
         if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_MANIFEST_BYTES:
             raise ValueError("Invalid managed component manifest")
         previous_manifest = manifest_path.read_bytes()
-        loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if not isinstance(loaded, dict) or loaded.get("schema") != 1 or not isinstance(loaded.get("components"), dict):
-            raise ValueError("Invalid managed component manifest")
-        state = loaded
+        state = parse_component_manifest(previous_manifest.decode("utf-8"))
     entries = state["components"]
     prior = entries.get("piper")
     if prior is not None:
@@ -362,23 +381,25 @@ def _manifest_state(components: Path) -> dict:
         return {"schema": 1, "components": {}}
     if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_MANIFEST_BYTES:
         raise ValueError("Invalid managed component manifest")
-    state = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(state, dict) or state.get("schema") != 1 or not isinstance(state.get("components"), dict):
-        raise ValueError("Invalid managed component manifest")
-    return state
+    return parse_component_manifest(manifest_path.read_text(encoding="utf-8"))
 
 
 def _managed_wrapper(components: Path) -> tuple[Path | None, dict | None]:
     wrapper = components / "bin" / "piper"
     try:
+        if not stat.S_ISDIR(wrapper.parent.lstat().st_mode):
+            return None, None
         record = _manifest_state(components)["components"].get("piper")
         if (not isinstance(record, dict) or record.get("filename") != "piper"
                 or record.get("path") != "bin/piper"):
             return None, None
         binary = wrapper.lstat()
         digest = str(record.get("sha256") or "")
-        if (not stat.S_ISREG(binary.st_mode) or len(digest) != 64
-                or hashlib.sha256(wrapper.read_bytes()).hexdigest() != digest):
+        if not stat.S_ISREG(binary.st_mode) or binary.st_size > 4096 or len(digest) != 64:
+            return None, None
+        with wrapper.open("rb") as source:
+            content = source.read(4097)
+        if len(content) > 4096 or hashlib.sha256(content).hexdigest() != digest:
             return None, None
         return wrapper, record
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
@@ -469,6 +490,8 @@ def _recover_interrupted_install(components: Path, runtime: Path) -> str | None:
         elif digest == expected and isinstance(record, dict) and record.get("version") == VERSION and (
             _managed_wrapper(components)[0] is not None
         ):
+            if not managed_launcher_usable(wrapper, components, recovering=True):
+                return "failed"
             marker.unlink()
             return "ready"
         elif not _recover_previous_abi(components, runtime, wrapper, content, record):
@@ -526,7 +549,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     ready = bool(known_wrapper and known_record
                                  and known_record.get("version") == VERSION
                                  and known_wrapper.read_bytes() == _launcher_content(runtime)
-                                 and (runtime / "bin" / "python").is_file())
+                                 and managed_launcher_usable(known_wrapper, components))
                     if ready:
                         marker = runtime / _INCOMPLETE_MARKER
                         try:
@@ -542,7 +565,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                         return "failed"
                     # This exact version directory carries our pre-promotion
                     # marker, so it is safe to discard and retry after a crash.
-                if shutil.disk_usage(components).free < _REQUIRED_SPACE:
+                if shutil.disk_usage(components).free < (_REQUIRED_SPACE + (128 * 1024 * 1024 if getattr(sys, "frozen", False) else 0)):
                     return "insufficient-space"
                 if cancel_event is not None and cancel_event.is_set():
                     return "cancelled"
@@ -567,7 +590,19 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     runtime_stage = stage / "runtime"
                     if progress is not None:
                         progress("Preparing Piper environment", 0, 0, "prepare")
-                    _run([sys.executable, "-m", "venv", str(runtime_stage)], cancel_event=cancel_event, timeout=60)
+                    bundled = desktop_piper_python.bundle_path()
+                    base = None
+                    child_env = None
+                    executable = sys.executable
+                    if getattr(sys, "frozen", False):
+                        if bundled is None:
+                            return "unsupported"
+                        base = desktop_piper_python.persist_seed(
+                            bundled, components, stage, expected_version=wheel_python_version())
+                        executable = str(base / "bin" / "python")
+                        child_env = desktop_piper_python.child_environment(base)
+                    _run([executable, "-m", "venv", str(runtime_stage)], cancel_event=cancel_event,
+                         timeout=90, env=child_env)
                     requirements = stage / "requirements.txt"
                     requirements.write_text("\n".join(
                         wheel.requirement + " --hash=sha256:" + wheel.digest for wheel in wheels
@@ -577,12 +612,14 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                         progress("Installing Piper runtime", 0, 0, "install")
                     _run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "--no-index",
                           "--no-deps", "--require-hashes", "--find-links", str(wheelhouse), "-r",
-                          str(requirements)], cancel_event=cancel_event)
+                          str(requirements)], cancel_event=cancel_event, env=child_env)
                     if progress is not None:
                         progress("Checking Piper runtime", 0, 0, "check")
-                    _run([str(python), "-m", "pip", "check"], cancel_event=cancel_event, timeout=30)
+                    _run([str(python), "-m", "pip", "check"], cancel_event=cancel_event, timeout=30, env=child_env)
                     piper_cli = runtime_stage / "bin" / "piper"
-                    _run([str(piper_cli), "--help"], cancel_event=cancel_event, timeout=30)
+                    _run([str(python), str(piper_cli), "--help"], cancel_event=cancel_event, timeout=30, env=child_env)
+                    if base is not None:
+                        desktop_piper_python.prepare_venv_launcher(runtime_stage, base)
                     if cancel_event is not None and cancel_event.is_set():
                         return "cancelled"
                     marker = runtime_stage / _INCOMPLETE_MARKER
@@ -593,6 +630,9 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                         os.fsync(marker_file.fileno())
                     os.replace(runtime_stage, runtime)
                     promoted_runtime = True
+                    if base is not None:
+                        _run([str(runtime / "bin" / "python"), str(runtime / "bin" / "piper"), "--help"],
+                             cancel_event=cancel_event, timeout=30, env=child_env)
                     wrapper = components / "bin" / "piper"
                     _write_manifest(components, wrapper, runtime)
                     (runtime / _INCOMPLETE_MARKER).unlink()
@@ -617,6 +657,6 @@ def installed_version(root: str | Path) -> str:
         wrapper, record = _managed_wrapper(components)
         return VERSION if (wrapper and record and record.get("version") == VERSION
                            and wrapper.read_bytes() == _launcher_content(runtime)
-                           and (runtime / "bin" / "python").is_file()) else ""
+                           and managed_launcher_usable(wrapper, components)) else ""
     except (OSError, RuntimeError, ValueError):
         return ""

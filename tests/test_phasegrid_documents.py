@@ -196,18 +196,29 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         print(f"large_phasegrid_http_bytes={len(packed.data)} compare_ms={compare_ms:.1f} post_ms={measured_ms:.1f}", flush=True)
 
     def test_archive_limit_reports_real_limit_and_never_opens_oversize_original(self):
-        url = self.address("over-limit.bin", b"x" * (LIMIT + 1))
+        from app.phase_archive_stream import LARGE_RAW_LIMIT
+        path = self.fixture.root / "over-limit.bin"
+        with path.open("wb") as target:
+            target.truncate(LARGE_RAW_LIMIT + 1)
+        self.fixture.store._scan_file(path, force_hash=True)
+        doc = self.fixture.store.get_document(path)
+        url = f"/documents/{doc['document_id']}/phasegrid"
         legacy = url.removesuffix("/phasegrid") + "/simpleoffice-file"
         original_url = url.removesuffix("/phasegrid") + "/transfer/download"
-        with patch("app.documents_routes_simpleoffice_file._read_original") as read:
-            for endpoint in (legacy + "/compare", url + "/archive", url + "/archive/compare"):
+        with patch("app.documents_routes_simpleoffice_file._read_original") as read, patch(
+                "app.phase_archive_stream.prepare_verified_large_raw") as stage:
+            for endpoint in (legacy + "/compare", legacy + "/download", url + "/archive", url + "/archive/compare"):
                 result = self.client.get(endpoint)
                 self.assertEqual(413, result.status_code)
                 self.assertEqual("private, no-store", result.headers["Cache-Control"])
-                self.assertIn(b"16 MiB", result.data)
+                self.assertIn(b"150 MiB", result.data)
                 self.assertIn(original_url.encode(), result.data)
                 self.assertNotIn(b"Upload-Limit", result.data)
+            measured = self.client.post(url + "/download-measured", data={"format":"unified", "archive_sha256":"0"*64})
+            self.assertEqual(413, measured.status_code)
+            self.assertIn(b"150 MiB", measured.data)
             read.assert_not_called()
+            stage.assert_not_called()
 
     def test_busy_packing_keeps_original_available_without_reading_it(self):
         from app.documents_routes_simpleoffice_file import _PHASEPACK_SLOT
@@ -295,30 +306,50 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         from bs4 import BeautifulSoup
 
         url = self.address("sensor.bin", b"fixture" * 50) + "/archive/compare"
-        rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 9999, 1.0),
-                  ("TAR", 10000, 0.1), ("ZIP Store", 12000, 0.1), ("7-Zip", None, None)]
-        for language, small, large, unit in (
-            ("en", "Smallest measured competitor", "Largest measured competitor", "bytes relative to PhaseGrid"),
-            ("de", "Kleinster gemessener Konkurrent", "Größter gemessener Konkurrent", "Byte gegenüber PhaseGrid"),
+        with patch("app.documents_routes_phasegrid._rivals", return_value=[]):
+            reply = self.client.get(url)
+        self.assertEqual(200, reply.status_code)
+        baseline = BeautifulSoup(reply.data, "html.parser")
+        final_size = int(baseline.select_one("#phase-archive-size").get_text(strip=True).split()[0])
+        self.assertGreater(final_size, 2)
+        ignored = [("TAR", final_size + 10, 0.1), ("ZIP Store", final_size - 2, 0.1),
+                   ("7-Zip", None, None)]
+        for language, small, large, unit, smaller, larger, equal, unmeasured in (
+            ("en", "Smallest measured competitor", "Largest measured competitor",
+             "bytes relative to final archive", "smaller", "larger", "same size", "Not measured"),
+            ("de", "Kleinster gemessener Konkurrent", "Größter gemessener Konkurrent",
+             "Byte gegenüber Abschlussarchiv", "kleiner", "größer", "gleich groß", "Nicht gemessen"),
         ):
             with self.subTest(language=language):
                 with self.client.session_transaction() as session:
                     session["simpleoffice_language"] = language
-                with patch("app.documents_routes_phasegrid._rivals", return_value=rivals):
-                    reply = self.client.get(url)
-                self.assertEqual(200, reply.status_code)
-                page = BeautifulSoup(reply.data, "html.parser")
-                final_size = int(page.select_one("#phase-archive-size").get_text(strip=True).split()[0])
-                for label, competitor, size, duration in (
-                    (small, "ZIP Bzip2 · 9", 10, "4.00 ms"), (large, "ZIP Deflate · 1", 9999, "1.00 ms"),
+                for rivals, expected in (
+                    ([("ZIP Deflate · 1", final_size + 1, 1.0), ("ZIP Bzip2 · 9", final_size - 1, 4.0)] + ignored,
+                     (("ZIP Bzip2 · 9", "4.00 ms", "-1", smaller),
+                      ("ZIP Deflate · 1", "1.00 ms", "+1", larger))),
+                    ([("ZIP Deflate · 1", final_size, 1.0), ("ZIP Bzip2 · 9", final_size, 4.0)] + ignored,
+                     (("ZIP Bzip2 · 9", "4.00 ms", "0", equal),
+                      ("ZIP Deflate · 1", "1.00 ms", "0", equal))),
+                    (ignored, (None, None)),
                 ):
-                    term = page.find("dt", string=label)
-                    self.assertIsNotNone(term)
-                    row = term.find_next_sibling("dd")
-                    self.assertIn(competitor, row.get_text(" ", strip=True))
-                    self.assertIn(duration, row.get_text(" ", strip=True))
-                    self.assertEqual(f"{size - final_size:+d} {unit}",
-                                     row.select_one("[data-phase-size-delta]").get_text(strip=True))
+                    with patch("app.documents_routes_phasegrid._rivals", return_value=rivals.copy()):
+                        reply = self.client.get(url)
+                    self.assertEqual(200, reply.status_code)
+                    page = BeautifulSoup(reply.data, "html.parser")
+                    self.assertEqual(final_size, int(page.select_one("#phase-archive-size").get_text(strip=True).split()[0]))
+                    for label, item in zip((small, large), expected):
+                        term = page.find("dt", string=label)
+                        self.assertIsNotNone(term)
+                        row = term.find_next_sibling("dd")
+                        if item is None:
+                            self.assertEqual(unmeasured, row.get_text(strip=True))
+                            self.assertIsNone(row.select_one("[data-phase-size-delta]"))
+                            continue
+                        competitor, duration, delta, direction = item
+                        self.assertIn(competitor, row.get_text(" ", strip=True))
+                        self.assertIn(duration, row.get_text(" ", strip=True))
+                        self.assertEqual(f"{delta} {unit} · {direction}",
+                                         row.select_one("[data-phase-size-delta]").get_text(strip=True))
 
     def test_quick_comparison_lists_only_measured_presets_in_both_languages(self):
         url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
@@ -586,8 +617,11 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         decoder_link = BeautifulSoup(listing.data, "html.parser").select_one("div.container-xl.pt-2 > a")
         self.assertIsNotNone(decoder_link)
         self.assertEqual("/documents/phasegrid/download/unified-offline.html", decoder_link["href"])
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "en"
         helper = self.client.get(decoder_link["href"])
         self.assertEqual(200, helper.status_code)
+        self.assertEqual("en", BeautifulSoup(helper.data, "html.parser").html["lang"])
         with tempfile.TemporaryDirectory() as work, sync_playwright() as pw:
             root = Path(work)
             (root / "helper.html").write_bytes(helper.data)
@@ -624,10 +658,11 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                     self.assertEqual(original, downloaded.value.suggested_filename)
                     self.assertEqual(contents, downloaded.value.path().read_bytes())
                 picker.set_input_files(str(root / "broken.phasegrid"))
-                expect(page.locator("#canvas-state")).to_contain_text("beschädigtes Archiv")
+                expect(page.locator("#canvas-state")).to_have_text(
+                    "Invalid or damaged archive. No files were exported."
+                )
                 expect(links).to_have_count(0)
                 self.assertEqual([], network)
-
 
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
     def test_measured_size_comparison_is_readable_and_download_reachable_by_keyboard(self):
@@ -650,9 +685,9 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 with pw.chromium.launch() as browser:
                     for language, small, large, unit, original_label, measured_label in (
                         ("de", "Kleinster gemessener Konkurrent", "Größter gemessener Konkurrent",
-                         "Byte gegenüber PhaseGrid", "Original herunterladen", "Gemessenes PhaseGrid-Archiv herunterladen"),
+                         "Byte gegenüber Abschlussarchiv", "Original herunterladen", "Gemessenes PhaseGrid-Archiv herunterladen"),
                         ("en", "Smallest measured competitor", "Largest measured competitor",
-                         "bytes relative to PhaseGrid", "Download original", "Download measured PhaseGrid archive"),
+                         "bytes relative to final archive", "Download original", "Download measured PhaseGrid archive"),
                     ):
                         with self.client.session_transaction() as state:
                             state["simpleoffice_language"] = language
@@ -674,12 +709,18 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                                     term = main.get_by_text(label, exact=True)
                                     expect(term).to_be_visible()
                                     delta = term.locator("xpath=following-sibling::dd[1]").locator("[data-phase-size-delta]")
-                                    expect(delta).to_have_text(f"{amount - size:+d} {unit}")
+                                    difference = amount - size
+                                    direction = (("smaller" if language == "en" else "kleiner") if difference < 0
+                                                 else ("larger" if language == "en" else "größer") if difference > 0
+                                                 else ("same size" if language == "en" else "gleich groß"))
+                                    signed = f"{difference:+d}" if difference else "0"
+                                    expect(delta).to_have_text(f"{signed} {unit} · {direction}")
                                     self.assertTrue(delta.evaluate(
                                         "node => node.getBoundingClientRect().right <= document.documentElement.clientWidth"
                                     ))
                                 original = main.get_by_role("link", name=original_label, exact=True)
                                 button = main.get_by_role("button", name=measured_label, exact=True)
+                                archive_sha256 = main.locator('input[name="archive_sha256"]').input_value()
                                 original.focus()
                                 original.press("Tab")
                                 expect(button).to_be_focused()
@@ -687,6 +728,9 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                                     button.press("Enter")
                                 name = downloaded.value.suggested_filename
                                 self.assertTrue(name.endswith(".phasegrid"), name)
+                                payload = Path(downloaded.value.path()).read_bytes()
+                                self.assertEqual(size, len(payload))
+                                self.assertEqual(archive_sha256, hashlib.sha256(payload).hexdigest())
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
