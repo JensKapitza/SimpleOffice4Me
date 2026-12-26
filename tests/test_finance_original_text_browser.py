@@ -189,6 +189,10 @@ class FinanceOriginalTextBrowserTests(PublicHttpTestCase):
         target = view.locator("#account-0")
         expect(target).to_have_value(own)
         expect(target.locator(f'option[value="{foreign}"]')).to_have_count(0)
+        # The global UI adds a keyboard-accessible field-help button before the select.
+        expect(target).to_have_attribute("data-so-help-ready", "1")
+        target_help = view.locator('label[for="account-0"] .so-field-help[role="button"][tabindex="0"]')
+        expect(target_help).to_be_visible()
         cancel_link = view.get_by_role("link", name=cancel, exact=True)
         cancel_link.focus()
         page.keyboard.press("Tab")
@@ -196,6 +200,8 @@ class FinanceOriginalTextBrowserTests(PublicHttpTestCase):
         if region.evaluate("(element) => element.scrollWidth > element.clientWidth"):
             page.keyboard.press("ArrowRight")
             page.wait_for_function("(element) => element.scrollLeft > 0", arg=region.element_handle())
+        page.keyboard.press("Tab")
+        expect(target_help).to_be_focused()
         page.keyboard.press("Tab")
         expect(target).to_be_focused()
         page.keyboard.press("Tab")
