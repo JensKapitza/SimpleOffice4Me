@@ -12,20 +12,35 @@ assert.ok(start >= 0 && end > start);
 const opfs = source.slice(start, end + marker.length) + '\n  }';
 const digest = bytes => createHash('sha256').update(bytes).digest();
 
-async function harness({size = 3, failClose = false} = {}) {
-  const bytes = Uint8Array.of(1, 2, 3);
-  const calls = {close: 0, abort: 0, read: 0};
-  const writable = {
-    async write() {},
-    async close() { calls.close++; if (failClose) throw Error('commit failed'); },
-    async abort() { calls.abort++; },
-  };
-  const handle = {
-    async createWritable() { return writable; },
-    async getFile() { calls.read++; return new Blob([bytes]); },
+function harness({size = 3, failClose = false, failOpen = false} = {}) {
+  const bytes = Uint8Array.of(1, 2, 3), files = new Map(), events = [];
+  let sequence = 0, releaseWrite = null;
+  const dir = {
+    async getFileHandle(name) {
+      if (!files.has(name)) files.set(name, {bytes: bytes.slice()});
+      const entry = files.get(name);
+      return {
+        async createWritable() {
+          if (failOpen) throw Error('open failed');
+          return {
+            async write({data}) {
+              events.push('write-start');
+              if (releaseWrite) await releaseWrite.promise;
+              entry.bytes = data.slice();
+              events.push('write-end');
+            },
+            async close() { events.push('commit'); if (failClose) throw Error('commit failed'); },
+            async abort() { events.push('abort'); },
+          };
+        },
+        async getFile() { events.push('read'); return new Blob([entry.bytes]); },
+      };
+    },
+    async removeEntry(name) { events.push('remove'); assert.ok(files.delete(name)); },
   };
   const context = {
-    navigator: {storage: {async getDirectory() { return {async getFileHandle() { return handle; }}; }}},
+    navigator: {storage: {async getDirectory() { return dir; }}},
+    crypto: {getRandomValues(value) { return value.fill(++sequence); }},
     Blob, Uint8Array, fast: {Sha256: class {
       constructor() { this.hash = createHash('sha256'); }
       update(data) { this.hash.update(data); }
@@ -33,40 +48,87 @@ async function harness({size = 3, failClose = false} = {}) {
     }},
     meta: {id: Uint8Array.of(1), size},
   };
-  const sink = await vm.runInNewContext(opfs + '\nopenSink(meta);', context);
-  assert.equal(sink.kind, 'opfs');
-  return {sink, calls, hash: digest(bytes)};
+  const open = () => vm.runInNewContext(opfs + '\nopenSink(meta);', {...context});
+  return {open, files, events, hash: digest(bytes), pauseWrite() {
+    let release;
+    releaseWrite = {promise: new Promise(resolve => { release = resolve; })};
+    return () => { release(); releaseWrite = null; };
+  }};
 }
 
-test('stopping an unverified OPFS transfer aborts rather than commits', async () => {
-  const {sink, calls} = await harness();
+test('stopping an unverified OPFS transfer aborts and removes its file once', async () => {
+  const h = harness(), sink = await h.open();
+  assert.equal(sink.kind, 'opfs');
   await sink.close();
   await sink.close();
-  assert.deepEqual(calls, {close: 0, abort: 1, read: 0});
+  assert.deepEqual(h.events, ['abort', 'remove']);
+  assert.equal(h.files.size, 0);
+  await assert.rejects(sink.write(0, Uint8Array.of(9), 0), /storage-closed/);
 });
 
-test('failed OPFS commit never verifies an older file with a matching digest', async () => {
-  const {sink, calls, hash} = await harness({failClose: true});
-  await assert.rejects(sink.verify(hash), /commit failed/);
-  assert.equal(calls.read, 0);
+test('failed OPFS commit never verifies older bytes and removes its entry', async () => {
+  const h = harness({failClose: true}), sink = await h.open();
+  await assert.rejects(sink.verify(h.hash), /commit failed/);
+  assert.equal(h.events.includes('read'), false);
+  await sink.close();
+  assert.equal(h.files.size, 0);
 });
 
 test('OPFS file length must match metadata even with a matching digest', async () => {
   for (const size of [2, 4]) {
-    const {sink, hash} = await harness({size});
-    assert.equal(await sink.verify(hash), false);
+    const h = harness({size}), sink = await h.open();
+    assert.equal(await sink.verify(h.hash), false);
+    await assert.rejects(sink.toBlob('application/octet-stream'), /digest/);
+    await sink.close();
+    assert.equal(h.files.size, 0);
   }
 });
 
-test('successful verification commits once and later cleanup is harmless', async () => {
-  const {sink, calls, hash} = await harness();
-  assert.equal(await sink.verify(hash), true);
+test('successful verification retains its file until result release', async () => {
+  const h = harness(), sink = await h.open();
+  assert.equal(await sink.verify(h.hash), true);
   assert.equal((await sink.toBlob('application/octet-stream')).size, 3);
+  assert.equal(h.files.size, 1);
   await sink.close();
-  assert.deepEqual(calls, {close: 1, abort: 0, read: 2});
+  assert.deepEqual(h.events, ['commit', 'read', 'remove']);
+  assert.equal(h.files.size, 0);
 });
 
 test('digest mismatch still rejects an exactly sized file', async () => {
-  const {sink} = await harness();
+  const h = harness(), sink = await h.open();
   assert.equal(await sink.verify(new Uint8Array(32)), false);
+  await assert.rejects(sink.toBlob('application/octet-stream'), /digest/);
+  await sink.close();
+  assert.equal(h.files.size, 0);
+});
+
+test('two receptions of the same session own separate OPFS files', async () => {
+  const h = harness(), first = await h.open(), second = await h.open();
+  assert.equal(h.files.size, 2);
+  await first.close();
+  assert.equal(h.files.size, 1);
+  assert.equal(await second.verify(h.hash), true);
+  await second.close();
+  assert.equal(h.files.size, 0);
+});
+
+test('close waits for an in-flight write before removing the OPFS file', async () => {
+  const h = harness(), sink = await h.open(), release = h.pauseWrite();
+  try {
+    const pending = sink.write(0, Uint8Array.of(9), 0);
+    await Promise.resolve();
+    const closing = sink.close();
+    await Promise.resolve();
+    assert.deepEqual(h.events, ['write-start']);
+    release();
+    await pending;
+    await closing;
+    assert.deepEqual(h.events, ['write-start', 'write-end', 'abort', 'remove']);
+  } finally { release(); }
+});
+
+test('failed writable creation removes the newly allocated OPFS entry', async () => {
+  const h = harness({failOpen: true});
+  assert.equal(await h.open(), undefined);
+  assert.equal(h.files.size, 0);
 });

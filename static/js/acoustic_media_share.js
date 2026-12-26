@@ -85,6 +85,10 @@
     image.src = emptyPreview; audio.removeAttribute('src');
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     objectUrl = null;
+    // Keep an OPFS-backed result alive until its preview/download is released.
+    if (verified?.sink) verified.sink.close().catch(() => {
+      console.warn('Acoustic media temporary storage could not be removed.');
+    });
     verified = null;
   }
 
@@ -340,8 +344,8 @@
     } catch (error) { failure(op, error); }
   });
 
-  function showFastResult(blob, mime, name) {
-    verified = {mime, name, blob};
+  function showFastResult(blob, mime, name, retainedSink) {
+    verified = {mime, name, blob, sink: retainedSink};
     objectUrl = URL.createObjectURL(blob);
     const preview = mime.startsWith('image/') ? image : audio;
     preview.src = objectUrl;
@@ -421,27 +425,53 @@
     try {
       if (navigator.storage?.getDirectory) {
         const dir = await navigator.storage.getDirectory();
-        const handle = await dir.getFileHandle(name + '.bin', {create: true});
-        const writable = await handle.createWritable();
-        let settled = false;
+        const filename = name + '-' + hexId(crypto.getRandomValues(new Uint8Array(16))) + '.bin';
+        const handle = await dir.getFileHandle(filename, {create: true});
+        let writable;
+        try { writable = await handle.createWritable(); }
+        catch (error) { await dir.removeEntry(filename); throw error; }
+        let tail = Promise.resolve(), closing = null, committed = false, verifiedFile = null;
+        const enqueue = action => {
+          if (closing) return Promise.reject(Error('storage-closed'));
+          const pending = tail.then(action);
+          tail = pending.catch(() => {});
+          return pending;
+        };
         return {
           kind: 'opfs',
-          async write(_index, bytes, offset) { await writable.write({type: 'write', position: offset, data: bytes}); },
-          async verify(hash) {
-            settled = true;
-            await writable.close();
-            const file = await handle.getFile(), sha = new fast.Sha256(), step = 1024 * 1024;
-            if (file.size !== meta.size) return false;
-            for (let at = 0; at < file.size; at += step) {
-              sha.update(new Uint8Array(await file.slice(at, Math.min(file.size, at + step)).arrayBuffer()));
-            }
-            return sha.digest().every((b, i) => b === hash[i]);
+          write(_index, bytes, offset) {
+            return enqueue(async () => {
+              if (committed) throw Error('storage-closed');
+              await writable.write({type: 'write', position: offset, data: bytes});
+            });
           },
-          async toBlob(mime) { return new Blob([await handle.getFile()], {type: mime}); },
-          async close() {
-            if (settled) return;
-            settled = true;
-            await writable.abort();
+          verify(hash) {
+            return enqueue(async () => {
+              if (committed) throw Error('storage-closed');
+              await writable.close();
+              committed = true;
+              const file = await handle.getFile(), sha = new fast.Sha256(), step = 1024 * 1024;
+              if (file.size !== meta.size) return false;
+              for (let at = 0; at < file.size; at += step) {
+                sha.update(new Uint8Array(await file.slice(at, Math.min(file.size, at + step)).arrayBuffer()));
+              }
+              if (!sha.digest().every((b, i) => b === hash[i])) return false;
+              verifiedFile = file;
+              return true;
+            });
+          },
+          toBlob(mime) {
+            return enqueue(() => {
+              if (!verifiedFile) throw Error('digest');
+              return new Blob([verifiedFile], {type: mime});
+            });
+          },
+          close() {
+            if (!closing) closing = tail.then(async () => {
+              try { if (!committed) await writable.abort(); }
+              finally { verifiedFile = null; await dir.removeEntry(filename); }
+            });
+            return closing;
           },
         };
       }
@@ -569,7 +599,9 @@
         const name = type?.[1] || 'acoustic-file';
         const blob = await sink.toBlob(mime);
         if (active !== op) return;
-        showFastResult(blob, mime, name);
+        const retainedSink = sink.kind === 'opfs' ? sink : null;
+        showFastResult(blob, mime, name, retainedSink);
+        if (retainedSink) op.sink = null;
         finish(op, msg('Datei geprüft. Du kannst sie speichern.', 'File verified. You can save it.'));
       }
     }
