@@ -106,7 +106,11 @@ fi
         self.assertEqual(0, stage.returncode, stage.stderr)
         self.assertEqual(set(FILES) | {self.apk.name, self.sidecar.name}, {p.name for p in self.out.iterdir()})
         self.assertEqual([], list(self.runner.iterdir()))
+        self.assertEqual(0, self.invoke("verify-staged").returncode)
+        self.assertNotEqual(0, self.invoke("verify").returncode)
+        (self.out / "Android-Python-Audit.json").write_text('{"schema":1,"synthetic":true}')
         self.assertEqual(0, self.invoke("verify").returncode)
+        self.assertNotEqual(0, self.invoke("verify-staged").returncode)
         calls = self.trace.read_text().splitlines()
         self.assertTrue(any("tools.check_android_piper_apk" in line for line in calls))
         self.assertIn("tools.android_ffmpeg_release_sources stage", calls)
@@ -117,6 +121,53 @@ fi
         self.assertNotEqual(0, self.invoke("verify").returncode)
         (self.out / FILES[-1]).unlink()
         self.assertNotEqual(0, self.invoke("verify").returncode)
+
+    def test_receipt_is_for_collector_only_and_must_be_nonempty_regular_file(self):
+        audit = self.out / "Android-Python-Audit.json"
+        audit.write_text("synthetic receipt")
+        result = self.invoke("stage")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b"unexpected asset", result.stderr)
+        self.assertNotIn(str(self.root).encode(), result.stderr)
+        self.assertFalse(self.trace.exists())
+        audit.unlink()
+        self.assertEqual(0, self.invoke("stage").returncode)
+        result = self.invoke("verify")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b"Android-Python-Audit.json", result.stderr)
+        for kind in ("empty", "directory", "symlink"):
+            with self.subTest(kind=kind):
+                if kind == "empty":
+                    audit.touch()
+                elif kind == "directory":
+                    audit.mkdir()
+                else:
+                    audit.symlink_to(self.pem)
+                result = self.invoke("verify")
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(b"Android-Python-Audit.json", result.stderr)
+                if kind == "directory":
+                    audit.rmdir()
+                else:
+                    audit.unlink()
+        audit.write_text('{"schema":1,"synthetic":true}')
+        self.assertEqual(0, self.invoke("verify").returncode)
+        self.assertNotEqual(0, self.invoke("verify-staged").returncode)
+        (self.out / ".unexpected").write_text("extra")
+        result = self.invoke("verify")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b"unexpected asset", result.stderr)
+        self.assertNotIn(b".unexpected", result.stderr)
+
+    def test_staged_verifier_requires_ordinary_ci_context_and_sms_is_separate(self):
+        self.assertEqual(0, self.invoke("stage").returncode)
+        for env in ({"SIMPLEOFFICE_ANDROID_DEVICE_SMS": "1"}, {"GITHUB_ACTIONS": "false"}):
+            self.assertNotEqual(0, self.invoke("verify-staged", **env).returncode)
+        sms = self.apk.with_name(self.apk.stem + "-SMS-IMPORT.apk")
+        self.apk.rename(sms)
+        self.apk = sms
+        for mode in ("stage", "verify-staged", "verify"):
+            self.assertNotEqual(0, self.invoke(mode).returncode)
 
     def test_failure_leaves_no_source_files_in_artifacts(self):
         for env in ("FAIL_PIPER", "FAIL_SBOM"):
@@ -133,6 +184,7 @@ fi
         self.assertFalse(self.trace.exists())
         extra.unlink()
         self.assertEqual(0, self.invoke("stage").returncode)
+        (self.out / "Android-Python-Audit.json").write_text("synthetic receipt")
         extra.write_text("synthetic unexpected file")
         self.assertNotEqual(0, self.invoke("verify").returncode)
 
