@@ -138,6 +138,66 @@ class CaptureFirstBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_statement_error_has_keyboard_return_to_authorized_live_camera(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        url = self.base_url + "/documents/business/bookkeeping/finances/statements/scan-sample"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.environ.get("SIMPLEOFFICE_TEST_CHROMIUM") or None,
+                args=["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+            )
+            try:
+                for width in (390, 1280):
+                    with self.subTest(width=width), browser.new_context(viewport={"width": width, "height": 850}) as context:
+                        context.add_cookies([{
+                            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                            "value": self.cookie, "url": self.base_url,
+                        }])
+                        page = context.new_page()
+                        page.goto(url)
+                        sample = page.locator("#scan-sample")
+                        sample.set_input_files({
+                            "name": "unreadable.pdf", "mimeType": "application/pdf", "buffer": b"not a PDF",
+                        })
+                        with page.expect_response(lambda response: response.url == url and response.request.method == "POST") as submitted:
+                            page.locator("form").filter(has=sample).locator("button[type=submit]").press("Enter")
+                        self.assertEqual(400, submitted.value.status)
+                        self.assertIn("camera=()", submitted.value.headers["permissions-policy"])
+                        expect(page.locator("#scan-camera-live")).to_have_count(0)
+                        expect(page.locator("#scan-camera-photo")).to_have_count(1)
+                        expect(page.locator("#scan-camera-file")).to_have_count(1)
+                        retry = page.locator("#scan-camera-retry")
+                        expect(retry).to_be_visible()
+                        # Traverse the actual keyboard order; Locator.press would focus the link for us.
+                        page.bring_to_front()
+                        page.wait_for_function("document.hasFocus()")
+                        for _ in range(100):
+                            if retry.evaluate("el => document.activeElement === el"):
+                                break
+                            page.keyboard.press("Tab")
+                        expect(retry).to_be_focused()
+                        retry_url = url + "?camera_retry=1"
+                        expect(retry).to_have_attribute("href", retry_url.removeprefix(self.base_url) + "#scan-camera-title")
+                        with page.expect_response(lambda response: response.url.split("#", 1)[0] == retry_url and response.request.method == "GET") as fresh:
+                            page.keyboard.press("Enter")
+                        self.assertEqual(200, fresh.value.status)
+                        self.assertIn("camera=(self)", fresh.value.headers["permissions-policy"])
+                        expect(page).to_have_url(retry_url + "#scan-camera-title")
+                        heading = page.locator("#scan-camera-title")
+                        expect(heading).to_be_in_viewport()
+                        expect(heading).to_be_focused()
+                        live = page.locator("#scan-camera-live")
+                        expect(live).to_be_visible()
+                        for _ in range(6):
+                            if live.evaluate("el => document.activeElement === el"):
+                                break
+                            page.keyboard.press("Tab")
+                        expect(live).to_be_focused()
+                        self.assertTrue(page.locator("#scan-camera-video").evaluate("v => v.srcObject === null"))
+            finally:
+                browser.close()
+
     def test_statement_live_camera_capture_is_explicit_and_stops_tracks(self):
         from playwright.sync_api import expect, sync_playwright
         from app.finance_scan_sample import ScanSample

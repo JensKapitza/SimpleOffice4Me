@@ -1,6 +1,8 @@
 """Read-only local capabilities and a signed-in user's RemoteApp grants."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from flask import Blueprint, abort, current_app, g, jsonify, render_template, request, url_for
 
 from .access_control import has_feature, is_admin
@@ -43,7 +45,7 @@ def _private_catalog(response):
 def _local_catalog(root: str) -> dict:
     return local_capability_catalog(
         root, documents_allowed=has_feature(g.user, "documents"),
-        document_browser_url=url_for("documents.index"),
+        document_browser_url=url_for("documents.index"), smart_allowed=is_admin(),
     )
 
 
@@ -78,10 +80,15 @@ def _render_catalog(root: str, *, peer_clock=None, peer_error=None, peer_selecte
             "favorite": row.get("favorite") is True,
         })
     local = _local_catalog(root)
+    smart_checked_at = None
+    if local["smart"]["status"] == "available":
+        smart_checked_at = datetime.fromtimestamp(
+            local["smart"]["value"]["checked_at"], timezone.utc,
+        ).isoformat(timespec="seconds")
     return render_template(
         "remote/apps.html", apps=apps, availability=_availability(root), local=local,
         peer_clocks=peer_clocks, peer_clock=peer_clock, peer_error=peer_error, peer_selected=peer_selected,
-        show_linux_profiles=is_admin() and linux_preset_host(),
+        show_linux_profiles=is_admin() and linux_preset_host(), smart_checked_at=smart_checked_at,
     )
 
 

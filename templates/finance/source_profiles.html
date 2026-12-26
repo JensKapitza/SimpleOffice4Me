@@ -33,7 +33,7 @@
     <li class="list-group-item d-flex flex-wrap justify-content-between gap-2 align-items-center">
       <span><strong>{{ profile.label }}</strong> · {{ providers[profile.provider] }} · {{ uses[profile.usage] }}</span>
       {% if profile.provider == 'amazon' %}
-      <a class="btn btn-outline-primary" href="{{ url_for('.amazon_purchase_preview', source=profile.id) }}" aria-label="{{ 'Compare Amazon files for' if en else 'Amazon-Dateien abgleichen für' }} {{ profile.label }}">{{ 'Compare Amazon files' if en else 'Amazon-Dateien abgleichen' }}</a>
+      <a class="btn btn-outline-primary" href="{{ url_for('.amazon_purchase_preview', source=profile.id) }}" aria-label="{{ 'Compare Amazon files for' if en else 'Amazon-Dateien abgleichen für' }} {{ profile.label }} · {{ uses[profile.usage] }}">{{ 'Compare Amazon files' if en else 'Amazon-Dateien abgleichen' }}</a>
       {% else %}
       <span class="text-secondary">{{ 'PayPal statement import is not available here yet.' if en else 'Der PayPal-Auszug kann hier noch nicht importiert werden.' }}</span>
       {% endif %}
