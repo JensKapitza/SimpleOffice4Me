@@ -58,15 +58,7 @@
     button.type = "button";
     button.className = "btn btn-sm btn-outline-light me-2";
     const backLabel = window.SimpleOfficeI18n?.text("Zurück", "Back") ?? "Zurück";
-    button.setAttribute("aria-label", backLabel);
-    button.title = backLabel;
-    const icon = document.createElement("i");
-    icon.className = "fa-solid fa-arrow-left";
-    icon.setAttribute("aria-hidden", "true");
-    const label = document.createElement("span");
-    label.className = "visually-hidden";
-    label.textContent = backLabel;
-    button.append(icon, label);
+    button.textContent = backLabel;
     button.addEventListener("click", () => {
       if (window.history.length > 1) window.history.back();
       else window.location.assign("/");

@@ -157,3 +157,29 @@
     width: 3rem;
   }
 }
+
+/* Only the explicit frame control sets these modes; Auto retains the current view. */
+@supports (width: 1cqw) and (container-type: size) {
+  #image-carousel[data-slide-frame="wide"] { --slide-ratio: 1.7777778; }
+  #image-carousel[data-slide-frame="classic"] { --slide-ratio: 1.3333333; }
+  #image-carousel[data-slide-frame="portrait"] { --slide-ratio: .5625; }
+
+  #image-carousel:is([data-slide-frame="wide"], [data-slide-frame="classic"], [data-slide-frame="portrait"]) .carousel-item {
+    container-type: size;
+  }
+
+  #image-carousel:is([data-slide-frame="wide"], [data-slide-frame="classic"], [data-slide-frame="portrait"]) .slideshow-image {
+    width: min(100cqw, calc(100cqh * var(--slide-ratio)));
+    height: auto;
+    max-height: 100cqh;
+    aspect-ratio: var(--slide-ratio);
+    background-color: #12161d;
+  }
+
+  #image-carousel[data-slide-frame="original"] .slideshow-image {
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
+  }
+}

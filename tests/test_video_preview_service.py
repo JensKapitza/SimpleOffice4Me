@@ -78,6 +78,7 @@ class VideoPreviewServiceTest(unittest.TestCase):
                     "archive_max_compression_ratio": 320,
                     "piper_model": "",
                     "piper_reader_choice": "thorsten-scratch",
+                    "piper_kids_choice": "thorsten-scratch",
                 }},
                 "tester",
             )
@@ -107,6 +108,7 @@ class VideoPreviewServiceTest(unittest.TestCase):
                     "archive_max_compression_ratio": 320,
                     "piper_model": "",
                     "piper_reader_choice": "thorsten-scratch",
+                    "piper_kids_choice": "thorsten-scratch",
                     "piper_model_en": "",
                     "android_private_speech": False,
                     "android_speech": None,

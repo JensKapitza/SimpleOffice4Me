@@ -92,6 +92,67 @@ class InventoryLibraryCaptureHttpContracts(unittest.TestCase):
         self.assertIn("Inventareintrag öffnen".encode("utf-8"), listing.data)
         self.assertIn(f"/inventory/{item['object_id']}".encode(), listing.data)
 
+    def test_capture_return_link_is_read_only_and_preserves_session(self):
+        from bs4 import BeautifulSoup
+        from app.library.scan_sessions import ScanSessionStore
+
+        sessions = ScanSessionStore(self.document_root)
+        initial = sessions.start("capture-member", self.location["location_id"], "Regal A")
+        response = self.client.post("/inventory/items", data=self.capture_form())
+        self.assertEqual(302, response.status_code)
+        self.assertTrue(response.location.endswith("#books"))
+        self.assertEqual(initial, sessions.get("capture-member"))
+        for language, label in (("de", "Zum Massen-Scan zurück"), ("en", "Return to bulk scan")):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                listing = self.client.get(response.location)
+                self.assertEqual(200, listing.status_code)
+                page = BeautifulSoup(listing.data, "html.parser")
+                link = page.select_one("#books [data-capture-return-to-scan]")
+                self.assertIsNotNone(link)
+                self.assertEqual("#bulk-scan", link["href"])
+                self.assertEqual(label, link.get_text(strip=True))
+                self.assertEqual("-1", page.select_one("#bulk-scan")["tabindex"])
+                self.assertEqual(self.location["location_id"], page.select_one("#bulk-location option[selected]")["value"])
+                self.assertEqual(initial, sessions.get("capture-member"))
+        self.assertEqual(1, len(self.book_items()))
+
+    def test_original_book_title_is_marked_in_library_and_inventory(self):
+        from bs4 import BeautifulSoup
+
+        name = "Dokumente zur Zeit"
+        response = self.client.post("/inventory/items", data=self.capture_form(title=name))
+        self.assertEqual(302, response.status_code)
+        item_id = self.book_items()[0]["object_id"]
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                for path, target in (
+                    (response.location, "main summary[translate='no']"),
+                    (f"/inventory/{item_id}", "main h1[translate='no']"),
+                ):
+                    page = self.client.get(path)
+                    self.assertEqual(200, page.status_code)
+                    html = BeautifulSoup(page.data, "html.parser")
+                    self.assertEqual(language, html.html["lang"])
+                    self.assertIn(name, [entry.get_text(strip=True) for entry in html.select(target)])
+                    self.assertIsNone(html.select_one("main[translate='no']"))
+                    if path == response.location:
+                        checkbox = html.select_one(f'input[name="object_id"][value="{item_id}"]')
+                        self.assertIsNotNone(checkbox)
+                        label = checkbox.find_parent("label")
+                        self.assertIsNotNone(label)
+                        self.assertEqual(name, label.select_one('span[translate="no"]').get_text(strip=True))
+                        suffix = "select for label or export" if language == "en" else "für Etikett oder Export auswählen"
+                        self.assertEqual(f"{name} {suffix}", label.get_text(" ", strip=True))
+                        title_id, action_id = checkbox["aria-labelledby"].split()
+                        self.assertEqual(name, label.find(id=title_id).get_text(strip=True))
+                        self.assertEqual("no", label.find(id=title_id)["translate"])
+                        self.assertEqual(suffix, label.find(id=action_id).get_text(strip=True))
+                        self.assertIsNone(label.find(id=action_id).get("translate"))
+
     def test_capture_uses_the_shelf_selected_in_the_editable_assignment_field(self):
         other = LibraryStore(self.document_root).create_location("Regal B", "capture-member")
 

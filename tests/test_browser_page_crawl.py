@@ -15,6 +15,9 @@ from page_crawl import (  # noqa: E402
     CrawlFrontier,
     browser_page_candidate,
     canonical_browser_url,
+    font_awesome_asset,
+    font_awesome_network_failure,
+    font_awesome_stylesheet,
     load_route_inventory,
     normalize_discovered_targets,
     route_coverage_failures,
@@ -25,6 +28,46 @@ from route_inventory import browser_candidate  # noqa: E402
 
 
 class BrowserPageCrawlTests(unittest.TestCase):
+    def test_font_awesome_rehearsal_matches_only_local_icon_css(self):
+        origin = "http://127.0.0.1:8080"
+        self.assertTrue(font_awesome_stylesheet(
+            origin + "/static/vendor/fontawesome-7.3.1/css/all.min.css?v=1", origin,
+        ))
+        self.assertTrue(font_awesome_stylesheet(
+            origin + "/static/fontawesome-free-5.15.3-web/css/all.min.css", origin,
+        ))
+        for path in (
+            origin + "/static/vendor/bootstrap-5.3.8/css/bootstrap.min.css",
+            origin + "/static/vendor/fontawesome-7.3.1/webfonts/fa-solid-900.woff2",
+            "http://127.0.0.1:8081/static/vendor/fontawesome-7.3.1/css/all.min.css",
+            "https://example.invalid/static/vendor/fontawesome-7.3.1/css/all.min.css",
+        ):
+            with self.subTest(path=path):
+                self.assertFalse(font_awesome_stylesheet(path, origin))
+
+    def test_font_awesome_zero_request_guard_detects_local_css_fonts_and_scripts(self):
+        origin = "http://127.0.0.1:8080"
+        for path in (
+            "/static/vendor/fontawesome-7.3.1/css/all.min.css",
+            "/static/vendor/fontawesome-7.3.1/webfonts/fa-solid-900.woff2",
+            "/static/fontawesome-free-5.15.3-web/js/all.js?v=1",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(font_awesome_asset(origin + path, origin))
+        self.assertFalse(font_awesome_asset(origin + "/static/css/app.css", origin))
+        self.assertFalse(font_awesome_asset(
+            "http://127.0.0.1:8081/static/vendor/fontawesome-test/css/all.min.css", origin,
+        ))
+        self.assertEqual("", font_awesome_network_failure(legacy_off=False, requested=0, replaced=0))
+        self.assertTrue(font_awesome_network_failure(legacy_off=False, requested=1, replaced=0))
+        self.assertTrue(font_awesome_network_failure(legacy_off=True, requested=0, replaced=0))
+        self.assertEqual("", font_awesome_network_failure(legacy_off=True, requested=1, replaced=1))
+
+    def test_web_layout_does_not_import_font_awesome_by_default(self):
+        layout = (BROWSER_DIR.parents[1] / "templates" / "layout.html").read_text(encoding="utf-8")
+        self.assertNotIn("fontawesome-", layout.casefold())
+        self.assertIn("bootstrap.min.css", layout)
+
     def test_android_motion_is_not_seeded_in_the_remote_docker_crawl(self):
         self.assertEqual(
             (False, "native-android-acceptance"),
@@ -82,6 +125,20 @@ class BrowserPageCrawlTests(unittest.TestCase):
                 self.assertFalse(browser_page_candidate(base + rule, base))
         self.assertEqual((True, ""), browser_candidate("/printershare/", "printershare.index"))
         self.assertTrue(browser_page_candidate(base + "/printershare/", base))
+
+    def test_ipxe_menu_protocol_routes_not_crawled_but_admin_page_is(self):
+        base = "http://127.0.0.1:8080"
+        for rule, endpoint in (
+            ("/network-boot/menu", "network_boot_http.ipxe_menu"),
+            ("/network-boot/choice", "network_boot_http.ipxe_menu_choice"),
+        ):
+            with self.subTest(rule=rule):
+                self.assertEqual((False, "protocol-or-api"), browser_candidate(rule, endpoint))
+                self.assertFalse(browser_page_candidate(base + rule, base))
+                self.assertFalse(browser_page_candidate(base + rule + "?arch=bios", base))
+        admin = "/admin/mini-services/network-boot"
+        self.assertEqual((True, ""), browser_candidate(admin, "network_boot_admin.index"))
+        self.assertTrue(browser_page_candidate(base + admin, base))
 
     def test_reaction_room_page_is_crawled_but_its_protected_qr_image_is_not(self):
         base = "http://127.0.0.1:8080"
