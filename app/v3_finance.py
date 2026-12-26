@@ -800,10 +800,21 @@ class FinanceLifecycleStore:
     def latest_attempt(self, invoice_id: str) -> FinalizationAttempt | None:
         with self._db() as db:
             row = db.execute(
-                """SELECT * FROM v3_invoice_finalization_attempt
-                   WHERE invoice_id=? ORDER BY started_at DESC,attempt_id DESC LIMIT 1""",
+                """SELECT a.* FROM v3_business_history h
+                   JOIN v3_invoice_finalization_attempt a
+                     ON a.lifecycle_id=h.lifecycle_id
+                    AND a.attempt_id=json_extract(h.detail_json,'$.attempt_id')
+                   WHERE a.invoice_id=? AND h.action='finalization_started'
+                   ORDER BY h.history_id DESC LIMIT 1""",
                 (str(invoice_id),),
             ).fetchone()
+            if row is None:
+                # Older standalone attempt records may lack the start-history entry.
+                row = db.execute(
+                    """SELECT * FROM v3_invoice_finalization_attempt
+                       WHERE invoice_id=? ORDER BY started_at DESC,attempt_id DESC LIMIT 1""",
+                    (str(invoice_id),),
+                ).fetchone()
         return self._attempt(row) if row else None
 
     def recover_finalization(

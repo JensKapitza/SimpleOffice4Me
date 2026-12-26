@@ -102,11 +102,13 @@
       thumbnails[safeIndex]?.scrollIntoView({behavior: "smooth", block: "nearest", inline: "center"});
     }
 
-    function stopAutoplay() {
+    function stopAutoplay({restoreFocus = true} = {}) {
+      const transferFocus = restoreFocus && document.activeElement === stop;
       playing = false;
       if (timer !== null) window.clearTimeout(timer);
       timer = null;
-      start.disabled = false;
+      start.disabled = originals.length < 2;
+      if (transferFocus && !start.disabled) start.focus({preventScroll: true});
       stop.disabled = true;
     }
 
@@ -120,9 +122,11 @@
 
     function startAutoplay() {
       if (originals.length < 2) return;
+      const transferFocus = document.activeElement === start;
       playing = true;
-      start.disabled = true;
       stop.disabled = false;
+      if (transferFocus) stop.focus({preventScroll: true});
+      start.disabled = true;
       schedule();
     }
 
@@ -138,7 +142,7 @@
       showSlideState(activeIndex);
       if (autostart.checked) startAutoplay();
     });
-    modalElement.addEventListener("hidden.bs.modal", stopAutoplay);
+    modalElement.addEventListener("hidden.bs.modal", () => stopAutoplay({restoreFocus: false}));
     carouselElement.querySelectorAll("[data-bs-slide], [data-bs-slide-to]").forEach(control => {
       control.addEventListener("click", () => { if (playing) schedule(); });
     });

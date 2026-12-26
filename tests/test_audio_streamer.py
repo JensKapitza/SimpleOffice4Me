@@ -160,6 +160,19 @@ class AudioStreamerTests(unittest.TestCase):
         self.assertIn('"audio_streamer.error.unavailable"', source)
         self.assertIn('"audio_streamer.error.rtp_port"', source)
 
+    def test_receiver_scan_feedback_is_associated_with_both_output_controls(self) -> None:
+        from bs4 import BeautifulSoup
+
+        source = (ROOT / "templates/admin/audio_streamer.html").read_text(encoding="utf-8")
+        page = BeautifulSoup(source, "html.parser")
+        status = page.select_one("#speaker-scan-status")
+        self.assertIsNotNone(status)
+        self.assertEqual("status", status["role"])
+        self.assertEqual("polite", status["aria-live"])
+        self.assertEqual("true", status["aria-atomic"])
+        for control in ("speaker-select", "speaker-device"):
+            self.assertIn("speaker-scan-status", page.select_one("#" + control)["aria-describedby"].split())
+
     def test_page_uses_layout_body_and_main_landmark(self) -> None:
         source = (ROOT / "templates" / "admin" / "audio_streamer.html").read_text(encoding="utf-8")
         self.assertIn('{% block body %}', source)

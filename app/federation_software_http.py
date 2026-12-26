@@ -84,7 +84,7 @@ def artifact_blob(digest: str):
         path = _artifacts().artifact_path(normalized)
     except ValueError:
         return jsonify({"error": "artifact_not_found"}), 404
-    return _send(path, normalized)
+    return _send(path, normalized, lambda: None)
 
 
 @bp.route("/artifacts/<digest>/chunks/<int:index>", methods=["GET", "HEAD"])
@@ -98,7 +98,7 @@ def artifact_chunk(digest: str, index: int):
         return jsonify({"error": "chunk_not_found"}), 404
     if start < 0 or end < start or start >= path.stat().st_size:
         return jsonify({"error": "chunk_not_found"}), 404
-    return _send(path, normalized, (start, end))
+    return _send(path, normalized, lambda: None, forced_range=(start, end))
 
 
 @bp.get("/releases/current")
@@ -130,7 +130,7 @@ def release_blob(digest: str):
         path = _distribution().release_path(normalized)
     except ValueError:
         return jsonify({"error": "release_not_found"}), 404
-    return _send(path, normalized)
+    return _send(path, normalized, lambda: None)
 
 
 @bp.route("/releases/<digest>/chunks/<int:index>", methods=["GET", "HEAD"])
@@ -144,7 +144,7 @@ def release_chunk(digest: str, index: int):
         return jsonify({"error": "chunk_not_found"}), 404
     if start < 0 or end < start or start >= path.stat().st_size:
         return jsonify({"error": "chunk_not_found"}), 404
-    return _send(path, normalized, (start, end))
+    return _send(path, normalized, lambda: None, forced_range=(start, end))
 
 
 @bp.post("/offers")

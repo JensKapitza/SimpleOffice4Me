@@ -63,11 +63,13 @@ Die bestehende Dokumentroute prüft ihre Berechtigungen weiterhin selbst.
 Es wird kein Host-Dateisystem durchsucht und kein SMART-Kommando ausgeführt.
 Im Container gelten die Messwerte für die Sicht der laufenden Instanz auf
 das konfigurierte Dateisystem, nicht für den gesamten physischen Host.
-Fehlende Speichermesswerte werden als nicht verfügbar angezeigt; SMART
-bleibt unbekannt. Die Zeit ist eine Momentaufnahme beim Seitenaufruf.
+Fehlende Speichermesswerte werden als nicht verfügbar angezeigt. SMART ist
+standardmäßig unbekannt; ein optionaler, administrativ bereitgestellter
+Gesundheitsbericht kann unten eingerichtet werden. Die Zeit ist eine
+Momentaufnahme beim Seitenaufruf.
 Der bisherige Windows-Katalog bleibt separat und unverändert freigegeben.
-Externe Agenten, Befehlsausführung, GUI-Sitzungen und autorisierte SMART-
-Telemetrie sind nicht Bestandteil dieses Teilumfangs.
+Externe Agenten, Befehlsausführung und GUI-Sitzungen sind nicht Bestandteil
+dieses Teilumfangs.
 
 ### Typisierter lokaler Katalog
 
@@ -77,7 +79,8 @@ und `capabilities` mit den festen IDs `clock`, `storage`, `smart` und
 `documents`. Jeder Eintrag besitzt `kind` (status oder web) und `status`
 (available, denied oder unavailable). Nur verfügbare Statuswerte enthalten
 `value` (Zeit und Zeitzone oder Speicherwerte in Bytes); nur der freigegebene
-Dokumentbrowser enthält `href`. SMART enthält noch keine Messwerte.
+Dokumentbrowser enthält `href`. Ein freigegebener frischer SMART-Bericht
+enthält nur `healthy` (0 oder 1) und `checked_at` (Unix-Sekunden).
 Der lokale Katalog ist nicht die Identität eines gekoppelten Peers.
 
 Die Abfrage verwendet ausschließlich die aktuelle Sitzung und das konfigurierte
@@ -86,6 +89,54 @@ Benutzerauswahl und liefert private, nicht cachebare Antworten. Der bestehende
 Dokumentbrowser prüft das Recht beim tatsächlichen Zugriff erneut. Diese
 Schnittstelle führt keine Befehle aus und veröffentlicht keine Hostpfade,
 Tokens oder Windows-Startprofile.
+
+### Optionaler SMART-Zustandsbericht (Linux)
+
+Der vorhandene Offline-Konverter kann aus einer bereits erfassten smartctl-JSON-
+Ausgabe einen datensparsamen Gesundheitsbericht erzeugen:
+
+```sh
+python -m tools.datalogger_smart_snapshot --health-report --output /absolute/report.json < smartctl.json
+```
+
+Der optionale CLI-Parameter `--output` ersetzt das ausdrücklich gewählte Ziel
+erst nach erfolgreicher Konvertierung atomar mit einer privaten temporären
+Datei im selben Verzeichnis (POSIX-Modus 0600). Das Verzeichnis muss bereits
+existieren und vor anderen Schreibzugriffen geschützt sein. Der lesende
+SimpleOffice-Prozess benötigt Zugriff auf die neue Datei, etwa über dieselbe
+UID. Ein vorhandener Symlink am Ziel wird ersetzt, nicht verfolgt. Bei einem
+Konvertierungs- oder Schreibfehler bleibt ein vorhandener Bericht unverändert
+und kann bis zu seiner ursprünglichen Ablauffrist sichtbar bleiben.
+Bei `--output` werden bereits abgelaufene (mindestens 120 Sekunden alte)
+oder in der Zukunft liegende Messungen vor dem Schreiben abgewiesen; der
+bisherige Bericht bleibt unverändert. Die Zeitprüfung wird nach der Synchronisierung
+der temporären Datei unmittelbar vor dem atomaren Ersetzen wiederholt; bei
+Ablauf oder Uhrzeitrücksprung wird die temporäre Datei entfernt. Der Leser
+prüft die Messzeit weiterhin selbst. Ohne `--output` bleibt die bisherige
+Offline-Konvertierung auf stdout auch für historische Messungen erhalten.
+Nur das feste, absolute Ziel über `SIMPLEOFFICE_SMART_STATUS_FILE` angeben;
+in Docker/Podman ein separates Verzeichnis lesbar einbinden, keine Geräte,
+Hostdateien oder Sockets für den Webserver freigeben. Der Bericht enthält
+ausschließlich Schema, den ursprünglichen smartctl-Zeitstempel
+`local_time.time_t` und das Ergebnis der SMART-Gesundheitsprüfung. Kopieren
+oder Neuschreiben eines alten Berichts verlängert die Gültigkeit nicht.
+Fehler bei der Erfassung dürfen nicht zu einem künstlichen positiven Befund
+führen. Der Bericht verfällt nach 120 Sekunden; ein Betreiberjob muss bei
+Bedarf echte neue Messungen bereitstellen. SimpleOffice startet diesen Job
+nicht selbst und führt weder smartctl noch sudo aus.
+
+Nur Administratoren sehen die Messung im bestehenden lokalen Katalog (HTML
+und private JSON-Antwort); andere Konten lösen keinen Dateizugriff aus.
+Der Dateizugriff ist auf reguläre Dateien, maximal 4096 Byte, striktes Schema,
+gültige Zeit und zulässige Gesundheitswerte begrenzt. Symlink/FIFO, alte,
+zukünftige oder fehlerhafte Berichte bleiben nicht verfügbar. Es wird kein
+Laufwerksname, Pfad, Seriennummer oder Rohbericht veröffentlicht.
+Die Oberfläche zeigt die absolute UTC-Messzeit als Stand beim Seitenaufruf.
+Der Link „Status aktualisieren“ lädt die bestehende GET-Seite erneut; kein
+Hintergrundscan. Der Bericht ist eine vom Betreiber bereitgestellte Messung für genau das
+konfigurierte Laufwerk, keine unabhängige kryptografische Bestätigung, keine
+Zuordnung zum Dokument-Dateisystem und keine Garantie für alle Datenträger.
+Echte Hardwaremessung, weitere Geräte und Freigabe an Peers bleiben offen.
 
 ### Uhrzeit eines gekoppelten Peers / Paired peer clock
 

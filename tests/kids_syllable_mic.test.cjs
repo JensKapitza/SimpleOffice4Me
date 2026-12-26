@@ -230,70 +230,6 @@ test('weak random noise, signal below the noise floor, and quiet voice in clap m
 });
 
 
-test('hints after sustained silence or sustained loud input while listening only', async () => {
-  const hints = [];
-  let amplitude = 0;
-  const f = samplerFixture({
-    measure: frameFeatures, onLevel: () => {}, onHint: hint => hints.push(hint),
-    detector: () => ({process: () => ({state: 'listening', hit: false})}),
-  }, samples => { for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i / 8); });
-  await f.sampler.start('voice');
-  f.drive(16);
-  assert.deepEqual(hints, []);
-  for (let now = 32; now <= 5000; now += 16) f.drive(now);
-  assert.deepEqual(hints, [], 'just under five silent seconds must not hint yet');
-  f.drive(5016);
-  assert.deepEqual(hints, ['quiet']);
-  f.drive(6000);
-  assert.deepEqual(hints, ['quiet'], 'a sustained hint fires once');
-  amplitude = .05;
-  f.drive(6016);
-  assert.deepEqual(hints, ['quiet', null], 'audible input clears the hint');
-  amplitude = 0;
-  for (let now = 6032; now <= 11232; now += 16) f.drive(now);
-  assert.deepEqual(hints, ['quiet', null, 'quiet'], 'silence again re-arms the hint');
-  amplitude = .2;
-  for (let now = 11248; now <= 16248; now += 16) f.drive(now);
-  assert.deepEqual(hints, ['quiet', null, 'quiet', null, 'loud'], 'sustained loud input hints once');
-  amplitude = 0;
-  f.drive(16264);
-  assert.deepEqual(hints, ['quiet', null, 'quiet', null, 'loud', null], 'calmer input clears the loud hint');
-  f.sampler.stop();
-  assert.deepEqual(hints, ['quiet', null, 'quiet', null, 'loud', null], 'stop clears the hint');
-});
-
-test('a brief sound shortly before five seconds resets the quiet hint timer', async () => {
-  const hints = [];
-  let amplitude = 0;
-  const f = samplerFixture({
-    measure: frameFeatures, onLevel: () => {}, onHint: hint => hints.push(hint),
-    detector: () => ({process: () => ({state: 'listening', hit: false})}),
-  }, samples => { for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i / 8); });
-  await f.sampler.start('voice');
-  f.drive(16);
-  for (let now = 32; now <= 4896; now += 16) f.drive(now);
-  amplitude = .05;
-  f.drive(4912);
-  amplitude = 0;
-  for (let now = 4928; now <= 10080; now += 16) f.drive(now);
-  assert.deepEqual(hints, [], 'the brief sound restarts the five-second silence window');
-  f.drive(10104);
-  assert.deepEqual(hints, ['quiet']);
-  f.sampler.stop();
-});
-
-test('no hint while calibrating, even after sustained silence', async () => {
-  const hints = [];
-  const f = samplerFixture({
-    measure: frameFeatures, onLevel: () => {}, onHint: hint => hints.push(hint),
-    detector: () => ({process: () => ({state: 'calibrating', hit: false})}),
-  }, samples => samples.fill(0));
-  await f.sampler.start('voice');
-  for (let now = 16; now <= 8000; now += 16) f.drive(now);
-  assert.deepEqual(hints, []);
-  f.sampler.stop();
-  assert.deepEqual(hints, []);
-});
 test('level reports weak input without a hit, decays, ignores DC and resets on stop', async () => {
   const levels = [];
   let amplitude = 0, offset = .4;
@@ -434,4 +370,159 @@ test('valid stream still starts and samples', async () => {
   f.drive(16);
   assert.ok(f.events.includes('hit'));
   f.sampler.stop();
+});
+
+
+test('voice hint is only for sustained audible uncounted input and clears on hit or stop', async () => {
+  const hints = [];
+  let amplitude = .004, state = 'calibrating', hit = false;
+  const f = samplerFixture({measure: frameFeatures, onVoiceHint: shown => hints.push(shown),
+    detector: () => ({process: () => ({state, hit})})},
+  samples => { for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i / 8); });
+  await f.sampler.start('voice');
+  for (let now = 16; now <= 1600; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  state = 'listening'; amplitude = 0;
+  for (let now = 1616; now <= 3200; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  amplitude = .004;
+  for (let now = 3216; now <= 4400; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  f.drive(4416);
+  assert.deepEqual(hints, [true]);
+  for (let now = 4432; now <= 5000; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true]);
+  assert.ok(!f.events.includes('hit'));
+  amplitude = 0;
+  for (let now = 5016; now <= 6224; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false]);
+  amplitude = .004;
+  for (let now = 6240; now <= 7440; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false, true]);
+  hit = true; f.drive(7456);
+  assert.deepEqual(hints, [true, false, true, false]);
+  assert.equal(f.events.filter(event => event === 'hit').length, 1);
+  hit = false;
+  for (let now = 7472; now <= 8672; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false, true, false, true]);
+  f.sampler.stop('audio'); f.drive(9000);
+  assert.deepEqual(hints, [true, false, true, false, true, false]);
+  await f.sampler.start('clap');
+  for (let now = 9016; now <= 11000; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false, true, false, true, false]);
+  f.sampler.stop();
+});
+
+test('real detector leaves a weak audible tone uncounted, then counts one voiced pulse', async () => {
+  const rate = 48000, pcm = new Float32Array(Math.ceil(rate * 4300 / 1000));
+  let seed = 700821, current = 0;
+  const noise = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x80000000 - 1;
+  for (let i = 0; i < pcm.length; i++) {
+    const t = i * 1000 / rate;
+    let value = noise() * .0008;
+    for (const [start, duration, hz, amplitude] of [[220, 3000, 200, .004], [3510, 320, 210, .25]]) {
+      const n = t - start;
+      if (n < 0 || n >= duration) continue;
+      const phase = n * 2 * Math.PI * hz / 1000;
+      value += amplitude * Math.min(1, n / 12, (duration - n) / 12) *
+        (.78 * Math.sin(phase) + .18 * Math.sin(phase * 2) + .1 * Math.sin(phase * 3));
+    }
+    pcm[i] = value;
+  }
+  const hints = [], hits = [];
+  const f = samplerFixture({detector: createDetector, measure: frameFeatures,
+    onVoiceHint: shown => hints.push([current, shown]), onHit: () => hits.push(current)}, samples => {
+      const end = Math.floor(current * rate / 1000);
+      for (let i = 0; i < samples.length; i++) samples[i] = pcm[end - samples.length + i] || 0;
+    });
+  await f.sampler.start('voice');
+  for (current = 16; current <= 4300; current += 16) f.drive(current);
+  assert.deepEqual(hints.map(row => row[1]), [true, false]);
+  assert.equal(hits.length, 1);
+  assert.ok(hints[0][0] < hits[0] && hits[0] >= 3500);
+  assert.equal(hints[1][0], hits[0]);
+  f.sampler.stop();
+});
+
+test('sustained level guidance arbitrates with voice guidance and clears on hit or stop', async () => {
+  const hints = [], voiceHints = [];
+  let amplitude = 0, hit = false;
+  const f = samplerFixture({measure: frameFeatures, onHint: hint => hints.push(hint),
+    onVoiceHint: shown => voiceHints.push(shown),
+    detector: () => ({process: () => ({state: 'listening', hit})}),
+  }, samples => { for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i / 8); });
+  await f.sampler.start('voice');
+  let now = 16;
+  f.drive(now);
+  const advance = ms => { for (const end = now + ms; now + 16 <= end;) f.drive(now += 16); };
+  advance(4992);
+  assert.deepEqual(hints, []);
+  advance(16);
+  assert.deepEqual(hints, ['quiet']);
+  amplitude = .004;
+  advance(16);
+  assert.deepEqual(hints, ['quiet', null]);
+  advance(1216);
+  assert.deepEqual(hints, ['quiet', null, 'voice']);
+  amplitude = .3;
+  advance(16);
+  advance(4992);
+  assert.deepEqual(hints, ['quiet', null, 'voice']);
+  advance(16);
+  assert.deepEqual(hints, ['quiet', null, 'voice', 'loud']);
+  hit = true;
+  advance(16);
+  assert.deepEqual(hints, ['quiet', null, 'voice', 'loud', null]);
+  hit = false;
+  amplitude = 0;
+  advance(4800);
+  f.drive(now += 500);
+  assert.deepEqual(hints, ['quiet', null, 'voice', 'loud', null], 'unobserved gap is not sustained silence');
+  advance(5008);
+  assert.deepEqual(hints, ['quiet', null, 'voice', 'loud', null, 'quiet']);
+  f.sampler.stop();
+  assert.deepEqual(hints, ['quiet', null, 'voice', 'loud', null, 'quiet', null]);
+  assert.deepEqual(voiceHints, [true, false], 'voice-only classifier remains independent');
+  f.drive(now + 16);
+  assert.deepEqual(hints, ['quiet', null, 'voice', 'loud', null, 'quiet', null]);
+});
+
+test('level guidance works in clap, not calibration, and clears on a brief sound', async () => {
+  const hints = [], voiceHints = [];
+  let amplitude = 0, state = 'calibrating';
+  const f = samplerFixture({measure: frameFeatures, onHint: hint => hints.push(hint),
+    onVoiceHint: shown => voiceHints.push(shown),
+    detector: () => ({process: () => ({state, hit: false})}),
+  }, samples => { for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i / 8); });
+  await f.sampler.start('clap');
+  let now = 16;
+  f.drive(now);
+  const advance = ms => { for (const end = now + ms; now + 16 <= end;) f.drive(now += 16); };
+  advance(6000);
+  assert.deepEqual(hints, []);
+  state = 'listening';
+  advance(16);
+  advance(4992);
+  assert.deepEqual(hints, []);
+  advance(16);
+  assert.deepEqual(hints, ['quiet']);
+  amplitude = .05;
+  advance(16);
+  assert.deepEqual(hints, ['quiet', null]);
+  amplitude = 0;
+  advance(16);
+  advance(4992);
+  assert.deepEqual(hints, ['quiet', null]);
+  advance(16);
+  assert.deepEqual(hints, ['quiet', null, 'quiet']);
+  amplitude = .3;
+  advance(16);
+  advance(5008);
+  assert.deepEqual(hints, ['quiet', null, 'quiet', null, 'loud']);
+  amplitude = 0;
+  advance(16);
+  assert.deepEqual(hints, ['quiet', null, 'quiet', null, 'loud', null]);
+  f.sampler.stop();
+  assert.deepEqual(hints, ['quiet', null, 'quiet', null, 'loud', null]);
+  assert.deepEqual(voiceHints, []);
 });

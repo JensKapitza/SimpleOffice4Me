@@ -9,11 +9,13 @@ validation and connect.
 import http.client
 import ipaddress
 import json
+import math
 import re
 import socket
 import ssl
 import time
 import threading
+from itertools import chain
 from urllib.parse import urlsplit, urlunsplit
 
 from . import federation_network as _network
@@ -66,15 +68,24 @@ def _base_path(value):
 def normalize_endpoint(value):
     """Return a canonical federation server base URL, optionally with base path."""
     value = str(value or "").strip()
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        raise ValueError("invalid whitespace or control character in peer endpoint")
     if "://" not in value:
         value = "https://" + value
     parsed = urlsplit(value)
     if parsed.scheme not in {"https", "http"} or not parsed.hostname:
         raise ValueError("invalid peer endpoint")
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise ValueError("credentials are not allowed in peer endpoint")
     if parsed.query or parsed.fragment:
         raise ValueError("peer endpoint must not contain query or fragment")
+    # urlsplit is a parser, not an authority validator. In particular older
+    # runtimes accept text after a closing bracket and IPvFuture host literals.
+    if "[" in parsed.netloc or "]" in parsed.netloc:
+        if not re.fullmatch(r"\[[0-9A-Fa-f:.]+\](?::[0-9]+)?", parsed.netloc):
+            raise ValueError("invalid peer endpoint IPv6 authority")
+    if parsed.netloc.endswith(":"):
+        raise ValueError("invalid peer endpoint port")
     try:
         port = parsed.port
     except ValueError as exc:
@@ -96,9 +107,17 @@ def _format_host(host):
     return f"[{address.compressed}]" if address.version == 6 else address.compressed
 
 
+class _DNSResolutionTimeout(TimeoutError):
+    """DNS did not complete; no HTTP transport has been attempted."""
+
+
+class _DNSCapacityError(_DNSResolutionTimeout):
+    """Local resolver saturation, not a failure of either transport."""
+
+
 def _getaddrinfo_bounded(host, port, timeout):
     if not _DNS_LOOKUP_SLOTS.acquire(blocking=False):
-        raise TimeoutError("DNS lookup capacity exhausted")
+        raise _DNSCapacityError("DNS lookup capacity exhausted")
     result = {}
     completed = threading.Event()
 
@@ -111,14 +130,15 @@ def _getaddrinfo_bounded(host, port, timeout):
             _DNS_LOOKUP_SLOTS.release()
             completed.set()
 
-    worker = threading.Thread(target=resolve, name="federation-diagnostic-dns", daemon=True)
     try:
+        worker = threading.Thread(target=resolve, name="federation-diagnostic-dns", daemon=True)
         worker.start()
-    except RuntimeError:
+    except (RuntimeError, OSError) as exc:
         _DNS_LOOKUP_SLOTS.release()
-        raise
+        # A local worker failure is not a reason to retry over HTTP.
+        raise ValueError("DNS resolver worker unavailable") from exc
     if not completed.wait(max(0.1, min(float(timeout), 30.0))):
-        raise TimeoutError("DNS resolution timed out")
+        raise _DNSResolutionTimeout("DNS resolution timed out")
     if "error" in result:
         raise result["error"]
     return result.get("rows", [])
@@ -135,7 +155,11 @@ def _resolve_addresses(host, port, timeout=None):
             if timeout is not None
             else socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
         )
-    except socket.gaierror as exc:
+    except _DNSResolutionTimeout:
+        raise
+    except TimeoutError as exc:
+        raise _DNSResolutionTimeout("DNS resolution timed out") from exc
+    except OSError as exc:
         raise ValueError("peer endpoint cannot be resolved") from exc
     addresses = []
     for row in rows:
@@ -195,16 +219,24 @@ def resolve_pinned_endpoint(value, *, timeout=5):
     return _validated_target(value, dns_timeout=timeout)
 
 
+class _TLSContextError(OSError):
+    """Local TLS setup failure, before any connection was attempted."""
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """HTTPS connection to a checked IP while verifying TLS for the original host."""
 
     def __init__(self, connect_host, port, server_hostname, timeout):
         self._server_hostname = server_hostname
+        try:
+            context = ssl.create_default_context()
+        except OSError as exc:
+            raise _TLSContextError("TLS context initialization failed") from exc
         super().__init__(
             connect_host,
             port=port,
             timeout=timeout,
-            context=ssl.create_default_context(),
+            context=context,
         )
 
     def connect(self):
@@ -255,10 +287,61 @@ def _request_path(parsed):
     return base + _DISCOVERY_PATH
 
 
+def _unique_profile_keys(items):
+    result = {}
+    for key, value in items:
+        if key in result:
+            raise ValueError("duplicate peer discovery field")
+        result[key] = value
+    return result
+
+
+def _validate_profile(profile):
+    """Bound nesting and require UTF-8 strings and finite numbers."""
+    stack = [chain(profile, profile.values())]
+    while stack:
+        try:
+            child = next(stack[-1])
+        except StopIteration:
+            stack.pop()
+            continue
+        if isinstance(child, (dict, list)):
+            if len(stack) >= 64:
+                raise ValueError("peer discovery response is nested too deeply")
+            stack.append(chain(child, child.values()) if isinstance(child, dict) else iter(child))
+        elif isinstance(child, float) and not math.isfinite(child):
+            raise ValueError("peer discovery response contains a non-finite number")
+        elif isinstance(child, str):
+            # json.loads accepts escaped lone surrogates, which SQLite and
+            # UTF-8 output cannot encode. Reject before any profile is saved.
+            try:
+                child.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("peer discovery response contains invalid Unicode") from None
+
+
+def _validate_response_framing(response):
+    """Reject ambiguous or unsupported HTTP message framing before reading."""
+    # The standard header parser may stop at a malformed field and silently
+    # ignore a subsequent framing header. Do not treat that as EOF framing.
+    if response.headers.defects:
+        raise ValueError("peer discovery response has invalid HTTP framing")
+    length = response.getheader("Content-Length")
+    transfer = response.getheader("Transfer-Encoding")
+    if transfer is not None:
+        if length is not None or transfer.lower() != "chunked" or not response.chunked:
+            raise ValueError("peer discovery response has invalid HTTP framing")
+    elif length is not None and (
+        not re.fullmatch(r"[0-9]+", length.strip(" \t"))
+        or response.length is None
+    ):
+        raise ValueError("peer discovery response has invalid HTTP framing")
+
+
 def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopback=None):
     """Fetch the fixed discovery document through an IP-pinned connection."""
     _base_url, parsed, port, addresses = _validated_target(
-        value, allow_private=allow_private, allow_loopback=allow_loopback
+        value, allow_private=allow_private, allow_loopback=allow_loopback, dns_timeout=timeout
     )
     connect_host = addresses[0].compressed
     connection = _connection_for(parsed.scheme, connect_host, port, parsed.hostname, timeout)
@@ -272,20 +355,55 @@ def fetch_discovery_profile(value, timeout=8, *, allow_private=None, allow_loopb
                 "User-Agent": _USER_AGENT,
             },
         )
-        response = connection.getresponse()
-        if response.status != 200:
-            raise ValueError("peer discovery returned an unexpected HTTP status")
-        raw = response.read(_MAX_DISCOVERY_RESPONSE + 1)
-        if len(raw) > _MAX_DISCOVERY_RESPONSE:
-            raise ValueError("peer discovery response is too large")
+        try:
+            response = connection.getresponse()
+        except http.client.RemoteDisconnected:
+            # An empty connection is still a transport failure.
+            raise
+        except TimeoutError as exc:
+            # The request was sent; a stalled response is not a connect failure.
+            raise ValueError("peer discovery response headers timed out") from exc
+        except http.client.HTTPException as exc:
+            # A malformed HTTP response is not a reason to downgrade HTTPS.
+            raise ValueError("peer discovery returned an invalid HTTP response") from exc
+        except ssl.SSLCertVerificationError:
+            raise
+        except OSError as exc:
+            # A read failure after request() is not a connection setup failure.
+            raise ValueError("peer discovery response headers could not be read") from exc
+        try:
+            if response.status != 200:
+                raise ValueError("peer discovery returned an unexpected HTTP status")
+            _validate_response_framing(response)
+            if isinstance(response.length, int) and response.length > _MAX_DISCOVERY_RESPONSE:
+                raise ValueError("peer discovery response is too large")
+            try:
+                raw = response.read(_MAX_DISCOVERY_RESPONSE + 1)
+            except http.client.IncompleteRead as exc:
+                raise ValueError("peer discovery response is incomplete") from exc
+            except (OSError, http.client.HTTPException) as exc:
+                # A response has already arrived on this transport. Do not retry
+                # over HTTP just because its body could not be read.
+                raise ValueError("peer discovery response could not be read") from exc
+            if len(raw) > _MAX_DISCOVERY_RESPONSE:
+                raise ValueError("peer discovery response is too large")
+            # A bounded HTTPResponse.read can return at EOF without raising
+            # IncompleteRead even when a declared Content-Length is unmet.
+            if isinstance(response.length, int) and response.length > 0:
+                raise ValueError("peer discovery response is incomplete")
+        finally:
+            # Connection: close can detach the response from HTTPConnection.
+            # Close its stream even when the response body was not consumed.
+            response.close()
     finally:
         connection.close()
     try:
-        profile = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        profile = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_profile_keys)
+    except (ValueError, RecursionError) as exc:
         raise ValueError("peer discovery response is not valid JSON") from exc
     if not isinstance(profile, dict):
         raise ValueError("peer discovery response must be a JSON object")
+    _validate_profile(profile)
     return profile
 
 
@@ -312,6 +430,11 @@ def fetch_discovery_profile_auto(value, timeout=8, *, allow_private=None, allow_
             # optional reverse-proxy base path.
             result["base_url"] = normalize_endpoint(candidate)
             return result
+        except _DNSResolutionTimeout:
+            # DNS failure is independent of the selected HTTP transport.
+            raise
+        except _TLSContextError as exc:
+            raise ConnectionError("TLS context initialization failed") from exc
         except ssl.SSLCertVerificationError as exc:
             raise ConnectionError("TLS certificate verification failed") from exc
         except (OSError, http.client.HTTPException) as exc:

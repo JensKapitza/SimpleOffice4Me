@@ -44,7 +44,15 @@ jobs:
           PYTHONPATH: .:tests
         run: |
           node --test tests/kids_syllable_mic.test.cjs
-          python -m unittest -v tests.test_kids_syllable_mic tests.test_kids_syllable_mic_browser
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_kids_syllable_mic', 'tests.test_kids_syllable_mic_browser']
+          suite = unittest.defaultTestLoader.loadTestsFromNames(names)
+          expected = suite.countTestCases()
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != expected or result.skipped:
+              raise SystemExit('Required Kids HTTP/Chromium microphone acceptance did not pass')
+          PYTHON
       - name: Provision a silent audio sink for headless Firefox
         run: |
           sudo apt-get install -y --no-install-recommends pulseaudio
@@ -57,4 +65,12 @@ jobs:
         env:
           PYTHONPATH: .:tests
           SIMPLEOFFICE_SYLLABLE_BROWSER: firefox
-        run: python -m unittest -v tests.test_kids_syllable_mic_browser
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          suite = unittest.defaultTestLoader.loadTestsFromName('tests.test_kids_syllable_mic_browser')
+          expected = suite.countTestCases()
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.testsRun != expected or result.skipped:
+              raise SystemExit('Required Kids Firefox microphone acceptance did not pass')
+          PYTHON

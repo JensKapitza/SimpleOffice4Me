@@ -92,6 +92,29 @@ class FinanceInvoicePickerRouteTests(unittest.TestCase):
         self.assertEqual(registered.lifecycle_id, linked.lifecycle_id)
         self.assertEqual(order.lifecycle_id, linked.predecessor_id)
 
+        linked_url = f"/documents/business/lifecycle-v3/{linked.lifecycle_id}"
+        for language, successor_label, predecessor_label, open_label in (
+            ("de", "Nachfolger", "Vorgänger", "Bestehende Rechnung öffnen"),
+            ("en", "Successors", "Predecessor", "Open existing invoice"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = language
+                predecessor = self.client.get(url)
+                successor = self.client.get(linked_url)
+                self.assertEqual(200, predecessor.status_code)
+                self.assertEqual(200, successor.status_code)
+                predecessor_html = predecessor.get_data(as_text=True)
+                successor_html = successor.get_data(as_text=True)
+                self.assertIn(successor_label, predecessor_html)
+                self.assertRegex(predecessor_html, rf'href="{linked_url}"[^>]*>\s*invoice\s*·\s*[^<]+')
+                self.assertIn(predecessor_label, successor_html)
+                self.assertRegex(successor_html, rf'href="{url}"[^>]*>\s*{order.lifecycle_id}\s*</a>')
+                self.assertRegex(
+                    successor_html,
+                    rf'href="/documents/business/invoices/{draft["invoice_id"]}"[^>]*>\s*{open_label}\s*</a>',
+                )
+
     def test_forged_other_contact_invoice_is_rejected(self):
         store, order, contact_id = self._order()
         other = ContactStore(self.root).upsert({"display_name": "Other Contact"}, "admin")

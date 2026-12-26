@@ -1,4 +1,4 @@
-"""Browser checks for invoice icon contrast, labels and narrow layouts."""
+"""Browser checks for readable invoice actions and narrow layouts."""
 from __future__ import annotations
 
 import importlib.util
@@ -268,38 +268,55 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
         }])
         try:
             page = context.new_page()
+            invoice_url = "/documents/business/invoices/invoice-icon-test"
+            billing_url = f"/documents/business/contacts/{self.contact_id}/billing"
+            draft_url = f"/documents/business/contacts/{self.contact_id}/invoice"
             pages = (
-                ("/documents/business/invoices", "h1 .fa-copy"),
-                (f"/documents/business/contacts/{self.contact_id}/billing", ".fa-file-circle-plus"),
-                (f"/documents/business/contacts/{self.contact_id}/invoice", "h1 .fa-file-circle-plus"),
-                ("/documents/business/invoices/invoice-icon-test", "h1 .fa-file-invoice"),
+                ("/documents/business/invoices", "Rechnungsübersicht"),
+                (billing_url, "Abrechnung und Guthaben"),
+                (draft_url, "Rechnungsentwurf anlegen"),
+                (invoice_url, "Rechnung 2026-ICON-0001"),
             )
-            for url, icon_selector in pages:
-                page.goto(self.base_url + url)
+            for url, heading_text in pages:
+                self.assertEqual(200, page.goto(self.base_url + url).status)
                 page.wait_for_function("document.documentElement.dataset.bsTheme === 'dark'")
-                icon = page.locator(icon_selector).first
-                self.assertTrue(icon.is_visible(), f"icon {icon_selector} not visible at {url}")
-                self.assertEqual("true", icon.get_attribute("aria-hidden"))
-                self.assertNotEqual("rgba(0, 0, 0, 0)", icon.evaluate("node => getComputedStyle(node).color"))
-                if url.endswith("/invoice-icon-test"):
-                    relationship_panel = page.locator("#invoice-relationships")
-                    relationship_icon = relationship_panel.locator(".card-header .fa-link")
-                    link_button = relationship_panel.get_by_role("button", name="Verknüpfen")
-                    self.assertTrue(relationship_icon.is_visible())
-                    self.assertEqual("true", relationship_icon.get_attribute("aria-hidden"))
-                    self.assertTrue(link_button.is_visible())
-                    self.assertIn("Verknüpfte Rechnungen", relationship_panel.inner_text())
-                viewport_width = page.evaluate("window.innerWidth")
-                bounds = icon.bounding_box()
+                heading = page.get_by_role("heading", level=1, name=heading_text)
+                self.assertTrue(heading.is_visible(), url)
+                self.assertNotEqual("rgba(0, 0, 0, 0)", heading.evaluate("node => getComputedStyle(node).color"))
+                bounds = heading.bounding_box()
                 self.assertIsNotNone(bounds)
-                self.assertLessEqual(bounds["x"] + bounds["width"], viewport_width + 1)
+                self.assertLessEqual(bounds["x"] + bounds["width"], page.evaluate("window.innerWidth") + 1)
                 scroller = page.locator(".table-responsive").first
                 self.assertIn(
                     scroller.evaluate("node => getComputedStyle(node).overflowX"),
                     {"auto", "scroll"},
                 )
-            self.assertTrue(page.get_by_role("link", name="Herunterladen").first.is_visible())
-            self.assertTrue(page.get_by_role("link", name="PDF").first.is_visible())
+                if url == billing_url:
+                    actions = page.get_by_role("group", name="Rechnungsaktionen")
+                    action = actions.get_by_role("link", name="Neue Rechnung", exact=True)
+                    self.assertTrue(action.is_visible())
+                    self.assertEqual(draft_url, action.get_attribute("href"))
+                    for label in ("Alle Rechnungen als ZIP", "Kundenakte als ZIP"):
+                        link = actions.get_by_role("link", name=label, exact=True)
+                        self.assertTrue(link.is_visible())
+                        self.assertTrue(link.get_attribute("href").startswith("/documents/business/"))
+                if url == "/documents/business/invoices":
+                    action = page.get_by_role("link", name="Öffnen", exact=True).first
+                    self.assertEqual(invoice_url, action.get_attribute("href"))
+                    action.press("Enter")
+                    page.wait_for_url(self.base_url + invoice_url)
+                if url == invoice_url:
+                    panel = page.locator("#invoice-relationships")
+                    self.assertIn("Verknüpfte Rechnungen", panel.inner_text())
+                    self.assertTrue(panel.get_by_role("button", name="Verknüpfen", exact=True).is_visible())
+                    actions = page.get_by_role("group", name="Rechnungsaktionen")
+                    download = actions.get_by_role("link", name="Herunterladen", exact=True)
+                    self.assertTrue(download.is_visible())
+                    self.assertEqual(invoice_url + "/download", download.get_attribute("href"))
+                    pdf = actions.get_by_role("link", name="PDF-Dokument", exact=True)
+                    self.assertTrue(pdf.is_visible())
+                    self.assertEqual("/documents/document-icon-test", pdf.get_attribute("href"))
+                    self.assertTrue(actions.get_by_role("link", name="EÜR", exact=True).is_visible())
         finally:
             context.close()
             browser.close()

@@ -196,8 +196,9 @@
   const enhanceFileInput = (input) => {
     if (!(input instanceof HTMLInputElement) || input.type !== "file" || input.dataset.soFileStatus === "1") return;
     input.dataset.soFileStatus = "1";
-    const status = document.createElement("div");
-    status.className = "form-text so-file-selection";
+    // File inputs may be wrapped in a label, which allows only phrasing content.
+    const status = document.createElement("span");
+    status.className = "form-text d-block so-file-selection";
     status.setAttribute("aria-live", "polite");
     input.insertAdjacentElement("afterend", status);
     const update = () => {

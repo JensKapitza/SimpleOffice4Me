@@ -106,6 +106,14 @@ class BookScanRouteTests(unittest.TestCase):
                 page = BeautifulSoup(reply.data, "html.parser")
                 links = page.select(f'#capture-first a[href="{SCAN}"]')
                 self.assertEqual([label], [link.get_text(strip=True) for link in links])
+                description = page.find(id=links[0]["aria-describedby"])
+                self.assertEqual("book-scan-download-hint", description.get("id"))
+                self.assertEqual(
+                    "The book scanner creates a private PDF download without adding it to Documents."
+                    if language == "en" else
+                    "Der Buchscanner erstellt einen privaten PDF-Download, ohne ihn im Dokumentbestand abzulegen.",
+                    description.get_text(strip=True),
+                )
                 self.assertIsNotNone(page.select_one("#capture-first #photo-snapshot-entry"))
                 scanner = self.client.get(links[0]["href"])
                 self.assertEqual(200, scanner.status_code)

@@ -39,6 +39,7 @@ from .location_templates import template_catalog
 from .ocr_input import original_photo_ocr_available
 from .. import android_image_ocr
 from .store import LibraryStore
+from .scan_resolution import exact_scan_items
 
 bp = Blueprint("library", __name__, url_prefix="/library")
 logger = logging.getLogger(__name__)
@@ -111,31 +112,7 @@ def _actor() -> str:
 
 
 def _book_item(value: str) -> dict[str, Any] | None:
-    code = str(value or "").strip()
-    if not code:
-        return None
-    store = _objects()
-    try:
-        if re.fullmatch(r"[0-9a-f-]{36}", code, re.IGNORECASE):
-            return store.object(code)
-        if code.startswith("#") or code.isdigit():
-            return store.object(code)
-    except ValueError:
-        pass
-    candidates = store.objects(code)
-    folded = code.casefold()
-    for item in candidates:
-        fields = item.get("fields", {}) if isinstance(item.get("fields"), dict) else {}
-        exact = {
-            str(item.get("identifier", "")).strip().casefold(),
-            str(item.get("display_id", "")).strip().casefold(),
-            str(item.get("original_display_id", "")).strip().casefold(),
-            str(fields.get("isbn", "")).strip().casefold(),
-            str(fields.get("barcode", "")).strip().casefold(),
-        }
-        if folded in exact:
-            return item
-    return None
+    return next(iter(exact_scan_items(_objects(), value)), None)
 
 
 def _object_update_values(item: dict[str, Any], *, location: str, location_id: str, location_code: str) -> dict[str, Any]:

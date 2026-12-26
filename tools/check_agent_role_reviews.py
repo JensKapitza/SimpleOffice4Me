@@ -115,10 +115,12 @@ def get_number(event, payload):
         # deleting another user's evidence must also trigger a re-evaluation.
         comment = payload["comment"]
         if (comment.get("user") or {}).get("id") in TRUSTED_REVIEWERS:
-            body = comment.get("body") or ""
-            if payload["action"] != "created" or body == RECHECK or body.startswith(
-                "<!-- simpleoffice-role-review:v1 "
-            ):
+            # Every grouped workflow must recheck the *live* head even if its
+            # triggering body is ordinary text or an invalid marker. GitHub's
+            # expression comparisons are case-insensitive; do not make a
+            # body-based Python filter drop a replacement pending run.
+            # evaluate() remains the only evidence parser, unchanged.
+            if payload["action"] in {"created", "edited", "deleted"}:
                 return payload["issue"]["number"]
     return None
 

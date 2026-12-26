@@ -111,6 +111,7 @@ public final class BootstrapActivity extends Activity {
         progressParams.gravity = Gravity.CENTER;
         root.addView(progress, progressParams);
         setContentView(root);
+        AndroidContentInsets.apply(root);
     }
 
     private void chooseGoogleAccount() {

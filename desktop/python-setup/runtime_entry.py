@@ -62,6 +62,16 @@ def main() -> None:
     from app import db
     with app.app_context():
         db.ensure_auth_database()
+        # The packaged Linux app prepares only the pinned Piper engine on first
+        # start. No voice download, playback or user-setting change is automatic.
+        from app import desktop_piper_python, optional_local_setup
+        if desktop_piper_python.first_start_enabled():
+            try:
+                optional_local_setup.queue(app.config["DOCUMENT_ROOT"],
+                                           optional_local_setup.PIPER_ENGINE,
+                                           desktop_first_start=True)
+            except (OSError, RuntimeError, ValueError):
+                app.logger.warning("Desktop Piper first-start preparation failed")
 
     server = _desktop_server(app.config["DOCUMENT_ROOT"])
     from waitress import serve

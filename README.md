@@ -413,8 +413,9 @@ mehrwertiger CardDAV-/Thunderbird-Felder stehen in
 
 ## Tests
 
-Die automatisierten Tests werden bei Pull Requests über GitHub Actions
-ausgeführt. Funktionsbezogene Tests befinden sich im Verzeichnis `tests/`.
+Die blockierenden Python-Regressionstests laufen bei Pull Requests auf CPython
+3.14. CPython 3.11 bleibt installierbar, hat aber keinen eigenen CI-Lauf mehr.
+Funktionsbezogene Tests befinden sich im Verzeichnis `tests/`.
 
 ### Optionales LiteLLM-Gateway
 

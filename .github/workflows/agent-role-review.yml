@@ -12,6 +12,23 @@ on:
   issue_comment:
     types: [created, edited, deleted]
 
+# Only owner-authored PR comments are interchangeable: each reads the live
+# current head and the complete comment set; no event-specific head is lost.
+# All other workflows retain their own run group, including synchronize's old
+# head and a trusted push's full backfill. Do not cancel a running publisher.
+concurrency:
+  group: >-
+    ${{
+      github.repository == 'JensKapitza/SimpleOffice4Me' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.comment.user.id == 1228189 &&
+      format('role-reviews-comment-pr-{0}', github.event.issue.number)
+      || format('role-reviews-uncoalesced-{0}', github.run_id)
+    }}
+  cancel-in-progress: false
+
 permissions: {}
 
 jobs:
@@ -23,10 +40,7 @@ jobs:
         github.event_name != 'issue_comment' ||
         (
           github.event.issue.pull_request &&
-          github.event.comment.user.id == 1228189 &&
-          (github.event.action != 'created' ||
-           github.event.comment.body == '/role-review-recheck' ||
-           startsWith(github.event.comment.body, '<!-- simpleoffice-role-review:v1 ' ))
+          github.event.comment.user.id == 1228189
         )
       )
     runs-on: ubuntu-24.04

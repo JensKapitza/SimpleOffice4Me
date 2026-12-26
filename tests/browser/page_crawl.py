@@ -106,6 +106,26 @@ def same_primary_origin(url: str, base_url: str) -> bool:
     return candidate.scheme == base.scheme and candidate.netloc == base.netloc
 
 
+def font_awesome_asset(url: str, base_url: str) -> bool:
+    """Recognize requests under the application's current or legacy vendor trees."""
+    return same_primary_origin(url, base_url) and urlparse(url).path.startswith(
+        ("/static/vendor/fontawesome-", "/static/fontawesome-free-")
+    )
+
+
+def font_awesome_stylesheet(url: str, base_url: str) -> bool:
+    """Intercept only this application's vendor CSS in the legacy rehearsal mode."""
+    return font_awesome_asset(url, base_url) and urlparse(url).path.endswith(".css")
+
+
+def font_awesome_network_failure(*, legacy_off: bool, requested: int, replaced: int) -> str:
+    if legacy_off:
+        return "" if replaced else "Font-Awesome-Off: Es wurde kein passendes Stylesheet angefordert."
+    if requested:
+        return f"Font-Awesome-freier Standard: {requested} unerwartete Vendor-Anfrage(n)."
+    return ""
+
+
 def canonical_browser_url(url: str) -> str:
     clean = urldefrag(url)[0]
     parsed = urlparse(clean)

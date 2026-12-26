@@ -254,7 +254,7 @@ class FinanceFinTSTests(unittest.TestCase):
             challenge_state=resumed_state, tan="123456",
         )
 
-        self.assertEqual(["ING Giro"], result["previously_synced_accounts"])
+        self.assertEqual([self.account["account_id"]], result["previously_synced_account_ids"])
         self.assertEqual(1, result["created"])
         self.assertEqual(1, len(result["accounts"]))
         self.assertEqual(second_account["account_id"], result["accounts"][0]["account_id"])

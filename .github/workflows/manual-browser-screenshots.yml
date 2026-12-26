@@ -24,6 +24,7 @@ on:
       - tests/test_federation_admin_pairing_ui.py
       - tests/test_federation_admin_policy_ui.py
       - tests/test_federation_diagnostics.py
+      - templates/layout.html
       - templates/documents/nav.html
       - templates/documents/phasegrid_compare.html
       - templates/documents/_phasegrid_packer_setup.html
@@ -71,6 +72,11 @@ on:
         required: true
         default: false
         type: boolean
+      font_awesome_verify_no_requests:
+        description: Run an additional exact-head crawl checking zero Font Awesome requests
+        required: false
+        default: false
+        type: boolean
       fail_on_console_errors:
         description: Browser-Console-Errors als Testfehler behandeln
         required: true
@@ -97,13 +103,29 @@ env:
 
 jobs:
   browser-screenshot:
-    name: Browser all-pages smoke, P2P and HTML5 validation
+    name: >-
+      ${{ matrix.font_awesome == 'verify-zero'
+      && 'Browser all-pages without Font Awesome requests'
+      || 'Browser all-pages smoke, P2P and HTML5 validation' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        font_awesome: >-
+          ${{ fromJSON(
+            ((github.event_name == 'pull_request'
+              && github.event.pull_request.number == 1840
+              && github.event.pull_request.head.repo.full_name == github.repository)
+             || (github.event_name == 'workflow_dispatch' && inputs.font_awesome_verify_no_requests))
+            && '["baseline","verify-zero"]' || '["baseline"]'
+          ) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.font_awesome == 'verify-zero' && github.event_name == 'pull_request' && github.event.pull_request.head.sha || '' }}
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -245,6 +267,47 @@ jobs:
           aws --version
           python tests/browser/aws_cli_s3_smoke.py
 
+      - name: Seed synthetic project activity and floor-plan pins
+        if: >-
+          ${{ (github.event_name == 'pull_request'
+              && github.event.pull_request.number == 1840
+              && github.event.pull_request.head.repo.full_name == github.repository)
+             || (github.event_name == 'workflow_dispatch' && inputs.font_awesome_verify_no_requests) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Waitress runs as simpleoffice; the post-start fixtures must use that same owner.
+          fixture_ids="$(docker exec --user simpleoffice:simpleoffice \
+            --env SIMPLEOFFICE_LOG_STDERR_ONLY=1 simpleoffice-browser-peer-a python -c '
+          import os
+          import pwd
+          from app import app
+          from app.project_store import ProjectStore
+          from app.project_tracker import ProjectTrackerStore
+          from app.site_visit_store import SiteVisitStore
+          if os.geteuid() != pwd.getpwnam("simpleoffice").pw_uid or os.geteuid() == 0:
+              raise RuntimeError("Browser fixtures must use the unprivileged web service account")
+          root = os.environ["SIMPLEOFFICE_DOCUMENT_ROOT"]
+          actor = os.environ.get("BROWSER_TEST_USERNAME", "browser-test-admin")
+          with app.app_context():
+              fixture = ProjectStore(root).create_project({"title": "Browser activity fixture"}, actor)
+              project_id = fixture["project_id"]
+              tracker = ProjectTrackerStore(root)
+              tracker.create_issue(project_id, {"title": "Browser fixture issue"}, actor)
+              tracker.save_wiki_page(project_id, {"title": "Browser fixture wiki", "slug": "home"}, actor)
+              visits = SiteVisitStore(root)
+              visit_id = visits.create(actor, {"title": "Browser floor-plan fixture"})["visit_id"]
+              room_id = visits.add_room(visit_id, actor, {"name": "Browser fixture room"})["room_id"]
+              visits.add_asset(visit_id, actor, {"name": "Fixture router", "kind": "Broadband Router", "room_id": room_id})
+              visits.add_asset(visit_id, actor, {"name": "Fixture host", "kind": "Backup server", "room_id": room_id})
+              visits.add_asset(visit_id, actor, {"name": "Fixture equipment", "kind": "Equipment"})
+          print(project_id, visit_id)
+          ' | tail -n 1)"
+          read -r fixture_id visit_id <<< "$fixture_ids"
+          [[ "$fixture_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          [[ "$visit_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]]
+          printf 'BROWSER_ACTIVITY_FIXTURE_ID=%s\nBROWSER_FLOORPLAN_FIXTURE_ID=%s\n' "$fixture_id" "$visit_id" >> "$GITHUB_ENV"
+
       - name: Export live Flask route inventory
         id: route_inventory
         shell: bash
@@ -263,10 +326,18 @@ jobs:
           BROWSER_MAX_QUERY_VARIANTS_PER_PATH: ${{ github.event_name == 'workflow_dispatch' && inputs.max_query_variants_per_path || '50' }}
           BROWSER_ROUTE_INVENTORY: test-results/browser/route-inventory.json
           BROWSER_EXPECT_NON_LOOPBACK: "1"
+          BROWSER_FONT_AWESOME_OFF: '0'
+          BROWSER_VERIFY_EXACT_HEAD: ${{ matrix.font_awesome == 'verify-zero' && '1' || '0' }}
+          BROWSER_EXPECTED_HEAD_SHA: ${{ (github.event_name == 'pull_request' && github.event.pull_request.head.sha) || github.sha }}
           BROWSER_FAIL_ON_CONSOLE_ERRORS: ${{ github.event_name == 'workflow_dispatch' && inputs.fail_on_console_errors || true }}
         shell: bash
         run: |
           set -euo pipefail
+          tested_sha="$(git rev-parse HEAD)"
+          if [[ "$BROWSER_VERIFY_EXACT_HEAD" == "1" ]]; then
+            test "$tested_sha" = "$BROWSER_EXPECTED_HEAD_SHA"
+          fi
+          printf '%s\n' "$tested_sha" > test-results/browser/tested-commit.txt
           python tests/browser/manual_screenshot_smoke.py
 
       - name: Validate rendered HTML5 with Nu Html Checker
@@ -313,7 +384,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: browser-peer-to-peer-${{ github.run_id }}
+          name: browser-peer-to-peer-${{ github.run_id }}${{ matrix.font_awesome == 'verify-zero' && '-zero-font-awesome-requests' || '' }}
           path: test-results/browser/
           if-no-files-found: warn
           retention-days: 14

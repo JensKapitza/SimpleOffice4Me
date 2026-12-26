@@ -15,6 +15,9 @@ class PwaTestCase(unittest.TestCase):
 
     def test_feature_manifests_have_distinct_identity_and_entrypoints(self):
         expected = {
+            "manifest-private-project-clock.webmanifest": (
+                "/pwa/private-project-clock", "/documents/projects/private-clock", "Projektzeit",
+            ),
             "manifest-clock.webmanifest": ("/pwa/clock", "/personnel?pwa=clock", "Stempeluhr"),
             "manifest-files.webmanifest": ("/pwa/files", "/documents/?pwa=files", "Dateien"),
             "manifest-slideshow.webmanifest": ("/pwa/slideshow", "/documents/images?pwa=slideshow", "Diashow"),
@@ -28,7 +31,22 @@ class PwaTestCase(unittest.TestCase):
             self.assertEqual("standalone", manifest["display"])
             self.assertEqual("/", manifest["scope"])
             identities.add(manifest["id"])
-        self.assertEqual(3, len(identities))
+        self.assertEqual(4, len(identities))
+
+    def test_private_project_clock_manifest_and_icon_are_served(self):
+        with app.test_client() as client:
+            with client.get("/static/manifest-private-project-clock.webmanifest") as response:
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("application/manifest+json", response.mimetype)
+                manifest = response.get_json()
+            self.assertEqual("/documents/projects/private-clock", manifest["start_url"])
+            self.assertIn("Projekt-Stempeluhr", manifest["name"])
+            icon = manifest["icons"][0]
+            self.assertEqual("/static/icons/private-project-clock.svg", icon["src"])
+            self.assertIn("maskable", icon["purpose"].split())
+            with client.get(icon["src"]) as response:
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("image/svg+xml", response.mimetype)
 
     def test_clock_has_its_own_served_maskable_icon_without_changing_other_apps(self):
         static = Path(app.static_folder)

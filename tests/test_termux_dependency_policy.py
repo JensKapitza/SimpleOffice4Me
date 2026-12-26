@@ -58,7 +58,7 @@ class TermuxDependencyPolicyTests(unittest.TestCase):
         for requirement in (
             "Flask>=3.0,<4",
             "reportlab>=4.0,<6",
-            "pypdf>=6.21.4,<8",
+            "pypdf>=7.4.2,<8",
             "waitress>=3.0,<4",
             "watchdog>=6,<7",
             "tzdata>=2024.1",
@@ -66,6 +66,31 @@ class TermuxDependencyPolicyTests(unittest.TestCase):
             self.assertIn(requirement, script)
         self.assertIn("pkg install -y clang make pkg-config libffi openssl", script)
         self.assertIn("pip check", script)
+
+    def test_secure_pdf_floor_matches_all_packaging_and_installation_paths(self):
+        import ast
+        import tomllib
+        from packaging.requirements import Requirement
+
+        project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+        floor = next(Requirement(item) for item in project["dependencies"]
+                     if Requirement(item).name == "pypdf")
+        self.assertFalse(floor.specifier.contains("7.0.1"))
+        self.assertFalse(floor.specifier.contains("7.4.1"))
+        self.assertTrue(floor.specifier.contains("7.4.2"))
+        self.assertFalse(floor.specifier.contains("8.0"))
+        legacy = ast.parse((ROOT / "setup.py").read_text())
+        dependencies = next(ast.literal_eval(stmt.value) for stmt in legacy.body
+                            if isinstance(stmt, ast.Assign) and any(
+                                isinstance(target, ast.Name) and target.id == "RUNTIME_DEPENDENCIES"
+                                for target in stmt.targets))
+        self.assertIn("pypdf>=7.4.2,<8", dependencies)
+        for path in ("start.sh", "start-sftp.sh", "android/setup-termux.sh"):
+            script = (ROOT / path).read_text()
+            with self.subTest(path=path):
+                self.assertIn("pypdf>=7.4.2,<8", script)
+                self.assertNotIn(">=6.21.4,<8", script)
+        self.assertIn('"pypdf": ">=7.4.2,<8"', (ROOT / "start.sh").read_text())
 
     def test_android_setup_installs_complete_web_runtime_and_repairs_venv(self):
         script = (ROOT / "android" / "setup-termux.sh").read_text(encoding="utf-8")

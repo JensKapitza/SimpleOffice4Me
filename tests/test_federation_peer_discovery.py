@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import socket
@@ -117,6 +118,9 @@ class FederationPeerDiscoveryTest(unittest.TestCase):
         connection = Mock()
         response = Mock()
         response.status = 200
+        response.headers = http.client.HTTPMessage()
+        response.getheader.return_value = None
+        response.length = None
         response.read.return_value = json.dumps(PROFILE).encode("utf-8")
         connection.getresponse.return_value = response
         with patch("app.federation_discovery_endpoint.socket.getaddrinfo", return_value=resolved), patch(
@@ -134,6 +138,9 @@ class FederationPeerDiscoveryTest(unittest.TestCase):
         resolved = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))]
         connection = Mock()
         response = Mock(status=200)
+        response.headers = http.client.HTTPMessage()
+        response.getheader.return_value = None
+        response.length = None
         response.read.return_value = json.dumps(PROFILE).encode("utf-8")
         connection.getresponse.return_value = response
         with patch("app.federation_discovery_endpoint.socket.getaddrinfo", return_value=resolved), patch(
@@ -174,6 +181,9 @@ class FederationPeerDiscoveryTest(unittest.TestCase):
         connection = Mock()
         response = Mock()
         response.status = 200
+        response.headers = http.client.HTTPMessage()
+        response.getheader.return_value = None
+        response.length = None
         response.read.return_value = json.dumps(PROFILE).encode("utf-8")
         connection.getresponse.return_value = response
         with patch("app.federation_discovery_endpoint._connection_for", return_value=connection):

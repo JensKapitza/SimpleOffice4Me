@@ -45,24 +45,25 @@ class StatementPreviewAmountTests(unittest.TestCase):
         return batch, sample
 
     def test_batch_and_sample_show_exact_signed_amounts_and_preserve_sources(self):
-        for language, separator, unconfirmed, source_label in (
-            ("de", ",", "Unbestätigt", "PDF-Text"),
-            ("en", ".", "Unconfirmed", "PDF text"),
+        for language, separator, unconfirmed, source_label, page_label, line_label in (
+            ("de", ",", "Unbestätigt", "PDF-Text", "PDF-Seite", "Zeile"),
+            ("en", ".", "Unconfirmed", "PDF text", "PDF page", "line"),
         ):
             with self.subTest(language=language):
                 batch, sample = self.render(language)
                 expected = [f"125{separator}00", f"-15{separator}00", f"0{separator}00", "–"]
-                for html, first in ((batch, 2), (sample, 3)):
+                batch_sources = [f"{page_label} 2 · {source_label} · {line_label} {n}" for n in range(10, 14)]
+                sample_sources = [f"{source_label} · 2 / {n}" for n in range(10, 14)]
+                for html, first, sources in ((batch, 2, batch_sources), (sample, 3, sample_sources)):
                     grid = re.search(r"<tbody>(.*?)</tbody>", html, re.S).group(1)
                     rows = re.findall(r"<tr>(.*?)</tr>", grid, re.S)
                     cells = [re.findall(r"<td(?:\s[^>]*)?>(.*?)</td>", row, re.S) for row in rows]
                     self.assertEqual(expected, [row[first].strip() for row in cells])
                     self.assertEqual(expected[::-1], [row[first + 1].strip() for row in cells])
+                    self.assertEqual(sources, [" ".join(row[-1].split()) for row in cells])
                 self.assertIn(f"{expected[0]} · {unconfirmed}", batch)
                 self.assertIn(f"{expected[1]} · {unconfirmed}", batch)
                 self.assertIn("PDF-Seite 2" if language == "de" else "PDF page 2", batch)
-                self.assertIn(f"{source_label} · 10", batch)
-                self.assertIn(f"{source_label} · 2 / 10", sample)
                 self.assertIn("keine Buchungen" if language == "de" else "not bookings", batch)
                 self.assertNotIn("<form", batch)
                 self.assertNotIn(" EUR", batch)

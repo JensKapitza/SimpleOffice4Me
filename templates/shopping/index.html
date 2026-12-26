@@ -54,7 +54,7 @@
         <div class="list-group list-group-flush">
           {% for product in products %}
           <div class="list-group-item">
-            <div class="d-flex justify-content-between gap-2 align-items-start">
+            <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start">
               <div class="d-flex gap-2 align-items-start">
                 {% if product.photo_id %}
                 <img src="{{ url_for('shopping.product_photo', photo_id=product.photo_id) }}" alt="" width="48" height="48" loading="lazy" decoding="async" class="rounded border object-fit-cover flex-shrink-0">
@@ -74,8 +74,8 @@
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="list_id" value="{{ selected.list_id if selected else '' }}">
                 <input type="hidden" name="favorite" value="{{ '0' if product.favorite else '1' }}">
-                <button class="btn btn-sm btn-outline-secondary" type="submit" aria-label="{{ 'Favorit entfernen' if product.favorite else 'Als Favorit merken' }}">
-                  <i class="{{ 'fas' if product.favorite else 'far' }} fa-star"></i>
+                <button class="btn btn-sm btn-outline-secondary" type="submit">
+                  {% if product.favorite %}{{ 'Remove favorite' if g.language == 'en' else 'Favorit entfernen' }}{% else %}{{ 'Add favorite' if g.language == 'en' else 'Als Favorit merken' }}{% endif %}
                 </button>
               </form>
             </div>

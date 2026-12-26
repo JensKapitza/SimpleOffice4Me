@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LEGACY = ("static/bootstrap-5.0.1-dist/", "static/fontawesome-free-5.15.3-web/")
+LEGACY = ("static/bootstrap-5.0.1-dist/",)
 TEXT = {".html", ".jinja", ".jinja2", ".css", ".js", ".json", ".py", ".md", ".yml", ".yaml", ".webmanifest"}
 
 

@@ -25,6 +25,7 @@ from .eur_period_exports import (
     write_receipt_original,
 )
 from .eur_journal_export import journal_review, preview_digest
+from .eur_original_access import receipt_original_visible
 from .eur_store import EurReceiptStore, ReceiptOriginalError
 from .euer_store import EuerStore
 from .finance_store import FinanceStore
@@ -401,7 +402,11 @@ def receipt_document(receipt_id: str):
             original = row["alternate_document"]
         else:
             abort(404)
+        if not receipt_original_visible(store.documents, original):
+            abort(404)
         write_receipt_original(storage_for(root, actor), original, target, MAX_ORIGINALS_BYTES)
+        if not receipt_original_visible(store.documents, original):
+            abort(404)
         response = _send_export(target, safe_filename(original["document_name"], fallback="Beleg"), "application/octet-stream")
         sent = True
         return response

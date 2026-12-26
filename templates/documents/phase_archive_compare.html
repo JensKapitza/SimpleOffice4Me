@@ -24,8 +24,8 @@
     <dd class="col-sm-8">{{ 'PhasePack' if report.method == 'phasepack' else 'PhaseGrid' }} · {{ 'Round' if g.language == 'en' else 'Runde' }} {{ report.round }}
       {% if report.method == 'phasepack' and report.phase %} · {{ report.phase }}{% elif report.method == 'phasegrid' and report.grid.periods %} · {{ report.grid.periods|join(' + ') }}{% endif %}
     </dd>
-    {% for kind, row in [('Best' if g.language == 'en' else 'Bester Konkurrent',best),('Worst' if g.language == 'en' else 'Schlechtester Konkurrent',worst)] %}
-    <dt class="col-sm-4">{{ kind }}</dt><dd class="col-sm-8">{% if row %}{{ row[0] }} · {{ row[1] }} Byte · {{ '%.2f'|format(row[2]) }} ms{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</dd>
+    {% for kind, row in [('Smallest measured competitor' if g.language == 'en' else 'Kleinster gemessener Konkurrent',best),('Largest measured competitor' if g.language == 'en' else 'Größter gemessener Konkurrent',worst)] %}
+    <dt class="col-sm-4">{{ kind }}</dt><dd class="col-sm-8">{% if row %}{% set delta = row[1] - archive_size %}{{ row[0] }} · {{ row[1] }} Byte · {{ '%.2f'|format(row[2]) }} ms · <span data-phase-size-delta>{{ ('%+d'|format(delta)) if delta else '0' }} {{ 'bytes relative to final archive' if g.language == 'en' else 'Byte gegenüber Abschlussarchiv' }} · {% if delta < 0 %}{{ 'smaller' if g.language == 'en' else 'kleiner' }}{% elif delta > 0 %}{{ 'larger' if g.language == 'en' else 'größer' }}{% else %}{{ 'same size' if g.language == 'en' else 'gleich groß' }}{% endif %}</span>{% else %}{{ 'Not measured' if g.language == 'en' else 'Nicht gemessen' }}{% endif %}</dd>
     {% endfor %}
   </dl>
   <div class="table-responsive">

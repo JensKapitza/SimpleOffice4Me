@@ -35,8 +35,17 @@
       <section class="mb-4" aria-labelledby="case-file-heading">
         <h2 class="h4 text-break" id="case-file-heading" translate="no">{{ case_title }}</h2>
         <p>{{ 'Visible documents in this case' if en else 'Sichtbare Dokumente in dieser Akte' }}</p>
+        <form method="post" enctype="multipart/form-data" class="mb-3" action="{{ url_for('documents.upload_to_case', case_id=case_id) }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <label class="form-label" for="case-new-file"><span id="case-new-file-label">{{ 'File to import' if en else 'Datei zum Importieren' }}</span></label>
+          <div class="d-flex flex-wrap gap-2">
+            <input id="case-new-file" class="form-control" type="file" name="files" aria-labelledby="case-new-file-label" required>
+            <button type="submit" class="btn btn-primary">{{ 'Upload file to this case' if en else 'Datei in diese Akte hochladen' }}</button>
+          </div>
+          <p class="form-text">{{ 'Saved in Documents first, then linked to this case.' if en else 'Die Datei wird zuerst in Dokumente importiert und dann mit dieser Akte verknüpft.' }}</p>
+        </form>
         {% if members %}
-        <form method="post" class="mb-3" action="{{ url_for('documents.download_case_archive', case_id=case_id) }}">
+        <form method="post" class="mb-3" data-allow-multiple-submit="true" action="{{ url_for('documents.download_case_archive', case_id=case_id) }}">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <button type="submit" class="btn btn-outline-primary">{{ 'Download case as ZIP' if en else 'Akte als ZIP herunterladen' }}</button>
           <p class="form-text">{{ 'Readable originals only. The case and documents stay unchanged.' if en else 'Nur lesbare Originale. Die Akte und die Dokumente bleiben unverändert.' }}</p>

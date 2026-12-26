@@ -144,7 +144,7 @@
           {% for row in entries %}
           <a class="list-group-item list-group-item-action" href="{{ url_for('vault.entry', entry_id=row.entry_id) }}">
             <div class="d-flex justify-content-between gap-2">
-              <div><strong>{{ row.name or '(ohne Name)' }}</strong>{% if row.favorite %} <i class="fas fa-star" aria-label="Favorit"></i>{% endif %}</div>
+              <div><strong>{{ row.name or '(ohne Name)' }}</strong>{% if row.favorite %} <span class="badge rounded-pill border text-body ms-1">{{ 'Favorite' if g.language == 'en' else 'Favorit' }}</span>{% endif %}</div>
               <span class="badge text-bg-secondary">{{ row.type }}</span>
             </div>
             <div class="small text-secondary">{% if row.username %}{{ row.username }}{% endif %}{% if row.emails %} · {{ row.emails|join(', ') }}{% endif %}{% if row.domains %} · {{ row.domains|join(', ') }}{% endif %}</div>
