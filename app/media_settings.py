@@ -208,7 +208,7 @@ def validate_media_settings(media: dict[str, Any]) -> dict[str, Any]:
         or not isinstance(upload_limit_mib, int)
         or not MIN_UPLOAD_LIMIT_MIB <= upload_limit_mib <= MAX_UPLOAD_LIMIT_MIB
     ):
-        raise ValueError("upload limit must be between 1 and 4096 MiB")
+        raise ValueError("upload limit must be 0 (resource-bound local Amazon upload) or between 1 and 4096 MiB")
     chat_attachment_max_bytes = media.get(
         "chat_attachment_max_bytes", DEFAULT_CHAT_ATTACHMENT_MAX_BYTES,
     )

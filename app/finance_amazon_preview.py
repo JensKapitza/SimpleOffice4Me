@@ -14,7 +14,6 @@ from threading import BoundedSemaphore
 CSV_LIMIT = 4 * 1024 * 1024
 PDF_LIMIT = 3 * 1024 * 1024
 MAX_PDFS = 6
-BODY_LIMIT = CSV_LIMIT + MAX_PDFS * PDF_LIMIT + 128 * 1024
 _MAX_ROWS = 12000
 _ORDER_ID = re.compile(r"[0-9]{3}-[0-9]{7}-[0-9]{7}")
 _ORDER_LABEL = re.compile(
@@ -35,6 +34,7 @@ class Order:
     id: str
     day: str
     rows: int
+    sources: tuple[tuple[str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -53,8 +53,8 @@ def _order_day(value: str) -> str:
         return ""
 
 
-def parse_orders(payload: bytes) -> OrderPreview:
-    if not payload or len(payload) > CSV_LIMIT:
+def parse_orders(payload: bytes, *, maximum=CSV_LIMIT, max_rows=_MAX_ROWS) -> OrderPreview:
+    if not payload or len(payload) > maximum:
         raise AmazonPreviewError("csv_size")
     try:
         text = payload.decode("utf-8-sig")
@@ -74,7 +74,7 @@ def parse_orders(payload: bytes) -> OrderPreview:
             groups: dict[str, tuple[set[str], int]] = {}
             unknown = 0
             for index, row in enumerate(reader):
-                if index >= _MAX_ROWS:
+                if index >= max_rows:
                     raise AmazonPreviewError("csv_rows")
                 if not row or not any(row):
                     continue
@@ -109,9 +109,9 @@ def _unique_json_fields(pairs):
     return record
 
 
-def parse_physical_orders(payload: bytes) -> OrderPreview:
+def parse_physical_orders(payload: bytes, *, maximum=CSV_LIMIT, max_rows=_MAX_ROWS) -> OrderPreview:
     """Read an extracted Amazon Data Portability Physical Orders JSON array."""
-    if not payload or len(payload) > CSV_LIMIT:
+    if not payload or len(payload) > maximum:
         raise AmazonPreviewError("order_size")
     try:
         records = json.loads(payload.decode("utf-8-sig"), object_pairs_hook=_unique_json_fields)
@@ -119,7 +119,7 @@ def parse_physical_orders(payload: bytes) -> OrderPreview:
         raise AmazonPreviewError("json_format") from None
     if not isinstance(records, list):
         raise AmazonPreviewError("json_format")
-    if len(records) > _MAX_ROWS:
+    if len(records) > max_rows:
         raise AmazonPreviewError("csv_rows")
     groups: dict[str, tuple[set[str], int]] = {}
     unknown = 0
@@ -160,8 +160,7 @@ def match_pdf_text(text: str, known_ids: set[str]) -> tuple[str, str, str]:
 def limit_amazon_preview_request() -> None:
     from flask import request
 
-    existing = request.max_content_length
-    request.max_content_length = min(existing, BODY_LIMIT) if existing is not None else BODY_LIMIT
+    # The configured global upload cap applies; ZIP safety is enforced after upload.
     request.max_form_parts = min(request.max_form_parts or MAX_PDFS + 2, MAX_PDFS + 2)
     request.max_form_memory_size = min(request.max_form_memory_size or 64 * 1024, 64 * 1024)
 
@@ -190,6 +189,7 @@ def amazon_purchase_preview():
     from flask import abort, g, make_response, render_template, request
     from .db import get_db
     from .finance_source_profiles import lookup_source_profile
+    from .finance_web_response import finance_access_denied_response, finance_session_is_current, private_finance_response
 
     selection = request.args.getlist("source")
     if len(selection) > 1:
@@ -198,9 +198,9 @@ def amazon_purchase_preview():
     if selection and profile is None:
         abort(404)
 
-    def show(*, error="", orders=None, documents=(), status=200):
+    def show(*, error="", orders=None, documents=(), archive=None, status=200):
         response = make_response(render_template(
-            "finance/amazon_preview.html", error=error, orders=orders, documents=documents, profile=profile,
+            "finance/amazon_preview.html", error=error, orders=orders, documents=documents, profile=profile, archive=archive,
         ), status)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -212,9 +212,44 @@ def amazon_purchase_preview():
     pdfs = [f for f in request.files.getlist("pdfs") if f.filename]
     if len(orders) != 1 or not orders[0].filename or len(pdfs) > MAX_PDFS or set(request.files) - {"orders", "pdfs"}:
         return show(error="invalid", status=400)
+    is_zip = orders[0].filename.lower().endswith(".zip")
+    if is_zip and profile is None:
+        return show(error="zip_source", status=400)
+    if is_zip and pdfs:
+        return show(error="zip_separate", status=400)
     if not _SLOT.acquire(blocking=False):
         return show(error="busy", status=503)
     try:
+        if is_zip:
+            from .finance_amazon_zip import preview_amazon_zip
+
+            def check_zip_access():
+                if not finance_session_is_current():
+                    return finance_access_denied_response()
+                current = lookup_source_profile(get_db(), g.user["id"], profile["id"], "amazon")
+                if current is None or dict(current) != dict(profile):
+                    message = ("Source changed. Choose it again." if g.language == "en"
+                               else "Die Quelle wurde geändert. Bitte erneut auswählen.")
+                    return private_finance_response(make_response(message, 409))
+                return None
+
+            denied = check_zip_access()
+            if denied is not None:
+                return denied
+            try:
+                preview, documents, archive = preview_amazon_zip(orders[0].stream, _pdf_text)
+            except AmazonPreviewError as exc:
+                denied = check_zip_access()
+                if denied is not None:
+                    return denied
+                response = show(error=str(exc), status=400)
+            else:
+                denied = check_zip_access()
+                if denied is not None:
+                    return denied
+                response = show(orders=preview, documents=documents, archive=archive)
+            denied = check_zip_access()
+            return denied if denied is not None else response
         try:
             data = orders[0].stream.read(CSV_LIMIT + 1)
             parser = parse_physical_orders if orders[0].filename.lower().endswith(".json") else parse_orders

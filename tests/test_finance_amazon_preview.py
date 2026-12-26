@@ -3,11 +3,13 @@
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import tempfile
 import threading
 import unittest
+import zipfile
 from unittest.mock import PropertyMock, patch
 
 from app.finance_amazon_preview import CSV_LIMIT, AmazonPreviewError, match_pdf_text, parse_orders, parse_physical_orders
@@ -22,6 +24,103 @@ FIXTURE = (
     f"{SECOND},2026-12-02T10:00:00Z,24.90,private-address\n"
     "wrong,2026-12-01,24.90,private-address\n"
 ).encode()
+
+
+def _zip_fixture(entries, *, compression=zipfile.ZIP_DEFLATED):
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, "w", compression=compression) as archive:
+        for name, payload in entries:
+            archive.writestr(name, payload)
+    result.seek(0)
+    return result
+
+
+class AmazonZipCoreTests(unittest.TestCase):
+    def test_orders_and_matching_pdf_provenance_without_other_members(self):
+        from app.finance_amazon_zip import preview_amazon_zip
+
+        source = _zip_fixture([
+            ("Retail.OrderHistory/Retail.OrderHistory.1.csv", FIXTURE),
+            ("Retail.OrderHistory/Retail.OrderHistory.2.csv", FIXTURE),
+            ("Invoices/invoice-first.pdf", b"%PDF-1.6 matched"),
+            ("Invoices/invoice-duplicate.pdf", b"%PDF-1.6 matched"),
+            ("Invoices/invoice-other.pdf", b"%PDF-1.6 unknown"),
+            ("Private/photo.pdf", b"unrelated"),
+            ("Profile/contacts.csv", b"private-data"),
+        ])
+        opened = []
+        original_open = zipfile.ZipFile.open
+
+        def track(archive, member, *args, **kwargs):
+            opened.append(member.filename)
+            return original_open(archive, member, *args, **kwargs)
+
+        with patch.object(zipfile.ZipFile, "open", autospec=True, side_effect=track):
+            preview, docs, stats = preview_amazon_zip(source, lambda payload:
+                f"Rechnung\nBestellnummer: {FIRST}" if b"matched" in payload else
+                "Invoice\nOrder ID: 305-9999999-9999999")
+        self.assertEqual([(FIRST, 2), (SECOND, 1)], [(o.id, o.rows) for o in preview.orders])
+        self.assertEqual((("Retail.OrderHistory/Retail.OrderHistory.1.csv", 2),), preview.orders[0].sources)
+        self.assertEqual(["suggested", "duplicate", "unverified"], [row[1] for row in docs])
+        self.assertEqual("", docs[2][2])
+        self.assertEqual((1, 2, 2), (stats["matched"], stats["skipped"], stats["ignored"]))
+        self.assertEqual("Invoices/invoice-first.pdf", stats["pdf_sources"][1])
+        self.assertNotIn("Private/photo.pdf", opened)
+        self.assertNotIn("Profile/contacts.csv", opened)
+
+    def test_physical_json_and_ambiguous_mixed_exports(self):
+        from app.finance_amazon_zip import preview_amazon_zip
+
+        payload = json.dumps([{"marketplace": "DE", "orderDate": "2026-12-01",
+                              "eventDate": "2026-12-02", "orderId": FIRST}]).encode()
+        preview, docs, stats = preview_amazon_zip(_zip_fixture([("Purchases/PhysicalOrders.json", payload)]), lambda _: "")
+        self.assertEqual(FIRST, preview.orders[0].id)
+        self.assertEqual((("Purchases/PhysicalOrders.json", 1),), preview.orders[0].sources)
+        self.assertEqual([], docs)
+        with self.assertRaisesRegex(AmazonPreviewError, "zip_orders_ambiguous"):
+            preview_amazon_zip(_zip_fixture([("PhysicalOrders.json", payload), ("orders.csv", FIXTURE)]), lambda _: "")
+
+    def test_zip_path_symlink_count_and_unsupported_members(self):
+        from app.finance_amazon_zip import preview_amazon_zip
+
+        symlink = zipfile.ZipInfo("symlink")
+        symlink.create_system = 3
+        symlink.external_attr = 0o120777 << 16
+        for name in ("../orders.csv", "/orders.csv", "C:/orders.csv", "sub\\orders.csv", symlink):
+            with self.subTest(name=name), self.assertRaisesRegex(AmazonPreviewError, "zip_path"):
+                preview_amazon_zip(_zip_fixture([("orders.csv", FIXTURE), (name, b"other")]), lambda _: "")
+        with self.assertRaisesRegex(AmazonPreviewError, "zip_path"):
+            preview_amazon_zip(_zip_fixture([("orders.csv", FIXTURE), ("ORDERS.CSV", FIXTURE)]), lambda _: "")
+        with self.assertRaisesRegex(AmazonPreviewError, "zip_orders_missing"):
+            preview_amazon_zip(_zip_fixture([("contacts.csv", FIXTURE)]), lambda _: "")
+        with patch("app.finance_amazon_zip.MAX_ENTRIES", 1), self.assertRaisesRegex(AmazonPreviewError, "zip_budget"):
+            preview_amazon_zip(_zip_fixture([("orders.csv", FIXTURE), ("unknown", b"x")]), lambda _: "")
+        with patch("app.finance_amazon_zip.MAX_SELECTED_BYTES", len(FIXTURE) - 1), self.assertRaisesRegex(AmazonPreviewError, "zip_budget"):
+            preview_amazon_zip(_zip_fixture([("orders.csv", FIXTURE)]), lambda _: "")
+        with self.assertRaisesRegex(AmazonPreviewError, "zip_format"):
+            preview_amazon_zip(io.BytesIO(b"not a zip"), lambda _: "")
+
+    def test_zip64_and_inconsistent_directory_metadata(self):
+        import struct
+        from app.finance_amazon_zip import preview_amazon_zip
+
+        with patch.object(zipfile, "ZIP64_LIMIT", 64):
+            source = _zip_fixture([("orders.csv", FIXTURE)])
+        self.assertIn(b"PK\x06\x06", source.getvalue())
+        preview, _, _ = preview_amazon_zip(source, lambda _: "")
+        self.assertEqual(FIRST, preview.orders[0].id)
+        raw = bytearray(source.getvalue())
+        eocd = raw.rfind(b"PK\x05\x06")
+        struct.pack_into("<H", raw, eocd + 8, 2)
+        struct.pack_into("<H", raw, eocd + 10, 2)
+        with self.assertRaisesRegex(AmazonPreviewError, "zip_format"):
+            preview_amazon_zip(io.BytesIO(raw), lambda _: "")
+        ordinary = bytearray(_zip_fixture([("orders.csv", FIXTURE)]).getvalue())
+        eocd = ordinary.rfind(b"PK\x05\x06")
+        struct.pack_into("<H", ordinary, eocd + 8, 2)
+        struct.pack_into("<H", ordinary, eocd + 10, 2)
+        with self.assertRaisesRegex(AmazonPreviewError, "zip_format"):
+            preview_amazon_zip(io.BytesIO(ordinary), lambda _: "")
 
 
 class AmazonPreviewCoreTests(unittest.TestCase):
@@ -142,6 +241,80 @@ class AmazonPreviewHttpTests(unittest.TestCase):
         self.assertIn("Nicht zugeordnete Datensätze: 1", body)
         self.assertNotIn("2026-12-03", body)
 
+
+    def _zip_source(self, usage="private"):
+        from app.db import get_db
+        from app.finance_source_profiles import add_source_profile
+
+        with self.app.app_context():
+            db = get_db()
+            uid = db.execute("SELECT id FROM user WHERE username='amazon-test'").fetchone()[0]
+            return add_source_profile(db, uid, "amazon", usage, "ZIP fixture")
+
+    def test_large_zip_uses_global_limit_and_selected_source(self):
+        # A stored unrelated 23 MiB member exceeds the old route-level ~22 MiB
+        # multipart cap; it is never decompressed or inspected.
+        source = _zip_fixture([("Retail.OrderHistory.1.csv", FIXTURE),
+                               ("Unrelated/data.bin", b"x" * (23 * 1024 * 1024))],
+                              compression=zipfile.ZIP_STORED)
+        target = self.url + "?source=" + self._zip_source("business")
+        with patch.dict(self.app.config, {"MAX_CONTENT_LENGTH": 64 * 1024 * 1024}):
+            response = self.client.post(target, data={"orders": (source, "export.zip")},
+                                        headers={"X-CSRF-Token": "m" * 40})
+        # Werkzeug's test client owns its large multipart transport stream.
+        self.addCleanup(response.request.environ["wsgi.input"].close)
+        self.assertEqual(200, response.status_code)
+        body = response.get_data(as_text=True)
+        self.assertIn("ZIP fixture", body)
+        self.assertIn("Geschäftlich", body)
+        self.assertIn(FIRST, body)
+        self.assertIn("Retail.OrderHistory.1.csv", body)
+        self.assertNotIn("Unrelated/data.bin", body)
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertFalse(any(self.root.rglob("*.zip")))
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "local Poppler required")
+    def test_zip_real_invoice_and_no_persistence(self):
+        from app.db import get_db
+        from app.finance_store import FinanceStore
+
+        target = self.url + "?source=" + self._zip_source()
+        source = _zip_fixture([("orders.csv", FIXTURE), ("Invoices/invoice.pdf", _invoice_fixture())])
+        response = self.client.post(target, data={"orders": (source, "export.zip")},
+                                    headers={"X-CSRF-Token": "m" * 40})
+        self.assertEqual(200, response.status_code)
+        self.assertIn("Passende beschriftete Bestellreferenz", response.get_data(as_text=True))
+        self.assertIn("Invoices/invoice.pdf", response.get_data(as_text=True))
+        self.assertFalse(any(self.root.rglob("*.pdf")))
+        self.assertFalse(any(self.root.rglob("*.zip")))
+        self.assertEqual([], FinanceStore(self.root).accounts("amazon-test"))
+        with self.app.app_context():
+            self.assertEqual(1, get_db().execute("SELECT COUNT(*) FROM finance_source_profile").fetchone()[0])
+
+    def test_zip_requires_owned_source_and_rechecks_after_processing(self):
+        from app.db import get_db
+        from app.finance_amazon_zip import preview_amazon_zip
+
+        headers = {"X-CSRF-Token": "m" * 40}
+        for target, expected in ((self.url, 400), (self.url + "?source=" + "0" * 32, 404)):
+            with patch("app.finance_amazon_zip.preview_amazon_zip") as read:
+                response = self.client.post(target, data={"orders": (_zip_fixture([("orders.csv", FIXTURE)]), "export.zip")},
+                                            headers=headers)
+                self.assertEqual(expected, response.status_code)
+                read.assert_not_called()
+        source_id = self._zip_source()
+        def process_then_revoke(*args, **kwargs):
+            result = preview_amazon_zip(*args, **kwargs)
+            db = get_db()
+            db.execute("DELETE FROM finance_source_profile WHERE id=?", (source_id,))
+            db.commit()
+            return result
+        with patch("app.finance_amazon_zip.preview_amazon_zip", side_effect=process_then_revoke):
+            response = self.client.post(self.url + "?source=" + source_id,
+                data={"orders": (_zip_fixture([("orders.csv", FIXTURE)]), "export.zip")}, headers=headers)
+        self.assertEqual(409, response.status_code)
+        self.assertNotIn(FIRST, response.get_data(as_text=True))
+        self.assertNotIn("ZIP fixture", response.get_data(as_text=True))
 
     def test_account_profiles_stay_separate_by_owner_provider_and_use(self):
         from app.db import get_db
@@ -306,7 +479,7 @@ class AmazonPreviewHttpTests(unittest.TestCase):
             thread.start()
             try:
                 with sync_playwright() as pw:
-                    browser = pw.chromium.launch()
+                    browser = pw.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None)
                     context = browser.new_context(viewport={"width": 390, "height": 844})
                     try:
                         context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
@@ -408,6 +581,97 @@ class AmazonPreviewHttpTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
+        self._assert_zip_browser_preview()
+
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_AMAZON_PREVIEW_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_zip_browser_preview_from_selected_source(self):
+        self._assert_zip_browser_preview()
+
+    def _assert_zip_browser_preview(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        targets = {usage: self.url + "?source=" + self._zip_source(usage)
+                   for usage in ("private", "business")}
+        archive = _zip_fixture([("orders.csv", FIXTURE), ("Invoices/invoice.pdf", _invoice_fixture())]).getvalue()
+        cookie_name = self.app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, self.app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None)
+                    try:
+                        for lang, width, usage, submit_label, match_label in (
+                            ("de", 390, "private", "Dateien abgleichen", "Passende beschriftete Bestellreferenz"),
+                            ("en", 1280, "business", "Compare files", "Matching labeled order reference"),
+                        ):
+                            with self.subTest(lang=lang, width=width):
+                                with self.client.session_transaction() as state:
+                                    state["simpleoffice_language"] = lang
+                                cookie = self.client.get_cookie(cookie_name)
+                                with browser.new_context(viewport={"width": width, "height": 844}) as context:
+                                    context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                    page = context.new_page()
+                                    page.goto(origin + targets[usage])
+                                    form = page.locator("form[data-amazon-zip-preview]")
+                                    field = form.locator("#amazon-order-csv")
+                                    expect(field).to_have_attribute("accept", re.compile(r"\.zip"))
+                                    field.set_input_files({"name": "export.zip", "mimeType": "application/zip", "buffer": archive})
+                                    submit = form.get_by_role("button", name=submit_label, exact=True)
+                                    field.focus()
+                                    for _ in range(5):
+                                        page.keyboard.press("Tab")
+                                        if submit.evaluate("(element) => element === document.activeElement"):
+                                            break
+                                    expect(submit).to_be_focused()
+                                    with page.expect_response(lambda response: response.url == origin + targets[usage]
+                                                              and response.request.method == "POST") as posted:
+                                        page.keyboard.press("Enter")
+                                    response = posted.value
+                                    self.assertEqual(200, response.status)
+                                    self.assertEqual("m" * 40, response.request.headers.get("x-csrf-token"))
+                                    expect(page.locator("#amazon-zip-summary")).to_be_visible()
+                                    expect(page.get_by_text(match_label, exact=False)).to_contain_text(FIRST)
+                                    expect(page.locator("main")).to_contain_text("Invoices/invoice.pdf")
+                                    expect(page.locator("main")).to_contain_text("orders.csv")
+                                    expect(page.locator("#amazon-preview-source")).to_contain_text(
+                                        "Privat" if usage == "private" else "Business")
+                                    self.assertEqual(origin + targets[usage], page.url)
+                                    screenshots = os.environ.get("SIMPLEOFFICE_AMAZON_ZIP_SCREENSHOTS")
+                                    if screenshots:
+                                        Path(screenshots).mkdir(parents=True, exist_ok=True)
+                                        page.screenshot(path=str(Path(screenshots) / f"amazon-zip-{lang}-{width}.png"),
+                                                        full_page=True)
+                                    # Real server 413 with a configured finite limit must be
+                                    # displayed on the current form, not a blank page/navigation.
+                                    too_large = _zip_fixture([("orders.csv", FIXTURE),
+                                        ("Unrelated/data.bin", b"x" * (2 * 1024 * 1024))],
+                                        compression=zipfile.ZIP_STORED).getvalue()
+                                    page.goto(origin + targets[usage])
+                                    form = page.locator("form[data-amazon-zip-preview]")
+                                    form.locator("#amazon-order-csv").set_input_files({
+                                        "name": "too-large.zip", "mimeType": "application/zip", "buffer": too_large,
+                                    })
+                                    with patch.dict(self.app.config, {"MAX_CONTENT_LENGTH": 1024 * 1024}):
+                                        with page.expect_response(lambda response: response.url == origin + targets[usage]
+                                                                  and response.request.method == "POST") as rejected:
+                                            form.get_by_role("button", name=submit_label, exact=True).press("Enter")
+                                        self.assertEqual(413, rejected.value.status)
+                                        expect(form.locator("[data-amazon-zip-status]")).to_contain_text("1 MiB")
+                                    expect(page.locator("#amazon-zip-summary")).to_have_count(0)
+                                    expect(form.get_by_role("button", name=submit_label, exact=True)).to_be_enabled()
+                                    self.assertEqual(origin + targets[usage], page.url)
+                    finally:
+                        browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        self.assertFalse(any(self.root.rglob("*.pdf")))
+        self.assertFalse(any(self.root.rglob("*.zip")))
 
 
 def _invoice_fixture() -> bytes:

@@ -147,7 +147,9 @@ class DocumentsMediaSettingsTests(unittest.TestCase):
         self.assertIn('name="chat_attachment_max_bytes"', html)
         self.assertEqual(1, html.count('id="chat-attachment-max-bytes"'))
         self.assertIn('value="0" min="0"', html)
-        self.assertIn("Standard 512 MiB; zulässig 1–4096 MiB", html)
+        self.assertIn("Standard 512 MiB; 1–4096 MiB", html)
+        self.assertIn("0 hebt die feste Uploadgrenze", html)
+        self.assertIn("512 MiB Ressourcengrenze", html)
         self.assertIn('name="archive_ocr_enabled"', html)
         self.assertIn('name="archive_deep_index_enabled"', html)
         self.assertIn("CPU-, Arbeitsspeicher- und Datenträger-Schutzgrenzen immer aktiv", html)
@@ -706,7 +708,7 @@ class DocumentsMediaSettingsTests(unittest.TestCase):
             {"preview_max_pixels": "999999"},
             {"preview_max_pixels": "250000001"},
             {"video_preview_frames": "31"},
-            {"upload_limit_mib": "0"},
+            {"upload_limit_mib": "-1"},
             {"upload_limit_mib": "4097"},
             {"chat_attachment_max_bytes": "-1"},
             {"chat_attachment_max_bytes": str(MAX_CHAT_ATTACHMENT_BYTES + 1)},
@@ -843,6 +845,10 @@ class DocumentsMediaSettingsTests(unittest.TestCase):
             configured_s3_overlay_upload_limit_bytes(config["MAX_CONTENT_LENGTH"]),
         )
         apply_upload_limit_settings(config, 1024, 512)
+        self.assertEqual(512 * 1024 * 1024, config["S3_OVERLAY_MAX_UPLOAD_BYTES"])
+        apply_upload_limit_settings(config, 0, 2048)
+        self.assertEqual(0, config["UPLOAD_LIMIT_MIB"])
+        self.assertEqual(512 * 1024 * 1024, config["MAX_CONTENT_LENGTH"])
         self.assertEqual(512 * 1024 * 1024, config["S3_OVERLAY_MAX_UPLOAD_BYTES"])
 
     def test_upload_limit_accepts_supported_endpoints(self):
