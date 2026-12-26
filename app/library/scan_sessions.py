@@ -127,6 +127,7 @@ class ScanSessionStore:
         outcome: str,
         display_id: str = "",
         name: str = "",
+        request_fingerprint: str = "",
     ) -> dict[str, Any]:
         owner = self._owner_key(actor)
         clean_scan_id = str(scan_id or "").strip()
@@ -159,6 +160,7 @@ class ScanSessionStore:
                 "display_id": str(display_id or "")[:40],
                 "name": " ".join(str(name or "").split())[:200],
                 "at": now,
+                **({"request_fingerprint": request_fingerprint} if request_fingerprint else {}),
             })
             if len(recent) > MAX_RECENT_SCANS:
                 del recent[:-MAX_RECENT_SCANS]

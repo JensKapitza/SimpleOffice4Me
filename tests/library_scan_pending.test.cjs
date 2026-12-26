@@ -484,3 +484,30 @@ test("pending choice cannot cross into a new session and can be cancelled withou
   assert.equal(ui.requests[1].options.body.get("book_code"), "book-b");
   ui.requests[1].resolve(json(success)); await next;
 });
+
+test("missing replay restores capture link and preserves later input", async () => {
+  const ui = scanner("en");
+  const a = ui.camera();
+  ui.bookInput.value = "book-b";
+  ui.requests[0].resolve({status:404,ok:false,json:async()=>({ok:false,replayed:true,not_found:true,capture_url:"/inventory",scan_session:success.scan_session})});
+  await a;
+  assert.equal(ui.status.children[0],"capture");
+  assert.equal(ui.bookInput.value,"book-b");
+});
+test("unknown selected-copy replay does not claim success or resubmit", async () => {
+  const ui = scanner("en");
+  const first = ui.camera(); ui.requests[0].resolve(ambiguous); await first;
+  const choice = ui.pendingView().choose(ownCopies[1].object_id);
+  ui.requests[1].reject(new Error("ack lost")); await choice;
+  ui.bookInput.value = "book-b";
+  const retry = ui.pendingView().choose(ownCopies[1].object_id);
+  ui.requests[2].resolve({status:409,ok:false,json:async()=>({ok:false,replay_unknown:true,error:"Unknown",scan_session:success.scan_session})});
+  await retry;
+  assert.equal(ui.pendingView().pending.stale,true);
+  assert.equal(ui.bookInput.value,"book-b");
+  await ui.enter();
+  await ui.pendingView().choose(ownCopies[1].object_id);
+  assert.equal(ui.requests.length,3);
+  ui.pendingView().cancel();
+  assert.equal(ui.requests.length,3);
+});

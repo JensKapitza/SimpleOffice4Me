@@ -25,6 +25,88 @@ class LibraryScanRecoveryBrowserTests(PublicHttpTestCase):
     def test_desktop_english_recovery(self):
         self._check_recovery(1280, "en")
 
+    def test_mobile_german_missing_replay_focus(self):
+        self._check_missing_replay_focus(390, "de")
+
+    def test_desktop_english_missing_replay_focus(self):
+        self._check_missing_replay_focus(1280, "en")
+
+    def _check_missing_replay_focus(self, width, language):
+        from playwright.sync_api import expect
+        from urllib.parse import parse_qs, urlsplit
+
+        shelf = LibraryStore(app.config["DOCUMENT_ROOT"]).create_location("ACK fixture shelf", "owner")
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(worker.join, 5)
+        self.addCleanup(server.shutdown)
+        origin = f"http://127.0.0.1:{server.server_port}"
+        seen = []
+
+        def intercept(route):
+            request = route.request
+            if not request.url.startswith(origin + "/"):
+                return route.abort()
+            if request.url == origin + "/library/assign" and request.method == "POST":
+                # Deliberately replay this exact synthetic POST once at the real server.
+                first = route.fetch(max_redirects=0)
+                second = route.fetch(max_redirects=0)
+                seen.extend([(first.status, first.json()), (second.status, second.json())])
+                return route.fulfill(response=second)
+            return route.continue_()
+
+        with sync_playwright() as playwright:
+            configured = os.getenv("SIMPLEOFFICE_INTAKE_CHROMIUM")
+            engine = {"executable_path": configured} if configured else {"channel": "chromium"}
+            browser = playwright.chromium.launch(headless=True, **engine)
+            context = browser.new_context(viewport={"width": width, "height": 844},
+                                          is_mobile=width == 390, has_touch=width == 390,
+                                          service_workers="block")
+            try:
+                page = context.new_page()
+                page.route("**/*", intercept)
+                page.goto(origin + "/auth/login")
+                select_language = page.locator(f'form[action="/auth/language"] button[value="{language}"]')
+                if select_language.is_enabled():
+                    with page.expect_navigation(wait_until="domcontentloaded"):
+                        select_language.click()
+                username = page.locator('input[name="username"]')
+                username.fill("owner")
+                page.locator('input[name="password"]').fill("test-only-api-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=username).locator('button[type="submit"]').click()
+                page.goto(origin + "/library#bulk-scan", wait_until="domcontentloaded")
+                expect(page.locator("html")).to_have_attribute("lang", language)
+                location = page.locator("#bulk-location")
+                expect(location).to_be_enabled()
+                location.select_option(shelf["location_id"])
+                page.locator("#bulk-session-start").click()
+                book = page.locator("#bulk-book-code")
+                expect(book).to_be_enabled()
+                missing = "9780000000000"
+                book.fill(missing)
+                book.press("Enter")
+                link = page.locator("#bulk-status a")
+                expect(link).to_be_visible()
+                expect(link).to_be_focused()
+                expect(link).to_contain_text("Jetzt Buch erfassen" if language == "de" else "Capture the book now")
+                self.assertEqual([missing], parse_qs(urlsplit(link.get_attribute("href")).query)["barcode"])
+                self.assertEqual([404, 404], [status for status, _ in seen])
+                self.assertFalse(seen[0][1].get("replayed", False))
+                self.assertTrue(seen[1][1]["replayed"])
+                self.assertEqual(seen[0][1]["capture_url"], seen[1][1]["capture_url"])
+                self.assertEqual(1, seen[1][1]["scan_session"]["total"])
+                self.assertEqual(1, seen[1][1]["scan_session"]["missing"])
+                expect(book).to_have_value(missing)
+                page.keyboard.press("Shift+Tab")
+                page.keyboard.press("Tab")
+                expect(link).to_be_focused()
+            finally:
+                context.close()
+                browser.close()
+
     def _check_recovery(self, width, language):
         from playwright.sync_api import expect
 

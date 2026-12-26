@@ -590,7 +590,9 @@
         pendingCopy = {code, context, time, choices: Array.isArray(data.choices) ? data.choices : [],
           error: data.error, chosen: null, busy: false, stale: false, uncertain: false};
         showCopyChoice(true);
-      } else if (data.replayed) {
+      } else if (data.replay_unknown && choiceId) {
+        pending.busy = false; pending.stale = true; showCopyChoice(true);
+      } else if (data.replayed && data.ok) {
         pendingCopy = null;
         status.replaceChildren(safeDom.alertNode('Dieser Scan wurde bereits verarbeitet.', 'alert alert-info py-2'));
         if (bookInput.value.trim() === code) { bookInput.value = ''; bookInput.focus(); }
@@ -606,6 +608,7 @@
       } else if (data.not_found) {
         pendingCopy = null;
         safeDom.renderCaptureLink(status, data);
+        status.querySelector?.('a')?.focus();
       } else {
         pendingCopy = null;
         status.replaceChildren(safeDom.alertNode(data.error || 'Zuordnung fehlgeschlagen', 'alert alert-danger py-2'));
