@@ -258,6 +258,11 @@
             {{ 'No statement import recorded' if g.language == 'en' else 'Kein Auszugsimport erfasst' }}
           {% endif %}
         </div>
+        {% if period.state == 'known' and period.batch_id %}
+        <a class="btn btn-sm btn-outline-secondary" data-finance-known-period-link
+           href="{{ url_for('.index', account_id=account.account_id, statement_focus=period.batch_id, _anchor='statement-imports-heading') }}"
+           aria-describedby="finance-account-name-{{ loop.index }}">{{ 'Show this import' if g.language == 'en' else 'Diesen Import anzeigen' }}</a>
+        {% endif %}
         <a class="btn btn-sm btn-outline-primary"
            href="{{ url_for('.index', account_id=account.account_id, show_statements='1', _anchor='statement-imports-heading') }}"
            aria-describedby="finance-account-name-{{ loop.index }}">{{ 'Statements' if g.language == 'en' else 'Auszüge' }}</a>
@@ -269,14 +274,17 @@
   <details class="card mb-4" id="statement-imports"{% if show_statement_imports or booking_view.batch %} open{% endif %}>
     <summary class="card-header" id="statement-imports-heading">{{ 'Statement imports for this account' if g.language == 'en' else 'Auszugsimporte für dieses Konto' }}</summary>
     <div class="card-body">
-      {% if statement_imports %}<p class="small text-secondary">{{ 'Up to 25 recent imports. Only bookings saved for the first time in each import are shown. The source name is not an original download.' if g.language == 'en' else 'Bis zu 25 letzte Importe. Angezeigt werden nur Buchungen, die in diesem Import erstmals gespeichert wurden. Der Quellenname ist kein Link zur Originaldatei.' }}</p>{% endif %}
+      {% if statement_focus %}
+      <p class="small text-secondary">{{ 'Selected import. Use the link below to filter bookings first saved in this import. The source name is not an original download.' if g.language == 'en' else 'Ausgewählter Import. Über den folgenden Link zeigst du die in diesem Import erstmals gespeicherten Buchungen an. Der Quellenname ist kein Link zur Originaldatei.' }}</p>
+      <a class="btn btn-sm btn-outline-primary mb-2" data-finance-all-imports-link href="{{ url_for('.index', account_id=selected_account_id, show_statements='1', _anchor='statement-imports-heading') }}">{{ 'Recent statement imports' if g.language == 'en' else 'Letzte Auszugsimporte' }}</a>
+      {% elif statement_imports %}<p class="small text-secondary">{{ 'Up to 25 recent imports. Only bookings saved for the first time in each import are shown. The source name is not an original download.' if g.language == 'en' else 'Bis zu 25 letzte Importe. Angezeigt werden nur Buchungen, die in diesem Import erstmals gespeichert wurden. Der Quellenname ist kein Link zur Originaldatei.' }}</p>{% endif %}
       <ul class="list-group list-group-flush">
       {% for batch in statement_imports %}
         <li class="list-group-item px-0">
           <strong class="text-break" id="statement-import-name-{{ loop.index }}"><span class="visually-hidden">{{ loop.index }}. </span>{{ batch.source_name or ('Import without filename' if g.language == 'en' else 'Import ohne Dateinamen') }}</strong>
           <div class="small">{{ batch.period_start or '–' }} – {{ batch.period_end or '–' }}
             · {{ batch.row_count }} {{ 'source rows' if g.language == 'en' else 'Quellzeilen' }}</div>
-          <a href="{{ url_for('.index', account_id=selected_account_id, booking_import=batch.batch_id, booking_from=booking_view.start or none, booking_to=booking_view.end or none, _anchor='bank-bookings') }}"
+          <a href="{{ url_for('.index', account_id=selected_account_id, statement_focus=statement_focus or none, booking_import=batch.batch_id, booking_from=booking_view.start or none, booking_to=booking_view.end or none, _anchor='bank-bookings') }}"
              aria-describedby="statement-import-name-{{ loop.index }}"
              {% if booking_view.batch and booking_view.batch.batch_id == batch.batch_id %}aria-current="true"{% endif %}>{{ 'Show new bookings from this import' if g.language == 'en' else 'Neue Buchungen aus diesem Import anzeigen' }}</a>
         </li>

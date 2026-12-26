@@ -32,7 +32,7 @@ class FinanceStatementSummaryTests(unittest.TestCase):
         self.assertNotIn(tie["batch_id"], {row["batch_id"] for row in self.store.statement_imports(known, "fixture")})
         summary = self.store.statement_period_summaries("fixture")[known]
         self.assertEqual({"state": "known", "period_start": "2026-12-15",
-                          "period_end": "2026-12-31"}, summary)
+                          "period_end": "2026-12-31", "batch_id": tie["batch_id"]}, summary)
         self.assertNotEqual(older["period_start"], summary["period_start"])
 
     def test_unknown_none_and_scope_stay_distinct(self):
@@ -53,7 +53,7 @@ class FinanceStatementSummaryTests(unittest.TestCase):
         }, "fixture")
         result = self.store.statement_period_summaries("fixture")
         self.assertEqual({unknown, empty, partial}, set(result))
-        self.assertEqual({"state": "unknown", "period_start": "", "period_end": ""}, result[unknown])
+        self.assertEqual({"state": "unknown", "period_start": "", "period_end": "", "batch_id": ""}, result[unknown])
         self.assertEqual(result[unknown], result[partial])
-        self.assertEqual({"state": "none", "period_start": "", "period_end": ""}, result[empty])
+        self.assertEqual({"state": "none", "period_start": "", "period_end": "", "batch_id": ""}, result[empty])
         self.assertEqual({foreign}, set(self.store.statement_period_summaries("other")))

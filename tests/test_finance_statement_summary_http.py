@@ -49,6 +49,83 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                 self.assertEqual(before, store.accounts("owner"))
                 self.assertEqual(1, len(store.bank_transactions(accounts["Digital only"], "owner")))
 
+    def test_known_period_link_opens_exact_import_outside_recent_list(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        store = FinanceStore(app.config["DOCUMENT_ROOT"])
+        own = store.create_account({"name": "Own statement"}, "owner")["account_id"]
+        other_own = store.create_account({"name": "Other own account"}, "owner")["account_id"]
+        foreign = store.create_account({"name": "Foreign account"}, "other")["account_id"]
+        empty = store.create_account({"name": "Empty account"}, "owner")["account_id"]
+        unknown = store.create_account({"name": "Unknown account"}, "owner")["account_id"]
+
+        def add(account, name, start="", end="", actor="owner"):
+            entry, _ = store.create_import_batch(account, {"source_type": "csv", "source_name": name,
+                "period_start": start, "period_end": end}, actor)
+            return entry["batch_id"]
+
+        target = add(own, "known-december.csv", "2026-12-01", "2026-12-31")
+        with store._db() as db:
+            db.execute("UPDATE finance_import_batch SET imported_at=1 WHERE batch_id=?", (target,))
+        older = ""
+        for i in range(26):
+            older = add(own, f"older-{i}.csv", "2026-01-01", "2026-01-31")
+        selected_booking, _ = store.import_bank_transaction(
+            {"account_id": own, "import_batch_id": target, "booking_date": "2026-12-05",
+             "amount_cents": -1200, "bank_transaction_id": "selected-fixture"}, "owner")
+        older_booking, _ = store.import_bank_transaction(
+            {"account_id": own, "import_batch_id": older, "booking_date": "2026-01-05",
+             "amount_cents": -2300, "bank_transaction_id": "other-fixture"}, "owner")
+        before_bookings = store.bank_transactions(own, "owner")
+        wrong = add(other_own, "other-own.csv", "2026-12-01", "2026-12-31")
+        hidden = add(foreign, "foreign-private.csv", "2026-12-01", "2026-12-31", "other")
+        add(unknown, "unknown.csv")
+        self.assertNotIn(target, [row["batch_id"] for row in store.statement_imports(own, "owner")])
+        url = "/documents/business/bookkeeping/finances"
+        for lang, label in (("de", "Diesen Import anzeigen"), ("en", "Show this import")):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                response = self.client.get(url)
+                dom = BeautifulSoup(response.data, "html.parser")
+                rows = {r.find("strong").get_text(strip=True): r for r in dom.select("#finance-accounts > .list-group-item")}
+                link = rows["Own statement"].select_one("[data-finance-known-period-link]")
+                self.assertIsNotNone(link)
+                self.assertEqual(label, link.get_text(strip=True))
+                self.assertEqual([target], parse_qs(urlsplit(link["href"]).query)["statement_focus"])
+                for name in ("Empty account", "Unknown account"):
+                    self.assertIsNone(rows[name].select_one("[data-finance-known-period-link]"))
+                detail = self.client.get(link["href"])
+                self.assertEqual(200, detail.status_code)
+                self.assertEqual("private, no-store", detail.headers["Cache-Control"])
+                detail_dom = BeautifulSoup(detail.data, "html.parser")
+                imports = detail_dom.select_one("#statement-imports")
+                self.assertTrue(imports.has_attr("open"))
+                self.assertIn("known-december.csv", imports.get_text(" ", strip=True))
+                self.assertNotIn("older-", imports.get_text(" ", strip=True))
+                self.assertNotIn("foreign-private.csv", detail.get_data(as_text=True))
+                self.assertIsNotNone(imports.select_one("[data-finance-all-imports-link]"))
+                booking_link = imports.select_one("a[href*='booking_import=']")
+                self.assertIsNotNone(booking_link)
+                query = parse_qs(urlsplit(booking_link["href"]).query)
+                self.assertEqual([target], query["statement_focus"])
+                self.assertEqual([target], query["booking_import"])
+                booked = self.client.get(booking_link["href"])
+                self.assertEqual(200, booked.status_code)
+                self.assertEqual("private, no-store", booked.headers["Cache-Control"])
+                booked_dom = BeautifulSoup(booked.data, "html.parser")
+                booked_imports = booked_dom.select_one("#statement-imports")
+                self.assertIn("known-december.csv", booked_imports.get_text(" ", strip=True))
+                self.assertNotIn("older-", booked_imports.get_text(" ", strip=True))
+                self.assertIsNotNone(booked_dom.find(id="bank-booking-" + selected_booking["transaction_id"]))
+                self.assertIsNone(booked_dom.find(id="bank-booking-" + older_booking["transaction_id"]))
+                for account, batch in ((own, wrong), (own, hidden), (foreign, hidden), (own, "missing"),
+                                       (empty, target), (unknown, target)):
+                    denied = self.client.get(url, query_string={"account_id": account, "statement_focus": batch})
+                    self.assertEqual(404, denied.status_code)
+                    self.assertNotIn("foreign-private.csv", denied.get_data(as_text=True))
+        self.assertEqual(before_bookings, store.bank_transactions(own, "owner"))
+
     def test_missing_summary_does_not_claim_no_import(self):
         from unittest.mock import patch
 
@@ -76,12 +153,24 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
         store = FinanceStore(app.config["DOCUMENT_ROOT"])
         own = store.create_account({"name": "Period fixture"}, "owner")["account_id"]
         other = store.create_account({"name": "Other period fixture"}, "other")["account_id"]
-        for account, actor, start, end in (
-            (own, "owner", "2026-12-01", "2026-12-31"),
-            (other, "other", "2026-07-01", "2026-07-31"),
-        ):
-            store.create_import_batch(account, {"source_type": "csv", "period_start": start,
-                                                "period_end": end}, actor)
+        target, _ = store.create_import_batch(own, {"source_type": "csv", "source_name": "selected-period.csv",
+                "period_start": "2026-12-01", "period_end": "2026-12-31"}, "owner")
+        with store._db() as db:
+            db.execute("UPDATE finance_import_batch SET imported_at=1 WHERE batch_id=?", (target["batch_id"],))
+        previous = None
+        for i in range(26):
+            previous, _ = store.create_import_batch(own, {"source_type": "csv", "source_name": f"old-{i}.csv",
+                "period_start": "2026-01-01", "period_end": "2026-01-31"}, "owner")
+        selected_booking, _ = store.import_bank_transaction(
+            {"account_id": own, "import_batch_id": target["batch_id"], "booking_date": "2026-12-05",
+             "amount_cents": -1200, "bank_transaction_id": "selected-browser-fixture"}, "owner")
+        older_booking, _ = store.import_bank_transaction(
+            {"account_id": own, "import_batch_id": previous["batch_id"], "booking_date": "2026-01-05",
+             "amount_cents": -2300, "bank_transaction_id": "other-browser-fixture"}, "owner")
+        before_bookings = store.bank_transactions(own, "owner")
+        self.assertEqual(2, len(before_bookings))
+        store.create_import_batch(other, {"source_type": "csv", "source_name": "foreign.csv",
+                "period_start": "2026-07-01", "period_end": "2026-07-31"}, "other")
         with make_server("127.0.0.1", 0, app, threaded=True) as server:
             origin = f"http://127.0.0.1:{server.server_port}"
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -114,6 +203,38 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                                     expect(period).to_contain_text("2026-12-01")
                                     expect(period).to_contain_text("2026-12-31")
                                     expect(page.locator("#finance-accounts")).not_to_contain_text("Other period fixture")
+                                    focused = row.get_by_role("link", name=("Diesen Import anzeigen" if lang == "de" else "Show this import"), exact=True)
+                                    # Real sequential keyboard navigation, not a programmatic focus shortcut.
+                                    for _ in range(100):
+                                        page.keyboard.press("Tab")
+                                        if focused.evaluate("el => el === document.activeElement"):
+                                            break
+                                    expect(focused).to_be_focused()
+                                    page.keyboard.press("Enter")
+                                    imports = page.locator("#statement-imports")
+                                    expect(imports).to_have_attribute("open", "")
+                                    expect(imports).to_contain_text("selected-period.csv")
+                                    expect(imports).not_to_contain_text("old-")
+                                    expect(imports).not_to_contain_text("foreign.csv")
+                                    self.assertEqual([target["batch_id"]], parse_qs(urlsplit(page.url).query)["statement_focus"])
+                                    bookings = imports.get_by_role("link", name=(
+                                        "Neue Buchungen aus diesem Import anzeigen" if lang == "de"
+                                        else "Show new bookings from this import"), exact=True)
+                                    expect(bookings).to_be_visible()
+                                    bookings.focus()
+                                    with page.expect_navigation(wait_until="domcontentloaded"):
+                                        page.keyboard.press("Enter")
+                                    query = parse_qs(urlsplit(page.url).query)
+                                    self.assertEqual([target["batch_id"]], query["statement_focus"])
+                                    self.assertEqual([target["batch_id"]], query["booking_import"])
+                                    expect(imports).to_contain_text("selected-period.csv")
+                                    expect(page.locator("#bank-booking-" + selected_booking["transaction_id"])).to_be_visible()
+                                    expect(page.locator("#bank-booking-" + older_booking["transaction_id"])).to_have_count(0)
+                                    back = imports.locator("[data-finance-all-imports-link]")
+                                    back.focus()
+                                    page.keyboard.press("Enter")
+                                    expect(imports).to_contain_text("old-")
+                                    expect(imports).not_to_contain_text("selected-period.csv")
                                     link = row.get_by_role("link", name=action, exact=True)
                                     link.focus()
                                     expect(link).to_be_focused()
@@ -128,4 +249,4 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
             finally:
                 server.shutdown()
                 thread.join(timeout=5)
-        self.assertEqual([], store.bank_transactions(own, "owner"))
+        self.assertEqual(before_bookings, store.bank_transactions(own, "owner"))

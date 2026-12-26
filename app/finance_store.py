@@ -549,6 +549,7 @@ class FinanceStore:
                 "state": "known" if row["known"] else ("unknown" if row["batch_id"] else "none"),
                 "period_start": row["period_start"] if row["known"] else "",
                 "period_end": row["period_end"] if row["known"] else "",
+                "batch_id": row["batch_id"] if row["known"] else "",
             }
             for row in rows
         }
