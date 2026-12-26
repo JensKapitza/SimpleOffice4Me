@@ -586,7 +586,7 @@ class ContactStore(ContactRecovery):
         lines = ["BEGIN:VCARD", "VERSION:4.0", f"UID:{external_uid}"]
         for line in raw_lines[3:]:
             name = self._vcard_property_name(line)
-            field = property_to_field.get(name)
+            field = property_to_field.get(name) or VCARD_EXTENSION_FIELDS.get(name)
             if name == "FN" and "display_name" not in released:
                 lines.append("FN:")
             elif field is not None:
@@ -762,9 +762,9 @@ class ContactStore(ContactRecovery):
                     "KEY", "KIND", "MEMBER", "RELATED", "SOURCE", "XML", "LOGO",
                     "SOUND", "FBURL", "CALADRURI", "CALURI", "REV", "PRODID",
                 }
-                policy_key = raw_policy.get(name, "unknown_properties")
+                policy_key = raw_policy.get(name) or VCARD_EXTENSION_FIELDS.get(name) or "unknown_properties"
                 client_can_manage = (
-                    (name in raw_policy and policy_key in released)
+                    (policy_key in released and (name in raw_policy or name in VCARD_EXTENSION_FIELDS))
                     or (name in standard_raw and "unknown_properties" in released)
                 )
                 if client_can_manage:

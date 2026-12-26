@@ -56,3 +56,15 @@ class VcardTextLineEndingTests(unittest.TestCase):
         note = "\u00e4" * 50 + ",;\\\nlast"
         self.store.patch_fields(self.contact_id, {"note": note}, "admin")
         self.assertIn("NOTE:" + "\u00e4" * 50 + r"\,\;\\\nlast", self.export_lines())
+
+    def test_property_like_note_lines_stay_text(self):
+        for separator in ("\r", "\r\n", "\n"):
+            with self.subTest(separator=repr(separator)):
+                original = separator.join(("first", "EMAIL:synthetic@example.invalid", "END:VCARD"))
+                self.store.patch_fields(self.contact_id, {"note": original}, "admin")
+                lines = self.export_lines({"display_name", "note"})
+                self.assertIn(r"NOTE:first\nEMAIL:synthetic@example.invalid\nEND:VCARD", lines)
+                self.assertEqual(lines.count("END:VCARD"), 1)
+                self.assertFalse(any(line.startswith("EMAIL:") for line in lines))
+                self.assertEqual(original, self.store.get(self.contact_id, "admin")["fields"]["note"])
+

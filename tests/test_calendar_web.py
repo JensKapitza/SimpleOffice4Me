@@ -55,6 +55,152 @@ class CalendarWebTest(unittest.TestCase):
         app.config.update(self.saved)
         self.temp.cleanup()
 
+    def test_calendar_contact_selects_have_distinct_labels_and_keep_selected_ids(self):
+        from bs4 import BeautifulSoup
+
+        root = app.config["DOCUMENT_ROOT"]
+        contacts = ContactStore(root)
+        alpha = contacts.upsert({"display_name": "Alex Demo", "company": "Alpha & Co"}, "jens")
+        beta = contacts.upsert({"display_name": "Alex Demo", "company": "Beta"}, "jens")
+        hidden = contacts.upsert({"display_name": "Alex Demo", "company": "Nicht sichtbar"}, "other")
+        store = CalendarStore(root)
+        first = store.add("Termin A", "Test", "2026-08-10T10:00", "", alpha["contact_id"], "jens")
+        second = store.add("Termin B", "Test", "2026-08-11T10:00", "", beta["contact_id"], "jens")
+        expected = {"create-contact": "",
+                    "edit-contact-" + first["event_id"]: alpha["contact_id"],
+                    "edit-contact-" + second["event_id"]: beta["contact_id"]}
+        for language, label, empty in (
+            ("de", "Kunde / Kontakt", "Ohne Kontakt"),
+            ("en", "Customer / contact", "No contact"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get("/documents/calendar?month=2026-08")
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                fields = page.select('select[name="contact_id"]')
+                self.assertCountEqual(expected, [field.get("id") for field in fields])
+                for field in fields:
+                    labels = page.find_all("label", attrs={"for": field["id"]})
+                    self.assertEqual([label], [item.get_text(strip=True) for item in labels])
+                    self.assertIs(field.find_parent("form"), labels[0].find_parent("form"))
+                    options = {item["value"]: item.get_text(strip=True) for item in field.find_all("option")}
+                    self.assertEqual({"": empty, alpha["contact_id"]: "Alex Demo · Alpha & Co",
+                                      beta["contact_id"]: "Alex Demo · Beta"}, options)
+                    self.assertNotIn(hidden["contact_id"], options)
+                    selected = field.select_one("option[selected]") or field.find("option")
+                    self.assertEqual(expected[field["id"]], selected["value"])
+        changed = self.client.post(f"/documents/calendar/{first['event_id']}", data={
+            "title": first["title"], "reason": first["reason"], "start": first["start"], "end": first["end"],
+            "contact_id": beta["contact_id"], "visibility": "private",
+        })
+        self.assertEqual(302, changed.status_code)
+        saved = store.get(first["event_id"], "jens")
+        self.assertEqual(beta["contact_id"], saved["contact_id"])
+        self.assertEqual((first["start"], first["end"]), (saved["start"], saved["end"]))
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER") == "1",
+                         "run the named calendar contact keyboard gate")
+    def test_calendar_contact_picker_keyboard_at_mobile_and_desktop_widths(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        root = app.config["DOCUMENT_ROOT"]
+        contacts = ContactStore(root)
+        alpha = contacts.upsert({"display_name": "Alex Demo", "company": "Alpha"}, "jens")
+        beta = contacts.upsert({"display_name": "Alex Demo", "company": "Beta"}, "jens")
+        event = CalendarStore(root).add("Demo-Termin", "Test", "2026-08-10T10:00", "", alpha["contact_id"], "jens")
+        CalendarStore(root).add("Zweiter Testtermin", "Test", "2026-08-11T10:00", "", beta["contact_id"], "jens")
+
+        def billing_control_labels(page, lang):
+            names = ("appointment_type", "attendance", "billable", "billing_description",
+                     "billing_quantity", "billing_net_price", "billing_vat_rate", "billing_currency")
+            labels = (("Terminart", "Wahrnehmung", "Diesen Termin abrechnen", "Leistungsbeschreibung",
+                       "Menge", "Netto-Preis", "MwSt.", "Währung") if lang == "de" else
+                      ("Appointment type", "Attendance", "Bill this appointment", "Invoice description",
+                       "Quantity", "Net price", "VAT", "Currency"))
+            groups = page.locator('fieldset:has([name="appointment_type"])')
+            expect(groups).to_have_count(3)
+            ids = set()
+            for group in groups.all():
+                for name, label in zip(names, labels, strict=True):
+                    field = group.locator(f'[name="{name}"]')
+                    field_id = field.get_attribute("id")
+                    self.assertTrue(field_id)
+                    self.assertNotIn(field_id, ids)
+                    ids.add(field_id)
+                    associated = group.locator(f'label[for="{field_id}"]')
+                    expect(associated).to_have_count(1)
+                    expect(associated).to_contain_text(label)
+                    self.assertTrue(field.evaluate("el => [...el.labels].some(label => label.htmlFor === el.id)"))
+            self.assertEqual(24, len(ids))
+
+        def toggle_billable_by_keyboard(page, scope):
+            checkbox = scope.locator('[name="billable"]')
+            expect(checkbox).to_be_visible()
+            expect(checkbox).not_to_be_checked()
+            for _ in range(120):
+                page.keyboard.press("Tab")
+                if checkbox.evaluate("el => document.activeElement === el"):
+                    break
+            expect(checkbox).to_be_focused()
+            page.keyboard.press("Space")
+            expect(checkbox).to_be_checked()
+
+        def select_by_keyboard(field, company, value):
+            expect(field.locator(f'option[value="{value}"]')).to_have_text(f"Alex Demo · {company}")
+            values = field.locator("option").evaluate_all("(options) => options.map(option => option.value)")
+            field.focus()
+            expect(field).to_be_focused()
+            field.press("Home")
+            for _ in range(values.index(value)):
+                field.press("ArrowDown")
+            expect(field).to_have_value(value)
+
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+                    for width, language, label in ((390, "de", "Kunde / Kontakt"), (1280, "en", "Customer / contact")):
+                        with self.subTest(width=width, language=language), browser.new_context(
+                            viewport={"width": width, "height": 850}, service_workers="block",
+                        ) as context:
+                            with self.client.session_transaction() as state:
+                                state["simpleoffice_language"] = language
+                            cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+                            cookie = self.client.get_cookie(cookie_name)
+                            context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                            page = context.new_page()
+                            page.goto(origin + "/documents/calendar?month=2026-08")
+                            page.locator('[data-calendar-tab="booking"]').press("Enter")
+                            create = page.locator("#calendar-actions").get_by_label(label, exact=True)
+                            expect(create).to_have_attribute("id", "create-contact")
+                            expect(create).to_have_accessible_name(label)
+                            expect(create).to_have_value("")
+                            select_by_keyboard(create, "Alpha", alpha["contact_id"])
+                            billing_control_labels(page, language)
+                            toggle_billable_by_keyboard(page, page.locator("#calendar-actions"))
+                            page.locator('[data-calendar-tab="calendar"]').press("Enter")
+                            modal_id = "calendar-event-" + event["event_id"]
+                            page.locator(f'#calendar-event-list [data-bs-target="#{modal_id}"]').press("Enter")
+                            edit = page.locator("#" + modal_id).get_by_label(label, exact=True)
+                            expect(edit).to_have_attribute("id", "edit-contact-" + event["event_id"])
+                            expect(edit).to_have_accessible_name(label)
+                            expect(edit).to_have_value(alpha["contact_id"])
+                            select_by_keyboard(edit, "Beta", beta["contact_id"])
+                            toggle_billable_by_keyboard(page, page.locator("#" + modal_id))
+                            expect(create).to_have_value(alpha["contact_id"])
+                            expect(page.locator('#calendar-actions [name="billable"]')).to_be_checked()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+        self.assertEqual(alpha["contact_id"], CalendarStore(root).get(event["event_id"], "jens")["contact_id"])
+
     def test_calendar_page_exposes_ics_import_and_export(self):
         response = self.client.get("/documents/calendar")
 
