@@ -332,6 +332,19 @@ jobs:
         env:
           SIMPLEOFFICE_SLIDESHOW_FRAME_BROWSER: '1'
         run: python -m unittest -v tests.test_slideshow_frontend.SlideshowFrontendTest.test_slideshow_frame_keeps_active_image_and_focus_in_chromium
+      - name: Verify mobile quick actions by keyboard and touch
+        env:
+          SIMPLEOFFICE_MOBILE_WORKSPACE_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_mobile_workspace_browser.MobileWorkspaceBrowserTests.' + method for method in (
+              'test_mobile_bar_navigates_with_one_tap', 'test_fab_expands_contextual_actions',
+              'test_fab_landscape_native_tab_scrolls_to_actions', 'test_desktop_hides_mobile_workspace')]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 4 or result.skipped:
+              raise SystemExit('Required mobile keyboard/touch acceptance did not pass')
+          PYTHON
       - name: Verify bilingual Reader shelf in Chromium
         env:
           SIMPLEOFFICE_READER_SHELF_BROWSER: '1'
