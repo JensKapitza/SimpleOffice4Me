@@ -176,14 +176,19 @@ def csv_header(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", value)
 
 
+def bank_raw_json(value: Any) -> str:
+    """Use the existing stored raw-data limit consistently in preview and commit."""
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))[:100000]
+
+
 def _csv_explicit_sender(values: dict[str, Any], sender: str) -> bool:
     """Only explicit, unambiguous CSV source columns establish a sender."""
-    raw = values.get("raw")
-    if raw is None:
-        try:
-            raw = json.loads(values.get("raw_json", ""))
-        except (ValueError, TypeError):
-            return False
+    try:
+        raw = values.get("raw")
+        serialized = bank_raw_json(raw) if raw is not None else values.get("raw_json", "")
+        raw = json.loads(serialized)
+    except (ValueError, TypeError, RecursionError):
+        return False
     if not isinstance(raw, dict):
         return False
     claims = [
