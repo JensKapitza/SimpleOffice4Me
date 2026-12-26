@@ -67,4 +67,3 @@ class VcardTextLineEndingTests(unittest.TestCase):
                 self.assertEqual(lines.count("END:VCARD"), 1)
                 self.assertFalse(any(line.startswith("EMAIL:") for line in lines))
                 self.assertEqual(original, self.store.get(self.contact_id, "admin")["fields"]["note"])
-

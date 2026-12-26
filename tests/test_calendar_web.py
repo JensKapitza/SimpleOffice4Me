@@ -187,7 +187,17 @@ class CalendarWebTest(unittest.TestCase):
                             toggle_billable_by_keyboard(page, page.locator("#calendar-actions"))
                             page.locator('[data-calendar-tab="calendar"]').press("Enter")
                             modal_id = "calendar-event-" + event["event_id"]
+                            modal = page.locator("#" + modal_id)
+                            # Bootstrap activates its focus trap when the fade
+                            # finishes, not when the dialog first becomes visible.
+                            modal.evaluate("""el => {
+                                el.removeAttribute('data-test-calendar-modal-shown');
+                                el.addEventListener('shown.bs.modal', () => {
+                                    el.setAttribute('data-test-calendar-modal-shown', '1');
+                                }, {once: true});
+                            }""")
                             page.locator(f'#calendar-event-list [data-bs-target="#{modal_id}"]').press("Enter")
+                            expect(modal).to_have_attribute("data-test-calendar-modal-shown", "1")
                             edit = page.locator("#" + modal_id).get_by_label(label, exact=True)
                             expect(edit).to_have_attribute("id", "edit-contact-" + event["event_id"])
                             expect(edit).to_have_accessible_name(label)
