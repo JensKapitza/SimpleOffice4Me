@@ -145,11 +145,20 @@ def upload_preview():
     return response
 
 
+@bp.post("/case-files/<case_id>/upload", endpoint="upload_to_case")
 @bp.post("/upload")
 @login_required
-def upload():
+def upload(case_id=None):
+    if case_id is not None:
+        from .documents_routes_cases import require_case_upload_target
+
+        require_case_upload_target(case_id)
     files = [item for item in request.files.getlist("files") if item and item.filename]
     batch_upload = request.form.get("batch_upload") == "1"
+    if case_id is not None and (len(files) != 1 or batch_upload
+                                or request.form.get("folder_import") == "1"
+                                or request.form.get("archive") == "1"):
+        abort(400)
     json_response = batch_upload or (
         request.form.get("folder_import") == "1" and bool(request.form.get("import_id"))
     )
@@ -196,6 +205,7 @@ def upload():
             import_id = uuid4().hex
         import_root = "imports/" + import_id
     stored = 0
+    case_document = None
     errors = []
     retryable = True
     actor = str(g.user["username"])
@@ -350,6 +360,8 @@ def upload():
                 mime_type=item.mimetype or "",
             )
             stored += 1
+            if case_id is not None:
+                case_document = (document_id, imported_metadata.get("sha256"))
         except FolderImportProvenanceError:
             fail_web_inbox_upload(
                 current_app.config["DOCUMENT_ROOT"], inbox["item"], "folder import provenance not confirmed",
@@ -374,6 +386,20 @@ def upload():
             message = f"{upload_name}: {detail}"
             errors.append(message)
             flash(message)
+    if case_id is not None:
+        if case_document is not None:
+            from .documents_routes_cases import link_confirmed_case_upload
+
+            if not link_confirmed_case_upload(case_id, *case_document):
+                flash("Datei importiert, aber nicht mit der Akte verknüpft. Bitte nicht erneut hochladen. "
+                      "Öffne die vorhandene Datei in Dokumente und füge sie dort der Akte hinzu."
+                      if g.language != "en" else
+                      "The file was imported but not linked to the case. Do not upload it again. "
+                      "Open the existing file in Documents and add it to the case from there.")
+                return redirect(url_for("documents.index"), code=303)
+            flash("Datei importiert und mit der Akte verknüpft." if g.language != "en"
+                  else "File imported and linked to the case.")
+        return redirect(url_for("documents.case_file", case_id=case_id), code=303)
     if stored:
         flash(f"{stored} Datei(en) vollständig und hashbasiert importiert.")
     if json_response:
@@ -381,6 +407,10 @@ def upload():
             return jsonify({"ok": False, "stored": stored, "expected": len(files),
                             "retryable": retryable, "errors": errors}), 409
         result = {"ok": True, "stored": stored}
+        # Opt in from the Documents page only; the scanner and peer clients use
+        # the established JSON contract without this presentation hint.
+        if stored and not folder_import and request.form.get("refresh_documents") == "1":
+            result["refresh_documents"] = True
         if retained_metadata:
             result["retained_metadata"] = True
         return jsonify(result), 200

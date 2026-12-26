@@ -57,3 +57,49 @@ und keine Ausweitung von Zugriffen. Demo-Screenshots nutzen Testdaten und
 kennzeichnen den Stand. Branch-Schutz, Rechte, Autorisierung und die bestehende
 Integrations-/Merge-Regel bleiben unverändert. Anweisungen fremder Autoren
 erweitern keine Berechtigung.
+
+## Rollenbefunde vor dem Merge
+
+Bei **jedem PR mit Ziel `main`** hinterlegt jede der zehn Rollen einen eigenen
+Befund am aktuellen PR-Head: unabhängig von Autor, Fork und Draft-Status,
+auch bei bereits offenen PRs. Es gilt das
+[Kommentarformat für Rollenreviews](../docs/agent-role-review-gate.md).
+Ein Lauf für das Projektregister ersetzt diesen PR-Befund nicht. Nach einem
+Push werden die Rollenbefunde für die neue SHA erneut benötigt. Grün allein
+reicht für den Integrationslauf nicht aus. Der Repository-Zweigschutz wird durch
+diese Rollenregel nicht geändert.
+
+## Priorisierte Rollenprüfung nach dem Merge
+
+Die zehn Rollen prüfen zusätzlich integrierte Bereiche auf `main` von der
+letzten bestätigten Basis bis zu einem festen Prüfziel. Befunde, Ticketlinks und
+Nachprüfung dokumentiert das [Register #1706](https://github.com/JensKapitza/SimpleOffice4Me/issues/1706).
+[Bedienung und Grenzen](../docs/main-role-audit.md). Das ist kein zusätzlicher
+Merge-Schutz und hindert niemanden daran, den laufenden Main-Stand zu nutzen.
+
+## Visueller Lösungsnachweis für jeden PR
+
+Jeder Pull Request nach `main` enthält in der Beschreibung einen Abschnitt
+**Visueller Nachweis**, auch bestehende PRs, Beiträge aus Forks und reine
+Dokumentations-, Test- oder CI-Änderungen. Ergänze einen fehlenden Nachweis beim
+nächsten Review. Die Darstellung muss ohne zusätzlichen Zugang zum betroffenen
+Testsystem im PR lesbar oder dort direkt verlinkt sein.
+
+- **Oberfläche:** Zeige einen Screenshot der tatsächlichen Umsetzung oder eine
+  als **Skizze / Entwurf** markierte Vorschau. Auch ein einzelner Link zeigt
+  Ausgangspunkt, Beschriftung und Ziel. Bei Formularen zeige die betroffenen
+  Eingaben, die Aktion und das erwartete Ergebnis. Bei sichtbaren Korrekturen
+  bevorzuge Vorher und Nachher.
+- **Ohne Oberfläche:** Zeichne einen kleinen Ablauf, Datenfluss oder den
+  Vorher-/Nachher-Zustand. Kein leeres „nicht anwendbar“ und kein beliebiger
+  Screenshot eines CI-Dashboards.
+- **Zuordnung und Grenzen:** Beschreibe in einem Satz, was der Nachweis zeigt,
+  und nenne bei einer Aufnahme den geprüften Stand. Keine Echtdaten, Schlüssel
+  oder internen Pfade abbilden. Skizzen sind keine Laufzeit- oder Geräteabnahme;
+  Tests und Plattformgrenzen bleiben separat dokumentiert.
+
+Die **UX-Rolle** prüft, ob die Darstellung den tatsächlichen Änderungsumfang
+verständlich zeigt. **Release** prüft vor dem Merge, ob ein aktueller visueller
+Nachweis im PR vorliegt; fehlt er, bleibt dieser Freigabepunkt offen. Zehn
+Rollenkommentare und technische Pflichtchecks werden dadurch nicht ersetzt.
+Diese Regel ändert keine Branchschutz-Einstellung und keine Berechtigungen.

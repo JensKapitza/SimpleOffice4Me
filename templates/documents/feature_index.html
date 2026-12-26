@@ -1,0 +1,46 @@
+{% extends "layout.html" %}
+{% block title %}{{ 'All features' if english else 'Alle Funktionen' }} · SimpleOffice4Me{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main class="container-xl py-3" id="main-content">
+  <h1 class="h3">{{ 'All features' if english else 'Alle Funktionen' }}</h1>
+  <p class="text-secondary">{{ 'Each link opens the feature directly. Your existing access rights still apply.' if english else 'Jeder Link öffnet die Funktion direkt. Deine bestehenden Zugriffsrechte gelten weiter.' }}</p>
+  <details class="border rounded p-3 mb-3 bg-body-tertiary" id="feature-keyboard-help">
+    <summary class="fw-semibold">{{ 'Keyboard shortcuts' if english else 'Tastenkürzel' }}</summary>
+    <dl class="row gy-2 mb-0 mt-2">
+      <dt class="col-sm-4"><kbd>Tab</kbd> / <kbd>{{ 'Shift' if english else 'Umschalt' }}</kbd> + <kbd>Tab</kbd></dt>
+      <dd class="col-sm-8 mb-0">{{ 'Move to the next or previous control.' if english else 'Zur nächsten oder vorherigen Schaltfläche oder zum nächsten Link.' }}</dd>
+      <dt class="col-sm-4"><kbd>Enter</kbd></dt>
+      <dd class="col-sm-8 mb-0">{{ 'Activate the focused link or button.' if english else 'Den fokussierten Link oder Knopf auslösen.' }}</dd>
+      {% if g.user and v3_search_enabled and not kids_mode|default(false) %}
+      <dt class="col-sm-4"><kbd>{{ 'Ctrl' if english else 'Strg' }}</kbd> / <kbd>⌘</kbd> + <kbd>K</kbd></dt>
+      <dd class="col-sm-8 mb-0" data-feature-search-shortcut>{{ 'Open global search outside input fields.' if english else 'Außerhalb von Eingabefeldern die globale Suche öffnen.' }}</dd>
+      {% endif %}
+    </dl>
+  </details>
+  <aside id="feature-keyboard-alt-hint" class="position-fixed bottom-0 end-0 m-3 border rounded bg-body shadow p-3 z-3 pe-none"
+         aria-hidden="true" style="max-width:min(32rem,calc(100vw - 2rem))" hidden>
+    <p class="fw-semibold mb-0">{{ 'Keyboard shortcuts' if english else 'Tastenkürzel' }}</p>
+  </aside>
+  <script defer src="{{ url_for('static', filename='js/feature_keyboard_hint.js') }}"></script>
+  <div class="row g-3">
+    {% for heading, links in sections %}
+    <section class="col-12 col-md-6 col-xl-4" aria-labelledby="feature-group-{{ loop.index }}">
+      <div class="card h-100">
+        <h2 class="h5 card-header" id="feature-group-{{ loop.index }}">{{ heading }}</h2>
+        <ul class="list-group list-group-flush">
+          {% for label, href, withheld in links %}
+          <li class="list-group-item">
+            {% if href %}<a href="{{ href }}">{{ label }}</a>
+            {% elif withheld %}<span>{{ label }}</span> <span class="badge text-bg-secondary">{{ 'Not linked here' if english else 'Hier nicht verlinkt' }}</span>
+            {% else %}<span>{{ label }}</span> <span class="badge text-bg-secondary"><span aria-hidden="true">✕</span> {{ 'No access' if english else 'Kein Zugriff' }}</span>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+</main>
+{% endblock %}

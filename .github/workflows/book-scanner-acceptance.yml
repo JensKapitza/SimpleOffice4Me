@@ -20,6 +20,10 @@ on:
       - 'app/s3_overlay/**'
       - 'app/library/book_scan*.py'
       - 'app/library/store.py'
+      - 'app/library/routes.py'
+      - 'app/library/scan_routes.py'
+      - 'app/library/scan_resolution.py'
+      - 'app/library/scan_sessions.py'
       - 'app/capture_inbox_store.py'
       - 'app/capture_intake_state.py'
       - 'app/inventory*.py'
@@ -33,12 +37,15 @@ on:
       - 'app/federation*.py'
       - 'app/lan_proxy*.py'
       - 'app/v2/**'
+      - 'templates/documents/images.html'
       - 'templates/library/**'
       - 'templates/inventory/**'
       - 'templates/layout.html'
       - 'templates/admin/**'
       - 'static/js/library_book_scanner.js'
+      - 'static/js/library_scan_session.js'
       - 'static/js/inventory_intake.js'
+      - 'static/js/inventory_intake_filter.js'
       - 'static/js/inventory_intake_native_scan.js'
       - 'static/js/inventory.js'
       - 'static/js/inventory_nfc.js'
@@ -47,6 +54,15 @@ on:
       - 'tests/test_inventory.py'
       - 'static/js/i18n.js'
       - 'tests/*book_scan*'
+      - 'tests/library_scan_pending.test.cjs'
+      - 'tests/library_location_choice.test.cjs'
+      - 'tests/library_safe_dom_i18n.test.cjs'
+      - 'static/js/library_safe_dom.js'
+      - 'static/js/library-location-choice.js'
+      - 'tests/test_library_scan_recovery_http.py'
+      - 'tests/test_library_scan_session_http.py'
+      - 'tests/test_inventory_library_capture_http.py'
+      - 'tests/test_library_scan_recovery_browser.py'
       - 'tests/*inventory_intake*'
       - 'tests/fixtures/inventory_intake_native_dom.cjs'
       - 'tests/i18n_literal.test.cjs'
@@ -106,13 +122,16 @@ jobs:
         run: |
           set -euo pipefail
           python -m unittest tests.test_library_book_scan tests.test_library_book_scan_shares \
+            tests.test_library_scan_recovery_http \
+            tests.test_library_scan_session_http \
+            tests.test_inventory_library_capture_http.InventoryLibraryCaptureHttpContracts.test_capture_return_link_is_read_only_and_preserves_session \
             tests.test_v2_authorization tests.test_federation_catalog_http tests.test_template_accessibility \
             tests.test_inventory_mixed_intake tests.test_inventory_catalog tests.test_inventory_intake_matches \
             tests.test_inventory_intake_native_contract tests.test_inventory tests.test_s3_overlay_coverage \
             tests.test_s3_overlay.S3OverlayTests.test_book_scan_leases_stay_local_and_are_not_s3_objects
-          node --test tests/library_book_scanner.test.cjs tests/inventory_intake_js.test.cjs \
+          node --test tests/library_book_scanner.test.cjs tests/library_scan_pending.test.cjs tests/library_location_choice.test.cjs tests/library_safe_dom_i18n.test.cjs tests/inventory_intake_js.test.cjs \
             tests/inventory_intake_native_scan.test.cjs tests/inventory_nfc.test.cjs tests/i18n_literal.test.cjs \
-            tests/capture_inbox_preview_url.test.cjs
+            tests/capture_inbox_preview_url.test.cjs tests/inventory_intake_filter.test.cjs
       - name: Verify chosen and unselected peers through normal HTTPS forms
         shell: bash
         timeout-minutes: 8
@@ -165,7 +184,7 @@ jobs:
       - name: Scan synthetic barcodes and share a reviewed PDF without reselecting it
         env:
           SIMPLEOFFICE_INTAKE_BROWSER_REQUIRED: '1'
-        run: python -m unittest -v tests.test_inventory_intake_browser tests.test_library_book_scanner_browser tests.test_inventory_nfc_browser
+        run: python -m unittest -v tests.test_inventory_intake_browser tests.test_library_book_scanner_browser tests.test_inventory_nfc_browser tests.test_library_scan_recovery_browser
       - name: Check the native scanner form in the sandboxed system Chrome
         shell: bash
         env:

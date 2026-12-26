@@ -380,6 +380,8 @@ replication_store.init_app(app)
 
 from . import documents
 app.register_blueprint(documents.bp)
+from . import feature_index
+app.register_blueprint(feature_index.bp)
 from .google_calendar_worker import google_calendar_worker_command
 app.cli.add_command(google_calendar_worker_command)
 
@@ -562,6 +564,7 @@ from .s3_overlay import bp as s3_overlay_bp
 app.register_blueprint(s3_overlay_bp)
 
 from .settings_store import SettingsStore, translate, ui_literal_translations
+from .interface_language import account_language, language_options, supported_language
 
 # Persisted admin settings override the legacy environment default on startup.
 app.config["WEBDAV_QUOTA_BYTES"] = (
@@ -604,6 +607,33 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.source_profiles_view":
+        if request.mimetype != "application/x-www-form-urlencoded":
+            abort(415)
+        if request.content_length is None or request.content_length > 4096:
+            abort(413)
+        prior = request.max_content_length
+        request.max_content_length = min(prior, 4096) if prior is not None else 4096
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.amazon_purchase_preview":
+        from .finance_amazon_preview import limit_amazon_preview_request
+
+        limit_amazon_preview_request()
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_sample":
+        from .finance_scan_sample import limit_scan_sample_request
+
+        limit_scan_sample_request()
+    if request.method == "POST" and request.endpoint in {
+        "contact_audit.euer.finance.statement_scan_profile", "contact_audit.euer.finance.statement_scan_archived",
+    }:
+        limit = 4096 if request.endpoint.endswith(".statement_scan_archived") else 128 * 1024
+        existing = request.max_content_length
+        request.max_content_length = min(existing, limit) if existing is not None else limit
+    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.statement_scan_batch":
+        limit = 8192
+        if request.headers.get("Transfer-Encoding") or (request.content_length or 0) > limit:
+            abort(413)
+        existing = request.max_content_length
+        request.max_content_length = min(existing, limit) if existing is not None else limit
     if request.method == "POST" and request.endpoint in {
         "datalogger.android_motion", "datalogger.create_android_motion_channel",
     }:
@@ -774,8 +804,8 @@ def unhandled_application_error(error):
 @app.before_request
 def load_interface_preferences():
     settings = SettingsStore(app.config["DOCUMENT_ROOT"]).settings()
-    language = session.get("simpleoffice_language") or settings["interface"]["default_language"]
-    g.language = language if language in ("de", "en") else settings["interface"]["default_language"]
+    g.language = (account_language(getattr(g, "user", None)) or supported_language(session.get("simpleoffice_language"))
+                  or supported_language(settings["interface"]["default_language"]) or "en")
     user_theme = str(g.user["theme"] or "system") if getattr(g, "user", None) is not None else "system"
     g.theme_preference = user_theme if user_theme in {"light", "dark", "system"} else "system"
     g.app_settings = settings
@@ -786,6 +816,7 @@ def template_preferences():
     language = getattr(g, "language", "en")
     return {
         "tr": lambda key: translate(language, key),
+        "interface_languages": language_options(language),
         "ui_literal_translations": ui_literal_translations(language),
         "csrf_token": csrf_token,
     }
@@ -869,7 +900,14 @@ def add_header(response):
         request.endpoint == "documents.access_navigation_proof"
         and getattr(g, "hand_nav_camera_ready", False) is True
     )
-    camera_policy = "camera=(self)" if request.endpoint in CAMERA_SCANNER_ENDPOINTS or hand_nav_camera else "camera=()"
+    finance_scan_camera = (
+        request.endpoint == "contact_audit.euer.finance.statement_scan_sample"
+        and response.status_code == 200 and getattr(g, "finance_scan_camera_ready", False) is True
+    )
+    camera_policy = (
+        "camera=(self)" if request.endpoint in CAMERA_SCANNER_ENDPOINTS or hand_nav_camera or finance_scan_camera
+        else "camera=()"
+    )
     display_policy = "display-capture=(self)" if request.blueprint == "screen" else "display-capture=()"
     syllable_mic = request.endpoint == "kids_learning.syllables" and response.status_code == 200
     microphone_policy = "microphone=(self)" if syllable_mic or request.endpoint in {

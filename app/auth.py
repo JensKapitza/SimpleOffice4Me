@@ -103,9 +103,11 @@ def _google_config() -> dict[str, str] | None:
 
 
 def _login_user(user) -> None:
-    language = session.get("simpleoffice_language")
+    from .interface_language import login_language
+
+    language = login_language(user, session)
     session.clear()
-    if language in ("de", "en"):
+    if language:
         session["simpleoffice_language"] = language
     session['user_id'] = user['id']
     session['auth_version'] = user['auth_version']
@@ -187,21 +189,32 @@ def register():
 
 def _session_language() -> str:
     """Interface language for anonymous and logged-in sessions (validated)."""
-    language = str(session.get("simpleoffice_language", "en") or "en").strip().lower()
-    return language if language in ("de", "en") else "en"
+    from .interface_language import supported_language
+
+    return supported_language(getattr(g, "language", None)) or supported_language(session.get("simpleoffice_language")) or "en"
+
+
+def _login_view():
+    view = request.args.get("view")
+    return view if view in ("clock", "project-clock") else None
 
 
 @bp.post('/language')
 def set_session_language():
     """Public session-language switch for the login page (no login needed)."""
-    language = str(request.form.get("language", "en") or "en").strip().lower()
-    if language in ("de", "en"):
+    from .interface_language import save_account_language, supported_language
+
+    language = supported_language(request.form.get("language"))
+    if language:
+        save_account_language(getattr(g, "user", None), language)
+        session.pop("simpleoffice_language_logout_hint", None)
         session["simpleoffice_language"] = language
-    return redirect(url_for('auth.login'))
+    return redirect(url_for('auth.login', view=_login_view()))
 
 
 @bp.route('/login', methods=('GET', 'POST'))
 def login():
+    login_view = _login_view()
     if request.method == 'POST':
         username = request.form.get('username', '').strip()
         password = request.form.get('password', '')
@@ -213,7 +226,7 @@ def login():
             audit("login", "session", outcome="throttled")
             flash(translate(_session_language(), "auth.error.throttled"))
             return render_template(
-                'auth/login.html', google_enabled=_google_config() is not None,
+                'auth/login.html', google_enabled=_google_config() is not None, login_view=login_view,
                 registration_enabled=_registration_enabled(),
                 login_qr_targets=login_qr_targets(),
                 bootstrap_registration=get_db().execute("SELECT COUNT(*) FROM user").fetchone()[0] == 0,
@@ -240,8 +253,10 @@ def login():
             clear_login_failures(db, username, client_ip)
             _login_user(user)
             audit("login", "session", outcome="success", actor=user)
-            if request.args.get("view") == "clock":
+            if login_view == "clock":
                 return redirect(url_for("personnel.index", pwa="clock"))
+            if login_view == "project-clock":
+                return redirect(url_for("documents.personal_project_clock"))
             return redirect(url_for('home'))
 
         record_login_failure(db, username, client_ip)
@@ -249,7 +264,7 @@ def login():
         flash(error)
 
     return render_template(
-        'auth/login.html', google_enabled=_google_config() is not None,
+        'auth/login.html', google_enabled=_google_config() is not None, login_view=login_view,
         registration_enabled=_registration_enabled(),
         login_qr_targets=login_qr_targets(),
         bootstrap_registration=get_db().execute("SELECT COUNT(*) FROM user").fetchone()[0] == 0,
@@ -408,11 +423,8 @@ def feature_permission_context():
     }
 
 
-@bp.before_app_request
-def enforce_feature_permission():
-    if g.get("user") is None:
-        return None
-    endpoint = request.endpoint or ""
+def feature_for_endpoint(endpoint: str) -> str | None:
+    """Return the existing server-side feature gate for a route."""
     blueprint = endpoint.split(".", 1)[0]
     feature = FEATURE_BLUEPRINTS.get(blueprint)
     if blueprint == "documents":
@@ -427,6 +439,14 @@ def enforce_feature_permission():
             feature = "sync"
         elif leaf.startswith(("webdav", "dav_")):
             feature = "webdav"
+    return feature
+
+
+@bp.before_app_request
+def enforce_feature_permission():
+    if g.get("user") is None:
+        return None
+    feature = feature_for_endpoint(request.endpoint or "")
     if feature and not has_feature(g.user, feature):
         abort(403, description="Diese Funktion wurde für Ihr Konto gesperrt.")
     return None
@@ -436,7 +456,12 @@ def enforce_feature_permission():
 def logout():
     if request.method == 'GET' and not current_app.testing:
         abort(405)
+    from .interface_language import account_language, supported_language
+    language = account_language(getattr(g, "user", None)) or supported_language(session.get("simpleoffice_language"))
     session.clear()
+    if language:
+        session["simpleoffice_language"] = language
+        session["simpleoffice_language_logout_hint"] = True
     return redirect(url_for('home'))
 
 
@@ -444,6 +469,8 @@ def login_required(view):
     @functools.wraps(view)
     def wrapped_view(**kwargs):
         if g.user is None:
+            if request.method == "GET" and request.endpoint == "documents.personal_project_clock":
+                return redirect(url_for("auth.login", view="project-clock"))
             if request.endpoint == "personnel.index" and request.args.get("pwa") == "clock":
                 return redirect(url_for("auth.login", view="clock"))
             return redirect(url_for('auth.login'))

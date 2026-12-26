@@ -15,13 +15,16 @@ from . import documents_routes_smart_folders as _routes_10
 from . import documents_routes_recovery as _routes_11
 from . import documents_routes_migrations as _routes_12
 from . import documents_routes_transfer  # noqa: F401  -- registers document transfer routes
+from . import documents_routes_iso_boot  # noqa: F401  -- private ISO boot preview
 from . import documents_routes_simpleoffice_file  # noqa: F401  -- native archive export and offline tools
 from . import documents_routes_phasegrid  # noqa: F401  -- independent lossless archive
 from . import documents_routes_bulk  # noqa: F401  -- registers bulk document routes
 from . import documents_routes_quicksearch  # noqa: F401  -- registers quick-search workspace routes
 from . import documents_routes_desktop  # noqa: F401  -- registers desktop integration routes
 from . import documents_routes_calendar_followups  # noqa: F401  -- registers calendar follow-up routes
+from . import documents_routes_personal_project_clock  # noqa: F401  -- registers setup choice and private timer
 from . import documents_routes_ssh  # noqa: F401  -- registers SSH source routes
+from . import documents_routes_cases  # noqa: F401  -- private document cases and tag views
 
 _route_modules = (
     _routes_1, _routes_2, _routes_3, _routes_4, _routes_5, _routes_6,

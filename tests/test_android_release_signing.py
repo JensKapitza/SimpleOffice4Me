@@ -11,6 +11,7 @@ no real release credentials are used.
 
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import textwrap
@@ -128,7 +129,6 @@ class AndroidReleaseSigningTest(unittest.TestCase):
         self.assertLess(create_step.index(store_mask), create_step.index("GITHUB_OUTPUT"))
         self.assertLess(create_step.index(key_mask), create_step.index("GITHUB_OUTPUT"))
 
-
     @unittest.skipUnless(shutil.which("bash") and shutil.which("keytool"), "requires bash and keytool")
     def test_ephemeral_signing_accepts_password_with_java_option_prefix(self) -> None:
         create_step = WORKFLOW.split(
@@ -144,8 +144,25 @@ class AndroidReleaseSigningTest(unittest.TestCase):
                 capture_output=True, timeout=30, check=False,
             )
             self.assertEqual(0, result.returncode, "ephemeral key creation failed")
-            self.assertTrue(Path(work, "android-release-smoke", "release-smoke.jks").is_file())
-            self.assertIn("key_alias=release-smoke", output.read_text(encoding="utf-8"))
+            keystore = Path(work, "android-release-smoke", "release-smoke.jks")
+            self.assertTrue(keystore.is_file())
+            if os.name == "posix":
+                self.assertEqual(0o600, stat.S_IMODE(keystore.stat().st_mode))
+            values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+            self.assertEqual("release-smoke", values["key_alias"])
+            self.assertEqual("-JSimpleOfficeTestValue", values["store_password"])
+            self.assertEqual("-JSimpleOfficeTestValue", values["key_password"])
+            # Prove the private key is usable, not just that a file appeared.
+            csr = Path(work, "request.csr")
+            verified = subprocess.run(
+                ["keytool", "-certreq", "-alias", "release-smoke", "-keystore", str(keystore),
+                 "-storepass:env", "store_password", "-keypass:env", "key_password", "-file", str(csr)],
+                env={**os.environ, "store_password": values["store_password"],
+                     "key_password": values["key_password"]},
+                capture_output=True, timeout=30, check=False,
+            )
+            self.assertEqual(0, verified.returncode, "disposable private key could not create CSR")
+            self.assertIn("CERTIFICATE REQUEST", csr.read_text(encoding="ascii"))
 
     def test_pr_ci_verifies_both_release_schemes_below_minimum_sdk(self) -> None:
         verify_step = WORKFLOW.split(
@@ -258,6 +275,39 @@ class AndroidReleaseSigningTest(unittest.TestCase):
             "verify --verbose --print-certs --min-sdk-version 23",
             verify_step,
         )
+
+    def test_provisioning_precedes_keystore_and_validation_follows_cleanup(self) -> None:
+        steps = [line.strip().removeprefix("- name: ") for line in RELEASE_WORKFLOW.splitlines()
+                 if line.strip().startswith("- name: ")]
+        restore = steps.index("Restore release keystore from secrets")
+        self.assertLess(steps.index("Install pinned Android OCR native build tools"), restore)
+        self.assertEqual(["Restore release keystore from secrets", "Build signed release APK",
+                          "Scrub release keystore from the runner"], steps[restore:restore + 3])
+        self.assertLess(restore + 2, steps.index("Verify release signature, fingerprint and ABI"))
+
+    def test_debug_tests_run_without_release_signing_material(self) -> None:
+        name = "- name: Run debug unit tests before signing"
+        restore = "- name: Restore release keystore from secrets"
+        self.assertIn(name, RELEASE_WORKFLOW)
+        self.assertLess(RELEASE_WORKFLOW.index(name), RELEASE_WORKFLOW.index(restore))
+        debug_step = RELEASE_WORKFLOW.split(name, 1)[1].split("- name:", 1)[0]
+        self.assertIn("working-directory: android/apk", debug_step)
+        self.assertIn("run: gradle --no-daemon testDebugUnitTest\n", debug_step)
+        self.assertNotIn("continue-on-error:", debug_step)
+        self.assertNotIn("if:", debug_step)
+        self.assertNotIn("secrets.", debug_step)
+        for key in ENV_KEYS + ("ANDROID_RELEASE_KEYSTORE_BASE64",):
+            self.assertNotIn(key, debug_step)
+        build_step = RELEASE_WORKFLOW.split("- name: Build signed release APK", 1)[1].split("- name:", 1)[0]
+        self.assertIn("run: gradle --no-daemon --no-build-cache --no-configuration-cache assembleRelease\n", build_step)
+        self.assertNotIn("testDebugUnitTest", build_step)
+
+    def test_signed_build_does_not_share_gradle_cache_state(self) -> None:
+        setup_step = RELEASE_WORKFLOW.split("gradle/actions/setup-gradle@", 1)[1].split(
+            "\n      - ", 1,
+        )[0]
+        self.assertIn("cache-disabled: true", setup_step)
+        self.assertNotIn("cache-encryption-key:", setup_step)
 
     def test_project_release_collects_signed_android_artifact(self) -> None:
         self.assertIn("android-apk-release.yml", PROJECT_RELEASE_WORKFLOW)
