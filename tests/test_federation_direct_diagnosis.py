@@ -117,4 +117,3 @@ class FederationDirectDiagnosisTests(FederationAdminUiFixture, unittest.TestCase
                 server.shutdown()
                 thread.join(timeout=5)
         self.assertIsNone(FederationStore(self.root).get_peer("not-created"))
-
