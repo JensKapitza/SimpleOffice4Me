@@ -302,6 +302,55 @@ class PhaseGridDocumentsTests(unittest.TestCase):
         legacy = self.client.get("/documents/simpleoffice-file/download/offline-decoder.html")
         self.assertEqual(200, legacy.status_code)
 
+    def test_unified_comparison_ranks_by_bytes_and_labels_relative_sizes(self):
+        from bs4 import BeautifulSoup
+
+        url = self.address("sensor.bin", b"fixture" * 50) + "/archive/compare"
+        with patch("app.documents_routes_phasegrid._rivals", return_value=[]):
+            reply = self.client.get(url)
+        self.assertEqual(200, reply.status_code)
+        baseline = BeautifulSoup(reply.data, "html.parser")
+        final_size = int(baseline.select_one("#phase-archive-size").get_text(strip=True).split()[0])
+        self.assertGreater(final_size, 2)
+        ignored = [("TAR", final_size + 10, 0.1), ("ZIP Store", final_size - 2, 0.1),
+                   ("7-Zip", None, None)]
+        for language, small, large, unit, smaller, larger, equal, unmeasured in (
+            ("en", "Smallest measured competitor", "Largest measured competitor",
+             "bytes relative to final archive", "smaller", "larger", "same size", "Not measured"),
+            ("de", "Kleinster gemessener Konkurrent", "Größter gemessener Konkurrent",
+             "Byte gegenüber Abschlussarchiv", "kleiner", "größer", "gleich groß", "Nicht gemessen"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as session:
+                    session["simpleoffice_language"] = language
+                for rivals, expected in (
+                    ([("ZIP Deflate · 1", final_size + 1, 1.0), ("ZIP Bzip2 · 9", final_size - 1, 4.0)] + ignored,
+                     (("ZIP Bzip2 · 9", "4.00 ms", "-1", smaller),
+                      ("ZIP Deflate · 1", "1.00 ms", "+1", larger))),
+                    ([("ZIP Deflate · 1", final_size, 1.0), ("ZIP Bzip2 · 9", final_size, 4.0)] + ignored,
+                     (("ZIP Bzip2 · 9", "4.00 ms", "0", equal),
+                      ("ZIP Deflate · 1", "1.00 ms", "0", equal))),
+                    (ignored, (None, None)),
+                ):
+                    with patch("app.documents_routes_phasegrid._rivals", return_value=rivals.copy()):
+                        reply = self.client.get(url)
+                    self.assertEqual(200, reply.status_code)
+                    page = BeautifulSoup(reply.data, "html.parser")
+                    self.assertEqual(final_size, int(page.select_one("#phase-archive-size").get_text(strip=True).split()[0]))
+                    for label, item in zip((small, large), expected):
+                        term = page.find("dt", string=label)
+                        self.assertIsNotNone(term)
+                        row = term.find_next_sibling("dd")
+                        if item is None:
+                            self.assertEqual(unmeasured, row.get_text(strip=True))
+                            self.assertIsNone(row.select_one("[data-phase-size-delta]"))
+                            continue
+                        competitor, duration, delta, direction = item
+                        self.assertIn(competitor, row.get_text(" ", strip=True))
+                        self.assertIn(duration, row.get_text(" ", strip=True))
+                        self.assertEqual(f"{delta} {unit} · {direction}",
+                                         row.select_one("[data-phase-size-delta]").get_text(strip=True))
+
     def test_quick_comparison_lists_only_measured_presets_in_both_languages(self):
         url = self.address("sensor.bin", b"fixture" * 50) + "/compare"
         rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 25, 1.0)]
@@ -614,6 +663,77 @@ class PhaseGridDocumentsTests(unittest.TestCase):
                 )
                 expect(links).to_have_count(0)
                 self.assertEqual([], network)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
+    def test_measured_size_comparison_is_readable_and_download_reachable_by_keyboard(self):
+        from threading import Thread
+
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+        from app import app
+
+        url = self.address("synthetic-comparison.bin", b"fixture" * 50) + "/archive/compare"
+        rivals = [("ZIP Bzip2 · 9", 10, 4.0), ("ZIP Deflate · 1", 999999999, 1.0),
+                  ("TAR", 1000000000, 0.1), ("7-Zip", None, None)]
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with patch("app.documents_routes_phasegrid._rivals", return_value=rivals), \
+                make_server("127.0.0.1", 0, app, threaded=True) as server, sync_playwright() as pw:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with pw.chromium.launch() as browser:
+                    for language, small, large, unit, original_label, measured_label in (
+                        ("de", "Kleinster gemessener Konkurrent", "Größter gemessener Konkurrent",
+                         "Byte gegenüber Abschlussarchiv", "Original herunterladen", "Gemessenes PhaseGrid-Archiv herunterladen"),
+                        ("en", "Smallest measured competitor", "Largest measured competitor",
+                         "bytes relative to final archive", "Download original", "Download measured PhaseGrid archive"),
+                    ):
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name)
+                        for width in (390, 1280):
+                            with self.subTest(width=width, language=language), browser.new_context(
+                                viewport={"width": width, "height": 850}, accept_downloads=True,
+                                service_workers="block",
+                            ) as context:
+                                context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                context.route("**/*", lambda route: route.continue_()
+                                              if route.request.url.startswith(origin + "/") else route.abort())
+                                page = context.new_page()
+                                self.assertEqual(200, page.goto(origin + url).status)
+                                expect(page.locator("html")).to_have_attribute("lang", language)
+                                main = page.locator("#main-content")
+                                size = int(main.locator("#phase-archive-size").inner_text().split()[0])
+                                for label, amount in ((small, 10), (large, 999999999)):
+                                    term = main.get_by_text(label, exact=True)
+                                    expect(term).to_be_visible()
+                                    delta = term.locator("xpath=following-sibling::dd[1]").locator("[data-phase-size-delta]")
+                                    difference = amount - size
+                                    direction = (("smaller" if language == "en" else "kleiner") if difference < 0
+                                                 else ("larger" if language == "en" else "größer") if difference > 0
+                                                 else ("same size" if language == "en" else "gleich groß"))
+                                    signed = f"{difference:+d}" if difference else "0"
+                                    expect(delta).to_have_text(f"{signed} {unit} · {direction}")
+                                    self.assertTrue(delta.evaluate(
+                                        "node => node.getBoundingClientRect().right <= document.documentElement.clientWidth"
+                                    ))
+                                original = main.get_by_role("link", name=original_label, exact=True)
+                                button = main.get_by_role("button", name=measured_label, exact=True)
+                                archive_sha256 = main.locator('input[name="archive_sha256"]').input_value()
+                                original.focus()
+                                original.press("Tab")
+                                expect(button).to_be_focused()
+                                with page.expect_download() as downloaded:
+                                    button.press("Enter")
+                                name = downloaded.value.suggested_filename
+                                self.assertTrue(name.endswith(".phasegrid"), name)
+                                payload = Path(downloaded.value.path()).read_bytes()
+                                self.assertEqual(size, len(payload))
+                                self.assertEqual(archive_sha256, hashlib.sha256(payload).hexdigest())
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_PHASEGRID_BROWSER") == "1", "requires Chromium")
     def test_large_measured_archive_downloads_in_browser_and_reopens_offline(self):
