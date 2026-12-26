@@ -3,7 +3,9 @@ import sqlite3
 import unittest
 
 from app.finance_duplicates import find_bank_duplicate
-from app.finance_schema import SCHEMA, bank_raw_json, incoming_duplicate_sender, known_sender_iban
+from app.finance_schema import (
+    SCHEMA, bank_raw_json, confirmed_csv_counterparty_iban, incoming_duplicate_sender, known_sender_iban,
+)
 
 
 class FinanceSenderIdentityTests(unittest.TestCase):
@@ -71,3 +73,24 @@ class FinanceSenderIdentityTests(unittest.TestCase):
             with self.subTest(expected=expected, keys=tuple(raw)):
                 self.assertEqual(expected, incoming_duplicate_sender({**values, "raw": raw}))
                 self.assertEqual(expected, incoming_duplicate_sender({**values, "raw_json": bank_raw_json(raw)}))
+
+    def test_confirmed_csv_counterparty_requires_direction_and_consistent_raw_fields(self):
+        iban = "DE89370400440532013000"
+        for amount, raw, expected in (
+            (1000, {"IBAN": iban}, ""),
+            (-1000, {"IBAN": iban}, ""),
+            (1000, {"Auftraggeber-IBAN": iban}, iban),
+            (-1000, {"Empfänger-IBAN": iban}, iban),
+            (1000, {"Empfänger-IBAN": iban}, ""),
+            (-1000, {"Auftraggeber-IBAN": iban}, ""),
+            (1000, {"Gegenkonto-IBAN": iban}, iban),
+            (-1000, {"Gegenkonto-IBAN": iban}, iban),
+            (1000, {"Auftraggeber-IBAN": iban, "Gegenkonto-IBAN": "DE12500105170648489890"}, ""),
+            (1000, {"Auftraggeber-IBAN": iban, "Z": "a" * 100000}, ""),
+        ):
+            with self.subTest(amount=amount, keys=tuple(raw)):
+                values = {"amount_cents": amount, "counterparty_iban": iban}
+                self.assertEqual(expected, confirmed_csv_counterparty_iban({**values, "raw": raw}))
+                self.assertEqual(expected, confirmed_csv_counterparty_iban({
+                    **values, "raw_json": bank_raw_json(raw),
+                }))

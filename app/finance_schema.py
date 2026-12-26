@@ -168,6 +168,7 @@ def known_sender_iban(value: Any) -> str:
 
 CSV_SENDER_IBAN_HEADERS = ("auftraggeberiban", "zahlungspflichtigeriban", "absenderiban", "payeriban")
 CSV_COUNTERPARTY_IBAN_HEADERS = ("gegenkontoiban", "counterpartyiban")
+CSV_RECIPIENT_IBAN_HEADERS = ("empfaengeriban", "beguenstigteriban", "payeeiban")
 
 
 def csv_header(value: str) -> str:
@@ -181,24 +182,33 @@ def bank_raw_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))[:100000]
 
 
-def _csv_explicit_sender(values: dict[str, Any], sender: str) -> bool:
-    """Only explicit, unambiguous CSV source columns establish a sender."""
+def confirmed_csv_counterparty_iban(values: dict[str, Any]) -> str:
+    """Return a valid direction-specific IBAN only with consistent CSV evidence.
+
+    The stored IBAN may be a generic raw value kept for legacy compatibility.
+    Never promote it to a match signal without evidence in the original fields.
+    """
+    iban = known_sender_iban(values.get("counterparty_iban"))
+    amount = int(values.get("amount_cents", 0))
+    if not iban or not amount:
+        return ""
+    headers = (CSV_SENDER_IBAN_HEADERS if amount > 0 else CSV_RECIPIENT_IBAN_HEADERS)
     try:
         raw = values.get("raw")
         serialized = bank_raw_json(raw) if raw is not None else values.get("raw_json", "")
         raw = json.loads(serialized)
     except (ValueError, TypeError, RecursionError):
-        return False
+        return ""
     if not isinstance(raw, dict):
-        return False
+        return ""
     claims = [
         known_sender_iban(value)
         for key, value in raw.items()
         if isinstance(key, str)
-        and csv_header(key) in CSV_SENDER_IBAN_HEADERS + CSV_COUNTERPARTY_IBAN_HEADERS
+        and csv_header(key) in headers + CSV_COUNTERPARTY_IBAN_HEADERS
         and str(value or "").strip()
     ]
-    return bool(claims) and all(claim == sender for claim in claims)
+    return iban if claims and all(claim == iban for claim in claims) else ""
 
 
 def incoming_duplicate_sender(values: dict[str, Any]) -> str:
@@ -210,8 +220,8 @@ def incoming_duplicate_sender(values: dict[str, Any]) -> str:
     if int(values.get("amount_cents", 0)) <= 0:
         return ""
     sender = known_sender_iban(values.get("counterparty_iban"))
-    if sender and values.get("source_type") == "csv" and not _csv_explicit_sender(values, sender):
-        return ""
+    if sender and values.get("source_type") == "csv":
+        return confirmed_csv_counterparty_iban(values)
     return sender
 
 

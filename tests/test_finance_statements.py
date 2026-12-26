@@ -266,6 +266,24 @@ class FinanceStatementTests(unittest.TestCase):
         rows = parse_statement_bytes(raw, "legacy.csv")[0].transactions
         self.assertEqual([sender, ""], [row["counterparty_iban"] for row in rows])
 
+    def test_csv_preview_marks_unverified_counterparty_without_rewriting_source(self):
+        iban = "DE12500105170648489890"
+        for amount, header, expected in (
+            ("10,00", "IBAN", True),
+            ("-10,00", "IBAN", True),
+            ("10,00", "Auftraggeber-IBAN", False),
+            ("-10,00", "Empfänger-IBAN", False),
+        ):
+            with self.subTest(amount=amount, header=header):
+                raw = (f"Buchungstag;Betrag;{header}\n2026-09-01;{amount};{iban}\n").encode()
+                preview = self.importer.preview(raw, "fixture.csv", "jens",
+                                                 account_id=self.account["account_id"])
+                row = preview["statements"][0]["transactions"][0]
+                self.assertEqual(expected, row["counterparty_iban_unverified"])
+                self.assertEqual(iban, row["raw"][header])
+                self.assertEqual(iban, row["counterparty_iban"])
+        self.assertEqual([], self.store.bank_transactions(self.account["account_id"], "jens"))
+
     def test_csv_sender_provenance_warns_in_both_import_orders(self):
         own = "DE89370400440532013000"
         sender = "DE12500105170648489890"

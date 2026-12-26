@@ -23,8 +23,9 @@ from typing import Any, Iterable
 from defusedxml import ElementTree as ET
 
 from .finance_schema import (
-    CSV_COUNTERPARTY_IBAN_HEADERS, CSV_SENDER_IBAN_HEADERS, csv_header as _header,
-    currency, iso_date, known_sender_iban, normalize_iban, text, transaction_fingerprint,
+    CSV_COUNTERPARTY_IBAN_HEADERS, CSV_RECIPIENT_IBAN_HEADERS, CSV_SENDER_IBAN_HEADERS,
+    confirmed_csv_counterparty_iban, csv_header as _header, currency, iso_date,
+    known_sender_iban, normalize_iban, text, transaction_fingerprint,
 )
 from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .settings_store import MAX_FINANCE_IMPORT_LIMIT_BYTES
@@ -143,7 +144,7 @@ _CSV_ALIASES: dict[str, tuple[str, ...]] = {
     "recipient_name": ("empfaenger", "beguenstigter", "payee"),
     "counterparty_iban": CSV_COUNTERPARTY_IBAN_HEADERS,
     "sender_iban": CSV_SENDER_IBAN_HEADERS,
-    "recipient_iban": ("empfaengeriban", "beguenstigteriban", "payeeiban"),
+    "recipient_iban": CSV_RECIPIENT_IBAN_HEADERS,
     "generic_iban": ("iban",),
     "purpose": ("verwendungszweck", "buchungstext", "beschreibung", "purpose", "memo", "description"),
     "bank_transaction_id": ("transaktionsid", "transactionid", "banktransactionid", "umsatzid"),
@@ -694,7 +695,13 @@ class FinanceStatementImporter:
             transaction_rows: list[dict[str, Any]] = []
             for transaction, state in zip(statement.transactions, states, strict=True):
                 totals[state] += 1
-                transaction_rows.append({**transaction, "preview_state": state})
+                unverified = (
+                    statement.format == "csv" and bool(transaction.get("counterparty_iban"))
+                    and not confirmed_csv_counterparty_iban(transaction)
+                )
+                transaction_rows.append({
+                    **transaction, "preview_state": state, "counterparty_iban_unverified": unverified,
+                })
             result.append({
                 "statement_index": index,
                 "format": statement.format,
