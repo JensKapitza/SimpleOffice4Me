@@ -5,9 +5,12 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 MAX_BYTES = 256 * 1024
+# Match the deployed reader in app/local_system_status.py.
+REPORT_TTL_SECONDS = 120
 
 
 def _path(value, *keys):
@@ -58,7 +61,13 @@ def _unique_fields(pairs):
     return fields
 
 
-def _publish_report(path: Path, serialized: str) -> None:
+def _require_fresh_report(checked_at: int) -> None:
+    now = int(time.time())
+    if not checked_at <= now < checked_at + REPORT_TTL_SECONDS:
+        raise ValueError("SMART measurement is stale or in the future")
+
+
+def _publish_report(path: Path, serialized: str, *, checked_at: int) -> None:
     """Publish a complete private report on the same filesystem."""
     temporary = None
     try:
@@ -68,6 +77,7 @@ def _publish_report(path: Path, serialized: str) -> None:
             stream.write(serialized + "\n")
             stream.flush()
             os.fsync(stream.fileno())
+        _require_fresh_report(checked_at)
         os.replace(temporary, path)
     finally:
         if temporary is not None:
@@ -87,6 +97,8 @@ def main():
             raise ValueError("SMART snapshot too large")
         payload = json.loads(raw, object_pairs_hook=_unique_fields)
         result = health_report(payload) if args.health_report else normalize(payload)
+        if args.output is not None:
+            _require_fresh_report(result["checked_at"])
     except (ValueError, RecursionError):
         print("Keine verwertbaren SMART-Messwerte.", file=sys.stderr)
         return 1
@@ -95,7 +107,10 @@ def main():
         print(serialized)
     else:
         try:
-            _publish_report(args.output, serialized)
+            _publish_report(args.output, serialized, checked_at=result["checked_at"])
+        except ValueError:
+            print("Keine verwertbaren SMART-Messwerte.", file=sys.stderr)
+            return 1
         except OSError:
             print("SMART-Bericht konnte nicht gespeichert werden.", file=sys.stderr)
             return 1
