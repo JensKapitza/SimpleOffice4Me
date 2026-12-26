@@ -264,6 +264,86 @@ class ReaderPdfFindTests(unittest.TestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
+    def test_reader_source_ranges_recheck_access_and_revision_after_staging(self):
+        from app import documents_routes_content as routes
+
+        for change, expected in (("rights", 404), ("version", 409)):
+            with self.subTest(change=change):
+                source = io.BytesIO()
+                writer = canvas.Canvas(source)
+                for page in (1, 2):
+                    writer.drawString(40, 650, f"Range fixture {change} page {page}")
+                    writer.showPage()
+                writer.save()
+                raw = source.getvalue()
+                self.login("admin")
+                item = self.document(f"range-{change}.pdf", raw)
+                identifier = item["document_id"]
+                version = reader_version(item)
+                state_store = ReadingStateStore(self.root)
+                state_store.save_progress(identifier, "member", {"page": 2}, 67, version)
+                before = state_store.state(identifier, "member")
+                self.login("member")
+                url = f"/documents/{identifier}/preview"
+                params = {"reader_version": version}
+                headers = {"Range": "bytes=0-63"}
+                with self.client.get(url, query_string=params, headers=headers) as valid:
+                    self.assertEqual(206, valid.status_code)
+                    self.assertEqual(raw[:64], valid.data)
+                    self.assertEqual(f"bytes 0-63/{len(raw)}", valid.headers["Content-Range"])
+                    self.assertEqual("private, no-store", valid.headers["Cache-Control"])
+                output = io.BytesIO()
+                pdf = canvas.Canvas(output)
+                pdf.drawString(40, 650, "Replacement fixture")
+                pdf.showPage()
+                pdf.save()
+                replacement = output.getvalue()
+                stage = routes._verified_media_response
+                closed = []
+                staged = []
+
+                def after_stage(document, *, as_attachment=False):
+                    response = stage(document, as_attachment=as_attachment)
+                    staged.append(response.status_code)
+                    old_close = response.close
+
+                    def close():
+                        closed.append(True)
+                        old_close()
+                    response.close = close
+                    if change == "rights":
+                        self.store.update_metadata(identifier, author="admin", attributes={
+                            "chat_attachment": {"visibility": "chat", "allowed_local_users": ["admin"]},
+                        })
+                    else:
+                        self.store.replace_content(identifier, replacement, "admin", expected_sha256=item["sha256"])
+                    return response
+
+                with patch.object(routes, "_verified_media_response", side_effect=after_stage):
+                    with self.client.get(url, query_string=params, headers=headers) as denied:
+                        self.assertEqual(expected, denied.status_code)
+                        self.assertNotIn(raw[:64], denied.data)
+                        self.assertNotIn("Content-Range", denied.headers)
+                        self.assertEqual([206], staged)
+                        self.assertEqual([True], closed)
+                after = state_store.state(identifier, "member")
+                for key in ("saved_locator", "saved_version", "percent", "updated_at"):
+                    self.assertEqual(before[key], after[key])
+                self.assertEqual(change == "version", after["stale"])
+                if change == "version":
+                    self.assertEqual({}, after["locator"])
+                    current = reader_version(self.store.get_document(identifier))
+                    with self.client.get(url, query_string={"reader_version": current}, headers=headers) as valid:
+                        self.assertEqual(206, valid.status_code)
+                        self.assertEqual(replacement[:64], valid.data)
+                else:
+                    with self.client.get(url, query_string=params, headers=headers) as denied:
+                        self.assertEqual(404, denied.status_code)
+                    self.login("admin")
+                    with self.client.get(url, query_string=params, headers=headers) as valid:
+                        self.assertEqual(206, valid.status_code)
+                        self.assertEqual(raw[:64], valid.data)
+
     def highlight_pdf(self, extra_pages=0):
         output = io.BytesIO()
         writer = canvas.Canvas(output, pagesize=(400, 600))

@@ -9,6 +9,8 @@ const script = fs.readFileSync(path.join(__dirname, '../static/js/document_reade
 function reader({highlight = false, inspection = false, pageCount = 5, saved = '{"page":1}'} = {}) {
   const requests = [];
   const dom = {};
+  const events = new Map();
+  const fireWindow = (name, event = {}) => { for (const listener of events.get(name) || []) listener(event); };
   const timers = new Map();
   let timer = 0;
   const element = () => ({children: [], dataset: {}, style: {}, value: '',
@@ -32,12 +34,12 @@ function reader({highlight = false, inspection = false, pageCount = 5, saved = '
   vm.runInNewContext(script, {
     document: Object.assign(dom, {getElementById: () => root, querySelector: () => null, createElement: element,
       createTextNode: value => ({textContent: value})}),
-    window: {navigator: {}, location: new URL('http://localhost/reader'), addEventListener() {}},
+    window: {navigator: {}, location: new URL('http://localhost/reader'), addEventListener(name, fn) { if (!events.has(name)) events.set(name, []); events.get(name).push(fn); }},
     URL, Headers, setTimeout(fn) { const id = ++timer; timers.set(id, fn); return id; },
     clearTimeout(id) { timers.delete(id); }, CustomEvent: class {},
     fetch: (url, options) => new Promise(resolve => requests.push({url, data: JSON.parse(options.body), resolve})),
   });
-  return {parts, frame, requests, dom, timers, start() {
+  return {parts, frame, requests, dom, timers, fireWindow, start() {
     parts.query.value = 'word';
     form.submit({preventDefault() {}});
   }, async reply(index, body, status = 200) {
@@ -247,5 +249,63 @@ test('choosing a hit cancels later automatic preview while keeping transient nav
   assert.equal(pageHash(r), '#page=2');
   await r.reply(1, complete(second, []));
   assert.equal(r.requests.length, 2);
+  assert.equal(r.timers.size, 0);
+});
+
+test('inspection retries failed continuation only on explicit request', async () => {
+  const r = reader({inspection: true});
+  await r.reply(0, complete(first));
+  await r.reply(1, {error: 'temporary'}, 503);
+  assert.equal(pageHash(r), '#page=1');
+  assert.equal(r.parts.results.children.length, 1);
+  assert.equal(r.parts.next.hidden, false);
+  assert.equal(r.parts.next.disabled, false);
+  assert.equal(r.requests.length, 2);
+  r.parts.next.click();
+  assert.equal(r.requests[2].data.start_page, 4);
+  await r.reply(2, complete(second, []));
+  assert.equal(pageHash(r), '#page=2');
+  assert.equal(r.parts.results.children.length, 1);
+  assert.equal(r.timers.size, 0);
+});
+
+test('leaving inspection invalidates pending result, and bfcache return needs explicit Find', async () => {
+  const r = reader({inspection: true, highlight: true});
+  await r.reply(0, complete(first));
+  r.fireWindow('pagehide');
+  await r.reply(1, complete(second, []));
+  assert.equal(pageHash(r), '#page=1');
+  assert.equal(r.parts.results.children.length, 0);
+  assert.equal(r.parts.preview.hidden, true);
+  assert.equal(r.requests.length, 2);
+  assert.equal(r.timers.size, 0);
+  assert.equal(r.parts.start.disabled, false);
+  assert.equal(r.parts.next.hidden, true);
+  r.fireWindow('pageshow', {persisted: true});
+  assert.equal(r.requests.length, 2);
+  r.start();
+  assert.equal(r.requests.length, 3);
+  assert.equal(r.requests[2].data.start_page, 1);
+  await r.reply(2, complete(first));
+  assert.equal(r.requests[3].data.start_page, 4);
+  await r.reply(3, complete(second, []));
+  assert.equal(pageHash(r), '#page=2');
+  assert.equal(r.requests[4].data.highlight_page, 2);
+  await r.reply(4, {...first, first_page:2, hits:[{...hit(2), geometry:{boxes:[[.1,.2,.3,.4]]}, preview_png:'iVBORw0KGgoAAAAA'}]});
+  assert.equal(r.parts.preview.hidden, false);
+  assert.equal(r.timers.size, 0);
+});
+
+test('explicit preview suppresses automatic second preview, then leaving ignores late highlight', async () => {
+  const r = reader({inspection:true, highlight:true});
+  await r.reply(0, complete(first));
+  r.parts.results.children[0].children[2].click();
+  assert.equal(r.requests[2].data.highlight_page, 2);
+  await r.reply(1, complete(second, []));
+  assert.equal(r.requests.length, 3);
+  assert.equal(pageHash(r), '#page=1');
+  r.fireWindow('pagehide');
+  await r.reply(2, {...first, first_page:2, hits:[{...hit(2), geometry:{boxes:[[.1,.2,.3,.4]]}, preview_png:'iVBORw0KGgoAAAAA'}]});
+  assert.equal(r.parts.preview.hidden, true);
   assert.equal(r.timers.size, 0);
 });

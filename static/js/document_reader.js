@@ -5,6 +5,7 @@
   const format = root.dataset.format;
   const version = root.dataset.documentVersion;
   const inspectionOnly = root.dataset.documentSearchEntry === 'true';
+  let inspectionInactive = false;
   const status = root.querySelector('[data-reader-status]');
   const position = root.querySelector('[data-reader-position]');
   const errorBox = root.querySelector('[data-reader-error]');
@@ -91,11 +92,12 @@
   const scheduleSave = ({persist = true} = {}) => {
     positionReady = true;
     updateNoteAvailability();
+    if (inspectionOnly) return;
     if (progressPaused) {
       if (saveNewProgress && !acceptingProgress) saveNewProgress.disabled = false;
       return;
     }
-    if (inspectionOnly || !persist) return;
+    if (!persist) return;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       if (!positionReady || progressPaused || (format === 'pdf' && !pdfNeedsSave)) return;
@@ -128,7 +130,7 @@
     }, 350);
   };
   saveNewProgress?.addEventListener('click', async () => {
-    if (!progressPaused || !positionReady || acceptingProgress) return;
+    if (inspectionOnly || !progressPaused || !positionReady || acceptingProgress) return;
     acceptingProgress = true;
     saveNewProgress.disabled = true;
     saveNewStatus.textContent = 'Speichert …';
@@ -224,6 +226,7 @@
   let waitingForPdfBridge = false;
   let autoOpenPdfHit = false;
   const loadPdf = async (page, {manual = false} = {}) => {
+    if (inspectionInactive) return;
     const target = Number(page);
     if (!Number.isSafeInteger(target)) {
       if (position) position.value = String(current);
@@ -304,6 +307,21 @@
     if (waitingForPdfBridge && typeof window.SimpleOfficePdf?.render === 'function') loadPdf(current);
   });
 
+  if (inspectionOnly) window.addEventListener('pagehide', () => {
+    inspectionInactive = true;
+    autoOpenPdfHit = false;
+    ++pdfRequest;
+    queuedPdfRequest = null;
+    waitingForPdfBridge = false;
+    clearTimeout(bridgeTimer);
+    clearTimeout(saveTimer);
+    nativeBox?.classList.add('d-none');
+    frame?.classList.add('d-none');
+  });
+  if (inspectionOnly) window.addEventListener('pageshow', event => {
+    if (event.persisted) inspectionInactive = false;
+  });
+
   let startInspectionSearch;
   const findForm = root.querySelector('[data-reader-find]');
   if (format === 'pdf' && findForm) {
@@ -334,6 +352,15 @@
       results.replaceChildren();
       moreButton.hidden = true;
     };
+    if (inspectionOnly) window.addEventListener('pagehide', () => {
+      ++pending;
+      activeQuery = '';
+      autoOpenPdfHit = false;
+      clear();
+      info.textContent = '';
+      startButton.disabled = false;
+      moreButton.disabled = false;
+    });
     const isValidHit = hit => Number.isSafeInteger(hit.page) && hit.page > 0 && (!pageCount || hit.page <= pageCount);
     // Validate the entire window before changing the cursor or appending any hit.
     const validWindow = (body, startPage) => {
@@ -361,6 +388,7 @@
           box.every(x => Number.isFinite(x) && x >= 0 && x <= 1) && box[0] < box[2] && box[1] < box[3]);
     };
     const showPreview = async (hit, query, item, trigger, focusTitle = true) => {
+      if (inspectionInactive) return;
       clearPreview();
       const serial = previewSerial;
       previewStatus.textContent = preview.dataset.loading;
@@ -443,13 +471,17 @@
         show.className = 'btn btn-sm btn-outline-secondary ms-2';
         show.textContent = preview.dataset.button;
         show.setAttribute('aria-label', preview.dataset.button + ': ' + labels.pageLabel + ' ' + hit.page);
-        show.addEventListener('click', () => showPreview(hit, query, item, show));
+        show.addEventListener('click', () => {
+          if (inspectionOnly) autoOpenPdfHit = false;
+          showPreview(hit, query, item, show);
+        });
         item.append(show);
       }
       results.append(item);
       return {hit, item, trigger: show};
     };
     const search = async (startPage, query) => {
+      if (inspectionInactive) return;
       const serial = ++pending;
       moreButton.disabled = true;
       startButton.disabled = true;
@@ -525,6 +557,7 @@
       moreButton.disabled = false;
     });
     const startFind = () => {
+      if (inspectionInactive) return;
       const query = queryInput.value.trim();
       if (query.length < 2) return;
       activeQuery = query;
