@@ -207,6 +207,9 @@ jobs:
         run: |
           python -m unittest -v tests.test_audio_lifecycle tests.test_audio_windows tests.test_audio_streamer tests.test_component_runtime
           node --test tests/audio_output_scan_frontend.test.cjs
+      - name: Verify bounded federation discovery and localized direct diagnostics
+        run: |
+          python -m unittest -v tests.test_federation_discovery_dns_deadline tests.test_federation_discovery_authority tests.test_federation_discovery_json_limits tests.test_federation_discovery_protocol_failure tests.test_federation_discovery_response_cleanup tests.test_federation_peer_discovery tests.test_federation_direct_diagnosis
       - name: Run launcher, packaging, Android workflow and runtime regression tests
         run: |
           python -m unittest discover -s tests -p 'test_python_runtime_support.py' -v
@@ -365,6 +368,17 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
           if not result.wasSuccessful() or result.testsRun != 4 or result.skipped:
               raise SystemExit('Required mobile keyboard/touch acceptance did not pass')
+          PYTHON
+      - name: Verify direct peer DNS diagnosis by keyboard in Chromium
+        env:
+          SIMPLEOFFICE_DIRECT_DIAGNOSIS_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = 'tests.test_federation_direct_diagnosis.FederationDirectDiagnosisTests.test_direct_dns_error_after_keyboard_submit_is_localized_and_no_fallback'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required direct peer diagnosis browser acceptance did not pass')
           PYTHON
       - name: Verify the WireGuard profile editor in mobile and desktop Chromium
         env:
