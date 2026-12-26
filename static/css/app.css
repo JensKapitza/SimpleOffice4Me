@@ -149,10 +149,15 @@ details.auth-card.auth-qr-attached[open] { padding-bottom: 2.25rem; }
 .site-room { position: absolute; min-width: 90px; min-height: 72px; border: 1px dashed var(--bs-primary); border-radius: .5rem; background: color-mix(in srgb, var(--bs-primary) 8%, var(--bs-body-bg)); padding: .5rem; }
 .site-room > strong, .site-room > small { display: block; font-size: .78rem; }
 .site-room > small { color: var(--bs-secondary-color); }
-.site-map-asset { position: absolute; z-index: 2; transform: translate(-50%, -50%); border: 0; border-radius: 999px; color: #fff; background: var(--bs-primary); box-shadow: 0 2px 6px #0005; padding: .3rem .45rem; white-space: nowrap; }
+.site-map-asset { --site-pin-x: -50%; --site-pin-y: -50%; position: absolute; z-index: 2; transform: translate(var(--site-pin-x), var(--site-pin-y)); border: 0; border-radius: 999px; color: #fff; background: var(--bs-primary); box-shadow: 0 2px 6px #0005; padding: .3rem .45rem; white-space: nowrap; }
+.site-map-asset[data-pin-inline="start"] { --site-pin-x: 0%; }
+.site-map-asset[data-pin-inline="end"] { --site-pin-x: -100%; }
+.site-map-asset[data-pin-block="start"] { --site-pin-y: 0%; }
+.site-map-asset[data-pin-block="end"] { --site-pin-y: -100%; }
 .site-map-asset.is-selected { outline: 3px solid var(--bs-warning); }
-.site-map-asset span { display: none; }
-.site-map-asset:hover span, .site-map-asset:focus span, .site-map-asset.is-selected span { display: inline; margin-left: .25rem; }
+.site-map-asset-kind { font-size: .75rem; font-weight: 600; }
+.site-map-asset-name { display: none; }
+.site-map-asset:hover .site-map-asset-name, .site-map-asset:focus .site-map-asset-name, .site-map-asset.is-selected .site-map-asset-name { display: inline; margin-left: .25rem; }
 .site-map-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--bs-secondary-color); }
 .site-visit .form-label { margin-bottom: .25rem; }
 @media (max-width: 575.98px) { .site-map { min-height: 300px; } .site-room { padding: .25rem; min-width: 65px; } .site-room > strong, .site-room > small { font-size: .68rem; } }

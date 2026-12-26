@@ -57,5 +57,34 @@ class AndroidWebViewMicrophonePermissionTests(unittest.TestCase):
                 self.assertEqual(expected, (messages["webview_load_failed"], messages["webview_http_server_error"]))
 
 
+    def test_native_startup_phases_and_readiness_use_bounded_safe_status(self):
+        source = JAVA.read_text(encoding="utf-8")
+        startup = source.split("private void prepareAndStartBackend()", 1)[1].split(
+            "private final String sftpLifecycleOwner", 1)[0]
+        self.assertLess(startup.index('startupPhase = "ASSETS"'), startup.index("syncRuntimeAssets(runtimeRoot)"))
+        self.assertLess(startup.index('startupPhase = "PYTHON"'), startup.index("Python.start("))
+        self.assertLess(startup.index('startupPhase = "BACKEND"'), startup.index("waitForBackend()"))
+        self.assertLess(startup.index("waitForBackend()"), startup.index("bundledBackendReady = true"))
+        self.assertIn("getString(R.string.startup_failed, startupPhase, BuildConfig.VERSION_NAME)", startup)
+        self.assertNotIn("error.getMessage()", startup)
+        self.assertNotIn("error.getClass()", startup)
+        readiness = source.split("private void waitForBackend()", 1)[1].split(
+            "private static void copyAssetTree", 1)[0]
+        self.assertIn("new URL(LOCAL_URL).openConnection()", readiness)
+        self.assertIn("setInstanceFollowRedirects(false)", readiness)
+        self.assertIn('AndroidBackendReadiness.isReady(statusCode, connection.getHeaderField("Location"))', readiness)
+        self.assertNotIn("statusCode < 500", readiness)
+        self.assertIn("connection.disconnect()", readiness)
+        self.assertIn("getString(R.string.webview_loading)", source)
+        for folder in ("values", "values-de"):
+            with self.subTest(folder=folder):
+                root = ElementTree.parse(MANIFEST.parent / "res" / folder / "webview_status_strings.xml").getroot()
+                messages = {node.attrib["name"]: node.text for node in root.findall("string")}
+                for name in ("webview_loading", "startup_assets", "startup_python", "startup_backend", "startup_failed"):
+                    self.assertTrue(messages[name])
+                self.assertIn("%1$s", messages["startup_failed"])
+                self.assertIn("%2$s", messages["startup_failed"])
+
+
 if __name__ == "__main__":
     unittest.main()

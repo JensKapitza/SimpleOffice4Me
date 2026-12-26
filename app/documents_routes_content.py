@@ -903,6 +903,10 @@ def image_preview(document_id: str):
     document = _document_or_404(document_id)
     suffix = Path(str(document.get("last_path") or "")).suffix.lower()
     as_attachment = request.args.get("download") == "1"
+    if "reader_version" in request.args:
+        from .reader_pdf_preview import versioned_pdf_preview
+
+        return versioned_pdf_preview(document, suffix, _document_or_404, _verified_media_response, as_attachment)
     if suffix in VIDEO_SUFFIXES | AUDIO_SUFFIXES | {".pdf"}:
         return _verified_media_response(document, as_attachment=as_attachment)
     return _verified_preview_response(document, as_attachment=as_attachment)

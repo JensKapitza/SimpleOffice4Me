@@ -26,9 +26,9 @@ class Element {
   dispatchEvent(event) { this.fire(event.type, event); }
 }
 
-function reader(saved = {}, {stale = false, format = 'epub', find = false, android = false, bridge} = {}) {
+function reader(saved = {}, {stale = false, format = 'epub', find = false, android = false, bridge, inspection = false} = {}) {
   const root = new Element({format, documentVersion: 'version-1',
-    savedLocator: JSON.stringify(saved), epubUrl: '/chapters', progressApi: '/progress',
+    documentSearchEntry: inspection ? 'true' : '', savedLocator: JSON.stringify(saved), epubUrl: '/chapters', progressApi: '/progress',
     annotationApi: '/notes', pdfUrl: '/book.pdf', pageCount: '5'});
   const names = ['status', 'position', 'error', 'epub-body', 'pdf-frame', 'native-pdf', 'pdf-image', 'prev', 'next', 'note', 'note-kind', 'note-status', 'add-note', 'font-plus', 'font-minus'];
   if (stale) names.push('stale-progress', 'save-new-progress', 'save-new-status');
@@ -75,6 +75,9 @@ function reader(saved = {}, {stale = false, format = 'epub', find = false, andro
     return new Promise(resolve => gets.push({url, resolve}));
   };
   const win = new Element();
+  const windowListeners = new Map();
+  win.addEventListener = (name, fn) => { if (!windowListeners.has(name)) windowListeners.set(name, []); windowListeners.get(name).push(fn); };
+  win.fire = (name, event = {}) => { let result; for (const listener of windowListeners.get(name) || []) result = listener(event); return result; };
   win.location = new URL('http://localhost/reader/book');
   win.scrollTo = opts => scrolls.push(opts.top);
   win.navigator = {userAgent: android ? 'Mobile SimpleOffice4Me-Android/1.0' : 'Desktop'};
@@ -1055,3 +1058,21 @@ for (const unrelated of [false, true]) {
     assert.equal(r.writes.filter(x => x.url === '/notes').length, 2);
   });
 }
+
+test('late native PDF raster after leaving inspection cannot publish reading progress; normal resume starts on saved page', async () => {
+  const renders = [];
+  const r = reader({page:2}, {format:'pdf', android:true, inspection:true, bridge:{render:(...args)=>new Promise(resolve=>renders.push({resolve,args}))}});
+  assert.equal(renders[0].args[1],1);
+  r.elements.next.fire();
+  assert.equal(renders[1].args[1],2);
+  r.win.fire('pagehide');
+  renders[0].resolve({dataUrl:'data:image/jpeg;base64,AAAA'});
+  renders[1].resolve({dataUrl:'data:image/jpeg;base64,BBBB'});
+  await r.tick(); await r.runTimers(350);
+  assert.equal(r.elements['native-pdf'].classes.has('d-none'),true);
+  assert.equal(r.elements['pdf-image'].src,undefined);
+  assert.deepEqual(r.writes,[]);
+  const normal = reader({page:2}, {format:'pdf'});
+  assert.equal(new URL(normal.elements['pdf-frame'].src).hash,'#page=2');
+  await normal.runTimers(350); assert.deepEqual(normal.writes,[]);
+});

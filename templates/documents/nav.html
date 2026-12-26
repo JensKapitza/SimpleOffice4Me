@@ -148,8 +148,7 @@
         <div class="input-group input-group-sm">
           <input id="global-quick-search" class="form-control" type="search" name="q" value="{{ query if request.endpoint == 'documents.quick_search' else '' }}" placeholder="{{ 'Quick search…' if g.language == 'en' else 'Schnellsuche…' }}">
           <button type="submit" class="btn btn-outline-light" title="{{ 'Search and open a single result' if g.language == 'en' else 'Suchen und Einzeltreffer öffnen' }}">
-            <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
-            <span class="visually-hidden">{{ 'Search and open a single result' if g.language == 'en' else 'Suchen und Einzeltreffer öffnen' }}</span>
+            {{ 'Search' if g.language == 'en' else 'Suchen' }}
           </button>
           <button type="submit" name="view" value="results" class="btn btn-outline-light" aria-label="{{ 'Show search results without opening a record' if g.language == 'en' else 'Treffer anzeigen, ohne einen Datensatz zu öffnen' }}">{{ 'Results' if g.language == 'en' else 'Treffer' }}</button>
         </div>
@@ -179,10 +178,10 @@
             </select>
             <button type="submit" class="btn btn-outline-light">{{ 'Apply' if g.language == 'en' else 'Übernehmen' }}</button>
           </div>
-          <p class="small text-warning mb-0" role="status" hidden data-interface-language-pending>{{ 'Save or discard your unsaved changes before switching languages. Your language was not changed.' if g.language == 'en' else 'Speichere oder verwirf deine offenen Änderungen, bevor du die Sprache wechselst. Deine Sprache wurde nicht geändert.' }}</p>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-pending>{{ 'Save or discard your unsaved changes before switching languages.' if g.language == 'en' else 'Speichere oder verwirf deine offenen Änderungen, bevor du die Sprache wechselst.' }}</p>
           <p class="small text-warning mb-0" role="status" hidden data-interface-language-saving>{{ 'Your draft is still saving. Wait for confirmation, then choose the language again.' if g.language == 'en' else 'Dein Entwurf wird gerade gespeichert. Warte auf die Bestätigung und wähle dann die Sprache erneut.' }}</p>
           <p class="small text-warning mb-0" role="status" hidden data-interface-language-saved-with-edits>{{ 'Language saved. Finish your edits, then reload to apply it.' if g.language == 'en' else 'Sprache gespeichert. Schließe erst deine Änderungen ab und lade dann die Seite neu.' }}</p>
-          <p class="small text-warning mb-0" role="status" hidden data-interface-language-error>{{ 'Could not change the language. Reload and try again.' if g.language == 'en' else 'Sprache konnte nicht geändert werden. Lade die Seite neu und versuch es noch einmal.' }}</p>
+          <p class="small text-warning mb-0" role="status" hidden data-interface-language-error>{{ 'Could not confirm the language change. Finish any unsaved edits, then try changing the language again.' if g.language == 'en' else 'Der Sprachwechsel konnte nicht bestätigt werden. Schließe erst offene Änderungen ab und versuche dann erneut, die Sprache zu wechseln.' }}</p>
         </form>
 
         <span class="navbar-text px-xxl-2 small text-nowrap" title="Build {{ app_build.build_timestamp or ('unknown' if g.language == 'en' else 'unbekannt') }} · Revision {{ app_build.revision[:12] if app_build.revision else ('unknown' if g.language == 'en' else 'unbekannt') }}">Version {{ app_build.version }}</span>
