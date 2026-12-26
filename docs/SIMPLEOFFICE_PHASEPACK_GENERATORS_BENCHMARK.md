@@ -1,5 +1,15 @@
 # PhasePack mit Generatoren: Messung an echten und synthetischen Daten
 
+> Historischer JSON-Korpus v1 (die Messwerte unten bleiben unverändert). Die aktuelle CI erzeugt den synthetischen Erstquellen-Korpus v2; v1- und v2-Kompressionsraten sind keine direkten Verbesserungsvergleiche. Den damaligen Eingabebytestrom aus einer Git-Kopie mit Historie außerhalb der Anwendung rekonstruieren:
+>
+> ```bash
+> fixture_dir="$(mktemp -d)"
+> git show 7cd033280e4d450084e7b610de3f8034fc68e397:static/fontawesome-free-5.15.3-web/metadata/icons.json > "$fixture_dir/icons.json"
+> echo "e2dc05f40b2fc6da6dec4b357a0b6f7adae4475c923c5d9c82fbcbd9f62d48e4  $fixture_dir/icons.json" | sha256sum -c -
+> ```
+>
+> Die Vendor-Dateien und ihre Lizenz sind nur in der ursprünglichen Revision archiviert und gehören nicht zum aktuellen Paket.
+
 Drei Packläufe pro Profil, Median, CPython 3.12.16 unter Linux/x86-64 auf AMD EPYC 9V74. Es zählen alle Archivbytes einschließlich Kopf und Dateiname. ZIP und TAR.XZ sind normale Referenzen; 7-Zip war auf diesem Rechner nicht verfügbar. CI misst beide 7-Zip-Profile automatisch, einschließlich PDF und JSON aus dem Repository. Die Profilparameter stehen in der [PhasePack-Dokumentation](SIMPLEOFFICE_PHASEPACK.md#referenzmessung).
 
 **Ergebnis:** Die synthetische Generatorfolge und der überlagerte Wellenpuls profitieren stark. Bei keiner der fünf realen Dateien hat der Generator einen kleineren Kandidaten geliefert. XML, PDF, JSON und KiCad-Übersetzung waren mit den besten lokal gemessenen ZIP-/TAR.XZ-Profilen kleiner. Das PNG schrumpfte nicht; das unveränderte PNG ist kleiner als jedes gemessene Archiv. Die Suche verlängert die Packzeit bei mehreren realen Dateien, auch wenn sie nichts einspart. Die Laufzeiten sind keine CI-Grenzwerte.

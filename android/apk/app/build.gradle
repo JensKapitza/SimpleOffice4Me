@@ -339,7 +339,7 @@ chaquopy {
             } else {
                 install 'reportlab==4.2.5'
             }
-            install 'pypdf==7.0.1'
+            install 'pypdf==7.4.2'
             if (localCryptographyWheel) {
                 install localCryptographyWheel.absolutePath
             } else {

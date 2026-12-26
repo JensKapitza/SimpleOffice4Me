@@ -26,6 +26,9 @@ if (piperStageDirectory) {
     // ctypes receives an Android package-owned filesystem path, never a
     // writable application-data copy or an executable fetched at runtime.
     android.packaging.jniLibs.useLegacyPackaging = true
+    // Preserve the two staged ELF files byte-for-byte; the release source
+    // and inventory gate compares them with the signed APK after packaging.
+    android.packaging.jniLibs.keepDebugSymbols += ['**/libsimpleoffice_piper.so', '**/libonnxruntime.so']
 }
 
 if (project.findProperty('simpleofficeAndroidPiperAcceptance') == 'true') {

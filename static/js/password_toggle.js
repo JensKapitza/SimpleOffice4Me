@@ -20,18 +20,9 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = "btn btn-outline-secondary";
-    button.setAttribute("aria-pressed", "false");
-    const icon = document.createElement("i");
-    icon.className = "fa-solid fa-eye";
-    icon.setAttribute("aria-hidden", "true");
-    button.append(icon);
-
     const update = (visible) => {
       input.type = visible ? "text" : "password";
-      button.setAttribute("aria-label", labelFor(visible));
-      button.title = labelFor(visible);
-      button.setAttribute("aria-pressed", String(visible));
-      icon.className = visible ? "fa-solid fa-eye-slash" : "fa-solid fa-eye";
+      button.textContent = labelFor(visible);
     };
 
     update(false);

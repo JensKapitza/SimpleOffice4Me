@@ -78,14 +78,14 @@ SYNTHETIC_INPUT = r"""(() => {
     for (let i = 0; i < pcm.length; ++i) {
       const t = i * 1000 / rate;
       let v = noise() * .0008;
-      for (const [start, duration, kind, hz = 200] of sounds) {
+      for (const [start, duration, kind, hz = 200, amplitude = .25] of sounds) {
         const n = t - start;
         if (n < 0 || n >= duration) continue;
         if (kind === 'clap') v += noise() * .8 * Math.exp(-n / 10);
         if (kind === 'noise') v += noise() * .24;
         if (kind === 'voice') {
           const phase = n * 2 * Math.PI * hz / 1000;
-          v += .25 * Math.min(1, n / 12, (duration - n) / 12) *
+          v += amplitude * Math.min(1, n / 12, (duration - n) / 12) *
             (.78 * Math.sin(phase) + .18 * Math.sin(phase * 2) + .1 * Math.sin(phase * 3));
         }
       }
@@ -129,8 +129,9 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
             return playwright.chromium.launch(args=["--use-fake-device-for-media-stream"])
         raise ValueError(f"Unknown test browser: {engine}")
 
-    def _game(self, browser):
-        context = browser.new_context(service_workers="block")
+    def _game(self, browser, viewport=None):
+        options = {"viewport": viewport, "has_touch": viewport["width"] == 390} if viewport else {}
+        context = browser.new_context(service_workers="block", **options)
         context.add_cookies([self.cookie])
         context.add_init_script(SYNTHETIC_INPUT)
         page = context.new_page()
@@ -199,6 +200,58 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
                 self.assertEqual(outside, [])
             finally:
                 context.close()
+
+    def test_audible_uncounted_voice_hint_clears_after_count(self):
+        with sync_playwright() as pw, self._launch(pw) as browser:
+            for width in (390, 1280):
+                with self.subTest(width=width):
+                    context, page, outside = self._game(browser, viewport={"width": width, "height": 844})
+                    try:
+                        hint = page.locator("[data-syll-mic-voice-hint]")
+                        count = page.locator("[data-syll-mic-count]")
+                        meter = page.locator("[data-syll-mic-level]")
+                        expect(hint).to_be_attached()
+                        expect(hint).to_have_attribute("role", "status")
+                        expect(hint).to_have_attribute("aria-live", "polite")
+                        expect(hint).to_have_attribute("aria-atomic", "true")
+                        expect(hint).to_have_text("")
+                        self.assertFalse(hint.evaluate("node => node.hasAttribute('hidden')"))
+                        # Observe writes to an already present live region; no speech-engine inference.
+                        page.evaluate("""() => {
+                          const hint = document.querySelector('[data-syll-mic-voice-hint]');
+                          window.voiceHintUpdates = [];
+                          const observer = new MutationObserver(() => window.voiceHintUpdates.push(hint.textContent));
+                          observer.observe(hint, {childList:true, characterData:true, subtree:true});
+                        }""")
+                        voice = page.locator('[data-syll-mic-mode="voice"]')
+                        if width == 390:
+                            voice.tap()
+                        else:
+                            voice.focus()
+                            page.keyboard.press("Enter")
+                        expect(page.locator("[data-syll-mic-status]")).to_contain_text("Jetzt bist du dran")
+                        expect(hint).to_have_text("")
+                        expect(meter).to_have_attribute("value", "0")
+                        page.evaluate("micFixture.feed([[220,3000,'voice',200,.004],[3510,320,'voice',210]], 4300)")
+                        message = "Ton kommt an. Sprich das Wort langsam mit kurzen Pausen oder tippe auf die Hände."
+                        expect(hint).to_have_text(message, timeout=6500)
+                        expect(hint).to_be_visible()
+                        expect(meter).not_to_have_attribute("value", "0")
+                        expect(count).to_have_text("0")
+                        expect(count).to_have_text("1", timeout=6500)
+                        expect(hint).to_have_text("")
+                        self.assertEqual([message, ""], page.evaluate("window.voiceHintUpdates"))
+                        self.assertTrue(page.locator("[data-syll-next]").is_hidden())
+                        self.assertEqual(outside, [])
+                        pause = page.locator("[data-syll-mic-pause]")
+                        if width == 390:
+                            pause.tap()
+                        else:
+                            pause.focus()
+                            page.keyboard.press("Enter")
+                        self.assertEqual(page.evaluate("micFixture.current.track.readyState"), "ended")
+                    finally:
+                        context.close()
 
     def test_clap_impulses_noise_denial_and_late_grant_from_old_task(self):
         with sync_playwright() as pw, self._launch(pw) as browser:

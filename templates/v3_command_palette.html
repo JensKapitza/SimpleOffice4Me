@@ -18,7 +18,7 @@
     </div>
   </div>
 </div>
-<button type="button" class="btn btn-primary rounded-circle position-fixed bottom-0 end-0 m-3 d-xxl-none shadow v3-search-mobile-button" data-v3-search-open aria-label="Globale Suche öffnen">
-  <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+<button type="button" class="btn btn-primary rounded-pill position-fixed bottom-0 start-0 m-3 d-xxl-none shadow v3-search-mobile-button" data-v3-search-open>
+  {{ 'Global search' if g.language == 'en' else 'Globale Suche' }}
 </button>
 {% endif %}

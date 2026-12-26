@@ -1,4 +1,6 @@
 from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 
@@ -22,6 +24,13 @@ class GlobalUiQuickWinsTest(unittest.TestCase):
         self.assertIn('setAttribute("aria-busy", "true")', script)
         self.assertIn('window.addEventListener("pageshow"', script)
         self.assertIn('rel.add("noopener")', script)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js not installed")
+    def test_shared_search_keyboard_dispatch(self):
+        suite = Path(__file__).with_name("search_shortcuts.test.cjs")
+        result = subprocess.run(["node", "--test", str(suite)], capture_output=True,
+                                text=True, timeout=30, check=False)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
     def test_mobile_nav_dropdown_toggles_do_not_close_the_navbar(self):
         script = (ROOT / "static" / "js" / "global_ui.js").read_text(encoding="utf-8")

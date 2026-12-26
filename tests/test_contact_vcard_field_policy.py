@@ -106,6 +106,34 @@ class ContactVcardFieldPolicyTests(unittest.TestCase):
         self.assertEqual("DE001234", updated["fields"]["bank_iban"])
         self.assertEqual("DE999999999", updated["fields"]["vat_id"])
 
+    def test_carddav_put_can_delete_released_raw_extension_but_preserves_hidden_one(self):
+        contact = self.store.upsert(
+            {
+                "display_name": "Raw extension contact",
+                "custom_vcard_000": "X-SIMPLEOFFICE-BANK-IBAN:DE001234",
+                "custom_vcard_001": "X-SIMPLEOFFICE-BANK-BIC:EXAMPLEXX",
+            },
+            "admin",
+        )
+        schema = self.store.schema()
+        aliases = dict(schema["aliases"])
+        aliases[VCARD_EXPORT_CONFIG_KEY] = ["display_name", "bank_iban"]
+        self.store.save_schema(schema["required"], aliases, "admin")
+
+        exported = self.store.vcard(contact["contact_id"], "admin")
+        self.assertIn("X-SIMPLEOFFICE-BANK-IBAN:DE001234", exported)
+        self.assertNotIn("X-SIMPLEOFFICE-BANK-BIC:EXAMPLEXX", exported)
+        deleted_iban = exported.replace("X-SIMPLEOFFICE-BANK-IBAN:DE001234\r\n", "")
+
+        updated = self.store.conditional_upsert_vcard(
+            deleted_iban, "carddav:admin", contact["contact_id"]
+        )
+
+        self.assertNotIn("bank_iban", updated["fields"])
+        self.assertEqual(
+            "X-SIMPLEOFFICE-BANK-BIC:EXAMPLEXX", updated["fields"]["vcard_001"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

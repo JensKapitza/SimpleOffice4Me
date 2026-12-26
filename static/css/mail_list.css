@@ -4,7 +4,7 @@
 .mail-message-table, .mail-message-table tbody { display: block; width: 100%; }
 .mail-message-table tbody tr {
   display: grid;
-  grid-template-columns: .65rem minmax(0, 1fr) minmax(0, auto);
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, auto);
   column-gap: .55rem;
   align-items: baseline;
   padding: .65rem .85rem;
@@ -20,7 +20,7 @@
 .mail-message-table [data-mail-col="subject"] { grid-column: 2 / -1; grid-row: 2; }
 .mail-message-table .mail-subject-link { overflow: hidden; text-overflow: ellipsis; padding-block: .15rem; }
 .mail-message-table .mail-subject-link:focus-visible { outline: 2px solid var(--bs-primary); outline-offset: -2px; }
-.mail-message-table [data-mail-col="from"] { grid-column: 2; grid-row: 1; }
+.mail-message-table [data-mail-col="from"] { grid-column: 1 / 3; grid-row: 1; }
 .mail-message-table [data-mail-col="date"] { grid-column: 3; grid-row: 1; max-width: 9rem; }
 .mail-message-table :is([data-mail-col="from"], [data-mail-col="date"], [data-mail-col="to"], [data-mail-col="size"], [data-mail-col="case"]) {
   font-size: .82rem; font-weight: normal; color: var(--bs-secondary-color);

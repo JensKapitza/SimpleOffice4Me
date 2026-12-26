@@ -114,8 +114,9 @@
         <p data-intake-dirty hidden class="form-text" role="status">{{ intake_text("Bitte Änderungen erst im Entwurf speichern, bevor weitere Quellen geprüft werden.", "Save changes to the draft before checking more sources.") }}</p>
         <div class="d-flex gap-2 flex-wrap">
           <button type="submit" class="btn btn-outline-secondary">{{ intake_text("Entwurf aktualisieren", "Update draft") }}</button>
-          <button type="submit" formaction="{{ url_for('inventory.confirm_intake', entry_id=uid) }}" class="btn btn-success">{{ intake_text("Als neues Exemplar lokal speichern", "Save locally as a new item") }}</button>
+          <button type="submit" data-intake-confirm formaction="{{ url_for('inventory.confirm_intake', entry_id=uid) }}" class="btn btn-success">{{ intake_text("Als neues Exemplar lokal speichern", "Save locally as a new item") }}</button>
         </div>
+        <p data-intake-confirm-status class="small mb-0" role="status"></p>
       </form>
       {% if draft.book_suggestions %}
       <section class="mt-3 border border-primary rounded p-2" aria-labelledby="verified-edition-{{ uid }}" data-intake-book-suggestion>

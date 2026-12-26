@@ -1,0 +1,20 @@
+{
+  "id": "/pwa/private-project-clock",
+  "name": "SimpleOffice Private Projekt-Stempeluhr",
+  "short_name": "Projektzeit",
+  "description": "Zur privaten Projekt-Stempeluhr in SimpleOffice.",
+  "lang": "de",
+  "start_url": "/documents/projects/private-clock",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0f766e",
+  "icons": [
+    {
+      "src": "/static/icons/private-project-clock.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

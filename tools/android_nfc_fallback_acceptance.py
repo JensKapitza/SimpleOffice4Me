@@ -167,12 +167,167 @@ def verify_offline_photo_ocr(page):
     print("simpleoffice_android_native_photo_ocr_offline=pass", flush=True)
 
 
+def verify_native_photo_capture(page, serial):
+    from tools.android_photo_capture_acceptance import verify as verify_photo_capture
+
+    verify_photo_capture(page, serial)
+    print("simpleoffice_android_native_capture_intents=pass", flush=True)
+
+
+# API 35 WindowManager's InsetsSource.dump (not a guessed dp or the app's
+# own padding): https://android.googlesource.com/platform/frameworks/base/+/refs/tags/android-15.0.0_r5/core/java/android/view/InsetsSource.java
+_RECT = r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]"
+_SOURCE = re.compile(
+    rf"(?m)^\s*InsetsSource id=[0-9a-f]+ type=(statusBars|navigationBars|displayCutout|ime) "
+    rf"frame={_RECT}(?: visibleFrame=\[-?\d+,-?\d+\]\[-?\d+,-?\d+\])? visible=(true|false)\b"
+)
+
+
+def system_content_bounds(dump, width, height, *, keyboard):
+    """Use visible system source frames from the API 35 portrait test display."""
+    sources = {}
+    for match in _SOURCE.finditer(dump):
+        kind, *coords, visible = match.groups()
+        if visible == "true":
+            frame = tuple(map(int, coords))
+            if frame[0] < frame[2] and frame[1] < frame[3]:
+                sources.setdefault(kind, set()).add(frame)
+    status = sources.get("statusBars", set())
+    navigation = sources.get("navigationBars", set())
+    ime = sources.get("ime", set())
+    if len(status) != 1 or len(navigation) > 1 or len(ime) > 1:
+        raise AssertionError("Expected unambiguous measured Android system bar frames")
+    if not keyboard and len(navigation) != 1:
+        raise AssertionError("Navigation bar must be visible with the keyboard closed")
+    if bool(ime) != keyboard:
+        raise AssertionError("Android keyboard visibility does not match the requested state")
+    top = next(iter(status))
+    if not (top[0] == 0 and top[1] == 0 and top[2] == width and 0 < top[3] < height):
+        raise AssertionError("Expected a visible status bar on the portrait display")
+    bottom = height
+    for frame in navigation:
+        if not (frame[0] == 0 and frame[2] == width and frame[3] == height and 0 < frame[1] < height):
+            raise AssertionError("Expected a visible bottom-edge navigation bar")
+        bottom = min(bottom, frame[1])
+    for frame in ime:
+        if not (frame[0] == 0 and frame[2] == width and frame[3] >= bottom and 0 < frame[1] < bottom):
+            raise AssertionError("Expected a bottom-edge keyboard, overlapping or meeting the navigation bar")
+        bottom = min(bottom, frame[1])
+    left, top_edge, right = 0, top[3], width
+    for frame in sources.get("displayCutout", set()):
+        # The API reports cutout safe insets as edge-aligned source rectangles.
+        sides = (frame[0] == 0 and frame[3] - frame[1] == height,
+                 frame[1] == 0 and frame[2] - frame[0] == width,
+                 frame[2] == width and frame[3] - frame[1] == height,
+                 frame[3] == height and frame[2] - frame[0] == width)
+        if sum(sides) != 1:
+            raise AssertionError("Unexpected Android display cutout source")
+        if sides[0]: left = max(left, frame[2])
+        if sides[1]: top_edge = max(top_edge, frame[3])
+        if sides[2]: right = min(right, frame[0])
+        if sides[3]: bottom = min(bottom, frame[1])
+    if not (left < right and top_edge < bottom):
+        raise AssertionError("Measured Android insets left no content area")
+    return left, top_edge, right, bottom
+
+
+def assert_measured_content(bounds, expected, viewport):
+    # Native coordinates plus actual CSS visual-viewport dimensions in pixels.
+    # The latter detects a full-display WebView hidden under clipped accessibility
+    # bounds, as well as duplicate padding that needlessly shrinks usable space.
+    if bounds != expected:
+        raise AssertionError(("Android WebView does not match the measured safe rectangle", bounds, expected))
+    width, height = expected[2] - expected[0], expected[3] - expected[1]
+    if abs(viewport[0] - width) > 2 or abs(viewport[1] - height) > 2:
+        raise AssertionError(("Android visual viewport differs from measured safe area", viewport, (width, height)))
+
+
+def display_size(device):
+    assert device.adb("shell", "getprop", "ro.build.version.sdk") == "35", "API 35 emulator required"
+    sizes = re.findall(r"(?:Physical|Override) size:\s*(\d+)x(\d+)", device.adb("shell", "wm", "size"))
+    if not sizes:
+        raise AssertionError("Android display size unavailable")
+    return tuple(map(int, sizes[-1]))
+
+
+def verify_content_insets(page, serial):
+    """Prove actual WebView geometry with bars and the real soft keyboard."""
+    device = NativeSourceDevice("adb", serial)
+    width, height = display_size(device)
+    def display_dump():
+        return device.adb("shell", "dumpsys", "window", "displays")
+
+    def measure(keyboard):
+        deadline = time.monotonic() + 15
+        last_error = None
+        while time.monotonic() < deadline:
+            try:
+                expected = system_content_bounds(display_dump(), width, height, keyboard=keyboard)
+                node = device.wait_node(
+                    lambda element: element.get("class") == "android.webkit.WebView"
+                    and element.get("package") == APP, "app WebView bounds", seconds=5,
+                )
+                coords = re.findall(r"-?\d+", node.get("bounds", ""))
+                bounds = tuple(map(int, coords))
+                if len(bounds) != 4:
+                    raise AssertionError("App WebView bounds unavailable")
+                viewport = page.evaluate("""() => {
+                    const v = window.visualViewport;
+                    return [v.width * v.scale * devicePixelRatio, v.height * v.scale * devicePixelRatio];
+                }""")
+                # Reject samples straddling a keyboard animation/frame change.
+                assert expected == system_content_bounds(display_dump(), width, height, keyboard=keyboard)
+                assert_measured_content(bounds, expected, viewport)
+                print(f"Android measured safe rectangle keyboard={keyboard}: {expected}; viewport={viewport}", flush=True)
+                return expected
+            except AssertionError as error:
+                last_error = error
+                time.sleep(0.35)
+        raise AssertionError(f"Android content geometry did not settle (keyboard={keyboard})") from last_error
+
+    previous_setting = device.adb("shell", "settings", "get", "secure", "show_ime_with_hard_keyboard")
+    if previous_setting not in {"null", "0", "1"}:
+        raise AssertionError("Unexpected disposable emulator keyboard setting")
+    device.adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+    try:
+        # Only send Back when the system's IME source really is visible.
+        if any(m[1] == "ime" and m[6] == "true" for m in _SOURCE.finditer(display_dump())):
+            device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        page.evaluate("document.activeElement?.blur()")
+        closed = measure(False)
+        # A real screen tap avoids Playwright emulation of a desktop keyboard.
+        field = page.locator("#nfc-find-uid")
+        field.scroll_into_view_if_needed()
+        center = field.evaluate("""field => {
+            const r = field.getBoundingClientRect(), v = window.visualViewport;
+            const x = r.left + r.width / 2, y = r.top + r.height / 2;
+            if (document.elementFromPoint(x, y) !== field) throw new Error('UID field not tappable');
+            return [(x - v.offsetLeft) * v.scale * devicePixelRatio,
+                    (y - v.offsetTop) * v.scale * devicePixelRatio];
+        }""")
+        x, y = closed[0] + round(center[0]), closed[1] + round(center[1])
+        assert closed[0] <= x < closed[2] and closed[1] <= y < closed[3]
+        device.adb("shell", "input", "tap", str(x), str(y))
+        opened = measure(True)
+        assert opened[:3] == closed[:3] and opened[3] < closed[3], "Keyboard did not reduce the usable content area"
+        device.adb("shell", "input", "keyevent", "KEYCODE_BACK")
+        page.evaluate("document.activeElement?.blur()")
+        assert measure(False) == closed, "WebView did not restore its previous geometry after keyboard dismissal"
+    finally:
+        if previous_setting == "null":
+            device.adb("shell", "settings", "delete", "secure", "show_ime_with_hard_keyboard")
+        else:
+            device.adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", previous_setting)
+    print("simpleoffice_android_content_insets=pass", flush=True)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--serial", required=True)
     cli.add_argument("--pdf-reader", action="store_true", help="Verify the native PDF Reader and explicit download")
     cli.add_argument("--photo-ocr", action="store_true", help="Also verify bundled photo OCR offline")
     cli.add_argument("--photo-capture", action="store_true", help="Also verify native camera and gallery launches")
+    cli.add_argument("--content-insets", action="store_true", help="Verify actual WebView bounds exclude system bars")
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--folder-picker", action="store_true")
     cli.add_argument("--acoustic-media", action="store_true")
@@ -202,13 +357,12 @@ def main():
         if args.photo_ocr and not args.folder_picker:
             verify_offline_photo_ocr(page)
         verify(page)
+        if args.content_insets:
+            verify_content_insets(page, serial)
         if args.pdf_reader and not args.folder_picker:
             verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)
-        if args.photo_capture:
-            from tools.android_photo_capture_acceptance import verify as verify_photo_capture
-
-            verify_photo_capture(page, serial)
-            print("simpleoffice_android_native_capture_intents=pass", flush=True)
+        if args.photo_capture and not args.folder_picker:
+            verify_native_photo_capture(page, serial)
         if args.folder_picker:
             from tools.android_folder_picker_acceptance import verify_selection
 
@@ -250,6 +404,10 @@ def main():
             # Keep both assertions: run OCR only after those checks finish.
             if args.photo_ocr:
                 verify_offline_photo_ocr(page)
+            # Saving a native photo also creates a document. Keep the entire
+            # folder selection, restart and import baseline unmodified.
+            if args.photo_capture:
+                verify_native_photo_capture(page, serial)
 
     if args.contact_preview:
         from tools.android_contact_later_edit_acceptance import resume_contact_roundtrip

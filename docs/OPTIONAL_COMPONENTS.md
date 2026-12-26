@@ -58,3 +58,75 @@ keine installierbare OCR-Runtime. APK-native ONNX- oder OCR-Bibliotheken,
 verwaltete Updates und eine UI-Deinstallation sind nicht Teil dieses
 Installers. Diese Plattformen dürfen erst als unterstützt gelten, wenn
 Artefakte, Lizenz-/Integritätsprüfung und reale Funktionstests vorliegen.
+
+### Linux: Dokumentenimport, Foto-OCR und Scan-PDF-OCR
+
+Unter **Erststart → Optionale Einrichtung → Komponentenverwaltung** sind
+Dokumentenimport, Foto-OCR und Scan-PDF-OCR getrennt aufgeführt. Eine fehlende
+OCR-Abhängigkeit verhindert nicht das Speichern eines Originals. Die Anzeige
+prüft beim Seitenaufruf nur, welche Programme vorhanden sind und welche
+RapidOCR-Laufzeit der vorhandene Komponentenmanager erkannt hat; sie startet
+keine Programme, lädt nichts herunter und öffnet keine Dokumente.
+
+Ein Administrator kann ausdrücklich **Werkzeuge und Sprachpakete prüfen**
+aufrufen. Dieser kurze, lokale CLI-Test überprüft Tesseracts Sprachliste
+(`deu`, `eng`) und den Start von `pdftoppm`. Ein Exitcode ungleich null,
+Zeitlimit oder ungültiger Sprachlistenbericht ist ein Fehler, auch wenn ein
+Programm eine Versionszeile ausgibt. Es werden nur feste Befehle mit Zeit-
+und Ausgabelimit gestartet, keine freien Argumente oder Benutzerdateien.
+Ohne frische Prüfung werden erkannte Werkzeuge nicht als funktionsgeprüft
+ausgegeben. Es gibt keine automatische Installation und keine neue
+Installationsfreigabe. Die APK behält ihre eigene native OCR-Anzeige.
+
+- Foto-OCR verwendet im Dokumentenarchiv den System-Tesseract; eine erkannte
+  RapidOCR-Laufzeit ersetzt diesen Pfad nicht.
+- Scan-PDF-OCR braucht zusätzlich Poppler/`pdftoppm` und mindestens eine
+  verfügbare OCR-Engine (RapidOCR oder Tesseract). Eine normale PDF-Textebene
+  benötigt keine OCR.
+- Auch eine erfolgreiche CLI-Prüfung bedeutet nicht, dass die eigentliche
+  Texterkennung oder der Dokumentenimport erfolgreich ausgeführt wurde.
+  Der Installer-Nachweis und die aktuelle Funktion sind getrennt zu bewerten.
+
+**Visueller Entwurf / Interaction sketch (fiktiver Status, kein Screenshot):**
+
+```text
+Dokumentenimport und OCR / Document import and OCR
+┌────────────────────────────────────────────────────────┐
+│ Original importieren   Funktion nicht getestet        │
+│                         [Dokumente öffnen]             │
+│ Foto-OCR                Sprachpakete unvollständig     │
+│   Tesseract             CLI-Prüfung bestanden          │
+│   Deutsch (deu) fehlt · Englisch (eng) aufgeführt      │
+│ Scan-PDF-OCR            Funktion nicht getestet        │
+│   Poppler/pdftoppm erkannt · RapidOCR erkannt          │
+│                         [OCR-Komponenten einrichten]   │
+│ [Werkzeuge und Sprachpakete prüfen] (Administration)   │
+└────────────────────────────────────────────────────────┘
+```
+
+English: the Linux status page distinguishes original import, photo OCR and
+scanned PDF OCR. An explicit administrator-only local CLI inspection may
+verify listed languages and renderer startup, not document recognition.
+The read-only page never executes external tools or downloads components.
+
+**Desktop-Paket (AppImage/DEB):** Die eingefrorene Python-Laufzeit gehört zur
+Paketversion. Der Quellcode-Projektstarter repariert dieses Paket nicht.
+Fehlt die eingebettete OCR-Laufzeit, eine passende geprüfte Paketversion
+verwenden; die Anzeige der optionalen Installer-Wheels ist kein Inventar
+des eingebetteten Backends. Host-Tesseract und PDF-Seitenrenderer werden
+getrennt angezeigt. Fehlt der Renderer, bleibt Foto-OCR grundsätzlich ein
+separater Pfad, und ein Original kann weiterhin importiert werden.
+
+Die Linux-AppImage-CI verwendet ausdrücklich bereitgestellte Ubuntu-Tools
+(Poppler und Tesseract mit Deutsch/Englisch). Sie prüft deren Aufruf im
+gestarteten Paket und anschließend zwei synthetische Dateien mit
+verschiedenen ausschließlich als Pixel vorhandenen Suchwörtern (PNG und
+Scan-PDF), ohne Originalbytes zu ändern. Keine Schlussfolgerung über
+vorinstallierte Werkzeuge auf einem echten Nutzergerät; CI-Extract-and-run
+ist kein normaler Geräte-/FUSE-Start. Die aktuelle öffentliche Vorschau
+ist davon getrennt.
+
+English: the source starter does not repair a frozen desktop package.
+The AppImage CI verifies configured host tools and independent pixel-only
+photo/PDF search hits with immutable originals. This is not a claim that
+host dependencies are bundled or that every target device works.

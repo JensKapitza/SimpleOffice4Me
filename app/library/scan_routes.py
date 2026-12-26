@@ -5,7 +5,8 @@ from flask import g, jsonify, request, url_for
 
 from ..auth import login_required
 from ..translations import translate
-from .routes import _actor, _book_item, _root, _store, assign_object_to_location, bp
+from .routes import _actor, _objects, _root, _store, assign_object_to_location, bp
+from .scan_resolution import exact_scan_items, own_scan_choices
 from .scan_sessions import ScanSessionStore
 
 
@@ -70,7 +71,17 @@ def assign_book():
     if current and scan_id in current.get("processed_scan_ids", []):
         return jsonify({"ok": True, "replayed": True, "scan_session": current})
 
-    item = _book_item(code)
+    matches = exact_scan_items(_objects(), code)
+    chosen = request.form.get("selected_copy_id", "").strip()
+    if len(matches) > 1 or chosen:
+        choices = own_scan_choices(_store(), matches, _actor())
+        allowed = {row["object_id"] for row in choices}
+        item = next((row for row in matches if row["object_id"] == chosen), None)
+        if not current or len(matches) < 2 or chosen not in allowed or item is None:
+            return jsonify({"ok": False, "ambiguous": True, "choices": choices,
+                            "error": _tr("library.scan_session.error.ambiguous")}), 409
+    else:
+        item = matches[0] if matches else None
     if item is None:
         payload = {
             "ok": False,

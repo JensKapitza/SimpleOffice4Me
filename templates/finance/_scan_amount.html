@@ -1,0 +1,6 @@
+{% macro scan_decimal(cents, english) -%}
+  {%- if cents is none -%}–{%- else -%}
+    {%- set magnitude = cents|abs -%}
+    {{- '-' if cents < 0 else '' -}}{{- magnitude // 100 -}}{{- '.' if english else ',' -}}{{- '%02d'|format(magnitude % 100) -}}
+  {%- endif -%}
+{%- endmacro %}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 from io import BytesIO
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -26,6 +27,142 @@ class _Response(BytesIO):
 
 
 class PiperRuntimeManifestTests(unittest.TestCase):
+    def test_incomplete_managed_launcher_is_not_advertised(self):
+        with tempfile.TemporaryDirectory() as directory:
+            components = Path(directory)
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            for name in ("python", "piper"):
+                path = bindir / name
+                path.write_bytes(b"fixture")
+                path.chmod(0o700)
+            wrapper = components / "piper"
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            marker = target / runtime._INCOMPLETE_MARKER
+            with patch.object(runtime, "install_supported", return_value=True), \
+                    patch.object(runtime, "_runtime_tag", return_value="cp314"):
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                for content in (runtime.VERSION, "invalid"):
+                    with self.subTest(content=content):
+                        marker.write_text(content, encoding="ascii")
+                        self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+                        self.assertEqual(content, marker.read_text(encoding="ascii"))
+                marker.unlink()
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+
+    def test_recovery_may_validate_marked_runtime(self):
+        with tempfile.TemporaryDirectory() as directory:
+            components = Path(directory)
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            for name in ("python", "piper"):
+                path = bindir / name
+                path.write_bytes(b"fixture")
+                path.chmod(0o700)
+            wrapper = components / "piper"
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            marker = target / runtime._INCOMPLETE_MARKER
+            marker.write_text(runtime.VERSION, encoding="ascii")
+            with patch.object(runtime, "install_supported", return_value=True), \
+                    patch.object(runtime, "_runtime_tag", return_value="cp314"):
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components, recovering=True))
+                (bindir / "piper").unlink()
+                self.assertFalse(runtime.managed_launcher_usable(wrapper, components, recovering=True))
+                self.assertTrue(marker.is_file())
+
+    def test_public_readiness_waits_for_interrupted_install_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "documents"
+            components = root / ".simpleoffice-meta" / "components"
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            for name in ("python", "piper"):
+                path = bindir / name
+                path.write_bytes(b"fixture")
+                path.chmod(0o700)
+            wrapper = components / "bin" / "piper"
+            runtime._write_manifest(components, wrapper, target)
+            marker = target / runtime._INCOMPLETE_MARKER
+            before = {p: p.read_bytes() for p in (wrapper, components / "installed.json")}
+            with (
+                patch.object(runtime, "install_supported", return_value=True),
+                patch.object(runtime, "_runtime_tag", return_value="cp314"),
+                patch("app.component_runtime.shutil.which", return_value=None),
+                patch.object(runtime, "_download") as download,
+            ):
+                marker.write_text("invalid", encoding="ascii")
+                self.assertIsNone(resolve_command("piper", root))
+                self.assertEqual("", runtime.installed_version(root))
+                self.assertEqual("failed", runtime.install(root))
+                self.assertEqual("invalid", marker.read_text(encoding="ascii"))
+                marker.write_text(runtime.VERSION, encoding="ascii")
+                self.assertIsNone(resolve_command("piper", root))
+                self.assertEqual("", runtime.installed_version(root))
+                self.assertEqual("ready", runtime.install(root))
+                self.assertFalse(marker.exists())
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                download.assert_not_called()
+            self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX launcher required")
+    def test_ambiguous_manifest_is_rejected_by_resolver_version_and_installer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "documents"
+            components = root / ".simpleoffice-meta" / "components"
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            for name in ("python", "piper"):
+                path = bindir / name
+                path.write_bytes(b"fixture")
+                path.chmod(0o700)
+            wrapper = components / "bin" / "piper"
+            runtime._write_manifest(components, wrapper, target)
+            manifest_path = components / "installed.json"
+            original = manifest_path.read_bytes()
+            wrapper_bytes = wrapper.read_bytes()
+            records = json.loads(original)["components"]
+            record = json.dumps(records["piper"])
+            component_map = json.dumps(records)
+            invalid = (
+                '{"schema":true,"components":' + component_map + '}',
+                '{"schema":1.0,"components":' + component_map + '}',
+                '{"schema":2,"components":' + component_map + '}',
+                '{"components":' + component_map + '}',
+                '{"schema":1,"schema":1,"components":' + component_map + '}',
+                '{"schema":1,"components":{},"components":' + component_map + '}',
+                '{"schema":1,"components":{"piper":{},"piper":' + record + '}}',
+                '{"schema":1,"components":{"piper":{"sha256":"old",' + record[1:] + '}}',
+            )
+            with (
+                patch.object(runtime, "install_supported", return_value=True),
+                patch.object(runtime, "_runtime_tag", return_value="cp314"),
+                patch("app.component_runtime.shutil.which", return_value=None),
+                patch.object(runtime, "_download") as download,
+            ):
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                for raw in invalid:
+                    with self.subTest(raw=raw):
+                        manifest_path.write_text(raw, encoding="utf-8")
+                        self.assertIsNone(resolve_command("piper", root))
+                        self.assertEqual("", runtime.installed_version(root))
+                        self.assertEqual("failed", runtime.install(root))
+                        with self.assertRaises(ValueError):
+                            runtime._write_manifest(components, wrapper, target)
+                        self.assertEqual(raw, manifest_path.read_text(encoding="utf-8"))
+                        self.assertEqual(wrapper_bytes, wrapper.read_bytes())
+                manifest_path.write_bytes(original)
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                download.assert_not_called()
+
     def test_installed_version_handles_damaged_component_map(self):
         with tempfile.TemporaryDirectory() as directory:
             components = Path(directory) / ".simpleoffice-meta" / "components"
@@ -74,6 +211,228 @@ class PiperRuntimeManifestTests(unittest.TestCase):
                     patch.object(runtime, "_runtime_tag", return_value="cp314"):
                 self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
             self.assertEqual(before, wrapper.read_bytes())
+
+    def test_x64_managed_launcher_is_not_advertised_on_an_arm64_volume_move(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "documents"
+            components = root / ".simpleoffice-meta" / "components"
+            old = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            (old / "bin").mkdir(parents=True)
+            for name in ("python", "piper"):
+                (old / "bin" / name).write_text("fixture", encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            runtime._write_manifest(components, wrapper, old)
+            (old / "bin" / "python").chmod(0o700)
+            before = {p: p.read_bytes() for p in (wrapper, components / "installed.json", old / "bin" / "piper")}
+            with (
+                patch.object(runtime.platform, "system", return_value="Linux"),
+                patch.object(runtime.platform, "libc_ver", return_value=("glibc", "2.36")),
+                patch.object(runtime.sys, "version_info", (3, 14)),
+                patch.object(runtime.sysconfig, "get_config_var", return_value=0),
+                patch("app.component_runtime.shutil.which", return_value=None),
+                patch.object(runtime.platform, "machine", return_value="x86_64") as architecture,
+            ):
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                architecture.return_value = "aarch64"
+                self.assertIsNone(resolve_command("piper", root))
+                self.assertEqual("", runtime.installed_version(root))
+                architecture.return_value = "x86_64"
+                self.assertEqual(str(wrapper), resolve_command("piper", root))
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+            self.assertEqual(before, {p: p.read_bytes() for p in before})
+
+    def test_missing_managed_cli_is_not_ready_even_after_interrupted_install(self):
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "documents"
+                components = root / ".simpleoffice-meta" / "components"
+                target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+                (target / "bin").mkdir(parents=True)
+                (target / "bin" / "python").write_text("fixture", encoding="utf-8")
+                (target / "bin" / "python").chmod(0o700)
+                wrapper = components / "bin" / "piper"
+                runtime._write_manifest(components, wrapper, target)
+                marker = target / runtime._INCOMPLETE_MARKER
+                if interrupted:
+                    marker.write_text(runtime.VERSION, encoding="ascii")
+                before = {p: p.read_bytes() for p in (wrapper, components / "installed.json")}
+                with (
+                    patch.object(runtime, "install_supported", return_value=True),
+                    patch.object(runtime, "_runtime_tag", return_value="cp314"),
+                    patch("app.component_runtime.shutil.which", return_value=None),
+                    patch.object(runtime, "_download") as download,
+                ):
+                    self.assertIsNone(resolve_command("piper", root))
+                    self.assertEqual("", runtime.installed_version(root))
+                    self.assertEqual("failed", runtime.install(root))
+                    self.assertEqual(interrupted, marker.exists())
+                    self.assertEqual(before, {p: p.read_bytes() for p in before})
+                    (target / "bin" / "piper").write_text("fixture", encoding="utf-8")
+                    self.assertEqual("ready", runtime.install(root))
+                    self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                    self.assertEqual(str(wrapper), resolve_command("piper", root))
+                    self.assertFalse(marker.exists())
+                    download.assert_not_called()
+
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX file permissions required")
+    def test_managed_launcher_requires_usable_permissions(self):
+        for interrupted in (False, True):
+            with self.subTest(interrupted=interrupted), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory) / "documents"
+                components = root / ".simpleoffice-meta" / "components"
+                target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+                bindir = target / "bin"
+                bindir.mkdir(parents=True)
+                python, cli = bindir / "python", bindir / "piper"
+                python.write_text("#!/bin/sh\nexec /bin/sh \"$@\"\n", encoding="utf-8")
+                python.chmod(0o700)
+                cli.write_text('printf "fixture\\n"\n', encoding="utf-8")
+                cli.chmod(0o600)
+                wrapper = components / "bin" / "piper"
+                runtime._write_manifest(components, wrapper, target)
+                marker = target / runtime._INCOMPLETE_MARKER
+                denied = [(wrapper, 0o600), (python, 0o600)]
+                if runtime.os.geteuid() != 0:
+                    denied.append((cli, 0))
+                before = {p: p.read_bytes() for p in (wrapper, components / "installed.json", python, cli)}
+                with (
+                    patch.object(runtime, "install_supported", return_value=True),
+                    patch.object(runtime, "_runtime_tag", return_value="cp314"),
+                    patch("app.component_runtime.shutil.which", return_value=None),
+                    patch.object(runtime, "_download") as download,
+                ):
+                    for path, mode in denied:
+                        with self.subTest(path=path.name):
+                            if interrupted:
+                                marker.write_text(runtime.VERSION, encoding="ascii")
+                            original_mode = path.stat().st_mode & 0o777
+                            path.chmod(mode)
+                            try:
+                                with self.assertRaises((PermissionError, subprocess.CalledProcessError)):
+                                    subprocess.check_output([wrapper], stderr=subprocess.DEVNULL)
+                                self.assertIsNone(resolve_command("piper", root))
+                                self.assertEqual("", runtime.installed_version(root))
+                                self.assertEqual("failed", runtime.install(root))
+                                self.assertEqual(interrupted, marker.exists())
+                                self.assertEqual(mode, path.stat().st_mode & 0o777)
+                            finally:
+                                path.chmod(original_mode)
+                            self.assertEqual(before, {p: p.read_bytes() for p in before})
+                            self.assertEqual("ready", runtime.install(root))
+                            self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                            self.assertEqual(str(wrapper), resolve_command("piper", root))
+                            self.assertEqual(b"fixture\n", subprocess.check_output([wrapper]))
+                            self.assertFalse(marker.exists())
+                    download.assert_not_called()
+
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX launcher required")
+    def test_managed_launcher_rejects_empty_runtime_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            components = Path(directory)
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            python, cli = bindir / "python", bindir / "piper"
+            python.write_text('#!/bin/sh\nexec /bin/sh "$@"\n', encoding="utf-8")
+            python.chmod(0o700)
+            cli.write_text('printf "fixture\\n"\n', encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            with (patch.object(runtime, "install_supported", return_value=True),
+                  patch.object(runtime, "_runtime_tag", return_value="cp314")):
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+                for path in (python, cli):
+                    with self.subTest(path=path.name):
+                        original = path.read_bytes()
+                        path.write_bytes(b"")
+                        try:
+                            self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+                            self.assertEqual(b"", path.read_bytes())
+                        finally:
+                            path.write_bytes(original)
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX launcher and symlinks required")
+    def test_managed_launcher_rejects_relocated_bin_and_cli_but_allows_venv_python_link(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            components = root / "components"
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            bindir = target / "bin"
+            bindir.mkdir(parents=True)
+            interpreter = root / "python"
+            interpreter.write_text('#!/bin/sh\nexec /bin/sh "$@"\n', encoding="utf-8")
+            interpreter.chmod(0o700)
+            (bindir / "python").symlink_to(interpreter)
+            cli = bindir / "piper"
+            cli.write_text('printf "fixture\\n"\n', encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            with (patch.object(runtime, "install_supported", return_value=True),
+                  patch.object(runtime, "_runtime_tag", return_value="cp314")):
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+                outside_cli = root / "foreign-piper"
+                cli.rename(outside_cli)
+                cli.symlink_to(outside_cli)
+                with self.subTest(path="cli"):
+                    self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+                self.assertTrue(cli.is_symlink())
+                cli.unlink()
+                outside_cli.rename(cli)
+                outside_bin = root / "foreign-bin"
+                bindir.rename(outside_bin)
+                bindir.symlink_to(outside_bin, target_is_directory=True)
+                with self.subTest(path="bin"):
+                    self.assertFalse(runtime.managed_launcher_usable(wrapper, components))
+                self.assertTrue(bindir.is_symlink())
+                bindir.unlink()
+                outside_bin.rename(bindir)
+                self.assertTrue(runtime.managed_launcher_usable(wrapper, components))
+                self.assertEqual(b"fixture\n", subprocess.check_output([wrapper], timeout=5))
+
+
+    @unittest.skipUnless(runtime.os.name == "posix", "POSIX symlinks required")
+    def test_installed_version_rejects_relocated_wrapper_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "documents"
+            components = root / ".simpleoffice-meta" / "components"
+            target = components / f"piper-{runtime.VERSION}-cp314-linux-x86_64"
+            (target / "bin").mkdir(parents=True)
+            python = target / "bin" / "python"
+            python.write_text("fixture", encoding="utf-8")
+            python.chmod(0o700)
+            (target / "bin" / "piper").write_text("fixture", encoding="utf-8")
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            wrapper.write_bytes(runtime._launcher_content(target))
+            wrapper.chmod(0o700)
+            manifest = components / "installed.json"
+            manifest.write_text(json.dumps({"schema": 1, "components": {"piper": {
+                "filename": "piper", "path": "bin/piper", "version": runtime.VERSION,
+                "sha256": sha256(wrapper.read_bytes()).hexdigest(),
+            }}}), encoding="utf-8")
+            before = manifest.read_bytes(), wrapper.read_bytes()
+            with (patch.object(runtime, "install_supported", return_value=True),
+                  patch.object(runtime, "_runtime_tag", return_value="cp314")):
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                relocated = Path(directory) / "foreign-bin"
+                wrapper.parent.rename(relocated)
+                wrapper.parent.symlink_to(relocated, target_is_directory=True)
+                self.assertEqual("", runtime.installed_version(root))
+                self.assertTrue(wrapper.parent.is_symlink())
+                self.assertEqual(before, (manifest.read_bytes(), wrapper.read_bytes()))
+                wrapper.parent.unlink()
+                relocated.rename(wrapper.parent)
+                self.assertEqual(runtime.VERSION, runtime.installed_version(root))
+                self.assertEqual(before, (manifest.read_bytes(), wrapper.read_bytes()))
 
     def test_installer_refuses_unsupported_windows_runtime(self):
         with patch.object(runtime.platform, "system", return_value="Windows"):
@@ -263,6 +622,28 @@ class ManagedPiperCommandTests(unittest.TestCase):
             self.assertFalse((components / f"piper-{runtime.VERSION}-cp312-linux-x86_64").exists())
             self.assertFalse((components / "bin" / "piper").exists())
 
+    def test_installer_rejects_oversized_manifest_bound_launcher_without_reading(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            components = Path(temporary)
+            wrapper = components / "bin" / "piper"
+            wrapper.parent.mkdir()
+            for size in (4096, 4097):
+                with self.subTest(size=size):
+                    data = b"x" * size
+                    wrapper.write_bytes(data)
+                    record = {"filename": "piper", "path": "bin/piper", "version": runtime.VERSION,
+                              "sha256": sha256(data).hexdigest()}
+                    manifest = components / "installed.json"
+                    manifest.write_text(json.dumps({"schema": 1, "components": {"piper": record}}),
+                                        encoding="utf-8")
+                    if size == 4096:
+                        self.assertEqual((wrapper, record), runtime._managed_wrapper(components))
+                    else:
+                        with patch.object(Path, "read_bytes", side_effect=AssertionError("oversized read")):
+                            self.assertEqual((None, None), runtime._managed_wrapper(components))
+                    self.assertEqual(data, wrapper.read_bytes())
+                    self.assertEqual(record, json.loads(manifest.read_text(encoding="utf-8"))["components"]["piper"])
+
     def test_component_resolver_accepts_only_hash_matched_managed_wrapper(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "documents"
@@ -297,7 +678,11 @@ class ManagedPiperCommandTests(unittest.TestCase):
             runtime._write_manifest(components, wrapper, runtime_dir)
             new_root = Path(temporary) / "moved-documents"
             shutil.move(str(original), str(new_root))
-            with patch("app.component_runtime.shutil.which", return_value=None):
+            with (
+                patch("app.component_runtime.shutil.which", return_value=None),
+                patch.object(runtime, "install_supported", return_value=True),
+                patch.object(runtime, "_runtime_tag", return_value="cp312"),
+            ):
                 resolved = resolve_command("piper", new_root)
                 output = subprocess.check_output([resolved, "--version"], text=True)
             self.assertIn(str(runtime_dir.name), output)

@@ -93,7 +93,7 @@
               <div class="project-task-meta">{% if task.planned_end %}<i class="far fa-calendar me-1" aria-hidden="true"></i>{{ task.planned_end }}{% endif %}{% if task.resources %}{% if task.planned_end %} · {% endif %}<i class="far fa-user me-1" aria-hidden="true"></i>{{ task.resources|join(', ') }}{% endif %}</div>
             </div>
             <span class="status-chip status-{{ task.status }}">{{ task_status_labels.get(task.status, task.status) }}</span>
-            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.project_tasks', project_id=project.project_id) }}#task-{{ task.task_id }}" aria-label="{{ 'Open task' if g.language == 'en' else 'Aufgabe öffnen' }}"><i class="fas fa-ellipsis-vertical" aria-hidden="true"></i></a>
+            <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.project_tasks', project_id=project.project_id) }}#task-{{ task.task_id }}">{{ 'Open task' if g.language == 'en' else 'Aufgabe öffnen' }}</a>
           </div>
         {% else %}
           <div class="text-secondary py-3">{{ 'No tasks yet.' if g.language == 'en' else 'Noch keine Aufgaben.' }}</div>
@@ -107,6 +107,9 @@
     <div class="project-section-header"><h2 class="project-section-title" id="quick-actions-title"><i class="fas fa-bolt" aria-hidden="true"></i>{{ 'Quick actions' if g.language == 'en' else 'Schnellaktionen' }}</h2></div>
     <div class="project-section-body">
       <div class="project-quick-actions">
+        {% if simpleoffice_usage_mode == 'solo_projects' and feature_enabled('projects') %}
+        <a class="project-quick-action" data-private-project-clock href="{{ url_for('documents.personal_project_clock', project_id=project.project_id) }}"><span>{{ 'Open private project time' if g.language == 'en' else 'Private Projektzeit öffnen' }}</span></a>
+        {% endif %}
         <a class="project-quick-action" href="{{ url_for('documents.project_tasks', project_id=project.project_id) }}#new-task"><i class="fas fa-circle-plus" aria-hidden="true"></i><span>{{ 'Create task' if g.language == 'en' else 'Aufgabe anlegen' }}</span></a>
         <button class="project-quick-action" type="button" data-project-summary-copy><i class="far fa-copy" aria-hidden="true"></i><span>{{ 'Copy summary' if g.language == 'en' else 'Zusammenfassung kopieren' }}</span></button>
         <a class="project-quick-action" href="#akte"><i class="far fa-file" aria-hidden="true"></i><span>{{ 'Files' if g.language == 'en' else 'Dateien' }}</span></a>
@@ -121,8 +124,8 @@
       <form method="post" action="{{ url_for('documents.attach_project_document', project_id=project.project_id) }}" class="row g-2">
         <div class="col-md-8">
           <label class="form-label" for="project-document-query">{{ 'Search file' if g.language == 'en' else 'Datei suchen' }}</label>
-          <input id="project-document-query" class="form-control" autocomplete="off" placeholder="{{ 'At least two characters: file name, tag, OCR text …' if g.language == 'en' else 'Mindestens zwei Zeichen: Dateiname, Tag, OCR-Text …' }}" data-project-document-query data-search-url="{{ url_for('documents.search_project_documents') }}">
-          <input required type="hidden" name="document_id" id="project-document-id" data-project-document-id>
+          <input required id="project-document-query" class="form-control" autocomplete="off" placeholder="{{ 'At least two characters: file name, tag, OCR text …' if g.language == 'en' else 'Mindestens zwei Zeichen: Dateiname, Tag, OCR-Text …' }}" data-project-document-query data-search-url="{{ url_for('documents.search_project_documents') }}">
+          <input type="hidden" name="document_id" id="project-document-id" data-project-document-id>
           <div id="project-document-results" class="list-group mt-1" data-project-document-results></div>
         </div>
         <div class="col-md-4 d-flex align-items-end"><button type="submit" id="project-document-attach" class="btn btn-primary w-100" data-project-document-attach disabled>{{ 'Link file' if g.language == 'en' else 'Datei verknüpfen' }}</button></div>

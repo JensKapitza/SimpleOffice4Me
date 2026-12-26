@@ -95,6 +95,61 @@ class LibraryScanSessionHttpTest(unittest.TestCase):
             },
         )
 
+    def test_ambiguous_isbn_requires_explicit_owned_copy_choice(self):
+        from app.library.routes import assign_object_to_location
+        lib, objects = LibraryStore(self.root), ObjectStore(self.root)
+        second = objects.create({"name": "Second synthetic book", "type": "book",
+                                 "identifier": "9780306406157"}, "reader")
+        foreign = objects.create({"name": "Foreign private copy", "type": "book",
+                                  "identifier": "9780306406157"}, "other")
+        first_shelf = lib.create_location("Regal B", "reader")
+        second_shelf = lib.create_location("Regal C", "reader")
+        foreign_shelf = lib.create_location("Foreign private shelf", "other")
+        with self.app.app_context():
+            for item, shelf, actor in ((self.book, first_shelf, "reader"), (second, second_shelf, "reader"),
+                                        (foreign, foreign_shelf, "other")):
+                assign_object_to_location(item["object_id"], shelf["location_id"], actor, root=self.root)
+        ids = (self.book["object_id"], second["object_id"], foreign["object_id"])
+        before = {key: lib.assignment(key) for key in ids}
+        scan_session = self.start()
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.assign(scan_session)
+                self.assertEqual(409, response.status_code)
+                self.assertTrue(response.json["ambiguous"])
+                self.assertEqual(set(ids[:2]), {row["object_id"] for row in response.json["choices"]})
+                self.assertNotIn(foreign["object_id"], response.get_data(as_text=True))
+                self.assertNotIn("Foreign private shelf", response.get_data(as_text=True))
+                self.assertEqual(before, {key: lib.assignment(key) for key in ids})
+                self.assertEqual(0, self.client.get("/library/scan-session").json["session"]["total"])
+        form = {"_csrf_token": "scan-session-csrf", "book_code": "9780306406157",
+                "location_id": self.location["location_id"], "scan_session_id": scan_session["session_id"],
+                "scan_id": "scan-1", "selected_copy_id": foreign["object_id"]}
+        forbidden = self.client.post("/library/assign", data=form)
+        self.assertEqual(409, forbidden.status_code)
+        self.assertEqual(before, {key: lib.assignment(key) for key in ids})
+        form["selected_copy_id"] = second["object_id"]
+        response = self.client.post("/library/assign", data=form)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(second["object_id"], response.json["object_id"])
+        self.assertEqual(self.location["location_id"], lib.assignment(second["object_id"])["location_id"])
+        self.assertEqual(before[ids[0]], lib.assignment(ids[0]))
+        self.assertEqual(before[ids[2]], lib.assignment(ids[2]))
+        self.assertEqual(1, response.json["scan_session"]["assigned"])
+        replay = self.client.post("/library/assign", data=form)
+        self.assertTrue(replay.json["replayed"])
+        self.assertEqual(1, replay.json["scan_session"]["total"])
+
+    def test_shared_isbn_can_still_use_individual_object_code(self):
+        second = ObjectStore(self.root).create({"name": "Another synthetic copy", "type": "book",
+                                               "identifier": "9780306406157"}, "reader")
+        response = self.assign(self.start(), code=second["object_id"])
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(second["object_id"], response.json["object_id"])
+        self.assertIsNone(LibraryStore(self.root).assignment(self.book["object_id"]))
+
     def test_session_survives_requests_and_records_assignment(self):
         scan_session = self.start()
         response = self.assign(scan_session)

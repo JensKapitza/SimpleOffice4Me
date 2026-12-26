@@ -37,6 +37,11 @@ def _running(db, user_id):
     ).fetchone() if _timer_exists(db) else None
 
 
+def has_running_personal_project_timer(user_id: int) -> bool:
+    """Expose only whether the authenticated owner has an unfinished timer."""
+    return _running(get_db(), user_id) is not None
+
+
 @bp.post("/setup/usage")
 @login_required
 def save_usage_mode():
@@ -108,6 +113,12 @@ def personal_project_clock():
             return redirect(url_for("documents.first_run_setup") + "#usage-mode", code=303)
         return redirect(url_for("documents.personal_project_clock"), code=303)
 
+    # A project link can suggest a current choice, but never start or replace a timer.
+    choices = request.args.getlist("project_id")
+    requested_project = choices[0] if len(choices) == 1 and choices[0] in projects else ""
+    preferred_project = requested_project if not running else ""
+    other_project_running = bool(running and requested_project and running["project_id"] != requested_project)
+
     rows = db.execute(
         "SELECT * FROM personal_project_timer WHERE user_id=? AND stopped IS NOT NULL ORDER BY id DESC LIMIT 20",
         (user_id,),
@@ -127,10 +138,14 @@ def personal_project_clock():
     reply = make_response(render_template(
         "documents/personal_project_clock.html", projects=projects.values(), completed=completed,
         running=running, stopping_only=not project_access,
+        preferred_project=preferred_project, other_project_running=other_project_running,
+        refresh_project=requested_project if other_project_running else None,
         running_project=label(running) if running and project_access else "",
         running_start=shown(running["started"]) if running and project_access else "",
+        running_elapsed=max(0, int(time()) - running["started"]) if running and project_access else None,
     ))
     reply.headers["Cache-Control"] = "private, no-store"
+    reply.headers["Referrer-Policy"] = "no-referrer"
     return reply
 
 

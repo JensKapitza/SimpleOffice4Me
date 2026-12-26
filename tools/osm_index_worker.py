@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import os
 import signal
 import sys
@@ -16,6 +17,16 @@ from tools.index_worker import lower_process_priority
 
 class OsmIndexInterrupted(Exception):
     """Raised in the main thread so a confirmed PBF checkpoint is preserved."""
+
+
+def _record_failure(index: PurePythonAddressIndex, *, state: str, error: str) -> None:
+    try:
+        index._write_status(state=state, ready=index.status().get("ready", False), resumable=True, error=error)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            raise
+        print("OSM-Status konnte nicht gespeichert werden: Speicherplatz oder Quote erschöpft.",
+              file=sys.stderr, flush=True)
 
 
 def run_osm_index(root: str | Path, *, force: bool = False, city: str = "") -> int:
@@ -53,17 +64,15 @@ def run_osm_index(root: str | Path, *, force: bool = False, city: str = "") -> i
 
             stats = index.build(source, city=city, progress=report)
         except OsmIndexInterrupted:
-            index._write_status(
-                state="interrupted",
-                ready=index.status().get("ready", False),
-                resumable=True,
+            print("OSM-Indexierung unterbrochen; bestätigter PBF-Fortschritt bleibt erhalten.", file=sys.stderr, flush=True)
+            _record_failure(
+                index, state="interrupted",
                 error="OSM-Indexierung unterbrochen; Fortsetzung ab letztem PBF-Block möglich.",
             )
-            print("OSM-Indexierung unterbrochen; bestätigter PBF-Fortschritt bleibt erhalten.", file=sys.stderr, flush=True)
             return 130
         except Exception as exc:
-            index._write_status(state="error", ready=index.status().get("ready", False), resumable=True, error=str(exc)[:500])
             print(f"OSM-Indexierung fehlgeschlagen: {exc}", file=sys.stderr, flush=True)
+            _record_failure(index, state="error", error=str(exc)[:500])
             return 1
         finally:
             for signum, handler in previous_handlers.items():

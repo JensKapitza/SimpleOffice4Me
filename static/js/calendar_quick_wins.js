@@ -170,7 +170,43 @@
         input.addEventListener("input", () => { const query = input.value.trim().toLowerCase(); let visible = 0; items.forEach((item) => { const show = !query || item.textContent.toLowerCase().includes(query); item.classList.toggle("d-none", !show); if (show) visible += 1; }); count.textContent = `${visible}/${items.length}`; });
       }
     }
-    [schedulingAccess, caldav].filter(Boolean).forEach((section) => { section.querySelectorAll("code").forEach((valueNode) => { const value = valueNode.textContent.trim(); if (!value || valueNode.nextElementSibling?.matches("[data-copy-calendar-value]")) return; const button = document.createElement("button"); button.type = "button"; button.className = "btn btn-sm btn-link py-0 px-1 align-baseline"; button.dataset.copyCalendarValue = "1"; button.title = text("In die Zwischenablage kopieren", "Copy to clipboard"); button.setAttribute("aria-label", text(`${value} kopieren`, `Copy ${value}`)); button.append(icon("fas fa-copy")); valueNode.after(button); button.addEventListener("click", async () => { try { await navigator.clipboard.writeText(value); button.replaceChildren(icon("fas fa-check")); setTimeout(() => { button.replaceChildren(icon("fas fa-copy")); }, 1200); } catch (error) { console.warn("Calendar address could not be copied", error); } }); }); });
+    const addCopyAddressButton = (valueNode) => {
+      const value = valueNode.textContent.trim();
+      if (!value || valueNode.nextElementSibling?.matches("[data-copy-calendar-value]")) return;
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-sm btn-link py-0 px-1 align-baseline";
+      button.dataset.copyCalendarValue = "1";
+      const label = text("Adresse kopieren", "Copy address");
+      button.textContent = label;
+      button.setAttribute("aria-label", `${label}: ${value}`);
+
+      const status = document.createElement("span");
+      status.className = "small ms-1";
+      status.setAttribute("role", "status");
+      status.setAttribute("aria-atomic", "true");
+      valueNode.after(button, status);
+
+      let copying = false;
+      button.addEventListener("click", async () => {
+        if (copying) return;
+        copying = true;
+        status.textContent = "";
+        try {
+          await navigator.clipboard.writeText(value);
+          status.textContent = text("Kopiert.", "Copied.");
+        } catch {
+          status.textContent = text(
+            "Kopieren nicht möglich. Bitte die Adresse manuell kopieren.",
+            "Could not copy. Please copy the address manually.",
+          );
+        } finally {
+          copying = false;
+        }
+      });
+    };
+    [schedulingAccess, caldav].forEach((section) => section?.querySelectorAll("code").forEach(addCopyAddressButton));
     const advancedSections = [google, schedulingAccess, caldav].filter(Boolean); const storageKey = "simpleoffice.calendar.compactView";
     const applyCompact = (compact) => { advancedSections.forEach((section) => section.classList.toggle("d-none", compact)); cockpit.querySelector("#calendar-view-essential")?.classList.toggle("active", compact); cockpit.querySelector("#calendar-view-all")?.classList.toggle("active", !compact); try { localStorage.setItem(storageKey, compact ? "1" : "0"); } catch (_) {} };
     let compact = false; try { compact = localStorage.getItem(storageKey) === "1"; } catch (_) {} applyCompact(compact);

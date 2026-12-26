@@ -111,12 +111,11 @@ CREATE TABLE IF NOT EXISTS finance_import_batch(
     batch_id TEXT PRIMARY KEY, account_id TEXT NOT NULL, source_type TEXT NOT NULL,
     source_name TEXT NOT NULL DEFAULT '', file_sha256 TEXT NOT NULL DEFAULT '',
     period_start TEXT NOT NULL DEFAULT '', period_end TEXT NOT NULL DEFAULT '',
+    statement_index INTEGER NOT NULL DEFAULT -1 CHECK(statement_index >= -1),
     imported_by TEXT NOT NULL, imported_at INTEGER NOT NULL,
     row_count INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'imported',
     FOREIGN KEY(account_id) REFERENCES finance_account(account_id)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS finance_import_file_uq
-    ON finance_import_batch(account_id, file_sha256) WHERE file_sha256 <> '';
 CREATE TABLE IF NOT EXISTS finance_bank_transaction(
     transaction_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
     import_batch_id TEXT NOT NULL DEFAULT '', booking_date TEXT NOT NULL,

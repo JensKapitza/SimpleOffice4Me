@@ -48,6 +48,13 @@
 </ul>
 </details>
 {% endif %}
+{% if g.user and g.user.is_admin and not g.user.is_disabled and document is transferable and document.last_path.lower().endswith('.iso') and document.sha256 %}
+<form method="post" action="{{ url_for('documents.iso_boot_preview', document_id=document.document_id) }}">
+<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="expected_sha256" value="{{ document.sha256 }}">
+<button type="submit" class="btn btn-outline-secondary">{{ 'Preview network boot' if g.language == 'en' else 'Netzwerkstart prüfen' }}</button>
+</form>
+{% endif %}
 <a class="btn btn-outline-success" href="{{ url_for('contact_audit.euer.new_booking', document_id=document.document_id) }}">{{ 'Book receipt' if g.language == 'en' else 'Beleg buchen' }}</a>
 <form method="post" action="{{ url_for('documents.create_document_task', document_id=document.document_id) }}">
 <input type="hidden" name="title" value="{{ 'Review document' if g.language == 'en' else 'Dokument prüfen' }}">
@@ -152,9 +159,8 @@
     <p class="text-secondary mb-0" role="status">{{ 'Archive metadata could not be safely read. The original remains available.' if g.language == 'en' else 'Die Archivmetadaten konnten nicht sicher gelesen werden. Das Original bleibt verfügbar.' }}</p>
     {% endif %}
     {% else %}
-    <div class="d-flex align-items-center gap-3 text-secondary" role="status">
-      <i class="fas {{ preview.icon }} fa-3x" aria-hidden="true"></i>
-      <span>{% if preview.preview_status in ['pending', 'processing'] %}{{ 'The preview is still being generated.' if g.language == 'en' else 'Die Vorschau wird noch erstellt.' }}{% else %}{{ 'No image preview is available for this file type.' if g.language == 'en' else 'Für diesen Dateityp ist keine Bildvorschau verfügbar.' }}{% endif %} {{ 'The original remains unchanged.' if g.language == 'en' else 'Das Original bleibt unverändert.' }}</span>
+    <div class="text-secondary" role="status" data-preview-fallback>
+      <span>{% if preview.kind == 'file' %}{{ 'No inline preview is available for this file type.' if g.language == 'en' else 'Für diesen Dateityp ist keine Vorschau verfügbar.' }}{% elif preview.preview_status in ['pending', 'processing'] %}{{ 'The preview is still being generated.' if g.language == 'en' else 'Die Vorschau wird noch erstellt.' }}{% else %}{{ 'No image preview is available for this file type.' if g.language == 'en' else 'Für diesen Dateityp ist keine Bildvorschau verfügbar.' }}{% endif %} {{ 'The original remains unchanged.' if g.language == 'en' else 'Das Original bleibt unverändert.' }}</span>
     </div>
     {% endif %}
     {% if has_recognized_preview %}
@@ -302,6 +308,7 @@
 <input type="hidden" name="folder" value="{{ folder }}">
 <button type="submit" class="btn btn-sm btn-outline-secondary" aria-label="{{ ('Remove assignment to ' + folder) if g.language == 'en' else ('Zuordnung zu ' + folder + ' entfernen') }}">{{ 'Remove' if g.language == 'en' else 'Entfernen' }}</button>
 </form></span>{% endfor %}</p>{% endif %}
+{% if feature_enabled('documents') %}<a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('documents.case_files', document=document.document_id) }}">{{ 'Link to a case' if g.language == 'en' else 'Einer Akte zuordnen' }}</a>{% endif %}
 <a class="btn btn-sm btn-outline-primary mt-2" href="{{ url_for('documents.smart_folders', assign_document_id=document.document_id) }}">{{ 'Assign folder / smart view logically (without moving)' if g.language == 'en' else 'Ordner / Smart View logisch zuordnen (ohne Verschieben)' }}</a>
 <a class="btn btn-sm btn-outline-secondary mt-2" href="{{ url_for('documents.smart_folders', move_document_id=document.document_id) }}">{{ 'Choose physical move destination' if g.language == 'en' else 'Physisches Verschiebeziel auswählen' }}</a>
 </div>

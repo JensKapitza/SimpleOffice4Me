@@ -139,8 +139,7 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             expect(review).to_contain_text("OCR")
             self.assertFalse(any(item["name"] == "Label from photo" for item in self.objects.objects()))
 
-            with page.expect_navigation(wait_until="domcontentloaded"):
-                editor.get_by_role("button", name="Als neues Exemplar lokal speichern").tap()
+            editor.get_by_role("button", name="Als neues Exemplar lokal speichern").tap()
             expect(card.locator("[data-intake-state]")).to_have_text("Bestätigt")
             expect(review).to_contain_text("OCR")
             expect(card.get_by_role("link", name="Inventareintrag öffnen")).to_be_visible()
@@ -158,8 +157,7 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             editor = second.locator("[data-intake-editor]")
             editor.locator('input[name="title"]').fill("Testbuch Abgelegt")
             editor.locator('select[name="kind"]').select_option("book")
-            with page.expect_navigation(wait_until="domcontentloaded"):
-                editor.get_by_role("button", name="Als neues Exemplar lokal speichern").tap()
+            editor.get_by_role("button", name="Als neues Exemplar lokal speichern").tap()
             expect(second.locator("[data-intake-state]")).to_have_text("Bestätigt")
             title = first.locator('input[name="title"]')
             title.fill("Manueller Text noch ungespeichert")
@@ -294,8 +292,7 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
 
             card.locator('input[name="barcode"]').fill(SECOND)
             submit = card.get_by_role("button", name="Als neues Exemplar lokal speichern")
-            with page.expect_navigation(wait_until="domcontentloaded"):
-                submit.tap()
+            submit.tap()
             expect(card.locator("[data-intake-existing]")).to_contain_text("Different edition")
             expect(card.locator("[data-intake-existing]")).not_to_contain_text("Existing A")
             expect(card.locator('select[name="location_id"]')).to_have_value(self.selected)
@@ -304,8 +301,7 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             form = card.locator("[data-intake-editor]")
             replay_payload = form.evaluate("(form) => Object.fromEntries(new FormData(form))")
             confirm_url = submit.get_attribute("formaction")
-            with page.expect_navigation(wait_until="domcontentloaded"):
-                submit.tap()
+            submit.tap()
             expect(card.get_by_role("link", name="Inventareintrag öffnen")).to_be_visible()
             confirmed = CaptureInboxStore(self.root).get(draft_id, "owner")["intake"]["confirmed"]
             new_copy = confirmed["object_id"]
@@ -328,3 +324,76 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             self.assertEqual(self.selected, self.library.assignment(new_copy)["location_id"])
             self.assertEqual(original, self.objects.object(self.first["object_id"]))
             self.assertEqual([], outbound)
+
+    def test_mobile_confirm_one_draft_without_reloading_other_edits(self):
+        with sync_playwright() as playwright, self._mobile_context(playwright) as context:
+            page = context.new_page()
+            self._sign_in(page)
+            first = self._scan(page, FIRST, 1)
+            untouched = first.locator('input[name="title"]')
+            untouched.fill("Ungespeicherter Titel A")
+            page.evaluate("window.sameIntakePage = true")
+            second = self._scan(page, SECOND, 2)
+            expect(untouched).to_have_value("Ungespeicherter Titel A")
+            self.assertTrue(page.evaluate("window.sameIntakePage"))
+            second_id = second.get_attribute("id").removeprefix("draft-")
+            second.locator('input[name="title"]').fill("Weiteres Exemplar B")
+            second.locator('select[name="kind"]').select_option("book")
+            confirm = second.locator("[data-intake-confirm]")
+            confirm_url = self.origin + confirm.get_attribute("formaction")
+            requests = []
+            page.on("request", lambda request: requests.append(request.url)
+                    if request.method == "POST" and request.url == confirm_url else None)
+
+            def lose_confirmation_response(route):
+                self.assertEqual(200, route.fetch().status)
+                route.abort()
+
+            page.route(confirm_url, lose_confirmation_response)
+            page.evaluate("window.sameIntakePage = true")
+            capture = page.locator('#intake-capture [name="capture_token"]')
+            before_next_scan = capture.input_value()
+            confirm.press("Enter")
+            expect(second.get_by_role("link", name="Inventareintrag öffnen")).to_be_visible()
+            expect(second.locator("h3")).to_be_focused()
+            expect(untouched).to_have_value("Ungespeicherter Titel A")
+            self.assertEqual([confirm_url], requests)
+            self.assertTrue(page.evaluate("window.sameIntakePage"))
+            saved = CaptureInboxStore(self.root).get(second_id, "owner")["intake"]["confirmed"]
+            self.assertTrue(saved["object_id"])
+
+            third = self._scan(page, FIRST, 3)
+            expect(third.locator('input[name="barcode"]')).to_have_value(FIRST)
+            expect(capture).not_to_have_value(before_next_scan)
+            expect(untouched).to_have_value("Ungespeicherter Titel A")
+            self.assertTrue(page.evaluate("window.sameIntakePage"))
+            search = page.locator("#intake-draft-search")
+            search.fill(SECOND)
+            expect(second).to_be_visible()
+            expect(third).to_be_hidden()
+            self.assertEqual([confirm_url], requests)
+
+    def test_mobile_confirmation_keeps_open_filter_and_focuses_status(self):
+        with sync_playwright() as playwright, self._mobile_context(playwright) as context:
+            page = context.new_page()
+            self._sign_in(page)
+            card = self._scan(page, FIRST, 1)
+            card.locator('input[name="title"]').fill("Bestätigt und ausgefiltert")
+            card.locator('select[name="kind"]').select_option("book")
+            state = page.locator("#intake-draft-state")
+            state.select_option("open")
+            expect(card).to_be_visible()
+            page.evaluate("window.sameIntakePage = true")
+
+            card.locator("[data-intake-confirm]").press("Enter")
+
+            expect(card).to_be_hidden()
+            expect(card).to_have_attribute("data-intake-draft-state", "confirmed")
+            expect(state).to_have_value("open")
+            summary = page.locator("#intake-confirmation-summary")
+            expect(summary).to_have_text("Exemplar gespeichert. Der aktuelle Filter blendet die Karte aus.")
+            expect(summary).to_be_focused()
+            self.assertTrue(page.evaluate("window.sameIntakePage"))
+
+            state.select_option("confirmed")
+            expect(card.get_by_role("link", name="Inventareintrag öffnen")).to_be_visible()

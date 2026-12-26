@@ -1,0 +1,45 @@
+{# Display labels only; the original field key remains the audit/filter identity. #}
+{% macro history_field_label(field, language) -%}
+  {%- set en = language == 'en' -%}
+  {%- set labels = {
+    'first_name': ('Vorname', 'First name'), 'last_name': ('Nachname', 'Last name'),
+    'display_name': ('Anzeigename', 'Display name'), 'nickname': ('Spitzname', 'Nickname'),
+    'email': ('E-Mail', 'Email'), 'phone': ('Telefon', 'Phone'),
+    'additional_phones': ('Weitere Telefonnummern', 'Additional phone numbers'),
+    'additional_emails': ('Weitere E-Mail-Adressen', 'Additional email addresses'),
+    'birthday': ('Geburtstag', 'Birthday'), 'company': ('Firma', 'Company'),
+    'company_contact_id': ('Firmenkontakt', 'Company contact'),
+    'department': ('Abteilung', 'Department'), 'title': ('Position / Titel', 'Position / title'),
+    'role': ('Rolle', 'Role'), 'website': ('Webseite', 'Website'), 'note': ('Notiz', 'Note'),
+    'addresses': ('Adressen', 'Addresses'), 'categories': ('Kategorien', 'Categories'),
+    'tags': ('Tags', 'Tags'), 'groups': ('Gruppen', 'Groups'),
+    'vcard_uid': ('vCard-Kennung', 'vCard identifier'), 'photo': ('Foto', 'Photo'),
+    'relationships': ('Beziehungen', 'Relationships'), 'contact_type': ('Kontaktart', 'Contact type'),
+    'status': ('Status', 'Status'), 'customer_number': ('Kundennummer', 'Customer number'),
+    'supplier_number': ('Lieferantennummer', 'Supplier number'), 'discount': ('Rabatt', 'Discount'),
+    'payment_terms': ('Zahlungsbedingungen', 'Payment terms'), 'payment_days': ('Zahlungsfrist', 'Payment days'),
+    'currency': ('Währung', 'Currency'), 'vat_id': ('USt-IdNr.', 'VAT ID'),
+    'tax_number': ('Steuernummer', 'Tax number'), 'bank_iban': ('IBAN', 'IBAN'), 'bank_bic': ('BIC', 'BIC')
+  } -%}
+  {%- if field is not string or not field -%}
+    {{- 'Unknown field' if en else 'Unbekanntes Feld' -}}
+  {%- elif field in labels -%}
+    {{- labels[field][1 if en else 0] -}}
+  {%- elif field.startswith('vcard_') -%}
+    {%- set parts = field.split('_', 3) -%}
+    {%- set preserved = parts|length == 4 and parts[1] == 'preserved' -%}
+    {%- if (preserved and parts[2].isdigit()) or (parts|length == 3 and parts[1].isdigit()) -%}
+      {%- set number = (parts[2]|int) if preserved else (parts[1]|int + 1) -%}
+      {%- set prop = parts[3] if preserved else parts[2] -%}
+      {%- set aliases = {'tel': 'phone', 'email': 'email', 'adr': 'addresses', 'photo': 'photo',
+        'bday': 'birthday', 'url': 'website', 'org': 'company', 'note': 'note', 'title': 'title',
+        'role': 'role', 'nickname': 'nickname', 'fn': 'display_name', 'categories': 'categories'} -%}
+      {%- set label = labels.get(aliases.get(prop)) -%}
+      {{- label[1 if en else 0] if label else prop|upper }} · {{ 'preserved vCard' if en and preserved else 'vCard erhalten' if preserved else 'vCard' }} {{ number -}}
+    {%- else -%}
+      {{- field -}}
+    {%- endif -%}
+  {%- else -%}
+    {{- field -}}
+  {%- endif -%}
+{%- endmacro %}

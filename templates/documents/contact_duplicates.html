@@ -39,7 +39,11 @@
     {% set right_source = pair.right.get('source') or {} %}
     <article class="list-group-item py-3">
       <div class="row g-3 align-items-start">
-        <div class="col-auto pt-1">{% if pair.bulk_eligible %}<input class="form-check-input duplicate-select" type="checkbox" name="pairs" value="{{ pair.left.contact_id }}:{{ pair.right.contact_id }}" form="bulk-merge-form" aria-label="{{ tr('duplicates.select_pair') }}">{% else %}<i class="fas fa-shield-halved text-secondary" title="{{ tr('duplicates.individual_only') }}" aria-hidden="true"></i>{% endif %}</div>
+        {% if pair.bulk_eligible %}
+        <div class="col-auto pt-1"><input class="form-check-input duplicate-select" type="checkbox" name="pairs" value="{{ pair.left.contact_id }}:{{ pair.right.contact_id }}" form="bulk-merge-form" aria-label="{{ tr('duplicates.select_pair') }}"></div>
+        {% else %}
+        <div class="col-12"><span class="badge rounded-pill border text-body">{{ tr('duplicates.individual_only') }}</span></div>
+        {% endif %}
         <div class="col-lg-4"><div class="d-flex flex-wrap gap-2 align-items-center"><strong>{{ pair.left.fields.display_name }}</strong><span class="badge text-bg-primary">{{ tr('duplicates.recommended') }}</span></div><div class="small text-secondary">{{ pair.left.fields.email }}{% if pair.left.fields.email and pair.left.fields.phone %} · {% endif %}{{ pair.left.fields.phone }}</div>{% if left_source.get('provider') %}<span class="badge text-bg-light border mt-1">{{ left_source.get('provider') }}</span>{% endif %}</div>
         <div class="col-lg-1 text-lg-center"><span class="badge text-bg-warning">{{ pair.score }}%</span></div>
         <div class="col-lg-4"><strong>{{ pair.right.fields.display_name }}</strong><div class="small text-secondary">{{ pair.right.fields.email }}{% if pair.right.fields.email and pair.right.fields.phone %} · {% endif %}{{ pair.right.fields.phone }}</div>{% if right_source.get('provider') %}<span class="badge text-bg-light border mt-1">{{ right_source.get('provider') }}</span>{% endif %}</div>

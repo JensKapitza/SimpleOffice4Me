@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Create a CycloneDX 1.6 SBOM from Python packages or locked Cargo metadata."""
+"""Create a CycloneDX 1.6 SBOM from resolved dependencies or static browser JavaScript."""
 from __future__ import annotations
 
 import argparse
 import base64
 import binascii
+import hashlib
 import importlib.metadata
 import json
+import os
 import platform
 import re
 import sys
@@ -484,12 +486,92 @@ CYCLONEDX_NAMESPACE = "http://cyclonedx.org/schema/bom/1.6"
 ET.register_namespace("", CYCLONEDX_NAMESPACE)
 
 
+_BROWSER_ASSET_SUFFIXES = {".js", ".mjs", ".cjs"}
+_BROWSER_UPSTREAM = (
+    ("static/bootstrap-5.0.1-dist/js/", "Bootstrap", "5.0.1", "https://github.com/twbs/bootstrap/tree/v5.0.1"),
+    ("static/vendor/bootstrap-5.3.8/js/", "Bootstrap", "5.3.8", "https://github.com/twbs/bootstrap/tree/v5.3.8"),
+    ("static/vendor/jsqr/jsQR.js", "jsQR", None, "https://github.com/cozmo/jsQR"),
+)
+_REPOSITORY_URL = "https://github.com/JensKapitza/SimpleOffice4Me"
+
+
+def build_browser_sbom(project_root: Path, revision: str) -> dict:
+    """Inventory web assets from a release checkout, not a package dependency graph."""
+    if not re.fullmatch(r"[a-f0-9]{40}", revision):
+        raise ValueError("browser SBOM requires the full Git commit SHA")
+    static = project_root / "static"
+    if static.is_symlink() or not static.is_dir():
+        raise ValueError("browser SBOM requires a real static directory")
+
+    def fail_walk(error: OSError) -> None:
+        raise error
+
+    files = []
+    for directory, subdirs, names in os.walk(static, onerror=fail_walk, followlinks=False):
+        for name in (*subdirs, *names):
+            path = Path(directory) / name
+            if path.is_symlink():
+                raise ValueError(f"browser SBOM cannot inventory a symlink: {path.relative_to(project_root)}")
+        for name in names:
+            path = Path(directory) / name
+            if path.suffix.casefold() not in _BROWSER_ASSET_SUFFIXES:
+                continue
+            if not path.is_file():
+                raise ValueError(f"browser SBOM cannot inventory a nonregular file: {path.relative_to(project_root)}")
+            files.append(path)
+
+    if not files:
+        raise ValueError("browser SBOM found no JavaScript assets")
+
+    components = []
+    for path in sorted(files, key=lambda value: value.relative_to(project_root).as_posix()):
+        relative = path.relative_to(project_root).as_posix()
+        references = [{"type": "vcs", "url": f"{_REPOSITORY_URL}/blob/{revision}/{urllib.parse.quote(relative)}"}]
+        properties = [{"name": "simpleoffice4me:source:revision", "value": revision}]
+        with path.open("rb") as stream:
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        component = {
+            "type": "file",
+            "bom-ref": f"browser-js:{urllib.parse.quote(relative)}",
+            "name": relative,
+            "hashes": [{"alg": "SHA-256", "content": checksum}],
+            "externalReferences": references,
+            "properties": properties,
+        }
+        for match, upstream, version, url in _BROWSER_UPSTREAM:
+            if (match.endswith("/") and relative.startswith(match)) or relative == match:
+                references.append({"type": "website", "url": url})
+                properties.append({"name": "simpleoffice4me:upstream:name", "value": upstream})
+                if version is not None:
+                    component["version"] = version
+                break
+        components.append(component)
+
+    identity = json.dumps([revision, components], sort_keys=True, separators=(",", ":"))
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "serialNumber": f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, identity)}",
+        "metadata": {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "component": {
+                "type": "application",
+                "bom-ref": f"browser-js:{revision}",
+                "name": "SimpleOffice4Me Browser JavaScript",
+                "version": revision,
+            },
+        },
+        "components": components,
+    }
+
+
 def _xml_tag(name: str) -> str:
     return f"{{{CYCLONEDX_NAMESPACE}}}{name}"
 
 
-def _xml_element(parent: ET.Element, name: str, value: str | None = None, **attrs: str) -> ET.Element:
-    child = ET.SubElement(parent, _xml_tag(name), attrs)
+def _xml_element(parent: ET.Element, tag: str, value: str | None = None, **attrs: str) -> ET.Element:
+    child = ET.SubElement(parent, _xml_tag(tag), attrs)
     if value is not None:
         child.text = str(value)
     return child
@@ -512,11 +594,13 @@ def write_xml_sbom(document: dict, path: Path) -> None:
         _xml_element(app_node, "version", application["version"])
     components = _xml_element(root, "components")
     for component in document["components"]:
-        node = _xml_element(components, "component", type=component["type"], **{"bom-ref": component["purl"]})
+        reference = component.get("bom-ref") or component["purl"]
+        node = _xml_element(components, "component", type=component["type"], **{"bom-ref": reference})
         if component.get('group'):
             _xml_element(node, 'group', component['group'])
         _xml_element(node, "name", component["name"])
-        _xml_element(node, "version", component["version"])
+        if "version" in component:
+            _xml_element(node, "version", component["version"])
         if component.get('hashes'):
             hashes = _xml_element(node, 'hashes')
             for item in component['hashes']:
@@ -533,7 +617,17 @@ def write_xml_sbom(document: dict, path: Path) -> None:
                     licenses.remove(license_node)
                     license_node = _xml_element(licenses, 'license')
                     _xml_element(license_node, 'name', license_item['license']['name'])
-        _xml_element(node, "purl", component["purl"])
+        if "purl" in component:
+            _xml_element(node, "purl", component["purl"])
+        if component.get("externalReferences"):
+            references = _xml_element(node, "externalReferences")
+            for item in component["externalReferences"]:
+                reference_node = _xml_element(references, "reference", type=item["type"])
+                _xml_element(reference_node, "url", item["url"])
+        if component.get("properties"):
+            properties = _xml_element(node, "properties")
+            for item in component["properties"]:
+                _xml_element(properties, "property", item["value"], name=item["name"])
     if document.get("dependencies") is not None:
         dependency_list = _xml_element(root, "dependencies")
         for dependency in document["dependencies"]:
@@ -551,6 +645,7 @@ def main() -> None:
     parser.add_argument('--output', default='artifacts/sbom.cdx.json')
     parser.add_argument('--xml-output', type=Path, default=None,
                         help='Also write CycloneDX 1.6 XML to this path')
+    parser.add_argument('--browser-revision', help='Inventory static browser JavaScript at a full Git commit SHA')
     parser.add_argument('--cargo-metadata', type=Path,
                         help='JSON from cargo metadata --locked --format-version 1')
     parser.add_argument('--npm-lock', type=Path, help='Resolved npm package-lock.json v2/v3')
@@ -567,11 +662,14 @@ def main() -> None:
     try:
         if sum(bool(value) for value in (
             args.cargo_metadata, args.npm_lock, args.gradle_resolution, args.python_environment,
+            args.browser_revision is not None,
         )) > 1:
             parser.error('select only one SBOM input source')
         if args.marker_environment and not args.python_environment:
             parser.error('--marker-environment requires --python-environment')
-        if args.cargo_metadata:
+        if args.browser_revision is not None:
+            document = build_browser_sbom(PROJECT_ROOT, args.browser_revision)
+        elif args.cargo_metadata:
             document = build_cargo_sbom(json.loads(args.cargo_metadata.read_text(encoding='utf-8')))
         elif args.gradle_resolution:
             document = build_gradle_sbom(json.loads(args.gradle_resolution.read_text(encoding='utf-8')))
@@ -592,7 +690,9 @@ def main() -> None:
             )
         else:
             document = build_sbom(extras=tuple(args.extra))
-    except (OSError, ValueError, KeyError, TypeError, StopIteration):
+    except (OSError, ValueError, KeyError, TypeError, StopIteration) as error:
+        if args.browser_revision is not None:
+            parser.error(f"browser SBOM failed: {error}")
         if args.cargo_metadata:
             parser.error('Cargo metadata must contain a resolved root package and valid package records')
         parser.error('SBOM input must contain valid resolved package records')

@@ -10,6 +10,7 @@ async function waitForBackend({getBackend, url, packaged, platform,
   now = Date.now, request = fetch, delay = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
   const started = now();
   const timeoutMs = backendStartupTimeout(packaged, platform);
+  let lastHttpError = null;
   while (now() - started < timeoutMs) {
     const backend = getBackend();
     if (!backend || backend.exitCode !== null) {
@@ -17,13 +18,17 @@ async function waitForBackend({getBackend, url, packaged, platform,
     }
     try {
       const response = await request(url, {redirect: 'manual', signal: AbortSignal.timeout(1200)});
-      if (response.status >= 200 && response.status < 500) return;
+      // The app may redirect to sign-in. A client/server error is not readiness.
+      if ((response.status >= 200 && response.status < 300) ||
+          [301, 302, 303, 307, 308].includes(response.status)) return;
+      lastHttpError = response.status >= 400 && response.status <= 599 ? response.status : null;
     } catch (_) {
       // Server is still starting.
     }
     await delay(200);
   }
-  throw new Error('Python-Backend antwortet nicht innerhalb des Startlimits.');
+  const detail = lastHttpError === null ? '' : ` Letzte HTTP-Antwort: ${lastHttpError}.`;
+  throw new Error(`Python-Backend wurde nicht innerhalb des Startlimits bereit.${detail}`);
 }
 
 module.exports = {backendStartupTimeout, waitForBackend};

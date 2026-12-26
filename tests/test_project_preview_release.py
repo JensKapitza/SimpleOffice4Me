@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from tools.verify_project_release_apk import release_version_code
+from tools.verify_project_release_apk import VerifiedReleaseApk, preview_metadata, release_version_code
 
 WORKFLOWS = Path(".github/workflows")
 PREVIEW = (WORKFLOWS / "project-preview-release.yml").read_text(encoding="utf-8")
@@ -23,8 +23,196 @@ class ProjectPreviewReleaseTests(unittest.TestCase):
         ):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 release_version_code(bad)
-        self.assertIn("--version-code-only", PREVIEW)
+        self.assertIn('--preview-source "$GITHUB_SHA"', PREVIEW)
         self.assertIn('Android versionCode (aus signiertem APK-Manifest): %s', PREVIEW)
+
+    def test_preview_descriptor_names_the_exact_verified_apk(self):
+        import hashlib
+        import tempfile
+
+        source = "e" * 40
+        apk_bytes = b"synthetic APK, never published"
+        badging = ("package: name='de.simpleoffice4me.android' versionCode='25390020'\n"
+                   "native-code: 'arm64-v8a'\n")
+        with tempfile.TemporaryDirectory() as work:
+            apk = Path(work, "SimpleOffice4Me-Android-arm64-RELEASE-20261216-1.apk")
+            apk.write_bytes(apk_bytes)
+            digest = hashlib.sha256(apk_bytes).hexdigest()
+            self.assertEqual(preview_metadata(VerifiedReleaseApk(apk, digest, badging), source), {
+                "schema": 1, "channel": "preview", "version_code": 25390020,
+                "app_id": "de.simpleoffice4me.android", "abi": "arm64-v8a",
+                "asset": apk.name, "sha256": hashlib.sha256(apk_bytes).hexdigest(),
+                "commit": source, "tag": "preview-eeeeeeeeeeee",
+            })
+            for manifest, commit in ((badging, source[:12]), (badging.replace("arm64-v8a", "x86_64"), source),
+                                     (badging.replace("arm64-v8a'", "arm64-v8a' 'x86_64'"), source),
+                                     (badging.replace("25390020", "0"), source)):
+                with self.subTest(manifest=manifest, commit=commit), self.assertRaises(ValueError):
+                    preview_metadata(VerifiedReleaseApk(apk, digest, manifest), commit)
+
+    def test_preview_cli_does_not_emit_metadata_for_unapproved_signer_or_bytes(self):
+        import hashlib
+        import io
+        import json
+        import tempfile
+        from contextlib import redirect_stderr, redirect_stdout
+        from unittest.mock import patch
+
+        from tools.verify_project_release_apk import main
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            artifact = root / "run-42" / "simpleoffice4me-android-release-signed"
+            artifact.mkdir(parents=True)
+            apk = artifact / "SimpleOffice4Me-Android-arm64-RELEASE-20261216-42.apk"
+            apk.write_bytes(b"synthetic APK input")
+            digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+            receipt = apk.with_name(apk.name + ".sha256")
+            argv = ["verify_project_release_apk", "--root", str(root), "--run-id", "42",
+                    "--apksigner", "apksigner", "--aapt", "aapt", "--fingerprint", "a" * 64,
+                    "--preview-source", "e" * 40]
+            badging = ("package: name='de.simpleoffice4me.android' versionCode='25390020'\n"
+                       "native-code: 'arm64-v8a' \n")
+
+            def sdk(argv):
+                if argv[0] == "apksigner":
+                    return ("Verified using v1 scheme (JAR signing): true\n"
+                            "Verified using v2 scheme (APK Signature Scheme v2): true\n"
+                            f"Number of signers: 1\nSigner #1 certificate SHA-256 digest: {signer}")
+                if argv[:3] == ["aapt", "dump", "badging"]:
+                    return badging
+                if argv[:3] == ["aapt", "dump", "permissions"]:
+                    if name == "staging changed during inspection":
+                        apk.write_bytes(b"synthetic staging file changed")
+                    return permissions
+                self.fail(f"unexpected synthetic SDK call: {argv[:3]}")
+
+            for name, apk_hash, signer, permissions, accepted in (
+                ("verified", digest, "a" * 64, "", True),
+                ("changed bytes", "c" * 64, "a" * 64, "", False),
+                ("wrong signer", digest, "b" * 64, "", False),
+                ("sensitive permission", digest, "a" * 64, "android.permission.READ_SMS", False),
+                ("staging changed during inspection", digest, "a" * 64, "", False),
+            ):
+                with self.subTest(case=name):
+                    apk.write_bytes(b"synthetic APK input")
+                    receipt.write_text(f"{apk_hash}  {apk.name}\n", encoding="ascii")
+                    out = io.StringIO()
+                    with (patch("sys.argv", argv), redirect_stdout(out), redirect_stderr(io.StringIO()),
+                          patch("tools.verify_project_release_apk.run_tool", side_effect=sdk) as calls):
+                        if accepted:
+                            main()
+                            result = json.loads(out.getvalue())
+                            self.assertEqual((25390020, digest, apk.name),
+                                             (result["version_code"], result["sha256"], result["asset"]))
+                            self.assertEqual(1, sum(call.args[0][:3] == ["aapt", "dump", "badging"]
+                                                    for call in calls.call_args_list))
+                        else:
+                            with self.assertRaises(SystemExit) as result:
+                                main()
+                            self.assertEqual(1, result.exception.code)
+                            self.assertEqual("", out.getvalue())
+                            if name == "changed bytes":
+                                calls.assert_not_called()
+
+    def test_descriptor_is_bound_to_the_copy_before_the_publish_gate(self):
+        collect, publish = PREVIEW.split("\n  publish:\n", 1)
+        self.assertIn('metadata="release-files/Android-Preview.json"', collect)
+        self.assertLess(collect.index("--preview-source"), collect.index("cp -- \"staged/android"))
+        self.assertLess(collect.index("$(jq -er '.sha256 | strings'"), collect.index("sha256sum -- * > SHA256SUMS"))
+        self.assertLess(publish.index("test -s Android-Preview.json"), publish.index("gh release create"))
+
+    def test_android_collector_rejects_changed_staging_or_copied_bytes(self):
+        import hashlib
+        import json
+        import os
+        import shutil
+        import sys
+        import tempfile
+        import textwrap
+
+        if shutil.which("jq") is None:
+            self.skipTest("jq required to exercise the exact release shell")
+        section = PREVIEW.split("          artifact=simpleoffice4me-android-release-signed\n", 1)[1]
+        shell = textwrap.dedent("          artifact=simpleoffice4me-android-release-signed\n"
+                                + section.split("\n\n      - uses:", 1)[0])
+        prologue = """set -euo pipefail
+gh() {
+  [[ "$1 $2" == "run download" && "$6" == "--dir" ]]
+  mkdir -p "$7"
+  command cp -- "$FIXTURE" "$FIXTURE.sha256" "$7/"
+  for source in SimpleOffice4Me-Android-FFmpeg-source.tar SimpleOffice4Me-Android-FFmpeg-source.SHA256SUMS \
+                SimpleOffice4Me-Android-Piper-source.tar.gz SimpleOffice4Me-Android-Piper-source.json \
+                SimpleOffice4Me-Android-native-media.cdx.json; do
+    printf 'synthetic %s' "$source" > "$7/$source"
+  done
+}
+bash() {
+  [[ "$1" == tools/android_signed_media_evidence.sh && "$2" == verify ]]
+  [[ "$3" == "$4/"* && -s "$3" && -d "$5" && -s "$6" ]]
+  [[ "$CASE" != "source failure" ]]
+  printf verified > "$RUNNER_TEMP/source-verification"
+}
+cp() {
+  command cp "$@"
+  if [[ "$CASE" == "changed copy" || ( "$CASE" == "changed source copy" && "${@: -1}" == *source.tar ) ||
+        ( "$CASE" == "changed sbom copy" && "${@: -1}" == *native-media.cdx.json ) ]]; then
+    printf changed > "${@: -1}"
+  fi
+}
+"""
+        fixture_bytes = b"synthetic release bytes"
+        digest = hashlib.sha256(fixture_bytes).hexdigest()
+        name = "SimpleOffice4Me-Android-arm64-RELEASE-20261216-42.apk"
+        repo = str(Path.cwd())
+        for case in ("unchanged", "changed staging", "changed copy", "source failure", "changed source copy", "changed sbom copy"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                (root / "release-files").mkdir()
+                sdk = root / "sdk" / "build-tools" / "36.0.0"
+                sdk.mkdir(parents=True)
+                fixture = root / name
+                fixture.write_bytes(fixture_bytes)
+                Path(str(fixture) + ".sha256").write_text(f"{digest}  {name}\n")
+                signer = sdk / "apksigner"
+                signer.write_text("#!/bin/sh\n"
+                    "printf '%s\\n' 'Verified using v1 scheme (JAR signing): true' "
+                    "'Verified using v2 scheme (APK Signature Scheme v2): true' "
+                    "'Number of signers: 1' "
+                    f"'Signer #1 certificate SHA-256 digest: {'a' * 64}'\n")
+                aapt = sdk / "aapt"
+                aapt.write_text("#!/bin/sh\n"
+                    'case "$2" in\n'
+                    "badging) printf \"%s\\n\" \"package: name='de.simpleoffice4me.android' versionCode='25390020'\" "
+                    "\"native-code: 'arm64-v8a'\" ;;\n"
+                    'permissions) if [ "$CASE" = "changed staging" ]; then printf changed > "$3"; fi; printf "synthetic ordinary permissions\\n" ;;\n'
+                    "*) exit 1 ;; esac\n")
+                signer.chmod(0o700)
+                aapt.chmod(0o700)
+                env = {**os.environ, "PYTHONPATH": repo, "PATH": str(Path(sys.executable).parent)
+                       + os.pathsep + os.environ["PATH"], "FIXTURE": str(fixture), "CASE": case,
+                       "GITHUB_RUN_ID": "42", "GITHUB_SHA": "e" * 40, "GITHUB_ENV": str(root / "env"),
+                       "ANDROID_HOME": str(root / "sdk"), "SIMPLEOFFICE_RELEASE_FINGERPRINT_SHA256": "a" * 64,
+                       "GITHUB_WORKSPACE": repo, "RUNNER_TEMP": str(root)}
+                result = subprocess.run(["bash", "-c", prologue + shell], cwd=root, env=env,
+                                        capture_output=True, timeout=10)
+                if case == "unchanged":
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    descriptor = json.loads((root / "release-files/Android-Preview.json").read_text())
+                    self.assertEqual(digest, descriptor["sha256"])
+                    self.assertEqual(fixture_bytes, (root / "release-files" / name).read_bytes())
+                    self.assertTrue((root / "source-verification").exists())
+                    sources = list((root / "release-files").glob("SimpleOffice4Me-Android-*-source.*"))
+                    self.assertEqual(4, len(sources))
+                    for source in sources:
+                        self.assertEqual("synthetic " + source.name, source.read_text())
+                else:
+                    self.assertNotEqual(0, result.returncode, result.stdout)
+                    if case in {"changed staging", "changed copy", "source failure"}:
+                        self.assertFalse((root / "source-verification").exists())
+                    if case == "changed staging":
+                        self.assertFalse((root / "release-files" / name).exists())
+                        self.assertEqual(b"", (root / "release-files/Android-Preview.json").read_bytes())
 
     def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
         self.assertIn("on:\n  create:\n  workflow_dispatch:", PREVIEW)

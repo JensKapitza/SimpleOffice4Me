@@ -35,8 +35,10 @@ MAX_RELEASE_ENTRIES = 20000
 MAX_RELEASE_UNCOMPRESSED_BYTES = 8 * 1024 * 1024 * 1024
 PAYLOAD_PREFIX = "payload/"
 MANAGED_DIRS = (
-    "app", "tools", "templates", "static", "desktop", "android", "deploy", "docs", "database",
+    "app", "tools", "templates", "static", "desktop", "android", "deploy", "docs",
 )
+# Keep this program-asset boundary aligned with the portable updater.
+DATABASE_PROGRAM_FILES = ("README", "no-dict.cfg", "pdfrepack", "textcleaner", "textdeskew")
 PROTECTED_NAMES = {
     ".git", ".venv", "instance", ".simpleoffice-history", ".simpleoffice-control", "node_modules",
     "__pycache__", ".pytest_cache", "build", "dist", "var",
@@ -142,11 +144,42 @@ def _payload_sources(root: Path) -> list[Path]:
             if not path.is_file() or path.is_symlink() or any(part in PROTECTED_NAMES for part in path.relative_to(root).parts):
                 continue
             result.append(path)
+    database = root / "database"
+    if database.exists() or database.is_symlink():
+        if _is_link_or_junction(database) or not database.is_dir():
+            raise ValueError("Datenordner ist kein reguläres Verzeichnis")
+        for name in DATABASE_PROGRAM_FILES:
+            path = database / name
+            if _is_link_or_junction(path) or (path.exists() and not path.is_file()):
+                raise ValueError("Programmhilfe im Datenordner ist nicht regulär")
+            if path.is_file():
+                result.append(path)
     for path in root.iterdir():
         if not path.is_file() or path.is_symlink() or path.name.startswith(".") or path.name in PROTECTED_NAMES:
             continue
         result.append(path)
     return sorted(set(result), key=lambda item: item.relative_to(root).as_posix().casefold())
+
+
+def _is_link_or_junction(path: Path) -> bool:
+    return path.is_symlink() or bool(getattr(path, "is_junction", lambda: False)())
+
+
+def _check_data_boundary(name: str) -> None:
+    parts = PurePosixPath(name.replace("\\", "/")).parts
+    if parts and parts[0].casefold() == "database" and (
+            len(parts) != 2 or parts[0] != "database" or parts[1] not in DATABASE_PROGRAM_FILES):
+        raise ValueError("Release enthält nicht verwaltete Dateien im Datenordner")
+
+
+def _check_payload_data_boundary(payload: dict[str, Any]) -> None:
+    files = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(files, list) or not files:
+        raise ValueError("Payload-Dateiliste fehlt")
+    for entry in files:
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise ValueError("Payload-Dateiliste ist inkonsistent")
+        _check_data_boundary(entry["path"])
 
 
 def _payload_manifest(root: Path, files: list[Path]) -> dict[str, Any]:
@@ -176,8 +209,10 @@ def _release_identity(root: Path, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 INSTALLER = r'''#!/usr/bin/env python3
-import argparse, hashlib, json, platform, shutil, subprocess, sys, venv, zipfile
-from pathlib import Path
+import argparse, hashlib, json, platform, shutil, stat, subprocess, sys, venv, zipfile
+from pathlib import Path, PurePosixPath
+
+DATABASE_PROGRAM_FILES = __DATABASE_HELPERS__
 
 def digest(path):
     h = hashlib.sha256()
@@ -202,9 +237,29 @@ def main():
     target = Path(args.target).expanduser().resolve()
     if target.exists() and any(target.iterdir()):
         raise SystemExit("Target directory must be empty")
-    target.mkdir(parents=True, exist_ok=True)
+    expected = {item["path"] for item in manifest["payload"]["files"]}
     with zipfile.ZipFile(package) as archive:
-        archive.extractall(target)
+        names = set()
+        for item in archive.infolist():
+            name = item.filename.replace("\\", "/")
+            parts = PurePosixPath(name).parts
+            if item.is_dir() or not parts or PurePosixPath(name).is_absolute() or ".." in parts or name not in expected or name in names:
+                raise SystemExit("Payload contains an unexpected path")
+            if ((item.external_attr >> 16) & 0o170000) == stat.S_IFLNK:
+                raise SystemExit("Payload contains a symbolic link")
+            if parts[0].casefold() == "database" and (len(parts) != 2 or parts[0] != "database" or parts[1] not in DATABASE_PROGRAM_FILES):
+                raise SystemExit("Payload contains unmanaged data files")
+            names.add(name)
+        if names != expected:
+            raise SystemExit("Payload file list is incomplete")
+        target.mkdir(parents=True, exist_ok=True)
+        for item in archive.infolist():
+            path = target.joinpath(*PurePosixPath(item.filename.replace("\\", "/")).parts)
+            if not path.resolve().is_relative_to(target):
+                raise SystemExit("Payload contains an unexpected path")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(item) as source, path.open("xb") as sink:
+                shutil.copyfileobj(source, sink)
     for item in manifest["payload"]["files"]:
         path = target / item["path"]
         if not path.is_file() or digest(path) != item["sha256"]:
@@ -227,7 +282,7 @@ def main():
 
 if __name__ == "__main__":
     main()
-'''
+'''.replace("__DATABASE_HELPERS__", repr(DATABASE_PROGRAM_FILES))
 
 
 def build_release_archive(destination: str | Path, *, root: str | Path | None = None, include_wheels: bool = False) -> dict[str, Any]:
@@ -238,6 +293,7 @@ def build_release_archive(destination: str | Path, *, root: str | Path | None = 
     if not files or not (root_path / "pyproject.toml").is_file() or not (root_path / "app").is_dir():
         raise ValueError("Release-Quelle ist kein vollständiger SimpleOffice4Me-Programmbaum")
     payload = _payload_manifest(root_path, files)
+    _check_payload_data_boundary(payload)
     release = _release_identity(root_path, payload)
     with tempfile.TemporaryDirectory(prefix="simpleoffice-release-") as tmp:
         stage = Path(tmp)
@@ -305,6 +361,7 @@ def _verify_payload_archive(payload_zip: Path, payload: dict[str, Any]) -> None:
     expected_archive = normalize_sha256(payload.get("archive_sha256", ""))
     if _sha256(payload_zip) != expected_archive:
         raise ValueError("Payload-Archiv-Hash stimmt nicht")
+    _check_payload_data_boundary(payload)
     files = payload.get("files") or []
     expected = {str(item.get("path") or ""): item for item in files if isinstance(item, dict)}
     if len(expected) != int(payload.get("count") or -1):
@@ -396,30 +453,39 @@ def _restore(root: Path, backup: Path, replaced: list[str]) -> None:
             saved.rename(target)
 
 
-def _replace_program_tree(root: Path, source: Path, backup: Path) -> None:
-    replaced: list[str] = []
-    try:
-        for name in MANAGED_DIRS:
-            candidate = source / name
-            if not candidate.exists():
-                continue
-            target, saved = root / name, backup / name
-            if target.exists() or target.is_symlink():
-                target.rename(saved)
+def _replace_program_tree(root: Path, source: Path, backup: Path, replaced: list[str]) -> None:
+    database = root / "database"
+    helpers = [source / "database" / filename for filename in DATABASE_PROGRAM_FILES
+               if (source / "database" / filename).is_file()]
+    if helpers:
+        if _is_link_or_junction(database) or (database.exists() and not database.is_dir()):
+            raise ValueError("Datenordner ist kein reguläres Verzeichnis")
+        for candidate in helpers:
+            target = database / candidate.name
+            if _is_link_or_junction(target) or (target.exists() and not target.is_file()):
+                raise ValueError("Programmhilfe im Datenordner ist nicht regulär")
+        database.mkdir(exist_ok=True)
+
+    def replace(name: str, candidate: Path) -> None:
+        target, saved = root / name, backup / name
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists() or target.is_symlink():
+            target.rename(saved)
+        replaced.append(name)
+        if candidate.is_dir():
             shutil.copytree(candidate, target)
-            replaced.append(name)
-        for candidate in _managed_top_files(source):
-            name = candidate.name
-            if name in PROTECTED_NAMES:
-                continue
-            target, saved = root / name, backup / name
-            if target.exists() or target.is_symlink():
-                target.rename(saved)
+        else:
             shutil.copy2(candidate, target)
-            replaced.append(name)
-    except Exception:
-        _restore(root, backup, replaced)
-        raise
+
+    for name in MANAGED_DIRS:
+        candidate = source / name
+        if candidate.exists():
+            replace(name, candidate)
+    for candidate in _managed_top_files(source):
+        if candidate.name not in PROTECTED_NAMES and candidate.name.casefold() != "database":
+            replace(candidate.name, candidate)
+    for candidate in helpers:
+        replace("database/" + candidate.name, candidate)
 
 
 def _install_wheels(stage: Path, target: Path, release: dict[str, Any], *, create_venv: bool) -> None:
@@ -464,8 +530,9 @@ def apply_release_archive(path: str | Path, *, root: str | Path | None = None, i
     root_path = Path(root or application_root()).resolve()
     current = local_release_info(root_path)
     archive_path = Path(path).resolve()
-    with tempfile.TemporaryDirectory(prefix="simpleoffice-apply-", dir=str(root_path.parent)) as tmp:
-        work = Path(tmp)
+    work = Path(tempfile.mkdtemp(prefix="simpleoffice-apply-", dir=str(root_path.parent)))
+    preserve = False
+    try:
         stage = work / "stage"; stage.mkdir()
         source = work / "source"; source.mkdir()
         backup = work / "backup"; backup.mkdir()
@@ -474,10 +541,24 @@ def apply_release_archive(path: str | Path, *, root: str | Path | None = None, i
         if not is_newer_release(release, current):
             raise ValueError("Update abgebrochen: Release ist nicht neuer als der lokale Stand")
         _extract_payload(stage / "release-package.zip", source, manifest["payload"])
-        _replace_program_tree(root_path, source, backup)
-        if install_dependencies and (manifest.get("wheelhouse") or {}).get("included"):
-            _install_wheels(stage, root_path, release, create_venv=False)
-        (root_path / ".simpleoffice-release.json").write_text(json.dumps(release, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
+        marker = work / ".simpleoffice-release.json.tmp"
+        marker.write_text(json.dumps(release, ensure_ascii=False, sort_keys=True, indent=2), encoding="utf-8")
+        replaced: list[str] = []
+        try:
+            _replace_program_tree(root_path, source, backup, replaced)
+            if install_dependencies and (manifest.get("wheelhouse") or {}).get("included"):
+                _install_wheels(stage, root_path, release, create_venv=False)
+            marker.replace(root_path / ".simpleoffice-release.json")
+        except (Exception, KeyboardInterrupt):
+            try:
+                _restore(root_path, backup, replaced)
+            except (Exception, KeyboardInterrupt) as error:
+                preserve = True
+                raise RuntimeError(f"Wiederherstellung fehlgeschlagen; Sicherung erhalten: {backup}") from error
+            raise
+    finally:
+        if not preserve:
+            shutil.rmtree(work)
     return {"old_revision": str(current.get("revision") or ""), "new_revision": str(release["revision"]), "release": release}
 
 
@@ -519,11 +600,24 @@ class SoftwareDistributionStore:
         state["releases"] = state["releases"][:20]; self._save(state); return entry
 
     def latest(self) -> dict[str, Any] | None:
-        releases = self._read().get("releases", []); return releases[0] if releases else None
+        releases = self._read().get("releases", [])
+        if not releases:
+            return None
+        entry = releases[0]
+        try:
+            _check_payload_data_boundary(entry.get("payload") or {})
+        except (ValueError, AttributeError):
+            return None
+        return entry
 
     def release_path(self, digest: str) -> Path:
         digest = normalize_sha256(digest); path = (self.releases / f"{digest}.zip").resolve()
         if self.releases.resolve() not in path.parents or not path.is_file() or _sha256(path) != digest: raise ValueError("Release nicht verfügbar")
+        entry = next((item for item in self._read().get("releases", [])
+                      if isinstance(item, dict) and item.get("archive_sha256") == digest), None)
+        if entry is None:
+            raise ValueError("Release nicht verfügbar; bitte neu erstellen")
+        _check_payload_data_boundary(entry.get("payload") or {})
         return path
 
     def offers(self) -> list[dict[str, Any]]: return list(self._read().get("offers", []))
@@ -560,7 +654,13 @@ class SoftwareDistributionStore:
             if len(data) != length or not verify_chunk(data, chunk["hash"]): raise ValueError(f"Release-Chunk {index} ist beschädigt")
             write_chunk(partial, offset, data)
         if not verify_file(partial, digest): raise ValueError("Release-Gesamthash stimmt nicht")
-        final = self.incoming / f"{digest}.zip"; partial.replace(final); verified = inspect_release_archive(final)
+        final = self.incoming / f"{digest}.zip"
+        try:
+            verified = inspect_release_archive(partial)
+        except ValueError:
+            partial.unlink(missing_ok=True)
+            raise
+        partial.replace(final)
         entry = {"peer_id": peer_id, "sha256": digest, "path": str(final), "release": verified["release"], "staged_at": int(time.time())}
         state = self._read(); state["staged"] = [entry] + [item for item in state.get("staged", []) if item.get("sha256") != digest]
         state["staged"] = state["staged"][:20]; self._save(state); return entry

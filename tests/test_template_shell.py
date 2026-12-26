@@ -23,9 +23,15 @@ class TemplateShellTests(unittest.TestCase):
     def test_current_frontend_assets_are_loaded_once(self):
         layout = (TEMPLATES / "layout.html").read_text(encoding="utf-8")
         self.assertIn("bootstrap-5.3.8", layout)
-        self.assertIn("fontawesome-7.3.1", layout)
+        self.assertEqual(1, layout.count("bootstrap-5.3.8/css/bootstrap.min.css"))
+        self.assertNotIn("fontawesome-", layout.casefold())
         self.assertEqual(1, layout.count("address-autocomplete.js"))
         self.assertNotIn("address_autocomplete.js", layout)
+
+    def test_the_web_static_tree_does_not_ship_font_awesome_vendor_files(self):
+        static = ROOT / "static"
+        self.assertEqual([], list(static.glob("fontawesome-free-*")))
+        self.assertEqual([], list((static / "vendor").glob("fontawesome-*")))
 
     def test_address_autocomplete_disables_browser_autofill_and_deduplicates(self):
         behavior = (ROOT / "static" / "js" / "address-autocomplete.js").read_text(encoding="utf-8")

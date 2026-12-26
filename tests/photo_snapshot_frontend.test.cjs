@@ -9,22 +9,37 @@ const script = template.split('<script>')[1].split('</script>')[0]
   .replace("{{ 'true' if g.language == 'en' else 'false' }}", 'false')
   .replaceAll('{{ url_for("documents.images") }}', '/documents/images');
 
-function fixture(payload, wantsOcr) {
+function fixture(payload, wantsOcr, initiallySelected = true) {
   const nodes = new Map();
+  const previews = [];
+  const released = [];
+  const paints = [];
   function get(id) {
-    if (!nodes.has(id)) nodes.set(id, {disabled: false, handlers: {}, addEventListener(type, fn) { this.handlers[type] = fn; }});
+    if (!nodes.has(id)) nodes.set(id, {
+      disabled: false, handlers: {}, clicks: 0,
+      addEventListener(type, fn) { this.handlers[type] = fn; },
+      removeAttribute(name) { delete this[name]; },
+      click() { this.clicks++; },
+    });
     return nodes.get(id);
   }
   const form = get('photo-snapshot-form');
   form.action = 'https://office.example/documents/photos/upload';
   form.dataset = {photoDetailsBase: '/documents/'};
-  const file = {name:'camera.jpg', size:100, lastModified:0, type:'image/jpeg'};
-  get('photo-snapshot-file').files = [file];
+  const sourceBytes = Uint8Array.of(255, 216, 255, 224);
+  const file = {name:'camera.jpg', size:100, lastModified:0, type:'image/jpeg',
+    slice(_start, end, type) { return end === 12 ? {arrayBuffer: async () => sourceBytes.buffer} : {type}; }};
+  get('photo-snapshot-preview').getContext = () => ({drawImage(...args) { paints.push(args.slice(1)); }});
+  get('photo-snapshot-file').files = initiallySelected ? [file] : [];
   get('photo-snapshot-ocr').checked = wantsOcr;
   get('photo-snapshot-csrf').value = 'fixed-csrf';
   const window = {
     location: {href: 'https://office.example/documents/images', origin: 'https://office.example'},
     listeners: {},
+    async createImageBitmap(blob) {
+      previews.push(blob.type);
+      return {width: 3200, height: 2400, close() { released.push('bitmap'); }};
+    },
     addEventListener(type, fn) { this.listeners[type] = fn; },
   };
   const requests = [];
@@ -38,8 +53,9 @@ function fixture(payload, wantsOcr) {
       if (get('photo-snapshot-ocr').checked && !get('photo-snapshot-ocr').disabled) this.set('run_ocr', '1');
     }
   }
-  vm.runInNewContext(script, {document:{getElementById:get}, window, URL, FormData, fetch});
-  return {form, get, window, requests, submit: () => form.handlers.submit({preventDefault() {}})};
+  vm.runInNewContext(script, {document:{getElementById:get, querySelector:() => null},
+    window, URL, FormData, fetch});
+  return {form, get, window, requests, previews, released, paints, file, submit: () => form.handlers.submit({preventDefault() {}})};
 }
 
 test('opt-in camera OCR submits once and opens exactly the photo returned by the server', async () => {
@@ -86,4 +102,87 @@ test('wrong destination falls back to the gallery and a refused photo permits re
   for (const id of ['photo-snapshot-file', 'photo-snapshot-submit', 'photo-snapshot-ocr']) {
     assert.equal(f.get(id).disabled, false);
   }
+});
+
+test('camera launch and cancellation do not upload, then a confirmed still can be saved', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  const save = f.get('photo-snapshot-submit');
+  assert.match(template, /id="photo-snapshot-open" type="button"/);
+  assert.equal(save.disabled, true);
+  f.get('photo-snapshot-open').handlers.click();
+  assert.equal(input.clicks, 1);
+  assert.equal(f.requests.length, 0);
+  await f.submit();
+  assert.equal(f.requests.length, 0);
+  assert.equal(save.disabled, true);
+  input.files = [f.file];
+  await input.handlers.change();
+  assert.deepEqual(f.previews, ['image/jpeg']);
+  assert.deepEqual(f.paints, [[0, 0, 1600, 1200]]);
+  assert.equal(f.get('photo-snapshot-preview').src, undefined);
+  assert.equal(f.get('photo-snapshot-preview').hidden, false);
+  assert.equal(save.disabled, false);
+  assert.equal(f.requests.length, 0);
+  await f.submit();
+  assert.equal(f.requests.length, 1);
+  f.window.listeners.pagehide({persisted:false});
+  assert.deepEqual(f.released, ['bitmap']);
+  assert.equal(f.get('photo-snapshot-preview').hidden, true);
+});
+
+test('unrecognized format and stale selection do not draw a frame or submit', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  const unrelated = Uint8Array.of(1, 2, 3, 4);
+  input.files = [{...f.file, slice() { return {arrayBuffer: async () => unrelated.buffer}; }}];
+  await input.handlers.change();
+  assert.deepEqual(f.previews, []);
+  assert.equal(f.get('photo-snapshot-preview').hidden, true);
+  input.files = [f.file];
+  const pending = input.handlers.change();
+  input.files = [];
+  await input.handlers.change();
+  await pending;
+  assert.deepEqual(f.paints, []);
+  assert.deepEqual(f.requests, []);
+});
+
+test('unavailable preview is distinct from a missing file and never triggers saving', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  const feedback = f.get('photo-snapshot-preview-status');
+  const save = f.get('photo-snapshot-submit');
+  assert.match(template, /id="photo-snapshot-preview-status"[^>]+role="status"/);
+  const decode = f.window.createImageBitmap;
+  f.window.createImageBitmap = async () => { throw new Error('test decoder unavailable'); };
+  input.files = [f.file];
+  await input.handlers.change();
+  assert.match(feedback.textContent, /keine Vorschau verfügbar/);
+  assert.equal(save.disabled, false);
+  assert.equal(f.requests.length, 0);
+  f.window.createImageBitmap = decode;
+  await input.handlers.change();
+  assert.equal(feedback.textContent, '');
+  assert.equal(f.get('photo-snapshot-preview').hidden, false);
+  input.files = [];
+  await input.handlers.change();
+  assert.equal(feedback.textContent, '');
+  assert.equal(save.disabled, true);
+  assert.equal(f.requests.length, 0);
+});
+
+test('preview feedback cannot reappear after leaving the page', async () => {
+  const f = fixture({ok:true}, false, false);
+  const input = f.get('photo-snapshot-file');
+  let rejectDecoder;
+  f.window.createImageBitmap = () => new Promise((_resolve, reject) => { rejectDecoder = reject; });
+  input.files = [f.file];
+  const pending = input.handlers.change();
+  await new Promise(resolve => setImmediate(resolve));
+  f.window.listeners.pagehide({persisted:false});
+  rejectDecoder(new Error('test decoder unavailable'));
+  await pending;
+  assert.equal(f.get('photo-snapshot-preview-status').textContent, '');
+  assert.equal(f.requests.length, 0);
 });

@@ -1,5 +1,15 @@
 # PhasePack-Strukturmodelle: lokale Messung
 
+> Historischer JSON-Korpus v1 (die Messwerte unten bleiben unverändert). Die aktuelle CI erzeugt den synthetischen Erstquellen-Korpus v2; v1- und v2-Kompressionsraten sind keine direkten Verbesserungsvergleiche. Den damaligen Eingabebytestrom aus einer Git-Kopie mit Historie außerhalb der Anwendung rekonstruieren:
+>
+> ```bash
+> fixture_dir="$(mktemp -d)"
+> git show 7cd033280e4d450084e7b610de3f8034fc68e397:static/fontawesome-free-5.15.3-web/metadata/icons.json > "$fixture_dir/icons.json"
+> echo "e2dc05f40b2fc6da6dec4b357a0b6f7adae4475c923c5d9c82fbcbd9f62d48e4  $fixture_dir/icons.json" | sha256sum -c -
+> ```
+>
+> Die Vendor-Dateien und ihre Lizenz sind nur in der ursprünglichen Revision archiviert und gehören nicht zum aktuellen Paket.
+
 Archivgrößen einschließlich Kopf und Name, Laufzeit als Median aus drei Packläufen auf Linux/x86-64, Python 3.12.16, AMD EPYC 9V74. „Ohne Analyse“ ist der bisherige PhasePack-Encoder, kein anderes Archivformat. Bei erkannten Strukturmodellen ist stärkeres normales Deflate die zusätzliche Kontrolle. XML/JSON und das Beispiel-BMP zeigen einen Gewinn durch diese Kontrolle, **nicht** durch die neuen Spuren. Bei PNG bleibt das Modell aus. Mindestens 1 MiB für die beiden Audio- und vier realen Hauptbeispiele; kleine PPM/PGM und FreeCAD-Text dienen als Zusatzproben. Keine tatsächlichen Kundendateien.
 
 WAV/AIFF wurden aus zwei glatten, unterschiedlich zusammengesetzten synthetischen Signalen erzeugt. Die anderen Proben sind reale Daten von OpenCASCADE (BMP), GIMP (PPM/PGM/PNG), FreeCAD (heterogene Texttabelle mit Kommentarzeilen), GDCM (XML) und Font Awesome (JSON aus dem Repository).

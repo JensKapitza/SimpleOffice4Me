@@ -39,6 +39,28 @@ class FinanceStoreTests(unittest.TestCase):
             ).fetchone()[0])
             self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
 
+    def test_legacy_import_index_migrates_without_rewriting_bookings(self):
+        digest = hashlib.sha256(b"legacy source").hexdigest()
+        account = self.account["account_id"]
+        old, _ = self.store.create_import_batch(account, {"file_sha256": digest}, "jens")
+        tx, _ = self.store.import_bank_transaction({"account_id": account, "import_batch_id": old["batch_id"],
+            "booking_date": "2026-10-01", "amount_cents": 1000}, "jens")
+        with self.store._db() as db:
+            db.execute("DROP INDEX finance_import_segment_uq")
+            db.execute("ALTER TABLE finance_import_batch DROP COLUMN statement_index")
+            db.execute("CREATE UNIQUE INDEX finance_import_file_uq ON finance_import_batch(account_id,file_sha256) WHERE file_sha256 <> ''")
+        reopened = FinanceStore(self.root)
+        self.assertEqual(-1, reopened.legacy_import_batch(account, digest, "jens")["statement_index"])
+        self.assertIsNone(reopened.legacy_import_batch(account, digest, "other"))
+        self.assertEqual(tx, reopened.bank_transaction(tx["transaction_id"], "jens"))
+        with reopened._db() as db:
+            names = {r["name"] for r in db.execute("PRAGMA index_list(finance_import_batch)")}
+            self.assertIn("finance_import_segment_uq", names)
+            self.assertNotIn("finance_import_file_uq", names)
+            self.assertEqual([], db.execute("PRAGMA foreign_key_check").fetchall())
+        reopened_again = FinanceStore(self.root)
+        self.assertEqual(old["batch_id"], reopened_again.legacy_import_batch(account, digest, "jens")["batch_id"])
+
     def test_account_discovery_reuses_existing_iban(self):
         found = self.store.account_by_iban("DE02 1203 0000 0000 2020 51", "jens")
         self.assertEqual(self.account["account_id"], found["account_id"])

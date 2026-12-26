@@ -181,15 +181,15 @@ class FinTSSyncService:
             self.store.update_bank_connection_status(connection_id, actor, "error", error=str(exc))
             raise
         self.store.update_bank_connection_status(connection_id, actor, "connected", successful=True)
-        completed_names = [
-            str(item.get("name", item["account_id"]))
+        completed_account_ids = [
+            str(item["account_id"])
             for item in mappings
             if str(item["remote_account_id"]) in completed_ids
         ]
         return {
             "connection_id": connection_id,
             "accounts": results,
-            "previously_synced_accounts": completed_names,
+            "previously_synced_account_ids": completed_account_ids,
             "fetched": sum(item["fetched"] for item in results),
             "created": sum(item["created"] for item in results),
             "existing": sum(item["existing"] for item in results),

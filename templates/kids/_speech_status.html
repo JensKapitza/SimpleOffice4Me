@@ -1,4 +1,5 @@
 <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
   <button type="button" class="btn btn-sm btn-outline-secondary" data-kids-stop-audio>{{ 'Stop audio' if g.language == 'en' else 'Ton stoppen' }}</button>
+  <button type="button" class="btn btn-primary px-3 py-2" data-kids-retry-audio hidden>{{ 'Play' if g.language == 'en' else 'Abspielen' }}</button>
   <p class="small text-warning-emphasis mb-0" data-speech-status role="status" aria-live="polite"></p>
 </div>

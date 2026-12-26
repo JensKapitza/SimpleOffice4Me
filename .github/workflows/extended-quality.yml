@@ -61,7 +61,14 @@ jobs:
             echo 'Merge conflict marker found.' >&2
             exit 1
           fi
-          git diff-tree --check --no-commit-id --root -r HEAD
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # A PR checkout is a merge commit; compare against its base-side parent.
+            git diff --check HEAD^1 HEAD
+          else
+            git diff-tree --check --no-commit-id --root -r HEAD
+          fi
+      - name: Test the whitespace gate on synthetic Git merges
+        run: python -m unittest -v tests.test_extended_quality_whitespace
       - name: Validate JSON files
         shell: bash
         run: |

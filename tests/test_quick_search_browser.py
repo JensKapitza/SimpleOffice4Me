@@ -21,6 +21,7 @@ from app import app
 from app import db as database
 from app.object_store import ObjectStore
 from app.password_security import hash_password
+from app.settings_store import SettingsStore
 
 
 class QuickSearchBrowserTests(unittest.TestCase):
@@ -119,6 +120,48 @@ class QuickSearchBrowserTests(unittest.TestCase):
                             if desktop:
                                 button.click()
                                 self.assertEqual([document_id], page.evaluate("window.__revealIds"))
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
+    def test_global_search_shortcut_returns_focus_and_leaves_editor_alone(self):
+        settings_store = SettingsStore(self.root)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=None if os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER") else shutil.which("chromium"),
+                headless=True, args=["--no-sandbox"],
+            )
+            try:
+                for enabled in (True, False):
+                    with self.subTest(palette_enabled=enabled):
+                        settings = settings_store.settings()
+                        settings["v3"]["v3.search"] = enabled
+                        settings_store.save(settings, "search-browser")
+                        context = self._context(browser, viewport={"width": 1280, "height": 900})
+                        try:
+                            page = context.new_page()
+                            page.goto(self.origin + "/documents/quick-search", wait_until="domcontentloaded")
+                            search = page.locator("#quick-search-query")
+                            opener = search.locator("xpath=ancestor::form").get_by_role("button", name=re.compile("^(Suchen|Search)$"))
+                            palette = page.locator("#v3-command-palette")
+                            opener.focus()
+                            expect(opener).to_be_focused()
+                            page.keyboard.press("Control+k")
+                            if enabled:
+                                expect(palette).to_be_visible()
+                                expect(palette.locator("[data-v3-search-input]")).to_be_focused()
+                                page.keyboard.press("Escape")
+                                expect(palette).to_be_hidden()
+                                expect(opener).to_be_focused()
+                            else:
+                                expect(palette).to_have_count(0)
+                                expect(search).to_be_focused()
+                            search.focus()
+                            page.keyboard.press("/")
+                            expect(search).to_have_value("/")
+                            expect(search).to_be_focused()
+                            expect(palette).to_be_hidden()
                         finally:
                             context.close()
             finally:

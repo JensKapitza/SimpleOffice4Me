@@ -8,6 +8,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from werkzeug.security import generate_password_hash
 
@@ -181,7 +182,11 @@ class AdminSecurityTest(unittest.TestCase):
             "application": {"version": "0.1.0", "sqlite": "3.50", "wsgi": "Waitress", "environment": "production", "document_root": "/srv/documents", "database": "/srv/app.sqlite", "upload_limit_mib": 512, "mcp_enabled": True, "webdav_clamav": True},
             "modules": [{"name": "documents", "url_prefix": "–", "routes": 20}],
             "packages": [{"name": "Flask", "version": "3.1.3", "status": "available"}],
-            "tools": [{"label_de": "Ghostscript / PDF-A", "label_en": "Ghostscript / PDF-A", "command": "gs", "status": "available", "version": "10.05"}],
+            "tools": [
+                {"label_de": "Ghostscript / PDF-A", "label_en": "Ghostscript / PDF-A", "command": "gs", "status": "available", "version": "10.05"},
+                {"label_de": "FFprobe", "label_en": "FFprobe", "command": "ffprobe", "status": "error", "version": ""},
+                {"label_de": "FFplay", "label_en": "FFplay", "command": "ffplay", "status": "not_required", "version": ""},
+            ],
             "host_management": {
                 "platform": {"kind": "unknown", "system": "Linux", "release": "test", "machine": "x86_64"},
                 "document_usage_display": {"used": "1 GiB", "total": "2 GiB", "free": "1 GiB"},
@@ -201,6 +206,14 @@ class AdminSecurityTest(unittest.TestCase):
         self.assertIn("Ghostscript / PDF-A", body)
         self.assertIn("3.1.3", body)
         self.assertIn("Host- und Speicherverwaltung", body)
+        page = BeautifulSoup(body, "html.parser")
+        tools = {row.find("td").get_text(strip=True): row
+                 for row in page.select("tr") if row.find("td")}
+        self.assertIn("Versionsprüfung bestanden", tools["Ghostscript / PDF-A"].get_text(" ", strip=True))
+        self.assertIn("Versionsprüfung fehlgeschlagen", tools["FFprobe"].get_text(" ", strip=True))
+        self.assertEqual("–", tools["FFprobe"].select("td")[-1].get_text(strip=True))
+        self.assertIn("nicht benötigt", tools["FFplay"].get_text(" ", strip=True))
+        self.assertIn("Eine Versionsprüfung ist keine Funktionsprüfung", body)
         with patch("app.admin.clear_runtime_inventory") as clear:
             refreshed = self.admin.post("/admin/inventory/refresh")
             self.assertEqual(302, refreshed.status_code)
@@ -257,6 +270,20 @@ class AdminSecurityTest(unittest.TestCase):
         self.assertEqual(200, report.status_code)
         self.assertIn("osm-diagnostic-report", report.get_data(as_text=True))
         self.assertEqual(403, self.worker.post("/admin/osm-addresses/check").status_code)
+
+    def test_osm_initial_progress_preserves_unknown_and_known_zero(self):
+        for downloaded, value, label in ((None, None, "Fortschritt unbekannt"), (0, "0.0", "0.0%")):
+            with self.subTest(downloaded=downloaded), patch("app.admin.LocalAddressIndex.status", return_value={
+                "state": "retrying", "expected_bytes": 1000, "expected_size": "1000 B",
+                "downloaded_bytes": downloaded,
+            }):
+                response = self.admin.get("/admin/osm-addresses")
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                bar = page.select_one("#osm-progress-bar")
+                self.assertIsNotNone(bar)
+                self.assertEqual(value, bar.get("value"))
+                self.assertEqual(label, page.select_one("#osm-progress-label").get_text(strip=True))
 
     def test_osm_diagnostics_available_when_no_index_is_ready(self):
         from app.osm_address import LocalAddressIndex

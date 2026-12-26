@@ -1,0 +1,41 @@
+services:
+  wireguard:
+    build: .
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /run/vpn-status:mode=0700,noexec,nodev,nosuid
+    environment:
+      VPN_TCP_PORTS: ${SIMPLEOFFICE_VPN_TCP_PORTS:?Choose the TCP service ports to expose in the VPN}
+    volumes:
+      - type: bind
+        source: ${SIMPLEOFFICE_WG_PROFILE:?Set the path to the read-only WireGuard profile}
+        target: /run/profile/wg.conf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python", "/opt/simpleoffice-wireguard/tunnel.py", "--health"]
+      interval: 3s
+      timeout: 2s
+      retries: 5
+      start_period: 20s
+
+  simpleoffice:
+    image: ${SIMPLEOFFICE_APP_IMAGE:?Set the verified SimpleOffice container image}
+    network_mode: service:wireguard
+    depends_on:
+      wireguard:
+        condition: service_healthy
+    security_opt: [no-new-privileges:true]
+    environment:
+      SIMPLEOFFICE_HOST: "0.0.0.0"
+      SIMPLEOFFICE_PORT: "8080"
+      SIMPLEOFFICE_MINI_SERVICES_AUTOSTART: "0"
+    volumes:
+      - office-vpn-state:/var/lib/simpleoffice4me
+
+volumes:
+  office-vpn-state:

@@ -47,6 +47,53 @@ class ComponentRuntimeTests(unittest.TestCase):
         with patch("app.component_runtime.shutil.which", return_value=None):
             self.assertEqual(str(managed), resolve_command("ffmpeg", self.root))
 
+    def test_windows_audio_discovery_and_playback_share_verified_managed_ffplay(self):
+        from app.audio_output_discovery import WindowsFFplayUnavailable, discover_receiver_outputs
+        from app.audio_streamer import receiver_playback_command
+
+        executable = self.bin_dir / "ffplay.exe"
+        contents = b"synthetic executable identity fixture"
+        executable.write_bytes(contents)
+        executable.chmod(0o700)
+        (self.bin_dir.parent / "installed.json").write_text(json.dumps({
+            "schema": 1,
+            "components": {"ffplay": {
+                "filename": executable.name,
+                "sha256": hashlib.sha256(contents).hexdigest(),
+                "version": "fixture-1",
+            }},
+        }), encoding="utf-8")
+        with patch("app.component_runtime.shutil.which", return_value=None), patch(
+            "app.audio_output_discovery.platform.system", return_value="Windows"
+        ):
+            self.assertEqual("default", discover_receiver_outputs(self.root)[0]["id"])
+            self.assertEqual(str(executable), receiver_playback_command("default", self.root)[0])
+            executable.write_bytes(contents + b" altered")
+            with self.assertRaises(WindowsFFplayUnavailable):
+                discover_receiver_outputs(self.root)
+            with self.assertRaises(WindowsFFplayUnavailable):
+                receiver_playback_command("default", self.root)
+
+    def test_invalid_component_manifest_schema_or_duplicate_records_are_not_resolved(self):
+        managed = self.managed_ffmpeg()
+        manifest = self.bin_dir.parent / "installed.json"
+        original = manifest.read_bytes()
+        components = json.dumps(json.loads(original)["components"])
+        with patch("app.component_runtime.shutil.which", return_value=None):
+            self.assertEqual(str(managed), resolve_command("ffmpeg", self.root))
+            for raw in (
+                '{"schema":false,"components":' + components + '}',
+                '{"schema":2,"components":' + components + '}',
+                '{"components":' + components + '}',
+                '{"schema":1,"components":{},"components":' + components + '}',
+            ):
+                with self.subTest(raw=raw):
+                    manifest.write_text(raw, encoding="utf-8")
+                    self.assertIsNone(resolve_command("ffmpeg", self.root))
+                    self.assertEqual(raw, manifest.read_text(encoding="utf-8"))
+            manifest.write_bytes(original)
+            self.assertEqual(str(managed), resolve_command("ffmpeg", self.root))
+
     def test_symlink_and_path_escape_are_never_used_as_managed_executables(self):
         outside = Path(self.temporary.name) / "outside"
         outside.write_text("not a trusted executable", encoding="utf-8")

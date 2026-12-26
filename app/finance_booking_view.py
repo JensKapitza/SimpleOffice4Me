@@ -1,7 +1,10 @@
 """Date-range and pagination view for finance bank bookings."""
+import json
 from datetime import date, timedelta
 
 from flask import request
+
+from .finance_store import BANK_BOOKING_PAGE_SIZE
 
 
 def booking_period_choices(today: date) -> dict[str, tuple[str, str]]:
@@ -18,7 +21,8 @@ def booking_period_choices(today: date) -> dict[str, tuple[str, str]]:
 
 
 def _bank_booking_view(store, actor, selected, args=None):
-    if args is None:
+    display = args is None
+    if display:
         args = request.args
     start, end = (args.get(field, "").strip() for field in ("booking_from", "booking_to"))
     raw_page = args.get("booking_page", "1")
@@ -45,11 +49,56 @@ def _bank_booking_view(store, actor, selected, args=None):
             view.update(invalid=True, import_unavailable=True)
             return [], view
         view["batch"] = batches[0]
-    size = 100
+    size = BANK_BOOKING_PAGE_SIZE
     rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
                                    booking_from=start, booking_to=end, import_batch_id=batch_id)
     view.update(page=page, more=len(rows) > size)
-    return rows[:size], view
+    rows = rows[:size]
+    if display:
+        allocations = store.booking_match_amounts(selected, actor, {row["transaction_id"] for row in rows})
+        for row in rows:
+            allocated = allocations.get(row["transaction_id"])
+            if allocated is None:
+                continue
+            total = abs(int(row["amount_cents"]))
+            row["allocation"] = {
+                "allocated": allocated, "remaining": max(0, total - allocated),
+                "state": ("review" if allocated < 0 or allocated > total else
+                          "zero" if not total else "open" if not allocated else
+                          "full" if allocated == total else "partial"),
+            }
+    return rows, view
+
+_FILE_ORIGINS = {"file", "csv", "camt", "mt940"}
+
+
+def _has_fints_origin(raw: str) -> bool:
+    # Only FinTS's own normalizer persists this explicit marker on non-file rows.
+    if not raw or len(raw) > 4096:
+        return False
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(data, dict) and data.get("source") == "fints"
+            and all(isinstance(data.get(key), str) for key in ("status", "customer_reference", "bank_reference")))
+
+
+def booking_origins(store, actor, account, rows):
+    """Project known saved origins without guessing from filenames, IDs or amounts."""
+    batches = {row["import_batch_id"] for row in rows if row["import_batch_id"]}
+    imports = store.booking_import_origins(account, actor, batches) if batches else {}
+    result = {}
+    for row in rows:
+        batch_id = row["import_batch_id"]
+        saved = imports.get(batch_id)
+        if saved and saved["source_type"] in _FILE_ORIGINS:
+            name = saved["source_name"].replace("\\", "/").rsplit("/", 1)[-1]
+            result[row["transaction_id"]] = (saved["source_type"], name if name not in {".", ".."} else "")
+        elif not batch_id and _has_fints_origin(row.get("raw_json", "")):
+            result[row["transaction_id"]] = ("fints", "")
+    return result
+
 
 _RETURN_FIELDS = ("booking_from", "booking_to", "booking_page", "booking_import")
 

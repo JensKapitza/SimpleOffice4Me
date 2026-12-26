@@ -75,11 +75,16 @@ class InstallableArtifactWorkflowTests(unittest.TestCase):
         )
         self.assertNotIn("sudo apt-get update", step)
         self.assertNotIn("sudo apt-get install", step)
-        self.assertIn("dbus-run-session -- xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py", step)
+        self.assertIn("xvfb-run -a python desktop/ci/smoke-linux-quick-reveal.py", step)
+        self.assertNotIn("dbus-run-session -- xvfb-run", step)
+        harness = (ROOT / "desktop/ci/smoke-linux-quick-reveal.py").read_text(encoding="utf-8")
+        self.assertIn('command = ["dbus-run-session", "--", sys.executable', harness)
+        self.assertIn("subprocess.run(command, check=True)", harness)
+        self.assertIn("cleanup_workspace(workspace)", harness)
 
     def test_apple_silicon_dmg_is_checked_and_launched_natively(self):
         workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
-        self.assertIn("os: macos-26\n            artifact: macos-arm64", workflow)
+        self.assertIn("os: macos-15\n            artifact: macos-arm64", workflow)
         self.assertIn("os: macos-15-intel\n            artifact: macos-x64", workflow)
         smoke = workflow.split("      - name: Verify the Apple Silicon DMG", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: matrix.artifact == 'macos-arm64'", smoke)

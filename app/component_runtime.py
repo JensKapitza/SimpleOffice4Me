@@ -23,6 +23,23 @@ _MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 _MAX_RUNTIME_FILES = 256
 
 
+def parse_component_manifest(raw: str) -> dict:
+    """Reject ambiguous records and unknown manifest versions before use."""
+    def unique_keys(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate managed component manifest field")
+            result[key] = value
+        return result
+
+    state = json.loads(raw, object_pairs_hook=unique_keys)
+    if (type(state) is not dict or type(state.get("schema")) is not int
+            or state["schema"] != 1 or type(state.get("components")) is not dict):
+        raise ValueError("Invalid managed component manifest")
+    return state
+
+
 @lru_cache(maxsize=32)
 def _verified_digest(path: Path, digest: str, fingerprint: tuple[int, ...]) -> bool:
     try:
@@ -139,8 +156,8 @@ def _managed_executable(name: str, document_root: str | Path | None) -> str | No
         manifest_info = manifest.lstat()
         if not stat.S_ISREG(manifest_info.st_mode) or manifest_info.st_size > _MAX_MANIFEST_BYTES:
             return None
-        payload = json.loads(manifest.read_text(encoding="utf-8"))
-        record = payload.get("components", {}).get(name) if isinstance(payload, dict) else None
+        payload = parse_component_manifest(manifest.read_text(encoding="utf-8"))
+        record = payload["components"].get(name)
         if not isinstance(record, dict):
             return None
         runtime_key = record.get("runtime_key")
@@ -200,6 +217,15 @@ def resolve_command(name: str, document_root: str | Path | None = None) -> str |
         from .android_ffmpeg_tools import resolve_apk_tool
 
         return resolve_apk_tool(name)
+    if name == "piper":
+        # Linux also ships a completely unrelated graphical mouse configurator
+        # named piper. The AppImage promises its own verified private TTS
+        # runtime: do not infer availability from an arbitrary host PATH name,
+        # and never execute that unknown program just to probe readiness.
+        from .desktop_piper_python import first_start_enabled
+
+        if first_start_enabled():
+            return managed_command(name, document_root)
     system = shutil.which(name)
     if system:
         return system

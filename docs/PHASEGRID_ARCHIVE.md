@@ -6,7 +6,32 @@ Neue Einzeldateien und Stapel verwenden `.phasegrid` mit der Kennung `SPG2`. Ein
 
 - Einzeldatei: PhaseGrid und PhasePack erzeugen je einen vollständigen SPG2-Kandidaten. Die kleinste tatsächliche Dateigröße gewinnt, mit deterministischer Reihenfolge bei Gleichstand. Der Vergleich zeigt beide Größen und die gewählte Runde.
 - Mehrdateiarchiv: gemeinsame Leinwand oder für jede Datei das beste Einzelverfahren. Größen werden inklusive Manifesten, Dateinamen und Prüfsummen verglichen. Metadaten bleiben beim Leinwandmodus erhalten.
-- Einzeldateien werden auf dem Server bis 16 MiB gepackt. Über 4 MiB kommt nur der PhaseGrid-Kern infrage; die Ausgabe bleibt `.phasegrid`. Stapel bleiben auf zwei bis acht Dateien und insgesamt 4 MiB begrenzt. Alte PhasePack-Vergleichslinks für größere Einzeldateien öffnen den gemeinsamen Vergleich. Oberhalb der Archivgrenze bleibt der Original-Download verfügbar. Der optionale lokal verfügbare Zstd-Encoder ist ein internes Profil, kein erforderliches Zusatzformat. ZIP, Zstd und 7-Zip im externen Vergleich sind keine Garantie, dass PhaseGrid immer gewinnt.
+- Einzeldateien bis 16 MiB werden wie bisher gepackt. Über 4 MiB kommt nur der PhaseGrid-Kern infrage. Einzeldateien über 16 MiB bis einschließlich 150 MiB unterstützt der Server zusätzlich als unveränderte RAW-Nutzdaten im gleichen SPG2-Container (keine Kompression). Stapel bleiben auf zwei bis acht Dateien und insgesamt 4 MiB begrenzt. Alte PhasePack-Vergleichslinks für größere Einzeldateien öffnen den gemeinsamen Vergleich. Oberhalb der Archivgrenze bleibt der Original-Download verfügbar. Der optionale lokal verfügbare Zstd-Encoder ist ein internes Profil, kein erforderliches Zusatzformat. ZIP, Zstd und 7-Zip im externen Vergleich sind keine Garantie, dass PhaseGrid immer gewinnt.
+
+## Große Einzeldateien (über 16 bis einschließlich 150 MiB)
+
+- Vergleich und Download: Der Server verifiziert Originalgröße und Original-SHA-256 über begrenzte Dateiblöcke. Der SPG2-Rahmen enthält die bereits definierte Methode 0, den kanonischen SPG1-Kopf ohne Tabellen und den RAW-Block. Es entsteht kein neues Format. Die Abschlussgröße ist exakt Originalgröße + 76 Bytes + UTF-8-Dateinamenslänge.
+- Der Vergleich zeigt tatsächlich erzeugte Größe, Prüfsummen und Bereitstellungszeit. Konkurrenzprofile werden nicht vorgetäuscht. Der Original-Download bleibt kleiner und ist separat verfügbar.
+- Der gemessene Download baut den Rahmen erneut aus dem aktuellen berechtigten Original und liefert nur die zuvor angezeigte Archiv-SHA-256. Rechte, Originalversion und Prüfsumme werden vor Ausgabe erneut kontrolliert; abweichende Revisionen benötigen einen neuen Vergleich. Die temporären Dateihandles bleiben privat und sind unabhängig vom kleinen Kompressionspfad begrenzt; ein abgebrochener Download gibt seine Kapazität zurück.
+- Der aktualisierte Offline-Entpacker verifiziert beide SHA-256-Werte stückweise aus dem lokal ausgewählten Archiv. Fortschritt und Abbruch sind sichtbar; erst vollständig verifizierte Daten werden über eine explizite Download-Aktion angeboten. Es gibt keinen Netzwerkzugriff, kein automatisches Speichern und kein stilles Umschreiben des Dateinamens. Ältere Offline-Entpacker unterstützen diesen großen Pfad nicht; den neuen Entpacker mit dem Archiv bereitstellen.
+- Über 150 MiB bleibt nur der vorhandene Original-Download. Die Grenzen für ältere, komprimierte und Stapelformate sind unverändert.
+
+### Visueller Entwurf / Interaction sketch (#1881, kein Screenshot)
+
+```text
+Vergleich / Comparison                   Offline-Entpacker / Offline decoder
+┌─────────────────────────────────────┐   ┌─────────────────────────────────────┐
+│ Beispiel.bin                        │   │ [Datei auswählen / Choose file]     │
+│ Original:   64.178.446 Byte         │   │ Archiv wird geprüft / Checking …   │
+│ Archiv:     64.178.534 Byte         │ → │ 30,0 / 61,2 MiB · 49 %             │
+│ RAW – keine Kompression             │   │ [Prüfung abbrechen / Cancel]       │
+│ Original- und Archiv-SHA-256       │   │                                     │
+│ [Original] [Gemessenes Archiv]     │   │ erst nach beiden Prüfsummen:        │
+│ [Offline-Entpacker]                │   │ 100 % · [Beispiel.bin herunterladen]│
+└─────────────────────────────────────┘   └─────────────────────────────────────┘
+```
+
+Der dargestellte Name und Zwischenfortschritt sind fiktiv; beim Abbruch bleibt die Ausgabe leer und der Dateiauswahlschalter wieder fokussiert. Lokale HTTP-/Node-Prüfung mit synthetischen Dateien ersetzt keine tatsächliche Browser-, Android- oder Release-Abnahme.
 
 ## Benchmark
 
