@@ -210,11 +210,13 @@
   /* Fast profile: streaming send. The file is hashed once (1 MiB
    * slices, never held in RAM), then sent chunk by chunk from
    * File.slice; only a few encoded frames are buffered ahead. */
-  async function hashFile(chosen) {
+  async function hashFile(chosen, op) {
     const sha = new fast.Sha256();
     const step = 1024 * 1024;
     for (let at = 0; at < chosen.size; at += step) {
+      if (active !== op) return null;
       const bytes = new Uint8Array(await chosen.slice(at, Math.min(chosen.size, at + step)).arrayBuffer());
+      if (active !== op) return null;
       sha.update(bytes);
     }
     return sha.digest();
@@ -222,7 +224,7 @@
 
   function chunkFileRange(session, index) {
     const start = index === 0 ? 0 : index * fast.CHUNK - fast.META_FAST;
-    const len = index === 0 ? fast.CHUNK - fast.META_FAST : Math.min(fast.CHUNK, session.size - start);
+    const len = Math.min(index === 0 ? fast.CHUNK - fast.META_FAST : fast.CHUNK, session.size - start);
     return [start, len];
   }
 
@@ -231,7 +233,7 @@
    * download and cannot be continued from a later block. */
   async function sendFast(op, chosen, mode) {
     status.textContent = msg('Datei wird geprüft (SHA-256) …', 'Checking the file (SHA-256) …');
-    const hash = await hashFile(chosen);
+    const hash = await hashFile(chosen, op);
     if (active !== op) return;
     const session = fast.createSession(hash, chosen.size, mode);
     const profile = fast.profile(op.ctx.sampleRate, mode);
