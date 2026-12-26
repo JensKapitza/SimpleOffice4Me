@@ -457,14 +457,23 @@ class FinanceStatementTests(unittest.TestCase):
         self.assertIn(before[0], after)
 
     def test_checksum_invalid_sender_never_suppresses_duplicate_warning(self):
-        valid, invalid = "DE12500105170648489890", "DE12500105170648489891"
+        valid = "DE12500105170648489890"
+        invalid_senders = (
+            "DE12500105170648489891",  # checksum mismatch
+            "ZZ66000000000000000000",  # mod-97 passes, unregistered country
+            "DE3600000000000000000",   # mod-97 passes, too short for DE
+            "DE360000000000000000000", # mod-97 passes, too long for DE
+            "DEF7000000000000000000",  # mod-97 passes, alphabetic check digit
+        )
         def statement(sender):
             return (
                 "IBAN: DE89370400440532013000\n"
                 "Buchungstag;Betrag;Auftraggeber-IBAN;Verwendungszweck;EndToEndId\n"
                 f"2026-09-01;10,00;{sender};Rechnung;E2E-CHECKSUM\n"
             ).encode()
-        for first, second in ((valid, invalid), (invalid, valid)):
+        pairs = [(first, second) for invalid in invalid_senders
+                 for first, second in ((valid, invalid), (invalid, valid))]
+        for first, second in pairs:
             with self.subTest(first=first, second=second):
                 with tempfile.TemporaryDirectory() as root:
                     store = FinanceStore(Path(root))

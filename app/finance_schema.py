@@ -20,6 +20,24 @@ BANK_CONNECTION_STATUSES = {"configured", "authentication_required", "connected"
 TAG_RE = re.compile(r"^[^\x00-\x1f\x7f]{1,80}$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _IBAN_RE = re.compile(r"^[A-Z]{2}[0-9A-Z]{13,32}$")
+# ISO 13616 country lengths, SWIFT registry release 103 (September 2026).
+# Source: https://www.moersbergerit.de/iban-formate/ (CC BY 4.0 table,
+# derived from https://www.swift.com/de/node/301396).
+# Unknown/new prefixes remain unknown for duplicate detection, not rejected
+# from storage. This check is not proof of account existence or ownership.
+_IBAN_LENGTHS = {
+    code: length
+    for length, countries in (
+        (15, "NO"), (16, "BE"), (18, "DK FK FI FO GL NL SD"),
+        (19, "MK SI"), (20, "AT BA EE KZ XK LT LU MN"),
+        (21, "CH HR LV LI"), (22, "BH BG CR GE DE IE ME RS GB VA"),
+        (23, "GI IQ IL OM SO TL AE"), (24, "AD VG MD PK RO SA SE SK ES CZ TN"),
+        (25, "LY PT ST"), (26, "IS TR"), (27, "BI DJ FR GR IT MR MC SM"),
+        (28, "AL AZ BY DO SV GT HN LB NI PL HU CY"), (29, "EG BR QA PS UA"),
+        (30, "YE JO KW MU"), (31, "MT SC"), (32, "LC"), (33, "RU"),
+    )
+    for code in countries.split()
+}
 
 
 def new_id(prefix: str) -> str:
@@ -82,8 +100,12 @@ def normalize_iban(value: Any) -> str:
 
 
 def iban_checksum_valid(iban: str) -> bool:
-    """ISO 13616 mod-97 check; form alone never proves a known sender."""
+    """Check registered country length, numeric check digits and ISO 13616 mod-97."""
     if not _IBAN_RE.fullmatch(iban or ""):
+        return False
+    if _IBAN_LENGTHS.get(iban[:2]) != len(iban):
+        return False
+    if not re.fullmatch(r"[0-9]{2}", iban[2:4]) or not 2 <= int(iban[2:4]) <= 98:
         return False
     remainder = 0
     for character in iban[4:] + iban[:4]:
@@ -94,7 +116,7 @@ def iban_checksum_valid(iban: str) -> bool:
 
 
 def known_sender_iban(value: Any) -> str:
-    """Checksum-valid sender IBAN, else "" (unknown stays conservative)."""
+    """Structurally and checksum-valid sender, else "" (unknown stays conservative)."""
     iban = re.sub(r"\s+", "", str(value or "")).upper()
     return iban if iban_checksum_valid(iban) else ""
 

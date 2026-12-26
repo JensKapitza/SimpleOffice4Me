@@ -30,7 +30,7 @@ def find_bank_duplicate(db: sqlite3.Connection, row: dict[str, Any]) -> tuple[di
             f"WHERE account_id=? AND {field}=? AND amount_cents=? AND booking_date=? AND currency=?",
             (account_id, row[field], row["amount_cents"], row["booking_date"],
              currency(row.get("currency"))),
-        ).fetchall()
+        )
         for candidate in candidates:
             persisted = known_sender_iban(candidate["counterparty_iban"]) if sender else ""
             if not sender or not persisted or persisted == sender:
