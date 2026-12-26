@@ -501,6 +501,8 @@ jobs:
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
               "tests.test_finance_account_navigation.FinanceAccountNavigationBrowserTest."
               "test_account_jump_by_keyboard_at_mobile_and_desktop",
+              "tests.test_finance_fints_sync_http.FinTSTransactionSyncHTTPTests."
+              "test_finance_report_keyboard_account_links_at_mobile_and_desktop",
           )
           suite = unittest.defaultTestLoader.loadTestsFromNames(required)
           result = unittest.TextTestRunner(verbosity=2).run(suite)
