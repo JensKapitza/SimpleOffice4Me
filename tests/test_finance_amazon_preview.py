@@ -220,6 +220,54 @@ class AmazonPreviewHttpTests(unittest.TestCase):
         self.assertNotIn("Fremde Quelle", self.client.get(profiles_url).get_data(as_text=True))
         self.assertFalse(any(self.root.rglob("*.pdf")))
 
+    def test_same_name_amazon_links_identify_usage_and_open_the_correct_own_source(self):
+        from app.db import get_db
+        from app.finance_source_profiles import add_source_profile
+        from bs4 import BeautifulSoup
+
+        label = 'Amazon "DE"'
+        profiles_url = self.url.replace("amazon-preview", "source-profiles")
+        with self.app.app_context():
+            db = get_db()
+            uid = db.execute("SELECT id FROM user WHERE username='amazon-test'").fetchone()["id"]
+            targets = {usage: self.url + "?source=" + add_source_profile(db, uid, "amazon", usage, label)
+                       for usage in ("private", "business")}
+            add_source_profile(db, uid, "paypal", "private", label)
+        for language, action, intro, personal, business in (
+            ("de", "Amazon-Dateien abgleichen", "Gewählte Quelle:", "Privat", "Geschäftlich"),
+            ("en", "Compare Amazon files", "Selected source:", "Personal", "Business"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                suffix = " für" if language == "de" else " for"
+                expected = {
+                    targets["private"]: f"{action}{suffix} {label} · {personal}",
+                    targets["business"]: f"{action}{suffix} {label} · {business}",
+                }
+                res = self.client.get(profiles_url)
+                self.assertEqual(200, res.status_code)
+                self.assertEqual("private, no-store", res.headers["Cache-Control"])
+                links = BeautifulSoup(res.data, "html.parser").select("a[href*='amazon-preview?source=']")
+                self.assertEqual(2, len(links))
+                self.assertEqual(expected, {link["href"]: link["aria-label"] for link in links})
+                self.assertEqual([action, action], [link.get_text(strip=True) for link in links])
+                filtered = BeautifulSoup(self.client.get(profiles_url + "?usage=private").data, "html.parser")
+                private_links = filtered.select("a[href*='amazon-preview?source=']")
+                self.assertEqual([targets["private"]], [link["href"] for link in private_links])
+                self.assertEqual(expected[targets["private"]], private_links[0]["aria-label"])
+                active = filtered.select_one(f'a[href="{profiles_url}?usage=private"]')
+                self.assertEqual(("page", personal), (active["aria-current"], active.get_text(strip=True)))
+                with patch("app.finance_amazon_preview.parse_orders") as parse:
+                    for path, usage_label in ((targets["private"], personal), (targets["business"], business)):
+                        selected = self.client.get(path)
+                        self.assertEqual(200, selected.status_code)
+                        preview = BeautifulSoup(selected.data, "html.parser")
+                        self.assertEqual(f"{intro} {label} · {usage_label}",
+                                         preview.select_one("#amazon-preview-source").get_text(" ", strip=True))
+                        self.assertEqual(path, preview.select_one("form[enctype]")["action"])
+                    parse.assert_not_called()
+
     def test_audit_keeps_preview_refusal_without_reading_form(self):
         from flask import Response, g
         from app.request_audit import audit_mutation_response
@@ -301,23 +349,59 @@ class AmazonPreviewHttpTests(unittest.TestCase):
                         expect(page).to_have_url(origin + self.url.rsplit("/", 1)[0])
                         profiles_url = self.url.replace("amazon-preview", "source-profiles")
                         page.locator('a[href="' + profiles_url + '"]').press("Enter")
-                        for width, label in ((390, "QA Privat"), (1280, "QA Betrieb")):
+                        label = "QA Amazon"
+                        targets = {}
+                        for width, use, usage_label in ((390, "private", "Privat"), (1280, "business", "Geschäftlich")):
                             page.set_viewport_size({"width": width, "height": 844})
                             page.locator("#finance-profile-name").fill(label)
                             page.locator("#finance-profile-provider").select_option("amazon")
                             usage = page.locator("#finance-profile-usage")
-                            usage.select_option("private" if width == 390 else "business")
+                            usage.select_option(use)
                             usage.focus()
                             page.keyboard.press("Tab")
                             add = page.get_by_role("button", name="Quelle anlegen")
                             expect(add).to_be_focused()
                             page.keyboard.press("Enter")
-                            link = page.get_by_role("link", name=f"Amazon-Dateien abgleichen für {label}")
-                            expect(link).to_be_visible()
+                            link = page.get_by_role(
+                                "link", name=f"Amazon-Dateien abgleichen für {label} · {usage_label}", exact=True,
+                            )
+                            expect(link).to_have_count(1)
+                            expect(link).to_have_text("Amazon-Dateien abgleichen")
+                            targets[use] = link.get_attribute("href")
+                            self.assertIn("?source=", targets[use])
                             link.press("Enter")
-                            expect(page.locator("#amazon-preview-source")).to_contain_text(label)
-                            self.assertIn("?source=", page.locator("form[enctype]").get_attribute("action"))
+                            expect(page).to_have_url(origin + targets[use])
+                            expect(page.locator("#amazon-preview-source")).to_have_text(
+                                f"Gewählte Quelle: {label} · {usage_label}",
+                            )
+                            expect(page.locator("form[enctype]")).to_have_attribute("action", targets[use])
                             page.locator('main a[href="' + profiles_url + '"]').press("Enter")
+                        self.assertNotEqual(targets["private"], targets["business"])
+                        for usage_label in ("Privat", "Geschäftlich"):
+                            expect(page.get_by_role("link", name=f"Amazon-Dateien abgleichen für {label} · {usage_label}",
+                                                    exact=True)).to_have_count(1)
+                        filters = page.get_by_role("navigation", name="Quellen filtern")
+                        filters.get_by_role("link", name="Privat", exact=True).press("Enter")
+                        expect(page.get_by_role("link", name=f"Amazon-Dateien abgleichen für {label} · Privat",
+                                                exact=True)).to_have_attribute("href", targets["private"])
+                        expect(page.get_by_role("link", name=f"Amazon-Dateien abgleichen für {label} · Geschäftlich",
+                                                exact=True)).to_have_count(0)
+                        with self.client.session_transaction() as state:
+                            state["simpleoffice_language"] = "en"
+                        english_cookie = self.client.get_cookie(cookie_name)
+                        context.add_cookies([{"name": cookie_name, "value": english_cookie.value, "url": origin}])
+                        page.goto(origin + profiles_url, wait_until="domcontentloaded")
+                        for use, name in (("business", "Business"), ("private", "Personal")):
+                            link = page.get_by_role(
+                                "link", name=f"Compare Amazon files for {label} · {name}", exact=True,
+                            )
+                            expect(link).to_have_attribute("href", targets[use])
+                            link.press("Enter")
+                            expect(page).to_have_url(origin + targets[use])
+                            expect(page.locator("#amazon-preview-source")).to_have_text(
+                                f"Selected source: {label} · {name}",
+                            )
+                            page.get_by_role("link", name="Choose a specific source", exact=True).press("Enter")
                     finally:
                         context.close()
                         browser.close()
