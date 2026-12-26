@@ -550,6 +550,98 @@ class FinTSTransactionSyncHTTPTests(unittest.TestCase):
         self.assertGreater(rows[0]["expires_at"], rows[0]["created_at"])
         sync.assert_called_once()
 
+    def test_report_duplicate_label_suffix_collision_is_unambiguous(self):
+        from app.finance_sync_report import label_own_report_accounts
+        first, second = 'acct-aaaaaaaa01234567', 'acct-bbbbbbbb01234567'
+        accounts = [{'account_id': identifier, 'name': 'Same', 'active': 1}
+                    for identifier in (first, second)]
+        report = label_own_report_accounts(
+            {'accounts': [{'account_id': identifier} for identifier in (first, second)],
+             'previously_synced_account_ids': []}, accounts)
+        labels = [row['display_account'] for row in report['accounts']]
+        self.assertEqual(len(set(labels)), 2)
+        for identifier, label in zip((first, second), labels):
+            self.assertTrue(label.startswith('Same · '))
+            self.assertNotIn(identifier, label)
+
+    def _render_revocation_cases(self, challenge_mode):
+        from flask import render_template
+        account_id = self.mapping['account_id']
+        other = self.store.create_account({'name': 'Alternate', 'kind': 'bank'}, 'sync-user')['account_id']
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='sync-user'").fetchone()[0]
+        marker = 'Private synthetic account purpose'
+        report = {'connection_id': self.connection['connection_id'], 'fetched': 1,
+                  'created': 0, 'existing': 1, 'possible_duplicates': 0,
+                  'previously_synced_account_ids': [], 'coverage': 'not_verified', 'accounts': [
+                      {'account_id': account_id, 'remote_account_id': self.mapping['remote_account_id'],
+                       'start_date': '2026-10-01', 'end_date': '2026-10-31',
+                       'fetched': 1, 'created': 0, 'existing': 1, 'possible_duplicates': 0,
+                       'coverage': 'not_verified', 'transactions': [{'booking_date': '2026-10-02',
+                           'counterparty_name': marker, 'purpose': marker, 'amount_cents': 100,
+                           'currency': 'EUR', 'state': 'existing'}]}]}
+        target = 'app.finance_web.render_template' if challenge_mode else 'app.finance_sync_report.render_template'
+        for change in ('contacts', 'inactive', 'rename', 'reassign', 'owner'):
+            with self.subTest(challenge=challenge_mode, change=change):
+                rendered = []
+                def render_then_change(template, **context):
+                    body = render_template(template, **context)
+                    if template != ('finance/sync_challenge.html' if challenge_mode else 'finance/sync_report.html'):
+                        return body
+                    if not challenge_mode and context.get('result') is None:
+                        return body
+                    rendered.append(context.get('challenge_token', marker))
+                    if change == 'contacts':
+                        conn = db.get_db()
+                        conn.execute('INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)',
+                                     (actor_id, 'contacts'))
+                        conn.commit()
+                    elif change == 'reassign':
+                        self.store.map_remote_account(self.connection['connection_id'], self.mapping['remote_account_id'],
+                                                      other, self.mapping['remote_iban'], 'sync-user')
+                    else:
+                        with self.store._db() as conn:
+                            if change == 'inactive':
+                                conn.execute('UPDATE finance_account SET active=0 WHERE account_id=?', (account_id,))
+                            elif change == 'rename':
+                                conn.execute('UPDATE finance_account SET name=? WHERE account_id=?', ('Renamed', account_id))
+                            else:
+                                conn.execute('UPDATE finance_account SET owner=? WHERE account_id=?', ('other', account_id))
+                    return body
+                interrupted = FinTSAuthenticationRequired('TAN required', challenge_state=dict(self.challenge_state),
+                                                          challenge_text=self.challenge_state['challenge_text'])
+                service_args = {'side_effect': interrupted} if challenge_mode else {'return_value': report}
+                try:
+                    with patch('app.finance_web.FinTSSyncService.sync_connection', **service_args) as service, \
+                            patch(target, side_effect=render_then_change):
+                        response = self.client.post(self.url, data={'pin': 'synthetic-pin'},
+                                                    headers={'X-CSRF-Token': 'f' * 40})
+                    self.assertEqual(1, len(rendered))
+                    self.assertEqual(403 if challenge_mode or change == 'contacts' else 409, response.status_code)
+                    self.assertEqual('no-store', response.headers['Cache-Control'])
+                    self.assertEqual('no-referrer', response.headers['Referrer-Policy'])
+                    body = response.get_data(as_text=True)
+                    for value in (rendered[0], marker, 'Read-only', 'Freigabe für Umsatzabruf', 'data-sync-account-bookings', 'name="challenge_token"'):
+                        self.assertNotIn(value, body)
+                    service.assert_called_once()
+                finally:
+                    with app.app_context():
+                        conn = db.get_db()
+                        conn.execute("DELETE FROM user_permission WHERE user_id=? AND feature='contacts'", (actor_id,))
+                        conn.commit()
+                    with self.store._db() as conn:
+                        conn.execute('UPDATE finance_account SET active=1,name=?,owner=? WHERE account_id=?',
+                                     ('Read-only', 'sync-user', account_id))
+                        conn.execute('DELETE FROM finance_fints_challenge')
+                    self.store.map_remote_account(self.connection['connection_id'], self.mapping['remote_account_id'],
+                                                  account_id, self.mapping['remote_iban'], 'sync-user')
+
+    def test_report_rechecks_session_and_account_after_render(self):
+        self._render_revocation_cases(False)
+
+    def test_transaction_challenge_rechecks_session_and_account_after_render(self):
+        self._render_revocation_cases(True)
+
     def test_transaction_resume_route_rejects_csrf_and_single_use(self):
         with app.app_context():
             token = self.store.create_fints_challenge(
