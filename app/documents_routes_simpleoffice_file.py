@@ -58,15 +58,15 @@ def _private(response):
     return response
 
 
-def _archive_busy_error(document_id=None):
+def _archive_busy_error(document_id=None, *, case_id=None):
     abort(_private(make_response(render_template(
-        "documents/archive_size_limit.html", document_id=document_id, busy=True,
+        "documents/archive_size_limit.html", document_id=document_id, case_id=case_id, busy=True,
     ), 503)))
 
 
-def _archive_limit_error(document_id, size, limit, *, is_bundle=False):
+def _archive_limit_error(document_id, size, limit, *, is_bundle=False, case_id=None):
     abort(_private(make_response(render_template(
-        "documents/archive_size_limit.html", document_id=document_id,
+        "documents/archive_size_limit.html", document_id=document_id, case_id=case_id,
         original_size=size, archive_limit_mib=limit // (1024 * 1024), is_bundle=is_bundle,
     ), 413)))
 

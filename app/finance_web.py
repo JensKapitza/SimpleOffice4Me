@@ -41,6 +41,10 @@ from .finance_fints import (
 )
 from .finance_fints_balances import fetch_balance
 from .finance_fints_sync import FinTSSyncService
+from .finance_sync_report import sync_report_response
+from .finance_web_response import (finance_access_denied_response as _finance_access_denied_response,
+                                   finance_session_is_current as _finance_session_is_current,
+                                   private_finance_response as _private_finance_response)
 from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import confirmed_match_details, proposals_for_transaction
 from .finance_manual_receipts import register_manual_receipts
@@ -763,8 +767,10 @@ def sync_bank_connection(connection_id: str):
     pin = request.form.get("pin", "")
     try:
         result = FinTSSyncService(store).sync_connection(connection_id, pin, actor)
-        return _sync_report_response(result)
+        return sync_report_response(result, store, actor)
     except FinTSAuthenticationRequired as exc:
+        if not _finance_session_is_current():
+            return _finance_access_denied_response()
         store.update_bank_connection_status(connection_id, actor, "authentication_required", error=str(exc))
         if exc.challenge_state:
             try:
@@ -804,8 +810,10 @@ def continue_bank_connection_sync(connection_id: str):
         result = FinTSSyncService(store).sync_connection(
             connection_id, pin, actor, challenge_state=challenge_state, tan=tan,
         )
-        return _sync_report_response(result)
+        return sync_report_response(result, store, actor)
     except FinTSAuthenticationRequired as exc:
+        if not _finance_session_is_current():
+            return _finance_access_denied_response()
         if exc.challenge_state:
             try:
                 token = store.create_fints_challenge(connection_id, exc.challenge_state, actor)
@@ -830,37 +838,42 @@ def continue_bank_connection_sync(connection_id: str):
         tan = ""
 
 
-def _private_finance_response(response):
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
-
-
-def _sync_report_response(result: dict[str, Any]):
-    return _private_finance_response(make_response(render_template("finance/sync_report.html", result=result)))
-
-
 def _transaction_sync_challenge_response(connection_id: str, token: str, challenge_state: dict[str, Any]):
-    store = _store()
-    try:
-        connection = store.bank_connection(connection_id, _actor())
-        mappings = store.bank_account_mappings(connection_id, _actor())
-    except ValueError:
-        abort(404)
-    mapping = next((item for item in mappings if item["remote_account_id"] == challenge_state["remote_account_id"]), None)
-    if mapping is None or mapping["account_id"] != challenge_state["local_account_id"]:
-        abort(404)
+    store, actor = _store(), _actor()
+
+    def current_context():
+        try:
+            connection = store.bank_connection(connection_id, actor)
+            mappings = store.bank_account_mappings(connection_id, actor)
+            own = {account['account_id'] for account in store.accounts(actor)}
+        except ValueError:
+            return None
+        if str(connection.get('status', '')).casefold() == 'disabled':
+            return None
+        by_remote = {item['remote_account_id']: item for item in mappings}
+        claims = [*challenge_state['completed_mappings'],
+                  {'remote_account_id': challenge_state['remote_account_id'],
+                   'account_id': challenge_state['local_account_id']}]
+        if any(claim['account_id'] not in own
+               or by_remote.get(claim['remote_account_id'], {}).get('account_id') != claim['account_id']
+               for claim in claims):
+            return None
+        return connection, by_remote[challenge_state['remote_account_id']]
+
+    if not _finance_session_is_current():
+        return _finance_access_denied_response()
+    context = current_context()
+    if context is None or not _finance_session_is_current():
+        return _finance_access_denied_response()
+    connection, mapping = context
     response = make_response(render_template(
-        "finance/sync_challenge.html",
-        connection=connection,
-        mapping=mapping,
-        connection_id=connection_id,
-        challenge_token=token,
-        challenge_text=challenge_state["challenge_text"],
-        decoupled=challenge_state["decoupled"],
-        completed_count=len(challenge_state["completed_mappings"]),
+        'finance/sync_challenge.html', connection=connection, mapping=mapping,
+        connection_id=connection_id, challenge_token=token,
+        challenge_text=challenge_state['challenge_text'], decoupled=challenge_state['decoupled'],
+        completed_count=len(challenge_state['completed_mappings']),
     ))
+    if not _finance_session_is_current() or current_context() != context or not _finance_session_is_current():
+        return _finance_access_denied_response()
     return _private_finance_response(response)
 
 
