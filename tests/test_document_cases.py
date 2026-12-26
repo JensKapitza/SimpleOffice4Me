@@ -1,15 +1,18 @@
 """Private document grouping and dynamic tag views using synthetic originals."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import io
 import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import PropertyMock, patch
+from unittest.mock import Mock, PropertyMock, patch
 from zipfile import ZipFile
 
 from app import app
@@ -23,7 +26,173 @@ from tests.http_api_fixture import PublicHttpTestCase
 URL = "/documents/case-files"
 
 
+# Passive diagnostic only. Never activate, refocus or modify a file control.
+_CASE_PICKER_TRACE_SETUP = r"""() => {
+    const events = [];
+    const snapshot = () => {
+        const input = document.querySelector('#case-new-file');
+        const rect = input?.getBoundingClientRect();
+        return {
+            active: document.activeElement === input,
+            focused: document.hasFocus(),
+            visible: document.visibilityState === 'visible',
+            activation: navigator.userActivation?.isActive ?? null,
+            activationEver: navigator.userActivation?.hasBeenActive ?? null,
+            disabled: input?.disabled ?? null,
+            connected: input?.isConnected ?? false,
+            intersectViewport: !!(rect && rect.width > 0 && rect.height > 0 &&
+                rect.top < innerHeight && rect.left < innerWidth && rect.bottom > 0 && rect.right > 0),
+        };
+    };
+    const record = (stage, event) => {
+        if (events.length >= 32) return;
+        events.push({stage, type: event.type,
+            enter: event.key === 'Enter', picker: event.target?.id === 'case-new-file',
+            trusted: event.isTrusted, prevented: event.defaultPrevented, ...snapshot()});
+    };
+    for (const type of ['keydown', 'keyup', 'click', 'invalid', 'submit', 'focusin', 'focusout']) {
+        window.addEventListener(type, event => record('capture', event), true);
+        window.addEventListener(type, event => record('bubble', event));
+    }
+    window.addEventListener('focus', event => record('window', event));
+    window.addEventListener('blur', event => record('window', event));
+    document.addEventListener('visibilitychange', event => record('document', event));
+    window.__casePickerQa = {events, snapshot};
+}"""
+
+
+def _register_case_chooser_events(page):
+    """Subscribe once, using a Python callback the public API can wrap."""
+    events = []
+
+    def record_chooser(chooser):
+        events.append(chooser)
+
+    page.on("filechooser", record_chooser)
+    return events
+
+
+def _expect_native_case_file_chooser(page, chooser_events):
+    """Keep the real Enter and native chooser proof, without a late subscription."""
+    if chooser_events:
+        raise AssertionError("Unexpected file chooser before the explicit Enter action")
+    with page.expect_file_chooser(timeout=30000) as picker:
+        page.keyboard.press("Enter")
+    chooser = picker.value
+    if len(chooser_events) != 1:
+        raise AssertionError("Expected exactly one native file chooser event for Enter")
+    if (chooser_events[0].element.get_attribute("id") != "case-new-file"
+            or chooser.element.get_attribute("id") != "case-new-file"):
+        raise AssertionError("Unexpected native file chooser input")
+    return chooser
+
+
 class DocumentCasesTests(unittest.TestCase):
+    def test_case_chooser_listener_can_be_wrapped_before_navigation(self):
+        page = Mock()
+        events = _register_case_chooser_events(page)
+        page.on.assert_called_once()
+        name, callback = page.on.call_args.args
+        self.assertEqual("filechooser", name)
+        # Playwright attaches a wrapper attribute to the supplied handler.
+        setattr(callback, "_synthetic_handler_wrapper", object())
+        page.goto("https://example.invalid/synthetic-case")
+        self.assertEqual(["on", "goto"], [call[0] for call in page.method_calls])
+        self.assertEqual([], events)
+        chooser = Mock()
+        callback(chooser)
+        self.assertEqual([chooser], events)
+        chooser.set_files.assert_not_called()
+        chooser.element.get_attribute.assert_not_called()
+
+    def test_native_chooser_requires_one_matching_public_event_without_fallback(self):
+        # Simulate the Playwright event contract, not the browser/platform.
+        for mode in ("one", "missing", "duplicate", "wrong-element", "other-event", "already-open"):
+            with self.subTest(mode=mode):
+                page = Mock()
+                chooser = Mock()
+                other = Mock()
+                other.element.get_attribute.return_value = "other-file"
+                chooser.element.get_attribute.return_value = (
+                    "other-file" if mode == "wrong-element" else "case-new-file"
+                )
+                events = [other] if mode == "already-open" else []
+
+                @contextmanager
+                def waiter(*, timeout):
+                    self.assertEqual(30000, timeout)
+                    yield Mock(value=chooser)
+
+                def press(key):
+                    self.assertEqual("Enter", key)
+                    if mode not in {"missing", "already-open"}:
+                        events.append(other if mode == "other-event" else chooser)
+                    if mode == "duplicate":
+                        events.append(chooser)
+
+                page.expect_file_chooser.side_effect = waiter
+                page.keyboard.press.side_effect = press
+                if mode == "one":
+                    self.assertIs(chooser, _expect_native_case_file_chooser(page, events))
+                    self.assertEqual(2, chooser.element.get_attribute.call_count)
+                    chooser.element.get_attribute.assert_called_with("id")
+                else:
+                    with self.assertRaises(AssertionError):
+                        _expect_native_case_file_chooser(page, events)
+                if mode == "already-open":
+                    page.expect_file_chooser.assert_not_called()
+                    page.keyboard.press.assert_not_called()
+                else:
+                    page.expect_file_chooser.assert_called_once_with(timeout=30000)
+                    page.keyboard.press.assert_called_once_with("Enter")
+                chooser.set_files.assert_not_called()
+                page.click.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js is needed for the picker diagnostic check")
+    def test_picker_diagnostic_records_bounded_focus_and_activation_without_acting(self):
+        # The collector itself is verified with synthetic DOM events, not a
+        # substitute for the real file chooser assertion in Chromium.
+        harness = r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const listeners = new Map(), docListeners = new Map();
+const add = target => (type, cb, capture=false) => target.set(type+':'+capture, cb);
+const input = {id:'case-new-file',disabled:false,isConnected:true,
+  getBoundingClientRect:()=>({width:200,height:28,top:50,left:50,bottom:78,right:250}),
+  click(){assert.fail('diagnostic must not click')},
+  focus(){assert.fail('diagnostic must not focus')}};
+const context = {window:{addEventListener:add(listeners)},
+  document:{querySelector:()=>input,activeElement:input,hasFocus:()=>true,
+    visibilityState:'visible',addEventListener:add(docListeners)},
+  navigator:{userActivation:{isActive:true,hasBeenActive:true}},innerWidth:390,innerHeight:900};
+const event = {type:'keydown',key:'Enter',target:input,isTrusted:true,defaultPrevented:false,
+  preventDefault(){assert.fail('diagnostic must not cancel')},
+  stopPropagation(){assert.fail('diagnostic must not stop propagation')}};
+vm.runInNewContext('('+process.argv[1]+')()',context);
+const trace=context.window.__casePickerQa;
+listeners.get('keydown:true')(event);
+event.defaultPrevented=true;
+listeners.get('keydown:false')(event);
+assert.equal(trace.events[0].stage,'capture');
+assert.equal(trace.events[0].prevented,false);
+assert.equal(trace.events[1].stage,'bubble');
+assert.equal(trace.events[1].prevented,true);
+assert.equal(trace.events[1].trusted,true);
+assert.equal(trace.events[1].activation,true);
+assert.equal(trace.events[1].intersectViewport,true);
+assert.equal(trace.events[1].picker,true);
+context.document.activeElement={id:'synthetic-other'};
+context.navigator.userActivation.isActive=false;
+docListeners.get('visibilitychange:false')({type:'visibilitychange',target:context.document,isTrusted:true,defaultPrevented:false});
+assert.equal(trace.events[2].active,false);
+assert.equal(trace.events[2].activation,false);
+for(let index=0;index<50;index++) listeners.get('click:true')({...event,type:'click'});
+assert.equal(trace.events.length,32);
+assert.ok(!JSON.stringify(trace.events).includes('synthetic-other'));
+"""
+        subprocess.run(["node", "-e", harness, _CASE_PICKER_TRACE_SETUP],
+                       check=True, timeout=10)
+
     def test_many_to_many_is_idempotent_and_removes_only_one_link(self):
         with tempfile.TemporaryDirectory() as root:
             views = DocumentCases(root, "first")
@@ -283,6 +452,178 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         self._login(stranger, "archive-other")
         self.assertEqual(404, stranger.post(url, data={"download": "1"}, headers=self._csrf_headers(stranger, URL)).status_code)
 
+    def test_archive_errors_link_only_back_to_the_owned_case(self):
+        _, first, _ = self._documents()
+        case = self._create("Testakte")
+        self.assertEqual(303, self._assign(case, [first["document_id"]]).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        self._register(self.client, "archive-other")
+        stranger = app.test_client()
+        self._login(stranger, "archive-other")
+        stranger_args = {"data": args["data"], "headers": self._csrf_headers(stranger, URL)}
+        expected_href = f'href="{case}"'
+        for language, label in (("de", "Zurück zur Akte"), ("en", "Back to case")):
+            with self.client.session_transaction() as session:
+                session["simpleoffice_language"] = language
+            for status, target in (
+                (413, "app.documents_routes_cases.ZIP_INPUT_LIMIT"),
+                (503, "app.documents_routes_cases.ZIP_SLOT.acquire"),
+            ):
+                with self.subTest(language=language, status=status), patch(target, 1 if status == 413 else lambda **_: False):
+                    response = self.client.post(url, **args)
+                    self.assertEqual(status, response.status_code)
+                    self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                    self.assertEqual(1, response.get_data(as_text=True).count(f'{expected_href}>{label}</a>'))
+                    self.assertEqual(200, self.client.get(case).status_code)
+                    denied = stranger.post(url, **stranger_args)
+                    self.assertEqual(404, denied.status_code)
+                    self.assertNotIn(expected_href, denied.get_data(as_text=True))
+
+    def test_archive_error_return_and_retry_revalidate_visible_originals(self):
+        from bs4 import BeautifulSoup
+        from app.document_case_archive import ZIP_SLOT, build_case_zip
+
+        store, first, second = self._documents()
+        ids = [first["document_id"], second["document_id"]]
+        originals = {first["document_id"]: b"first original", second["document_id"]: b"second original"}
+        case = self._create("Retry case")
+        self.assertEqual(303, self._assign(case, ids).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        with patch("app.documents_routes_cases.build_case_zip", wraps=build_case_zip) as pack:
+            with patch("app.documents_routes_cases.ZIP_INPUT_LIMIT", 1):
+                limited = self.client.post(url, **args)
+            self.assertEqual(413, limited.status_code)
+            self.assertTrue(ZIP_SLOT.acquire(blocking=False))
+            try:
+                busy = self.client.post(url, **args)
+            finally:
+                ZIP_SLOT.release()
+            self.assertEqual(503, busy.status_code)
+            pack.assert_not_called()  # Neither rejected request reads original archive members.
+        for response in (limited, busy):
+            self.assertEqual("private, no-store", response.headers["Cache-Control"])
+            back = BeautifulSoup(response.data, "html.parser").select_one(f'main a[href="{case}"]')
+            self.assertIsNotNone(back)
+            self.assertNotIn("rechnung-a.txt", response.get_data(as_text=True))
+            self.assertNotIn("beleg-b.txt", response.get_data(as_text=True))
+        # Permission changes after the error, before the user follows the old link.
+        store.update_metadata(ids[0], attributes={"chat_attachment": {
+            "visibility": "chat", "allowed_local_users": ["other"],
+        }}, author="owner")
+        with app.app_context():
+            db = get_db()
+            db.execute("UPDATE user SET is_admin = 0 WHERE username = ?", ("owner",))
+            db.commit()
+        returned = self.client.get(back["href"])
+        self.assertEqual(200, returned.status_code)
+        self.assertEqual("private, no-store", returned.headers["Cache-Control"])
+        html = returned.get_data(as_text=True)
+        self.assertNotIn(ids[0], html)
+        self.assertNotIn("rechnung-a.txt", html)
+        self.assertIn("beleg-b.txt", html)
+        self.assertEqual(404, self.client.get(f"/documents/{ids[0]}/transfer/download").status_code)
+        retry = self.client.post(url, **args)
+        self.assertEqual(200, retry.status_code)
+        self.assertEqual("private, no-store", retry.headers["Cache-Control"])
+        with ZipFile(io.BytesIO(retry.data)) as archive:
+            self.assertEqual(["beleg-b.txt"], archive.namelist())
+            self.assertEqual(originals[ids[1]], archive.read("beleg-b.txt"))
+        retry.close()
+
+        # In a later explicit retry, the one remaining member becomes private
+        # after a genuine ZIP is staged but before the route sends any bytes.
+        staged = []
+        def change_visibility(entries, storage):
+            payload = build_case_zip(entries, storage)
+            try:
+                staged.append(payload)
+                store.update_metadata(ids[1], attributes={"chat_attachment": {
+                    "visibility": "chat", "allowed_local_users": ["other"],
+                }}, author="owner")
+                return payload
+            except BaseException:
+                payload.close()
+                raise
+
+        with patch("app.documents_routes_cases.build_case_zip", side_effect=change_visibility):
+            denied = self.client.post(url, **args)
+        self.assertEqual(404, denied.status_code)
+        self.assertNotIn("Content-Disposition", denied.headers)
+        self.assertNotIn(originals[ids[1]], denied.data)
+        self.assertEqual(1, len(staged))
+        self.assertTrue(staged[0].closed)
+        self.assertTrue(ZIP_SLOT.acquire(blocking=False), "Failed revalidation releases the pack slot")
+        ZIP_SLOT.release()
+        no_readable = self.client.post(url, **args)
+        self.assertEqual(404, no_readable.status_code)
+        self.assertIsNone(BeautifulSoup(no_readable.data, "html.parser").select_one(f'main a[href="{case}"]'))
+        self.assertEqual(404, self.client.get(f"/documents/{ids[1]}/transfer/download").status_code)
+        after = self.client.get(case).get_data(as_text=True)
+        self.assertNotIn(ids[0], after)
+        self.assertNotIn(ids[1], after)
+        self.assertIsNone(BeautifulSoup(after, "html.parser").select_one(f'form[action="{url}"]'))
+        self.assertEqual(ids, DocumentCases(store.root, self._owner_key()).get(case.rsplit("/", 1)[-1])["members"])
+        self.assertEqual(set(ids), {row["document_id"] for row in store.list_documents()})
+        for document_id, original in originals.items():
+            saved = store.get_document(document_id)
+            self.assertEqual(hashlib.sha256(original).hexdigest(), saved["sha256"])
+            self.assertEqual(original, (store.root / saved["last_path"]).read_bytes())
+
+    def test_archive_recovery_link_does_not_authorize_revoked_documents_feature(self):
+        from bs4 import BeautifulSoup
+        from app.document_case_archive import build_case_zip
+
+        store, first, _ = self._documents()
+        case = self._create("Private synthetic recovery case")
+        self.assertEqual(303, self._assign(case, [first["document_id"]]).status_code)
+        url = case + "/archive"
+        args = {"data": {"download": "1"}, "headers": self._csrf_headers(self.client, case)}
+        with patch("app.documents_routes_cases.ZIP_INPUT_LIMIT", 1):
+            limited = self.client.post(url, **args)
+        self.assertEqual(413, limited.status_code)
+        link = BeautifulSoup(limited.data, "html.parser").select_one(f'main a[href="{case}"]')
+        self.assertIsNotNone(link)
+
+        # The link is not a capability: an administrator denies Documents
+        # while the original error page remains open in the owner's browser.
+        with app.app_context():
+            con = get_db()
+            uid = con.execute("SELECT id FROM user WHERE username='owner'").fetchone()["id"]
+            con.execute("UPDATE user SET is_admin=0 WHERE id=?", (uid,))
+            con.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES(?, 'documents',0,CURRENT_TIMESTAMP) "
+                        "ON CONFLICT(user_id,feature) DO UPDATE SET enabled=0", (uid,))
+            con.commit()
+        with patch("app.documents_routes_cases.build_case_zip", wraps=build_case_zip) as pack:
+            for denied in (self.client.get(link["href"]), self.client.post(url, **args)):
+                self.assertEqual(403, denied.status_code)
+                self.assertNotIn("Content-Disposition", denied.headers)
+                self.assertNotIn("Private synthetic recovery case", denied.get_data(as_text=True))
+                self.assertNotIn(first["document_id"], denied.get_data(as_text=True))
+                self.assertIsNone(BeautifulSoup(denied.data, "html.parser").select_one(f'main a[href="{case}"]'))
+            pack.assert_not_called()
+            # Restoring the feature makes the same stable case link usable,
+            # but a GET is still just navigation and never retries the ZIP.
+            with app.app_context():
+                con = get_db()
+                con.execute("UPDATE user_permission SET enabled=1 WHERE user_id=? AND feature='documents'", (uid,))
+                con.commit()
+            returned = self.client.get(link["href"])
+            self.assertEqual(200, returned.status_code)
+            self.assertEqual("private, no-store", returned.headers["Cache-Control"])
+            self.assertIn("Private synthetic recovery case", returned.get_data(as_text=True))
+            pack.assert_not_called()
+            retry = self.client.post(url, **args)
+            self.assertEqual(200, retry.status_code)
+            self.assertEqual(1, pack.call_count)
+            with ZipFile(io.BytesIO(retry.data)) as archive:
+                self.assertEqual(["rechnung-a.txt"], archive.namelist())
+                self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
+            retry.close()
+        self.assertEqual([first["document_id"]], DocumentCases(
+            store.root, self._owner_key()).get(case.rsplit("/", 1)[-1])["members"])
+
     def test_case_archive_renames_only_colliding_zip_members_and_preserves_original_bytes(self):
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
         fixtures = (
@@ -369,6 +710,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                             try:
                                 context.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                                 page = context.new_page()
+                                # Subscribe before navigation; keep interception active through
+                                # the download and all intervening keyboard interactions.
+                                chooser_events = _register_case_chooser_events(page)
                                 page.goto(origin + URL, wait_until="domcontentloaded")
                                 name = page.locator("#case-title")
                                 name.fill("Testakte " + language)
@@ -379,14 +723,39 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                 tag.press("Enter")
                                 document = page.locator("[data-case-candidate] input")
                                 expect(document).to_have_count(1)
-                                document.press("Space")
-                                document.press("Tab")
-                                # The layout inserts a keyboard-reachable help button after each checkbox.
-                                page.keyboard.press("Tab")
-                                expect(page.get_by_role("button", name=(
+                                checkbox_help = page.locator(
+                                    "[data-case-candidate] .so-field-help[role='button'][tabindex='0']"
+                                )
+                                link_button = page.get_by_role("button", name=(
                                     "Ausgewählte Dokumente verknüpfen" if language == "de"
                                     else "Link selected documents"
-                                ))).to_be_focused()
+                                ))
+                                try:
+                                    expect(checkbox_help).to_have_count(1)
+                                    expect(checkbox_help).to_be_visible()
+                                    document.press("Space")
+                                    expect(document).to_be_checked()
+                                    document.press("Tab")
+                                    expect(checkbox_help).to_be_focused()
+                                    page.keyboard.press("Tab")
+                                    expect(link_button).to_be_focused()
+                                except AssertionError as exc:
+                                    state = page.evaluate("""() => {
+                                        const active = document.activeElement;
+                                        const checkbox = document.querySelector('[data-case-candidate] input');
+                                        const help = document.querySelector('[data-case-candidate] .so-field-help');
+                                        const link = document.querySelector('[data-case-candidate]')?.closest('fieldset')
+                                          ?.querySelector('button[name=action][value=add]');
+                                        const visible = node => !!(node && node.getClientRects().length
+                                          && getComputedStyle(node).visibility !== 'hidden');
+                                        return {ready: document.readyState,
+                                          activeTag: active?.tagName, activeType: active?.getAttribute('type'),
+                                          activeRole: active?.getAttribute('role'), activeTabIndex: active?.tabIndex,
+                                          activeIsCheckbox: active === checkbox, activeIsHelp: active === help,
+                                          activeIsLink: active === link, checkboxChecked: checkbox?.checked,
+                                          helpVisible: visible(help), linkVisible: visible(link)};
+                                    }""")
+                                    raise AssertionError(f"{exc}\nCase link keyboard focus: {state}") from exc
                                 page.keyboard.press("Enter")
                                 expect(page.locator("[data-case-member]")).to_contain_text("rechnung-a.txt")
                                 download_button = page.get_by_role("button", name=(
@@ -400,8 +769,9 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                                     self.assertEqual(["rechnung-a.txt"], archive.namelist())
                                     self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
                                 self._verify_keyboard_upload_shared_between_cases(
-                                    page, expect, language, download_button,
+                                    page, expect, language, download_button, chooser_events,
                                 )
+                                self.assertEqual(1, len(chooser_events))
                                 self.assertLessEqual(page.locator("body").evaluate("(body) => body.scrollWidth"),
                                                      width + 2)
                             finally:
@@ -411,7 +781,85 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
                 server.shutdown()
                 thread.join(timeout=5)
 
-    def _verify_keyboard_upload_shared_between_cases(self, page, expect, language, download_button):
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_DOCUMENT_CASES_BROWSER") == "1",
+                         "run on the prepared Chromium runner")
+    def test_archive_error_keyboard_returns_to_same_case_without_retry(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        _, first, _ = self._documents()
+        case = self._create("Archiv-Testakte")
+        self.assertEqual(303, self._assign(case, [first["document_id"]]).status_code)
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    for width, language in ((390, "de"), (1280, "en")):
+                        with self.client.session_transaction() as session:
+                            session["simpleoffice_language"] = language
+                        cookie = self.client.get_cookie(cookie_name)
+                        context = browser.new_context(viewport={"width": width, "height": 900})
+                        try:
+                            context.add_cookies([{"name": cookie_name, "value": cookie.value,
+                                                  "url": origin}])
+                            page = context.new_page()
+                            submitted = []
+                            page.on("request", lambda req: submitted.append(req.url)
+                                    if req.method == "POST" and req.url == origin + case + "/archive"
+                                    else None)
+                            for status, target, replacement in (
+                                (413, "app.documents_routes_cases.ZIP_INPUT_LIMIT", 1),
+                                (503, "app.documents_routes_cases.ZIP_SLOT.acquire", lambda **_: False),
+                            ):
+                                with self.subTest(width=width, language=language, status=status):
+                                    page.goto(origin + case, wait_until="domcontentloaded")
+                                    before = len(submitted)
+                                    button = page.get_by_role("button", name=(
+                                        "Akte als ZIP herunterladen" if language == "de"
+                                        else "Download case as ZIP"
+                                    ), exact=True)
+                                    with patch(target, replacement):
+                                        with page.expect_response(
+                                            lambda response: response.url == origin + case + "/archive"
+                                            and response.request.method == "POST",
+                                        ) as error:
+                                            button.press("Enter")
+                                        self.assertEqual(status, error.value.status)
+                                        self.assertEqual("private, no-store",
+                                                         error.value.headers["cache-control"])
+                                        back = page.get_by_role("link", name=(
+                                            "Zurück zur Akte" if language == "de" else "Back to case"
+                                        ), exact=True)
+                                        expect(back).to_have_attribute("href", case)
+                                        # Navigate by actual sequential focus, not a programmatic click.
+                                        for _ in range(120):
+                                            page.keyboard.press("Tab")
+                                            if back.evaluate("(element) => document.activeElement === element"):
+                                                break
+                                        expect(back).to_be_focused()
+                                        with page.expect_response(
+                                            lambda response: response.url == origin + case
+                                            and response.request.method == "GET",
+                                        ) as returned:
+                                            page.keyboard.press("Enter")
+                                        self.assertEqual(200, returned.value.status)
+                                        expect(page).to_have_url(origin + case)
+                                        expect(page.locator("#case-file-heading")).to_have_text("Archiv-Testakte")
+                                        expect(page.locator("[data-case-member]")).to_contain_text("rechnung-a.txt")
+                                        self.assertEqual(before + 1, len(submitted))
+                        finally:
+                            context.close()
+                    browser.close()
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+    def _verify_keyboard_upload_shared_between_cases(self, page, expect, language, download_button, chooser_events):
         """Upload once through the actual case form and export that same original twice."""
         de = language == "de"
         filename = f"synthetic-case-upload-{language}.txt"
@@ -419,14 +867,35 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
         before = {item["document_id"] for item in store.list_documents()}
 
+        # Returning to the document after downloading a ZIP is part of the
+        # keyboard journey; window activation is distinct from DOM focus.
+        page.bring_to_front()
+        page.wait_for_function("document.hasFocus()")
         file_input = page.locator("#case-new-file")
         expect(file_input).to_have_attribute("type", "file")
         expect(file_input).to_have_accessible_name("Datei zum Importieren" if de else "File to import")
+        expect(file_input).to_be_visible()
+        expect(file_input).to_be_enabled()
+        page.evaluate(_CASE_PICKER_TRACE_SETUP)
         file_input.focus()
         expect(file_input).to_be_focused()
-        with page.expect_file_chooser() as picker:
-            page.keyboard.press("Enter")
-        picker.value.set_files({"name": filename, "mimeType": "text/plain", "buffer": payload})
+        from playwright.sync_api import Error as BrowserError, TimeoutError as BrowserTimeout
+        try:
+            chooser = _expect_native_case_file_chooser(page, chooser_events)
+        except BrowserTimeout as error:
+            # Keep the original timeout and its traceback. Only bounded,
+            # non-content status is recorded; no input/file data or fallback.
+            status = {"observed_events": len(chooser_events)}
+            try:
+                status.update(page.evaluate("""() => ({
+                    events: window.__casePickerQa?.events,
+                    final: window.__casePickerQa?.snapshot(),
+                })"""))
+            except BrowserError:
+                status["documentAvailable"] = False
+            error.add_note(f"Native file chooser diagnostic: {status}")
+            raise
+        chooser.set_files({"name": filename, "mimeType": "text/plain", "buffer": payload})
         submit = page.get_by_role("button", name=(
             "Datei in diese Akte hochladen" if de else "Upload file to this case"
         ), exact=True)

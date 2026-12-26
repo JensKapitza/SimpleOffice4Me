@@ -2,10 +2,11 @@
 from pathlib import Path
 import re
 
-from flask import abort, current_app, g, make_response, render_template, request, session
+from flask import abort, current_app, g, make_response, render_template, request
 
-from .access_control import has_feature
-from .db import get_db
+from werkzeug.exceptions import NotFound
+
+from .finance_web_response import finance_access_denied_response, finance_session_is_current
 from .documents_routes_transfer import _transfer_document
 from .finance_scan_archived_source import ScanSource, render_archived_statement_sample
 from .finance_scan_balance_display import shown_balance
@@ -94,43 +95,54 @@ def _profile_options(store: FolderScanProfiles, owner: str):
 
 def preview_archived_statement(document_id: str, maximum: int, private_response):
     """Preview an explicitly selected archived statement without another upload."""
-    if not has_feature(g.user, "documents"):
-        abort(403)
-    document, stored = _transfer_document(document_id)
+    def check_actor():
+        if not finance_session_is_current(documents=True):
+            abort(private_response(finance_access_denied_response()))
+
+    def no_archive(status):
+        message = ""
+        if status == 409:
+            message = "Document changed. Open it again." if g.language == "en" else "Dokument geändert. Bitte erneut öffnen."
+        abort(private_response(make_response(message, status)))
+
+    def authorized_document():
+        check_actor()
+        try:
+            record, stat = _transfer_document(document_id)
+        except NotFound:
+            no_archive(404)
+        check_actor()
+        return record, stat
+
+    document, stored = authorized_document()
     if document.get("document_id") != document_id or Path(document.get("last_path") or "").suffix.casefold() != ".pdf":
-        abort(404)
+        no_archive(404)
     digest = str(document.get("sha256") or "")
     try:
         version = ScanSource(document_id, digest, 1)
     except ValueError:
-        abort(404)
+        no_archive(404)
     archive = {"document_id": document_id, "name": Path(document["last_path"]).name, "sha256": version.revision_sha256}
+
+    def check_document():
+        current, current_stored = authorized_document()
+        if (current.get("document_id") != document_id or current.get("sha256") != digest
+                or current.get("last_path") != document.get("last_path") or current_stored != stored):
+            no_archive(409)
 
     profile_store = FolderScanProfiles(Path(current_app.config["DOCUMENT_ROOT"]))
     owner = f"user:{int(g.user['id'])}"
     archive_profiles = []
 
-    def check_actor():
-        actor = get_db().execute(
-            "SELECT id, username, is_admin, is_disabled, auth_version FROM user WHERE id = ?", (g.user["id"],),
-        ).fetchone()
-        if (actor is None or actor["username"] != g.user["username"]
-                or actor["auth_version"] != session.get("auth_version")
-                or not has_feature(actor, "documents") or not has_feature(actor, "contacts")):
-            message = "Access denied." if g.language == "en" else "Zugriff verweigert."
-            abort(private_response(make_response(message, 403)))
-
-    check_actor()
-
     def show(*, result=None, error="", status=200, applied=None, selected_profile="", matched_rows=None,
              structured=None):
-        check_actor()
+        check_document()
         response = private_response(make_response(render_template(
             "finance/scan_sample.html", result=result, error=error, folders=(), applied=applied,
             archive=archive, archive_profiles=archive_profiles, selected_archive_profile=selected_profile,
             archive_match_rows=matched_rows or {}, archive_structured=structured,
         ), status))
-        check_actor()
+        check_document()
         return response
 
     if stored.size > min(maximum, SCAN_SAMPLE_LIMIT_BYTES):
@@ -139,7 +151,6 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
         archive_profiles = _profile_options(profile_store, owner)
     except (OSError, ValueError):
         return show(error="profiles", status=503)
-    check_actor()
     if request.method == "GET":
         return show()
     required_fields = {"page", "source_sha256", "_csrf_token"}
@@ -172,10 +183,7 @@ def preview_archived_statement(document_id: str, maximum: int, private_response)
     try:
         source = ScanSource(document_id, digest, int(page))
         sample = render_archived_statement_sample(storage_for(current_app.config["DOCUMENT_ROOT"], str(g.user["username"])), document, source, language=g.language)
-        check_actor()
-        current, current_stored = _transfer_document(document_id)
-        if current_stored != stored or current.get("sha256") != digest:
-            return show(error="changed", status=409)
+        check_document()
         if comparison:
             _, target, revision = comparison
             try:

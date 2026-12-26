@@ -48,7 +48,7 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         with sync_playwright() as pw:
             browser = pw.chromium.launch(executable_path=chromium)
             try:
-                for width in (390, 1250):
+                for width in (390, 1280):
                     with self.subTest(width=width):
                         context = browser.new_context(viewport={"width": width, "height": 850})
                         try:
@@ -158,6 +158,8 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
             "bank_transaction_id": "Händler Eins",
         }, "owner")
         self.assertEqual("existing", status)
+        store.confirm_transaction_match(saved_rows[0], "contract", "synthetic-browser-partial", "owner",
+                                        allocated_cents=1000)
         base = self.base + "/documents/business/bookkeeping/finances"
         chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
         with sync_playwright() as pw:
@@ -226,6 +228,10 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
                             expect(detail.locator("[data-booking-origin]")).to_be_visible()
                             expect(detail.locator("[data-booking-origin]")).to_contain_text("Dateiimport (CSV)")
                             expect(detail.locator("[data-booking-origin]")).to_contain_text("Auszug-A.csv")
+                            expect(bookings.locator("[data-booking-allocation-state]")).to_have_text("Teilweise zugeordnet")
+                            expect(detail.locator("[data-booking-assigned]")).to_be_visible()
+                            expect(detail.locator("[data-booking-assigned]")).to_have_text("10,00 EUR")
+                            expect(detail.locator("[data-booking-open]")).to_have_text("14,90 EUR")
                             page.goto(base + "?account_id=" + own + "&booking_import=" + repeat["batch_id"])
                             expect(bookings).to_contain_text("Keine in diesem Import neu gespeicherten Buchungen")
                             expect(bookings.get_by_role("link", name="Zuordnen")).to_have_count(0)
@@ -379,7 +385,13 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         for i in range(2):
             description = f"Zeile {i + 1} Händler Demo 2026-12-01"
             expect(details.nth(i).locator("summary")).to_have_accessible_description(description)
-            expect(actions.nth(i)).to_have_accessible_description(description)
+            row = details.nth(i).locator("xpath=ancestor::tr")
+            status = row.locator("[data-booking-allocation-state]")
+            expect(status).to_be_visible()
+            expect(actions.nth(i)).to_have_accessible_description(description + " " + status.inner_text().strip())
+            details.nth(i).locator("summary").focus()
+            page.keyboard.press("Tab")
+            expect(actions.nth(i)).to_be_focused()
             url = actions.nth(i).get_attribute("href")
             target = re.search(r"/transactions/([^/]+)/matches$", urlsplit(url).path)
             self.assertIsNotNone(target)
@@ -403,6 +415,78 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         preference.select_option("simple")
         bookings.get_by_role("button", name="Anwenden", exact=True).press("Enter")
         expect(purposes).to_be_hidden()
+
+    def test_booking_assignment_actions_announce_current_allocation_state(self):
+        from playwright.sync_api import expect, sync_playwright
+        from app.finance_store import FinanceStore
+
+        store = FinanceStore(Path(app.config["DOCUMENT_ROOT"]))
+        own = store.create_account({"name": "Status Demo"}, "owner")["account_id"]
+        other = store.create_account({"name": "Foreign Demo"}, "other")["account_id"]
+
+        def booking(account, actor, key):
+            row, _ = store.import_bank_transaction({
+                "account_id": account, "booking_date": "2026-12-01",
+                "amount_cents": -2490, "counterparty_name": "Händler Demo",
+                "bank_transaction_id": key,
+            }, actor)
+            return row["transaction_id"]
+
+        ids = {key: booking(own, "owner", key) for key in ("open", "partial", "full", "review")}
+        foreign = booking(other, "other", "foreign")
+        for key, amount in (("partial", 1000), ("full", 2490), ("review", 2490)):
+            store.confirm_transaction_match(ids[key], "contract", "fixture-" + key, "owner", allocated_cents=amount)
+        # Create a deliberately inconsistent legacy record only in this test database.
+        with store._db() as database:
+            database.execute("UPDATE finance_transaction_match SET allocated_cents=3000 "
+                             "WHERE owner=? AND transaction_id=?", ("owner", ids["review"]))
+        before = {key: store.transaction_matches(tx, "owner") for key, tx in ids.items()}
+        base = self.base + "/documents/business/bookkeeping/finances"
+        chromium = os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=chromium)
+            try:
+                for lang, action, labels in (
+                    ("de", "Zuordnen", {"open": "Zuordnung offen", "partial": "Teilweise zugeordnet",
+                     "full": "Vollständig zugeordnet", "review": "Zuordnungsbeträge prüfen"}),
+                    ("en", "Assign", {"open": "Assignment open", "partial": "Partially assigned",
+                     "full": "Fully assigned", "review": "Check assignment amounts"}),
+                ):
+                    with self.client.session_transaction() as state:
+                        state["simpleoffice_language"] = lang
+                    name = app.config.get("SESSION_COOKIE_NAME", "session")
+                    cookie = self.client.get_cookie(name)
+                    self.assertIsNotNone(cookie)
+                    for width in (390, 1280):
+                        with self.subTest(lang=lang, width=width):
+                            context = browser.new_context(viewport={"width": width, "height": 850})
+                            try:
+                                context.add_cookies([{"name": name, "value": cookie.value, "url": self.base}])
+                                page = context.new_page()
+                                reply = page.goto(base + "?" + urlencode({"account_id": own}))
+                                self.assertIn("no-store", reply.headers["cache-control"])
+                                bookings = page.locator("#bank-bookings")
+                                expect(bookings.get_by_role("link", name=action, exact=True)).to_have_count(4)
+                                for key, tx in ids.items():
+                                    row = bookings.locator("#bank-booking-" + tx)
+                                    status = row.locator("[data-booking-allocation-state]")
+                                    button = row.get_by_role("link", name=action, exact=True)
+                                    expect(status).to_be_visible()
+                                    expect(status).to_have_text(labels[key])
+                                    expect(button).to_have_accessible_description(re.compile(
+                                        r"^(?:Row|Zeile) [0-9]+ Händler Demo 2026-12-01 "
+                                        + re.escape(labels[key]) + r"$"))
+                                    row.locator("summary").focus()
+                                    page.keyboard.press("Tab")
+                                    expect(button).to_be_focused()
+                                expect(bookings.locator("#bank-booking-" + foreign)).to_have_count(0)
+                                page.goto(base + "/transactions/" + foreign + "/matches")
+                                expect(page.locator("[data-allocation-summary]")).to_have_count(0)
+                            finally:
+                                context.close()
+                self.assertEqual(before, {key: store.transaction_matches(tx, "owner") for key, tx in ids.items()})
+            finally:
+                browser.close()
 
     def test_mobile_saved_pdf_selection_and_source_link(self):
         from playwright.sync_api import expect, sync_playwright
@@ -554,11 +638,28 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         self.assertNotIn("K-001", json.dumps(saved.layout))
 
         comparison = page.locator("#scan-compare-folder")
-        comparison.select_option(value=folder.folder_id)
+        token = f"{folder.folder_id}:{saved.version}:{saved.digest}"
+        upload.focus()
+        # The global field-help UI deliberately adds a keyboard-accessible
+        # help control to the label before each input. Assert those stops
+        # as well as both actual fields, rather than bypassing tab order.
+        for field in (page.locator("#scan-page"), comparison):
+            field_id = field.get_attribute("id")
+            help_control = page.locator(f'label[for="{field_id}"] .so-field-help')
+            expect(help_control).to_have_attribute("tabindex", "0")
+            help_id = help_control.get_attribute("id")
+            self.assertIn(help_id, (field.get_attribute("aria-describedby") or "").split())
+            page.keyboard.press("Tab")
+            expect(help_control).to_be_focused()
+            page.keyboard.press("Tab")
+            expect(field).to_be_focused()
+        comparison.select_option(value=token)
+        expect(comparison).to_have_value(token)
         upload.set_input_files({"name": "new.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(shift=36)})
         page.locator("form").filter(has=upload).locator("button[type=submit]").click()
         matches = page.locator("[data-scan-template-comparison]")
         expect(matches).to_contain_text(label + " · v1")
+        expect(comparison).to_have_value(token)
         expect(matches.locator("li")).to_have_count(1)
         expect(matches.locator("li")).to_contain_text("4, 5")
         show_match = matches.locator("[data-scan-show-match]")
@@ -571,6 +672,21 @@ class FinanceScanBrowserTests(http_api_fixture.PublicHttpTestCase):
         expect(visible.locator("rect:visible")).to_have_count(2)
         expect(page.locator("[data-scan-selected-overlay] rect")).to_have_count(0)
         self.assertEqual(profiles.read(scope, folder.folder_id, folder.folder_id), saved)
+        # A newer version after the page was loaded is not a silent fallback.
+        changed_layout = {**saved.layout, "regions": [
+            {"kind": "folio", "bounds": [.02, .02, .2, .15]},
+        ]}
+        newer = profiles.save(scope, folder.folder_id, folder.folder_id, changed_layout,
+                              expected_version=saved.version)
+        self.assertEqual(saved.version + 1, newer.version)
+        upload.set_input_files({"name": "new.pdf", "mimeType": "application/pdf", "buffer": sample_pdf(shift=36)})
+        with page.expect_navigation() as navigation:
+            page.locator("form").filter(has=upload).locator("button[type=submit]").click()
+        self.assertEqual(409, navigation.value.status)
+        expect(page.locator("[role=alert]")).to_contain_text("Ordnervorlage wurde geändert")
+        expect(comparison).to_have_value("")
+        expect(matches).to_have_count(0)
+        expect(page.locator("#scan-page-preview")).to_have_count(0)
 
     def test_mobile_archived_template_survives_page_switch(self):
         from io import BytesIO
