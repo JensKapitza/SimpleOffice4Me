@@ -2,7 +2,7 @@
 {% block title %}Audio-Streamer · SimpleOffice4Me{% endblock %}
 {% block body %}
 <main id="main-content" class="container py-3" style="max-width: 980px;">
-<div id="audio-streamer-app" data-android-audio="{{ 'true' if android_audio else 'false' }}" data-base-url="{{ url_for('audio_streamer_admin.page') }}" data-settings='{{ settings|tojson }}'>
+<div id="audio-streamer-app" data-android-audio="{{ 'true' if android_audio else 'false' }}" data-windows-audio="{{ 'true' if windows_audio else 'false' }}" data-base-url="{{ url_for('audio_streamer_admin.page') }}" data-settings='{{ settings|tojson }}'>
   <div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
     <div>
       <h1 class="h3 mb-1">{{ 'Live audio streamer' if g.language == 'en' else 'Live Audio-Streamer' }}</h1>
@@ -82,13 +82,14 @@
           </div>
           <button class="btn btn-outline-primary" id="speaker-scan" type="button">{{ 'Scan outputs' if g.language == 'en' else 'Ausgänge scannen' }}</button>
         </div>
-        <select class="form-select mb-2" id="speaker-select" aria-label="{{ 'Select detected audio output' if g.language == 'en' else 'Erkannten Audio-Ausgang auswählen' }}">
+        <select class="form-select mb-2" id="speaker-select" aria-describedby="speaker-scan-status" aria-label="{{ 'Select detected audio output' if g.language == 'en' else 'Erkannten Audio-Ausgang auswählen' }}">
           <option value="">{{ 'No local playback' if g.language == 'en' else 'Keine lokale Wiedergabe' }}</option>
+          {% if windows_audio %}<option value="default"{% if settings.receiver.speaker_devices[:1] == ['default'] %} selected{% endif %}>{{ 'Windows system default' if g.language == 'en' else 'Windows-Systemstandard' }}</option>{% endif %}
         </select>
-        <div id="speaker-scan-status" class="form-text mb-3" aria-live="polite">{{ 'Not scanned yet.' if g.language == 'en' else 'Noch nicht gescannt.' }}</div>
+        <div id="speaker-scan-status" class="form-text mb-3" role="status" aria-live="polite" aria-atomic="true">{{ 'Not scanned yet.' if g.language == 'en' else 'Noch nicht gescannt.' }}</div>
 
         <label class="form-label" for="speaker-device">{{ 'Manual output' if g.language == 'en' else 'Manueller Ausgang' }}</label>
-        <input class="form-control mb-3" id="speaker-device" placeholder="{{ 'optional: enter sink ID manually' if g.language == 'en' else 'optional: Sink-ID manuell eingeben' }}" autocomplete="off">
+        <input class="form-control mb-3" id="speaker-device" aria-describedby="speaker-scan-status" placeholder="{{ 'optional: enter sink ID manually' if g.language == 'en' else 'optional: Sink-ID manuell eingeben' }}" autocomplete="off">
         <div class="form-check mb-2"><input class="form-check-input" id="virtual-microphone" type="checkbox" {% if not windows_audio %}checked{% endif %}><label class="form-check-label" for="virtual-microphone">{{ 'Provide virtual microphone' if g.language == 'en' else 'Virtuelles Mikrofon bereitstellen' }}{% if windows_audio %} {{ '(not supported on Windows; switch off existing selection)' if g.language == 'en' else '(unter Windows nicht unterstützt; vorhandene Auswahl ausschalten)' }}{% endif %}</label></div>
         {% if windows_audio %}<p class="form-text">{{ 'Windows: playback via FFplay on the system default output. Select the device in the Windows sound settings; restart the receiver after a device change. No virtual microphones and no targeted multi-device output.' if g.language == 'en' else 'Windows: Wiedergabe über FFplay am Systemstandard-Ausgang. Gerät in den Windows-Soundeinstellungen wählen; nach einem Gerätewechsel den Receiver neu starten. Keine virtuellen Mikrofone und keine gezielte Mehrgeräte-Ausgabe.' }}</p>{% endif %}
         <div class="d-flex flex-wrap gap-2"><button class="btn btn-success" id="receiver-start"{% if android_audio %} disabled{% endif %} type="button">{{ 'Start receiver' if g.language == 'en' else 'Receiver starten' }}</button><button class="btn btn-outline-danger" id="receiver-stop"{% if android_audio %} disabled{% endif %} type="button">{{ 'Stop receiver' if g.language == 'en' else 'Receiver stoppen' }}</button><a class="btn btn-outline-secondary" id="sdp-download" href="{{ url_for('audio_streamer_admin.receiver_sdp_download') }}?port=5004">{{ 'SDP for VLC/tablet' if g.language == 'en' else 'SDP für VLC/Tablet' }}</a></div>

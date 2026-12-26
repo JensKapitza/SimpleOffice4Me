@@ -371,3 +371,75 @@ test('valid stream still starts and samples', async () => {
   assert.ok(f.events.includes('hit'));
   f.sampler.stop();
 });
+
+
+test('voice hint is only for sustained audible uncounted input and clears on hit or stop', async () => {
+  const hints = [];
+  let amplitude = .004, state = 'calibrating', hit = false;
+  const f = samplerFixture({measure: frameFeatures, onVoiceHint: shown => hints.push(shown),
+    detector: () => ({process: () => ({state, hit})})},
+  samples => { for (let i = 0; i < samples.length; i++) samples[i] = amplitude * Math.sin(i / 8); });
+  await f.sampler.start('voice');
+  for (let now = 16; now <= 1600; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  state = 'listening'; amplitude = 0;
+  for (let now = 1616; now <= 3200; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  amplitude = .004;
+  for (let now = 3216; now <= 4400; now += 16) f.drive(now);
+  assert.deepEqual(hints, []);
+  f.drive(4416);
+  assert.deepEqual(hints, [true]);
+  for (let now = 4432; now <= 5000; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true]);
+  assert.ok(!f.events.includes('hit'));
+  amplitude = 0;
+  for (let now = 5016; now <= 6224; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false]);
+  amplitude = .004;
+  for (let now = 6240; now <= 7440; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false, true]);
+  hit = true; f.drive(7456);
+  assert.deepEqual(hints, [true, false, true, false]);
+  assert.equal(f.events.filter(event => event === 'hit').length, 1);
+  hit = false;
+  for (let now = 7472; now <= 8672; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false, true, false, true]);
+  f.sampler.stop('audio'); f.drive(9000);
+  assert.deepEqual(hints, [true, false, true, false, true, false]);
+  await f.sampler.start('clap');
+  for (let now = 9016; now <= 11000; now += 16) f.drive(now);
+  assert.deepEqual(hints, [true, false, true, false, true, false]);
+  f.sampler.stop();
+});
+
+test('real detector leaves a weak audible tone uncounted, then counts one voiced pulse', async () => {
+  const rate = 48000, pcm = new Float32Array(Math.ceil(rate * 4300 / 1000));
+  let seed = 700821, current = 0;
+  const noise = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 0x80000000 - 1;
+  for (let i = 0; i < pcm.length; i++) {
+    const t = i * 1000 / rate;
+    let value = noise() * .0008;
+    for (const [start, duration, hz, amplitude] of [[220, 3000, 200, .004], [3510, 320, 210, .25]]) {
+      const n = t - start;
+      if (n < 0 || n >= duration) continue;
+      const phase = n * 2 * Math.PI * hz / 1000;
+      value += amplitude * Math.min(1, n / 12, (duration - n) / 12) *
+        (.78 * Math.sin(phase) + .18 * Math.sin(phase * 2) + .1 * Math.sin(phase * 3));
+    }
+    pcm[i] = value;
+  }
+  const hints = [], hits = [];
+  const f = samplerFixture({detector: createDetector, measure: frameFeatures,
+    onVoiceHint: shown => hints.push([current, shown]), onHit: () => hits.push(current)}, samples => {
+      const end = Math.floor(current * rate / 1000);
+      for (let i = 0; i < samples.length; i++) samples[i] = pcm[end - samples.length + i] || 0;
+    });
+  await f.sampler.start('voice');
+  for (current = 16; current <= 4300; current += 16) f.drive(current);
+  assert.deepEqual(hints.map(row => row[1]), [true, false]);
+  assert.equal(hits.length, 1);
+  assert.ok(hints[0][0] < hits[0] && hits[0] >= 3500);
+  assert.equal(hints[1][0], hits[0]);
+  f.sampler.stop();
+});

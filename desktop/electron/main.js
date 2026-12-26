@@ -1,6 +1,7 @@
 'use strict';
 
 const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session, systemPreferences } = require('electron');
+const {createDisplayMediaHandler} = require('./display_capture');
 const { spawn } = require('node:child_process');
 const {stopWindowsBackend, createBackendQuitHandler} = require('./backend_shutdown');
 const {waitForBackend} = require('./backend_startup');
@@ -318,21 +319,10 @@ app.whenReady().then(async () => {
     isAppWindowContents: contents =>
       Boolean(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents),
   });
-  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
-    if (!request.userGesture || !isLocalUrl(request.securityOrigin)) { callback({}); return; }
-    try {
-      const sources = await desktopCapturer.getSources({types: ['screen', 'window'], thumbnailSize: {width: 0, height: 0}});
-      if (!sources.length) { callback({}); return; }
-      const choice = await dialog.showMessageBox(window, {
-        type: 'question', title: 'Bildschirm teilen', message: 'Bildschirm oder Fenster auswählen',
-        detail: 'Die Auswahl wird nur für die aktuelle SimpleOffice-Freigabe verwendet.',
-        buttons: [...sources.map((source) => source.name), 'Abbrechen'], cancelId: sources.length, noLink: true
-      });
-      callback(choice.response < sources.length ? {video: sources[choice.response]} : {});
-    } catch (error) {
-      console.error('Display capture selection failed:', error); callback({});
-    }
-  }, {useSystemPicker: true});
+  session.defaultSession.setDisplayMediaRequestHandler(createDisplayMediaHandler({
+    getWindow: () => mainWindow, isLocalUrl, desktopCapturer, dialog,
+    platform: process.platform, locale: app.getLocale()
+  }, () => console.error('Display capture selection failed.')), {useSystemPicker: process.platform === 'darwin'});
 
   try {
     await startBackend();

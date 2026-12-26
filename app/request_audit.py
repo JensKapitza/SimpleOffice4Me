@@ -112,7 +112,7 @@ def audit_mutation_response(response):
     # after their route-specific request limits have already refused them.
     inspect_fields = endpoint not in {
         "documents.create_case_file", "documents.modify_case_documents", "documents.download_case_archive",
-        "reader.open_book",
+        "reader.open_book", "wireguard_profiles_admin.preview", "wireguard_profiles_admin.export_profile",
     }
     if inspect_fields and endpoint not in {"fakturama_admin.preview", "reader_runtime.check", "library.book_scan", "library.book_scan_publications", "contact_audit.euer.finance.statement_scan_sample", "contact_audit.euer.finance.statement_scan_profile", "contact_audit.euer.finance.statement_scan_archived", "contact_audit.euer.finance.statement_scan_batch", "contact_audit.euer.finance.amazon_purchase_preview", "contact_audit.euer.finance.source_profiles_view"} and request.mimetype in FORM_MIMETYPES:
         form_fields = sorted({str(key)[:80] for key in request.form.keys() if _safe_name(key)})[:100]

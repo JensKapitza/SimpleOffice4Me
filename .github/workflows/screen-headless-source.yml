@@ -17,6 +17,9 @@ on:
       - simpleoffice_linux_worker_profiles.py
       - simpleoffice_linux_worker_readiness.py
       - tests/test_linux_worker_readiness.py
+      - tests/test_linux_worker_publication.py
+      - tools/smoke_linux_worker_status_acl.sh
+      - docs/LINUX_REMOTE_WORKER_STATUS.md
       - tests/test_screen_headless_source.py
       - .github/workflows/screen-headless-source.yml
   workflow_dispatch:
@@ -34,7 +37,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Verify the local worker readiness report lifecycle
-        run: python3 -m unittest -v tests.test_linux_worker_readiness
+        run: python3 -m unittest -v tests.test_linux_worker_readiness tests.test_linux_worker_publication
       - name: Install signed Ubuntu graphics packages
         run: |
           bash tools/ci_prepare_ubuntu_browser_sources.sh
@@ -97,3 +100,5 @@ jobs:
           docker run --rm --init --network none --ipc private --read-only --cap-drop ALL \
             --security-opt no-new-privileges --pids-limit 128 \
             --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 simpleoffice-gedit-worker
+      - name: Verify the status report with three unprivileged container identities
+        run: timeout 150s bash tools/smoke_linux_worker_status_acl.sh simpleoffice-gedit-worker

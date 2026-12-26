@@ -1,6 +1,7 @@
 """Check Android WebView permission wiring; JUnit covers the permission flow itself."""
 from pathlib import Path
 import unittest
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 JAVA = ROOT / "android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java"
@@ -35,6 +36,54 @@ class AndroidWebViewMicrophonePermissionTests(unittest.TestCase):
         self.assertLess(resume.index("navigateToPendingIntent"), resume.index("webPermissionFlow.setResumed(true)"))
         self.assertIn("webPermissionFlow.denyPending()", stop)
         self.assertIn("webPermissionFlow.denyPending()", navigation)
+
+    def test_native_webview_errors_use_localized_android_resources_and_codes_only(self):
+        source = JAVA.read_text(encoding="utf-8")
+        callback = source.split("public void onReceivedError(", 1)[1].split("webView.setDownloadListener", 1)[0]
+        self.assertIn("getString(R.string.webview_load_failed, error.getErrorCode())", callback)
+        self.assertIn("getString(R.string.webview_http_server_error, errorResponse.getStatusCode())", callback)
+        http_error = callback.split("public void onReceivedHttpError(", 1)[1]
+        self.assertIn("request.isForMainFrame() && errorResponse.getStatusCode() >= 500", http_error)
+        self.assertNotIn("request.getUrl()", http_error)
+        self.assertNotIn("error.getDescription()", callback)
+        resource = MANIFEST.parent / "res"
+        for folder, expected in (
+            ("values", ("Could not load the page. (Error %1$d)", "Server error while loading the page (HTTP %1$d).")),
+            ("values-de", ("Seite konnte nicht geladen werden. (Fehler %1$d)", "Serverfehler beim Laden der Seite (HTTP %1$d).")),
+        ):
+            with self.subTest(folder=folder):
+                root = ElementTree.parse(resource / folder / "webview_status_strings.xml").getroot()
+                messages = {node.attrib["name"]: node.text for node in root.findall("string")}
+                self.assertEqual(expected, (messages["webview_load_failed"], messages["webview_http_server_error"]))
+
+
+    def test_native_startup_phases_and_readiness_use_bounded_safe_status(self):
+        source = JAVA.read_text(encoding="utf-8")
+        startup = source.split("private void prepareAndStartBackend()", 1)[1].split(
+            "private final String sftpLifecycleOwner", 1)[0]
+        self.assertLess(startup.index('startupPhase = "ASSETS"'), startup.index("syncRuntimeAssets(runtimeRoot)"))
+        self.assertLess(startup.index('startupPhase = "PYTHON"'), startup.index("Python.start("))
+        self.assertLess(startup.index('startupPhase = "BACKEND"'), startup.index("waitForBackend()"))
+        self.assertLess(startup.index("waitForBackend()"), startup.index("bundledBackendReady = true"))
+        self.assertIn("getString(R.string.startup_failed, startupPhase, BuildConfig.VERSION_NAME)", startup)
+        self.assertNotIn("error.getMessage()", startup)
+        self.assertNotIn("error.getClass()", startup)
+        readiness = source.split("private void waitForBackend()", 1)[1].split(
+            "private static void copyAssetTree", 1)[0]
+        self.assertIn("new URL(LOCAL_URL).openConnection()", readiness)
+        self.assertIn("setInstanceFollowRedirects(false)", readiness)
+        self.assertIn('AndroidBackendReadiness.isReady(statusCode, connection.getHeaderField("Location"))', readiness)
+        self.assertNotIn("statusCode < 500", readiness)
+        self.assertIn("connection.disconnect()", readiness)
+        self.assertIn("getString(R.string.webview_loading)", source)
+        for folder in ("values", "values-de"):
+            with self.subTest(folder=folder):
+                root = ElementTree.parse(MANIFEST.parent / "res" / folder / "webview_status_strings.xml").getroot()
+                messages = {node.attrib["name"]: node.text for node in root.findall("string")}
+                for name in ("webview_loading", "startup_assets", "startup_python", "startup_backend", "startup_failed"):
+                    self.assertTrue(messages[name])
+                self.assertIn("%1$s", messages["startup_failed"])
+                self.assertIn("%2$s", messages["startup_failed"])
 
 
 if __name__ == "__main__":
