@@ -74,6 +74,7 @@ PERSISTENCE_COVERAGE = {
     "db": "excluded:account hashes, session state and authorization records",
     "repository_workspace_store": "excluded:encrypted GitHub tokens, device grants and visitor authentication state must never be projected through generic S3",
     "repository_workspace_data": "excluded:visitor-scoped private GitHub snapshots are transient authorization-bound cache data, not a generic S3 read model",
+    "wireguard_profile": "excluded:short-lived administrator-owned profile drafts contain private and preshared keys and must never be projected through generic S3",
     "password_vault": "excluded:encrypted password vault payloads and unlock material",
     "s3_overlay.credentials": "excluded:encrypted S3 signing secrets",
     "s3_overlay.multipart": "excluded:temporary transport staging is not authoritative application data",

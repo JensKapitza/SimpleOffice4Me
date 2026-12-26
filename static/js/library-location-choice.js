@@ -6,6 +6,8 @@
     const choices = document.getElementById("bulk-location-choices");
     const status = document.getElementById("bulk-status");
     if (!input || !select || !choices || !status) return;
+    const tx = (de, en) => window.SimpleOfficeI18n?.text(de, en)
+        ?? (document.documentElement.lang === "de" ? de : en);
     let generation = 0;
     let currentRequest;
     let lookedUp = "";
@@ -36,7 +38,7 @@
         select.value = locationId;
         remember(locationId);
         clearChoices();
-        status.textContent = "Aktiver Lagerort: " + path;
+        status.textContent = tx("Aktiver Lagerort: ", "Active location: ") + path;
         return true;
     }
 
@@ -45,13 +47,13 @@
         if (select.disabled) return;
         select.value = "";
         remember("");
-        status.textContent = input.value.trim() ? "Regalcode eingeben oder scannen und mit Enter bestätigen." : "";
+        status.textContent = input.value.trim() ? tx("Regalcode eingeben oder scannen und mit Enter bestätigen.", "Enter or scan a shelf code and confirm with Enter.") : "";
     });
     select.addEventListener("change", cancel);
 
     async function resolve() {
         if (select.disabled) {
-            status.textContent = "Die laufende Scan-Sitzung bleibt am gewählten Lagerort. Beende sie, um den Ort zu wechseln.";
+            status.textContent = tx("Die laufende Scan-Sitzung bleibt am gewählten Lagerort. Beende sie, um den Ort zu wechseln.", "The current scan session stays at its selected location. Finish it to change location.");
             return;
         }
         const code = input.value.trim();
@@ -63,7 +65,7 @@
         lookedUp = code;
         const requestId = generation;
         currentRequest = new AbortController();
-        status.textContent = "Regalcode wird geprüft …";
+        status.textContent = tx("Regalcode wird geprüft …", "Checking shelf code …");
         try {
             const url = new URL(input.dataset.resolveUrl, window.location.href);
             if (url.origin !== window.location.origin) throw new Error("Invalid origin");
@@ -87,15 +89,15 @@
                     choices.append(button);
                 }
                 choices.hidden = false;
-                status.textContent = "Dieser Code gehört zu mehreren Lagerorten. Bitte einen Lagerort wählen.";
+                status.textContent = tx("Dieser Code gehört zu mehreren Lagerorten. Bitte einen Lagerort wählen.", "This code belongs to multiple locations. Please choose one.");
             } else if (response.status === 409 && result.status === "inactive") {
-                status.textContent = "Dieser Code ist inaktiv. Bitte einen aktiven Lagerort wählen.";
+                status.textContent = tx("Dieser Code ist inaktiv. Bitte einen aktiven Lagerort wählen.", "This code is inactive. Please choose an active location.");
             } else {
-                status.textContent = "Regalcode nicht gefunden.";
+                status.textContent = tx("Regalcode nicht gefunden.", "Shelf code not found.");
             }
         } catch {
             if (requestId === generation) {
-                status.textContent = "Regalcode konnte nicht geprüft werden.";
+                status.textContent = tx("Regalcode konnte nicht geprüft werden.", "Could not check the shelf code.");
                 lookedUp = "";
             }
         }

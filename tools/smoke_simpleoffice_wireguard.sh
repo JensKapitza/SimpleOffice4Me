@@ -13,7 +13,7 @@ umask 077
 scratch="$(mktemp -d)"
 project="simpleoffice-wg-smoke-${scratch##*.}"
 project="${project,,}"
-export SIMPLEOFFICE_APP_IMAGE="$1" SIMPLEOFFICE_VPN_TCP_PORTS=8080
+export SIMPLEOFFICE_APP_IMAGE="$1" SIMPLEOFFICE_VPN_TCP_PORTS=8080,8082
 export SIMPLEOFFICE_WG_PROFILE="$scratch/client.conf"
 export WG_PEER_PROFILE="$scratch/server.conf"
 export WG_SMOKE_IMAGE="$project-wireguard"
@@ -91,7 +91,8 @@ if ! compose up -d --wait --wait-timeout 90; then
     compose logs --no-color --tail=30 wireguard >&2 || true
     exit 1
 fi
-compose exec -T peer python -c '
+verify_login() {
+    compose exec -T peer python -c '
 from urllib.request import build_opener, ProxyHandler
 from time import sleep
 opener = build_opener(ProxyHandler({}))
@@ -105,20 +106,87 @@ for _ in range(30):
 else:
     raise SystemExit("SimpleOffice login not reachable through WireGuard")
 '
-compose exec -d wireguard python -m http.server 8081 --bind 0.0.0.0
+}
+verify_login
+# An allowlisted TCP port is not a running service. A refusal proves the
+# packet reached the unbound port instead of silently timing out.
+compose exec -T peer python -c '
+import socket
+try:
+    with socket.create_connection(("10.77.0.2", 8082), timeout=2):
+        raise SystemExit("Allowed but unbound port unexpectedly had a listener")
+except ConnectionRefusedError:
+    pass
+'
+# Use fixed synthetic tokens, not file-serving processes or private files.
+start_test_listeners() {
+for port in 8081 8082; do
+    compose exec -d wireguard python -c '
+import socket, sys
+with socket.socket() as listener:
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("0.0.0.0", int(sys.argv[1])))
+    listener.listen()
+    while True:
+        connection, _ = listener.accept()
+        with connection:
+            try:
+                connection.sendall(b"synthetic\n")
+            except OSError:
+                pass
+' "$port"
+done
+compose exec -T wireguard python -c '
+import socket
+from time import sleep
+for port in (8081, 8082):
+    for _ in range(20):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=1) as conn:
+                assert conn.makefile("rb").readline(32) == b"synthetic\n"
+            break
+        except OSError:
+            sleep(.2)
+    else:
+        raise SystemExit("Check listener was not active")
+'
+# An active UDP listener at the same numeric port must not inherit the TCP rule.
+compose exec -d wireguard python -c '
+import socket
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+    listener.bind(("0.0.0.0", 8082))
+    while True:
+        data, address = listener.recvfrom(32)
+        if data == b"synthetic-udp":
+            listener.sendto(b"synthetic-udp", address)
+'
 compose exec -T wireguard python -c '
 import socket
 from time import sleep
 for _ in range(20):
-    try:
-        with socket.create_connection(("127.0.0.1", 8081), timeout=1):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+        client.settimeout(.3)
+        client.sendto(b"synthetic-udp", ("127.0.0.1", 8082))
+        try:
+            assert client.recv(32) == b"synthetic-udp"
             break
-    except OSError:
-        sleep(.2)
+        except TimeoutError:
+            sleep(.2)
 else:
-    raise SystemExit("Check listener was not active")
+    raise SystemExit("Synthetic UDP listener was not active")
 '
-compose exec -T peer python -c '
+}
+start_test_listeners
+verify_extra_tcp() {
+    compose exec -T peer python -c '
+import socket
+with socket.create_connection(("10.77.0.2", 8082), timeout=2) as conn:
+    assert conn.makefile("rb").readline(32) == b"synthetic\n"
+'
+}
+verify_extra_tcp
+verify_denied_ingress() {
+    compose exec -T peer python -c '
 import socket
 for host, port in (("wireguard", 8080), ("10.77.0.2", 8081)):
     try:
@@ -126,13 +194,46 @@ for host, port in (("wireguard", 8080), ("10.77.0.2", 8081)):
             raise SystemExit("An unapproved ingress path was reachable")
     except TimeoutError:
         pass
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+    client.settimeout(2)
+    client.sendto(b"synthetic-udp", ("10.77.0.2", 8082))
+    try:
+        client.recv(32)
+        raise SystemExit("UDP unexpectedly inherited the TCP allowlist")
+    except TimeoutError:
+        pass
 '
+}
+verify_denied_ingress
+bridge_ip="$(compose exec -T wireguard python -c '
+import json, subprocess
+print(next(a["local"] for a in json.loads(
+    subprocess.check_output(["ip", "-4", "-j", "addr", "show", "dev", "eth0"])
+)[0]["addr_info"] if a["family"] == "inet"))
+')"
+compose stop wireguard
+compose exec -T peer python -c '
+import socket, sys
+for host in ("10.77.0.2", sys.argv[1]):
+    try:
+        with socket.create_connection((host, 8080), timeout=2):
+            raise SystemExit("The office remained reachable after stopping the tunnel")
+    except OSError:
+        pass
+' "$bridge_ip"
+# Restart both services in a new shared namespace; no persistent state removed.
+compose down
+compose up -d --wait --wait-timeout 90
+verify_login
+start_test_listeners
+verify_extra_tcp
+verify_denied_ingress
 compose stop wireguard
 compose exec -T peer python -c '
 import socket
 try:
     with socket.create_connection(("10.77.0.2", 8080), timeout=2):
-        raise SystemExit("The office remained reachable after stopping the tunnel")
+        raise SystemExit("The office remained reachable after stopping the restarted tunnel")
 except OSError:
     pass
 '

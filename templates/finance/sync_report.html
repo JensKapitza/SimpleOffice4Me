@@ -6,6 +6,9 @@
     <h1 class="h3 mb-0">{{ 'Bank retrieval result' if g.language == 'en' else 'Ergebnis des Bankabrufs' }}</h1>
     <a class="btn btn-outline-secondary" href="{{ url_for('.index') }}">{{ 'Back to finances' if g.language == 'en' else 'Zurück zu Finanzen' }}</a>
   </div>
+  {% if result is none %}
+  <div class="alert alert-warning" role="status">{{ 'The current account selection changed. The retrieval report can no longer be shown. Check your existing bookings before starting another retrieval.' if g.language == 'en' else 'Die aktuelle Kontozuordnung hat sich geändert. Der Abrufbericht kann nicht mehr angezeigt werden. Prüfe deine vorhandenen Buchungen, bevor du erneut abrufst.' }}</div>
+  {% else %}
   <div class="alert alert-warning" role="status">
     <strong>{{ 'Completeness not verified.' if g.language == 'en' else 'Vollständigkeit nicht verifiziert.' }}</strong> {{ 'The bank may limit the retrievable period or provide bookings with delay. The report contains only the transactions actually returned in this retrieval.' if g.language == 'en' else 'Die Bank kann den abrufbaren Zeitraum begrenzen oder Buchungen verzögert bereitstellen. Der Bericht enthält nur die tatsächlich in diesem Abruf zurückgegebenen Umsätze.' }}
   </div>
@@ -18,7 +21,13 @@
   <p>{{ 'Retrieved:' if g.language == 'en' else 'Abgerufen:' }} <strong>{{ result.fetched }}</strong> · {{ 'New:' if g.language == 'en' else 'Neu:' }} <strong>{{ result.created }}</strong> · {{ 'Already present:' if g.language == 'en' else 'Bereits vorhanden:' }} <strong>{{ result.existing }}</strong> · {{ 'Possible duplicates:' if g.language == 'en' else 'Mögliche Dubletten:' }} <strong>{{ result.possible_duplicates }}</strong></p>
   {% for account in result.accounts %}
   <section class="card mb-4">
-    <div class="card-header"><strong>{{ 'Account' if g.language == 'en' else 'Konto' }} {{ account.account_id }}</strong> · {{ 'Period' if g.language == 'en' else 'Zeitraum' }} {{ account.start_date }} {{ 'to' if g.language == 'en' else 'bis' }} {{ account.end_date }}</div>
+    <div class="card-header d-flex flex-wrap align-items-center gap-2 justify-content-between">
+      <div class="text-break"><strong data-sync-account-label>{{ account.display_account }}</strong> · {{ 'Period' if g.language == 'en' else 'Zeitraum' }} {{ account.start_date }} {{ 'to' if g.language == 'en' else 'bis' }} {{ account.end_date }}</div>
+      {% set booking_link_label = 'Bookings for this account' if g.language == 'en' else 'Buchungen dieses Kontos' %}
+      <a class="btn btn-sm btn-outline-secondary" data-sync-account-bookings
+         href="{{ url_for('.index', account_id=account.account_id, booking_from=account.start_date, booking_to=account.end_date, _anchor='bank-bookings') }}"
+         aria-label="{{ booking_link_label ~ ': ' ~ account.display_account }}">{{ booking_link_label }}</a>
+    </div>
     <div class="card-body">
       <p>{{ 'Delivered by the bank:' if g.language == 'en' else 'Von der Bank geliefert:' }} {{ account.fetched }} {{ 'bookings.' if g.language == 'en' else 'Buchungen.' }} <strong>{{ 'Completeness: not verified.' if g.language == 'en' else 'Vollständigkeit: nicht verifiziert.' }}</strong></p>
       <div class="table-responsive">
@@ -41,5 +50,6 @@
     </div>
   </section>
   {% endfor %}
+  {% endif %}
 </main>
 {% endblock %}

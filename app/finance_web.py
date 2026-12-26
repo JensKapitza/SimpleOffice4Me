@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import sqlite3
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -33,13 +34,17 @@ from .settings_store import (
 )
 from .finance_booking_view import _bank_booking_view, booking_origins, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
-from .finance_store import FinanceStore
+from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .finance_fints import (
     FinTSAuthenticationRequired, FinTSFeatureUnavailable, FinTSUnavailable,
     discover_accounts_with_capabilities,
 )
 from .finance_fints_balances import fetch_balance
 from .finance_fints_sync import FinTSSyncService
+from .finance_sync_report import sync_report_response
+from .finance_web_response import (finance_access_denied_response as _finance_access_denied_response,
+                                   finance_session_is_current as _finance_session_is_current,
+                                   private_finance_response as _private_finance_response)
 from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import confirmed_match_details, proposals_for_transaction
 from .finance_manual_receipts import register_manual_receipts
@@ -160,6 +165,7 @@ def index():
     reply = make_response(render_template(
         "finance/index.html",
         accounts=accounts,
+        statement_period_summaries=store.statement_period_summaries(actor),
         obligations=obligations,
         today_iso=today_iso,
         booking_periods=booking_period_choices(date.fromisoformat(today_iso)) if selected else {},
@@ -483,78 +489,9 @@ def statement_preview():
 @bp.route("/statements/scan-sample", methods=("GET", "POST"))
 @login_required
 def statement_scan_sample():
-    from .finance_scan_group_rules import apply_group_examples
-    from .finance_scan_profiles import FolderScanProfiles
-    from .finance_scan_sample import (
-        render_uploaded_scan_sample, ScanPreviewError, SCAN_PHOTO_MAX_PIXELS, SCAN_SAMPLE_LIMIT_BYTES,
-    )
+    from .finance_scan_upload_web import preview_uploaded_statement
 
-    profiles = FolderScanProfiles(_root())
-    owner = _scan_profile_owner()
-    limit = min(_finance_controls()[0], SCAN_SAMPLE_LIMIT_BYTES)
-
-    def show(*, result=None, error="", status=200, applied=None, photo_source=False):
-        folders = []
-        try:
-            targets = profiles.targets(owner)
-        except (OSError, ValueError):
-            targets = ()
-            error = error or "profiles"
-        for item in targets:
-            try:
-                current = profiles.read(owner, item.folder_id, item.folder_id)
-            except (OSError, ValueError):
-                error = error or "profiles"
-            else:
-                folders.append((item, current.version if current else 0))
-        return _private_finance_response(make_response(
-            render_template("finance/scan_sample.html", result=result, error=error, folders=folders,
-                            applied=applied, photo_source=photo_source,
-                            photo_max_bytes=limit, photo_max_pixels=SCAN_PHOTO_MAX_PIXELS), status,
-        ))
-
-    if request.method == "GET":
-        return show()
-    photo_source = set(request.files) == {"photo"}
-    field = "photo" if photo_source else "sample"
-    files = request.files.getlist(field)
-    pages = request.form.getlist("page")
-    if len(files) != 1 or len(pages) > 1 or set(request.files) != {field}:
-        return show(error="invalid", status=400)
-    selections = request.form.getlist("compare_folder")
-    if len(selections) > 1:
-        return show(error="invalid", status=400)
-    selection = selections[0] if selections else ""
-    comparison = None
-    if selection:
-        if len(selection) != 32 or any(ch not in "0123456789abcdef" for ch in selection):
-            return show(error="unknown_profile", status=404)
-        try:
-            target = next((item for item in profiles.targets(owner) if item.folder_id == selection), None)
-            revision = profiles.read(owner, selection, selection) if target else None
-        except (OSError, ValueError):
-            return show(error="profiles", status=503)
-        if revision is None:
-            return show(error="unknown_profile", status=404)
-        comparison = (target, revision)
-    upload = files[0]
-    page_value = pages[0] if pages else "1"
-    if upload is None or not upload.filename or not (
-        page_value.isascii() and page_value.isdecimal() and len(page_value) <= 3
-        and 1 <= int(page_value) <= 100
-    ):
-        return show(error="invalid", status=400)
-    try:
-        sample = render_uploaded_scan_sample(upload.stream, page_value, photo_source=photo_source,
-                                             limit=limit, language=g.language)
-    except ScanPreviewError as exc:
-        return show(error=exc.code, status=exc.status)
-    applied = None
-    if comparison:
-        target, revision = comparison
-        groups = apply_group_examples(revision.layout, sample.regions)
-        applied = (target.label, revision.version, groups)
-    return show(result=sample, applied=applied, photo_source=photo_source)
+    return preview_uploaded_statement(_scan_profile_owner(), _root(), _finance_controls()[0], _private_finance_response)
 
 
 @bp.route("/statements/scan-sample/from-document/<document_id>", methods=("GET", "POST"))
@@ -597,11 +534,22 @@ def statement_commit():
             account_id=request.form.get("account_id", "").strip(),
             statement_index=int(request.form.get("statement_index", "0")),
         )
+    except LegacyStatementAmbiguous:
+        flash("The earlier import cannot be reliably assigned to one statement. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Der Altimport kann keinem Auszugsabschnitt eindeutig zugeordnet werden. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+        return redirect(url_for(".index"))
+    except (OSError, sqlite3.Error):
+        flash("The statement import could not be completed. Check the current bookings before retrying."
+              if g.language == "en" else "Der Auszugsimport konnte nicht abgeschlossen werden. Bitte vor einem erneuten Versuch die aktuellen Buchungen prüfen.")
+        return redirect(url_for(".index"))
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.statement.import.failed").format(exc=exc))
         return redirect(url_for(".index"))
     account = result.get("account") or {}
-    if result["status"] == "already_imported":
+    if result["status"] == "legacy_recorded":
+        flash("An earlier import record exists for this statement. Its completeness has not been verified. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Ein Altimport ist vorhanden. Seine Vollständigkeit ist nicht nachgewiesen. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+    elif result["status"] == "already_imported":
         flash(translate(g.language, "finweb.statement.already.imported"))
     else:
         flash(
@@ -819,8 +767,10 @@ def sync_bank_connection(connection_id: str):
     pin = request.form.get("pin", "")
     try:
         result = FinTSSyncService(store).sync_connection(connection_id, pin, actor)
-        return _sync_report_response(result)
+        return sync_report_response(result, store, actor)
     except FinTSAuthenticationRequired as exc:
+        if not _finance_session_is_current():
+            return _finance_access_denied_response()
         store.update_bank_connection_status(connection_id, actor, "authentication_required", error=str(exc))
         if exc.challenge_state:
             try:
@@ -860,8 +810,10 @@ def continue_bank_connection_sync(connection_id: str):
         result = FinTSSyncService(store).sync_connection(
             connection_id, pin, actor, challenge_state=challenge_state, tan=tan,
         )
-        return _sync_report_response(result)
+        return sync_report_response(result, store, actor)
     except FinTSAuthenticationRequired as exc:
+        if not _finance_session_is_current():
+            return _finance_access_denied_response()
         if exc.challenge_state:
             try:
                 token = store.create_fints_challenge(connection_id, exc.challenge_state, actor)
@@ -886,37 +838,42 @@ def continue_bank_connection_sync(connection_id: str):
         tan = ""
 
 
-def _private_finance_response(response):
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
-
-
-def _sync_report_response(result: dict[str, Any]):
-    return _private_finance_response(make_response(render_template("finance/sync_report.html", result=result)))
-
-
 def _transaction_sync_challenge_response(connection_id: str, token: str, challenge_state: dict[str, Any]):
-    store = _store()
-    try:
-        connection = store.bank_connection(connection_id, _actor())
-        mappings = store.bank_account_mappings(connection_id, _actor())
-    except ValueError:
-        abort(404)
-    mapping = next((item for item in mappings if item["remote_account_id"] == challenge_state["remote_account_id"]), None)
-    if mapping is None or mapping["account_id"] != challenge_state["local_account_id"]:
-        abort(404)
+    store, actor = _store(), _actor()
+
+    def current_context():
+        try:
+            connection = store.bank_connection(connection_id, actor)
+            mappings = store.bank_account_mappings(connection_id, actor)
+            own = {account['account_id'] for account in store.accounts(actor)}
+        except ValueError:
+            return None
+        if str(connection.get('status', '')).casefold() == 'disabled':
+            return None
+        by_remote = {item['remote_account_id']: item for item in mappings}
+        claims = [*challenge_state['completed_mappings'],
+                  {'remote_account_id': challenge_state['remote_account_id'],
+                   'account_id': challenge_state['local_account_id']}]
+        if any(claim['account_id'] not in own
+               or by_remote.get(claim['remote_account_id'], {}).get('account_id') != claim['account_id']
+               for claim in claims):
+            return None
+        return connection, by_remote[challenge_state['remote_account_id']]
+
+    if not _finance_session_is_current():
+        return _finance_access_denied_response()
+    context = current_context()
+    if context is None or not _finance_session_is_current():
+        return _finance_access_denied_response()
+    connection, mapping = context
     response = make_response(render_template(
-        "finance/sync_challenge.html",
-        connection=connection,
-        mapping=mapping,
-        connection_id=connection_id,
-        challenge_token=token,
-        challenge_text=challenge_state["challenge_text"],
-        decoupled=challenge_state["decoupled"],
-        completed_count=len(challenge_state["completed_mappings"]),
+        'finance/sync_challenge.html', connection=connection, mapping=mapping,
+        connection_id=connection_id, challenge_token=token,
+        challenge_text=challenge_state['challenge_text'], decoupled=challenge_state['decoupled'],
+        completed_count=len(challenge_state['completed_mappings']),
     ))
+    if not _finance_session_is_current() or current_context() != context or not _finance_session_is_current():
+        return _finance_access_denied_response()
     return _private_finance_response(response)
 
 

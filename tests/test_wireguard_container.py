@@ -3,6 +3,7 @@ import base64
 import importlib.util
 import ipaddress
 import json
+import subprocess
 import sys
 import tempfile
 import threading
@@ -40,11 +41,18 @@ class WireGuardContainerTests(unittest.TestCase):
         self.assertIn("Endpoint = 192.0.2.3:51820", output)
         self.assertIn("PersistentKeepalive = 25", output)
         self.assertNotIn("Address", output)
+        zero_keepalive = TUNNEL.parse_profile(PROFILE + "PersistentKeepalive = 0\n")
+        self.assertIn("PersistentKeepalive = 0", zero_keepalive.wireguard_config("192.0.2.3"))
 
     def test_rejects_non_split_profiles_hooks_and_ambiguous_values(self):
         for value in (
             PROFILE.replace("[Interface]", "[Interface]\nPostUp = blocked"),
             PROFILE.replace("[Interface]", "[Interface]\nDNS = 192.0.2.1"),
+            PROFILE.replace("[Interface]", "[Interface]\nMTU = 1420"),
+            PROFILE.replace("[Interface]", "[Interface]\nTable = off"),
+            PROFILE.replace("[Interface]", "[Interface]\nSaveConfig = true"),
+            PROFILE.replace("10.77.0.0/24", "2001:db8::/32"),
+            PROFILE.replace("gateway.example:51820", "[2001:db8::1]:51820"),
             PROFILE.replace("10.77.0.0/24", "0.0.0.0/0"),
             PROFILE.replace("10.77.0.0/24", "127.0.0.0/8"),
             PROFILE.replace("10.77.0.2/32", "::1/128"),
@@ -123,3 +131,37 @@ class WireGuardContainerTests(unittest.TestCase):
         with patch.object(Path, "exists", return_value=True), patch.object(TUNNEL, "run", return_value=json.dumps(links)):
             with self.assertRaises(TUNNEL.SetupError):
                 TUNNEL._check_container()
+
+
+    def test_failed_commands_do_not_echo_profile_or_stderr(self):
+        args = ("wg", "setconf", "wg0", "/dev/stdin")
+        payload = "PrivateKey = " + KEY
+        with patch.object(TUNNEL.subprocess, "run", return_value=subprocess.CompletedProcess(
+            args, 1, stdout=KEY, stderr=KEY + " raw-diagnostic",
+        )) as runner, self.assertRaises(TUNNEL.SetupError) as failed:
+            TUNNEL.run(*args, data=payload)
+        self.assertEqual("wg could not configure the dedicated VPN container", str(failed.exception))
+        self.assertNotIn(KEY, str(failed.exception))
+        self.assertNotIn("raw-diagnostic", str(failed.exception))
+        runner.assert_called_once_with(args, input=payload, capture_output=True, text=True, timeout=15, check=False)
+        with patch.object(TUNNEL.subprocess, "run", side_effect=subprocess.TimeoutExpired(
+            args, 15, output=KEY, stderr=KEY,
+        )), self.assertRaises(TUNNEL.SetupError) as timeout:
+            TUNNEL.run(*args, data=payload)
+        self.assertEqual("Could not run wg in the dedicated VPN container", str(timeout.exception))
+        self.assertNotIn(KEY, str(timeout.exception))
+
+    def test_health_marker_requires_interface_up_without_claiming_handshake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "configured"
+            with patch.object(TUNNEL, "READY", marker), patch.object(TUNNEL.sys, "argv", ["tunnel.py", "--health"]), \
+                 patch.object(TUNNEL, "run") as runner:
+                self.assertEqual(1, TUNNEL.main())
+                runner.assert_not_called()
+                marker.touch()
+                runner.return_value = json.dumps([{"flags": ["DOWN"]}])
+                self.assertEqual(1, TUNNEL.main())
+                runner.return_value = json.dumps([{"flags": ["UP"]}])
+                self.assertEqual(0, TUNNEL.main())
+                self.assertEqual([("ip", "-j", "link", "show", "dev", "wg0")] * 2,
+                                 [call.args for call in runner.call_args_list])
