@@ -4,6 +4,7 @@ from __future__ import annotations
 from decimal import Decimal
 from pathlib import Path
 
+from .eur_original_access import receipt_original_visible
 from .eur_store import EurReceiptStore
 from .finance_matching import MatchCandidate
 
@@ -31,3 +32,18 @@ def candidates(root: Path, actor: str, transaction: dict, allocated: dict[str, i
                 description=row["party"],
             ))
     return result
+
+def confirmed_receipt_labels(root: Path, actor: str, matches: list[dict]) -> dict[str, dict[str, str]]:
+    """Only project identifiers and labels for owned receipts with a visible original."""
+    ids = {row["source_id"] for row in matches if row["source_type"] == SOURCE_TYPE}
+    if not ids:
+        return {}
+    store = EurReceiptStore(root)
+    return {
+        row["receipt_id"]: {
+            "party": row.get("party", ""), "number": row.get("receipt_number", ""),
+            "date": row.get("receipt_date", ""), "receipt_id": row["receipt_id"],
+        }
+        for row in store.list(actor)
+        if row["receipt_id"] in ids and receipt_original_visible(store.documents, row)
+    }

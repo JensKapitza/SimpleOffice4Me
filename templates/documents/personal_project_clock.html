@@ -1,0 +1,70 @@
+{% extends "layout.html" %}
+{% block pwa_manifest %}
+  {% if stopping_only %}
+    {{ super() }}
+  {% else %}
+    <link rel="manifest" href="{{ url_for('static', filename='manifest-private-project-clock.webmanifest') }}">
+  {% endif %}
+{% endblock %}
+{% block script %}
+  {% if not stopping_only %}<script defer src="{{ url_for('static', filename='js/private-project-clock-install.js') }}"></script>{% endif %}
+{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main class="container py-4" id="main-content">
+  <h1 class="h2" translate="no">{{ 'Private project timer' if en else 'Private Projekt-Stempeluhr' }}</h1>
+  <p>{{ 'Only you can see these times. They do not appear in staff records, project billing or invoices.' if en else 'Nur du siehst diese Zeiten. Sie erscheinen nicht in Personalakten, Projektabrechnungen oder Rechnungen.' }}</p>
+  {% if running %}
+  {% if stopping_only %}
+  <p role="status">{{ 'Project access was removed. You can still stop your own running timer here.' if en else 'Dein Projektzugriff wurde entzogen. Du kannst deine laufende Messung hier noch stoppen.' }}</p>
+  {% else %}
+  <p role="status">{{ 'Running:' if en else 'Läuft:' }} <strong>{{ running_project }}</strong> · {{ running_start }}</p>
+  {% if other_project_running %}
+  <p id="private-clock-other-active">{{ 'Another project timer is already running. Stop it first. Then choose the project you want and start it.' if en else 'Eine andere Projektzeit läuft bereits. Stoppe sie zuerst. Wähle anschließend das gewünschte Projekt und starte es.' }}</p>
+  {% endif %}
+  <p id="private-clock-elapsed">{{ 'Elapsed at page load' if en else 'Laufzeit zum Abruf' }}:
+    <strong>{{ running_elapsed // 3600 }}:{{ '%02d'|format(running_elapsed // 60 % 60) }}:{{ '%02d'|format(running_elapsed % 60) }}</strong>
+    <span class="text-body-secondary">(h:mm:ss)</span>
+    <a href="{{ url_for('documents.personal_project_clock', project_id=refresh_project) }}">{{ 'Refresh time' if en else 'Zeit aktualisieren' }}</a>
+  </p>
+  {% endif %}
+  <form method="post" action="{{ url_for('documents.personal_project_clock') }}">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="stop">
+    <input type="hidden" name="timer_id" value="{{ running.id }}">
+    <button class="btn btn-primary" type="submit">{{ 'Stop' if en else 'Stoppen' }}</button>
+  </form>
+  {% elif projects|length %}
+  <form method="post" class="d-flex flex-column align-items-start gap-2">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="action" value="start">
+    <label for="private-clock-project">{{ 'Project' if en else 'Projekt' }}</label>
+    <select class="form-select" id="private-clock-project" name="project_id" required>
+      <option value="">{{ 'Choose a project' if en else 'Projekt auswählen' }}</option>
+      {% for project in projects %}<option value="{{ project.project_id }}"{% if project.project_id == preferred_project %} selected{% endif %}>{{ project.title }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-primary" type="submit">{{ 'Start' if en else 'Starten' }}</button>
+  </form>
+  {% else %}
+    <p><a href="{{ url_for('documents.projects') }}">{{ 'Create a project first' if en else 'Zuerst ein Projekt anlegen' }}</a></p>
+  {% endif %}
+  {% if not stopping_only %}
+  <h2 class="h4 mt-4">{{ 'Last 20 finished timers' if en else 'Letzte 20 abgeschlossene Messungen' }}</h2>
+  {% if completed %}
+  <ul>{% for row in completed %}
+    <li>{{ row.project }} · {{ row.start }} · {{ row.seconds // 3600 }}:{{ '%02d'|format(row.seconds // 60 % 60) }}:{{ '%02d'|format(row.seconds % 60) }}</li>
+  {% endfor %}</ul>
+  {% else %}<p>{{ 'No finished timers yet.' if en else 'Noch keine abgeschlossene Messung.' }}</p>{% endif %}
+  {% endif %}
+  {% if not stopping_only %}
+  <details id="private-clock-install" class="mt-4 mb-3">
+    <summary>{{ 'Install private project timer' if en else 'Private Projekt-Stempeluhr installieren' }}</summary>
+    <p>{{ 'Add a separate shortcut to this timer. Opening it does not start a timer.' if en else 'Lege eine eigene Kachel für diese Uhr an. Beim Öffnen startet keine Zeitmessung.' }}</p>
+    <button id="private-clock-install-native" type="button" class="btn btn-outline-primary mb-2" hidden>{{ 'Install as an app' if en else 'Als App installieren' }}</button>
+    <p>{{ 'If no install button appears, look for “Install app” or “Add to Home Screen” in your browser menu. This depends on the browser and device.' if en else 'Wenn kein Installationsknopf erscheint, suche im Browsermenü nach „App installieren“ oder „Zum Startbildschirm hinzufügen“. Das hängt vom Browser und Gerät ab.' }}</p>
+  </details>
+  {% endif %}
+  <p><a href="{{ url_for('documents.first_run_setup') }}#usage-mode">{{ 'Change setup choice' if en else 'Nutzung ändern' }}</a></p>
+</main>
+{% endblock %}

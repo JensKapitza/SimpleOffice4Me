@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import sqlite3
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -15,9 +16,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Blueprint, abort, current_app, flash, g, make_response, redirect, render_template, request, url_for
 
-from .access_control import has_feature
+from .access_control import audit, has_feature, is_admin
 from .auth import login_required
-from .access_control import audit, is_admin
 from .db import get_db
 from .document_store import CONTROL_DIR
 from .settings_store import (
@@ -32,23 +32,31 @@ from .settings_store import (
     MIN_BANK_BROWSER_TIMEOUT_SECONDS,
     SettingsStore,
 )
+from .finance_booking_view import _bank_booking_view, booking_origins, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
-from .finance_store import FinanceStore
+from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .finance_fints import (
-    FinTSAuthenticationRequired,
-    FinTSFeatureUnavailable,
-    FinTSUnavailable,
+    FinTSAuthenticationRequired, FinTSFeatureUnavailable, FinTSUnavailable,
     discover_accounts_with_capabilities,
 )
 from .finance_fints_balances import fetch_balance
 from .finance_fints_sync import FinTSSyncService
+from .finance_sync_report import sync_report_response
+from .finance_web_response import (finance_access_denied_response as _finance_access_denied_response,
+                                   finance_session_is_current as _finance_session_is_current,
+                                   private_finance_response as _private_finance_response)
 from .finance_browser_download import capture_santander_statement
-from .finance_match_adapters import proposals_for_transaction
+from .finance_match_adapters import confirmed_match_details, proposals_for_transaction
+from .finance_manual_receipts import register_manual_receipts
+from .finance_amazon_preview import amazon_purchase_preview
+from .finance_source_profiles import source_profiles_view
 from .safe_paths import safe_filename
 from .translations import translate
 
 bp = Blueprint("finance", __name__, url_prefix="/finances")
-
+register_manual_receipts(bp)
+bp.add_url_rule("/source-profiles", view_func=login_required(source_profiles_view), methods=("GET", "POST"))
+bp.add_url_rule("/amazon-preview", view_func=login_required(amazon_purchase_preview), methods=("GET", "POST"))
 
 def _root() -> Path:
     return Path(current_app.config["DOCUMENT_ROOT"]).expanduser().resolve()
@@ -133,32 +141,6 @@ def _read_stage(token: str, actor: str) -> bytes:
     return data
 
 
-def _bank_booking_view(store, actor, selected):
-    start, end = (request.args.get(field, "").strip() for field in ("booking_from", "booking_to"))
-    raw_page = request.args.get("booking_page", "1")
-    view = {"start": start[:10], "end": end[:10], "page": 1, "more": False, "invalid": False}
-    if not selected:
-        return [], view
-    try:
-        if any(value and (len(value) != 10 or date.fromisoformat(value).isoformat() != value) for value in (start, end)):
-            raise ValueError
-        if start and end and start > end:
-            raise ValueError
-        if not raw_page.isascii() or not raw_page.isdecimal() or not 1 <= len(raw_page) <= 5:
-            raise ValueError
-        page = int(raw_page)
-        if page < 1:
-            raise ValueError
-    except ValueError:
-        view["invalid"] = True
-        return [], view
-    size = 100
-    rows = store.bank_transactions(selected, actor, limit=size + 1, offset=(page - 1) * size,
-                                   booking_from=start, booking_to=end)
-    view.update(page=page, more=len(rows) > size)
-    return rows[:size], view
-
-
 @bp.get("")
 @login_required
 def index():
@@ -179,16 +161,22 @@ def index():
     if selected and selected not in {row["account_id"] for row in accounts}:
         selected = ""
     transactions, booking_view = _bank_booking_view(store, actor, selected)
-    return render_template(
+    today_iso = _local_today_iso()
+    reply = make_response(render_template(
         "finance/index.html",
         accounts=accounts,
+        statement_period_summaries=store.statement_period_summaries(actor),
         obligations=obligations,
-        today_iso=_local_today_iso(),
+        today_iso=today_iso,
+        booking_periods=booking_period_choices(date.fromisoformat(today_iso)) if selected else {},
         bank_connections=connections,
         bank_account_mappings=bank_account_mappings,
         selected_account_id=selected,
+        show_statement_imports=bool(selected) and request.args.get("show_statements") == "1",
         transactions=transactions,
         booking_view=booking_view,
+        booking_origins=booking_origins(store, actor, selected, transactions),
+        statement_imports=store.statement_imports(selected, actor) if selected else [],
         mapping_hints=suggest_unmapped_connections(connections, bank_account_mappings),
         bank_browser_enabled=_bank_browser_setting(),
         bank_browser_timeout_seconds=_bank_browser_timeout_seconds(),
@@ -196,7 +184,9 @@ def index():
         statement_staging_ttl_hours=staging_ttl // (60 * 60),
         local_bank_browser_enabled=_local_bank_browser_enabled(),
         bank_browser_admin=is_admin(g.user),
-    )
+    ))
+    reply.headers["Cache-Control"] = "private, no-store"
+    return reply
 
 
 @bp.post("/accounts")
@@ -496,6 +486,39 @@ def statement_preview():
     )
 
 
+@bp.route("/statements/scan-sample", methods=("GET", "POST"))
+@login_required
+def statement_scan_sample():
+    from .finance_scan_upload_web import preview_uploaded_statement
+
+    return preview_uploaded_statement(_scan_profile_owner(), _root(), _finance_controls()[0], _private_finance_response)
+
+
+@bp.route("/statements/scan-sample/from-document/<document_id>", methods=("GET", "POST"))
+@login_required
+def statement_scan_archived(document_id: str):
+    from .finance_scan_archived_web import preview_archived_statement
+    return preview_archived_statement(document_id, _finance_controls()[0], _private_finance_response)
+
+@bp.route("/statements/scan-batch", methods=("GET", "POST"))
+@login_required
+def statement_scan_batch():
+    from .finance_scan_batch_web import preview_statement_batch
+    return preview_statement_batch(_store(), _finance_controls()[0], _private_finance_response)
+
+
+def _scan_profile_owner() -> str:
+    return f"user:{int(g.user['id'])}"
+
+
+@bp.post("/statements/scan-profile")
+@login_required
+def statement_scan_profile():
+    from .finance_scan_profile_web import save_scan_profile
+
+    return save_scan_profile(_scan_profile_owner(), _root(), _private_finance_response)
+
+
 @bp.post("/statements/commit")
 @login_required
 def statement_commit():
@@ -511,11 +534,22 @@ def statement_commit():
             account_id=request.form.get("account_id", "").strip(),
             statement_index=int(request.form.get("statement_index", "0")),
         )
+    except LegacyStatementAmbiguous:
+        flash("The earlier import cannot be reliably assigned to one statement. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Der Altimport kann keinem Auszugsabschnitt eindeutig zugeordnet werden. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+        return redirect(url_for(".index"))
+    except (OSError, sqlite3.Error):
+        flash("The statement import could not be completed. Check the current bookings before retrying."
+              if g.language == "en" else "Der Auszugsimport konnte nicht abgeschlossen werden. Bitte vor einem erneuten Versuch die aktuellen Buchungen prüfen.")
+        return redirect(url_for(".index"))
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.statement.import.failed").format(exc=exc))
         return redirect(url_for(".index"))
     account = result.get("account") or {}
-    if result["status"] == "already_imported":
+    if result["status"] == "legacy_recorded":
+        flash("An earlier import record exists for this statement. Its completeness has not been verified. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Ein Altimport ist vorhanden. Seine Vollständigkeit ist nicht nachgewiesen. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+    elif result["status"] == "already_imported":
         flash(translate(g.language, "finweb.statement.already.imported"))
     else:
         flash(
@@ -733,8 +767,10 @@ def sync_bank_connection(connection_id: str):
     pin = request.form.get("pin", "")
     try:
         result = FinTSSyncService(store).sync_connection(connection_id, pin, actor)
-        return _sync_report_response(result)
+        return sync_report_response(result, store, actor)
     except FinTSAuthenticationRequired as exc:
+        if not _finance_session_is_current():
+            return _finance_access_denied_response()
         store.update_bank_connection_status(connection_id, actor, "authentication_required", error=str(exc))
         if exc.challenge_state:
             try:
@@ -774,8 +810,10 @@ def continue_bank_connection_sync(connection_id: str):
         result = FinTSSyncService(store).sync_connection(
             connection_id, pin, actor, challenge_state=challenge_state, tan=tan,
         )
-        return _sync_report_response(result)
+        return sync_report_response(result, store, actor)
     except FinTSAuthenticationRequired as exc:
+        if not _finance_session_is_current():
+            return _finance_access_denied_response()
         if exc.challenge_state:
             try:
                 token = store.create_fints_challenge(connection_id, exc.challenge_state, actor)
@@ -800,37 +838,42 @@ def continue_bank_connection_sync(connection_id: str):
         tan = ""
 
 
-def _private_finance_response(response):
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Referrer-Policy"] = "no-referrer"
-    return response
-
-
-def _sync_report_response(result: dict[str, Any]):
-    return _private_finance_response(make_response(render_template("finance/sync_report.html", result=result)))
-
-
 def _transaction_sync_challenge_response(connection_id: str, token: str, challenge_state: dict[str, Any]):
-    store = _store()
-    try:
-        connection = store.bank_connection(connection_id, _actor())
-        mappings = store.bank_account_mappings(connection_id, _actor())
-    except ValueError:
-        abort(404)
-    mapping = next((item for item in mappings if item["remote_account_id"] == challenge_state["remote_account_id"]), None)
-    if mapping is None or mapping["account_id"] != challenge_state["local_account_id"]:
-        abort(404)
+    store, actor = _store(), _actor()
+
+    def current_context():
+        try:
+            connection = store.bank_connection(connection_id, actor)
+            mappings = store.bank_account_mappings(connection_id, actor)
+            own = {account['account_id'] for account in store.accounts(actor)}
+        except ValueError:
+            return None
+        if str(connection.get('status', '')).casefold() == 'disabled':
+            return None
+        by_remote = {item['remote_account_id']: item for item in mappings}
+        claims = [*challenge_state['completed_mappings'],
+                  {'remote_account_id': challenge_state['remote_account_id'],
+                   'account_id': challenge_state['local_account_id']}]
+        if any(claim['account_id'] not in own
+               or by_remote.get(claim['remote_account_id'], {}).get('account_id') != claim['account_id']
+               for claim in claims):
+            return None
+        return connection, by_remote[challenge_state['remote_account_id']]
+
+    if not _finance_session_is_current():
+        return _finance_access_denied_response()
+    context = current_context()
+    if context is None or not _finance_session_is_current():
+        return _finance_access_denied_response()
+    connection, mapping = context
     response = make_response(render_template(
-        "finance/sync_challenge.html",
-        connection=connection,
-        mapping=mapping,
-        connection_id=connection_id,
-        challenge_token=token,
-        challenge_text=challenge_state["challenge_text"],
-        decoupled=challenge_state["decoupled"],
-        completed_count=len(challenge_state["completed_mappings"]),
+        'finance/sync_challenge.html', connection=connection, mapping=mapping,
+        connection_id=connection_id, challenge_token=token,
+        challenge_text=challenge_state['challenge_text'], decoupled=challenge_state['decoupled'],
+        completed_count=len(challenge_state['completed_mappings']),
     ))
+    if not _finance_session_is_current() or current_context() != context or not _finance_session_is_current():
+        return _finance_access_denied_response()
     return _private_finance_response(response)
 
 
@@ -841,27 +884,40 @@ def transaction_matches(transaction_id: str):
     try:
         store = _store()
         transaction = store.bank_transaction(transaction_id, actor)
+        can_enter_receipt = has_feature(g.user, "documents")
         proposals = proposals_for_transaction(
-            _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
-        confirmed = store.transaction_matches(transaction_id, actor)
+            _root(), store, transaction_id, actor, include_eur_receipts=can_enter_receipt)
+        confirmed = confirmed_match_details(_root(), actor, store.transaction_matches(transaction_id, actor), can_enter_receipt)
         allocation = store.transaction_match_allocation(transaction_id, actor)
+        return_params = booking_return_params(store, actor, transaction, request.args)
         return _private_finance_response(make_response(render_template(
             "finance/transaction_matches.html",
             transaction=transaction,
             proposals=proposals,
             confirmed=confirmed,
             allocation=allocation,
+            return_params=return_params,
+            match_context=_assignment_view_args(return_params), can_enter_receipt=can_enter_receipt,
         )))
     except ValueError as exc:
         flash(translate(g.language, "finweb.assign.impossible").format(exc=exc))
         return redirect(url_for(".index"))
 
 
+def _assignment_view_args(params):
+    return {key: value for key, value in params.items() if key.startswith("booking_")}
+
+
 @bp.post("/transactions/<transaction_id>/matches")
 @login_required
 def confirm_transaction_match(transaction_id: str):
     actor = _actor()
+    match_context = {}
     try:
+        store = _store()
+        if request.args:
+            transaction = store.bank_transaction(transaction_id, actor)
+            match_context = _assignment_view_args(booking_return_params(store, actor, transaction, request.args))
         try:
             allocated_cents = int((Decimal(request.form.get("allocated_amount", "0").replace(",", ".")) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         except (InvalidOperation, OverflowError, ValueError):
@@ -870,7 +926,6 @@ def confirm_transaction_match(transaction_id: str):
         selected_source_id = request.form.get("source_id", "")
         if selected_source_type == "eur_receipt" and allocated_cents <= 0:
             raise ValueError("Für den EÜR-Beleg muss ein positiver Zuordnungsbetrag bestätigt werden")
-        store = _store()
         proposal = next((
             item for item in proposals_for_transaction(
                 _root(), store, transaction_id, actor, include_eur_receipts=has_feature(g.user, "documents"))
@@ -889,11 +944,10 @@ def confirm_transaction_match(transaction_id: str):
             note=request.form.get("note", ""),
         )
         flash(translate(g.language, "finweb.assign.confirmed"))
-        return redirect(url_for(".transaction_matches", transaction_id=match["transaction_id"]))
+        return redirect(url_for(".transaction_matches", transaction_id=match["transaction_id"], **match_context))
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.assign.save.failed").format(exc=exc))
-        return redirect(url_for(".transaction_matches", transaction_id=transaction_id))
-
+        return redirect(url_for(".transaction_matches", transaction_id=transaction_id, **match_context))
 
 def init_app(app) -> None:
     app.register_blueprint(bp)

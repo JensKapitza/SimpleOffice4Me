@@ -4,11 +4,9 @@
   const button = document.createElement("button");
   const isEnglish = document.documentElement.lang.toLowerCase().startsWith("en");
   button.type = "button";
-  button.className = "btn btn-primary rounded-circle shadow p-0";
-  button.style.cssText = "position:fixed;right:1rem;bottom:1rem;z-index:1030;width:3rem;height:3rem;display:none;align-items:center;justify-content:center";
-  button.setAttribute("aria-label", isEnglish ? "Scroll to top" : "Nach oben scrollen");
-  button.title = isEnglish ? "Scroll to top" : "Nach oben scrollen";
-  button.innerHTML = '<i class="fa-solid fa-arrow-up" aria-hidden="true"></i>';
+  button.className = "btn btn-primary rounded-pill shadow px-3";
+  button.style.cssText = "position:fixed;right:1rem;bottom:1rem;z-index:1030;min-height:3rem;display:none;align-items:center;justify-content:center";
+  button.textContent = isEnglish ? "Scroll to top" : "Nach oben scrollen";
 
   let framePending = false;
   const updateVisibility = () => {

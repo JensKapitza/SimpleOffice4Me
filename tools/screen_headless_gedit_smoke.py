@@ -2,17 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 
-from simpleoffice_linux_worker_profiles import LINUX_REMOTE_PRESETS
 from tools.screen_headless_source_smoke import _source
-
-
-def fixed_gedit_profile(profile_type):
-    preset = LINUX_REMOTE_PRESETS["gedit"]
-    return profile_type(
-        ("/usr/bin/dbus-run-session", "--", "/usr/bin/gedit"),
-        width=preset.width, height=preset.height, frames_per_second=5,
-    )
 
 
 def has_visible_window(raw: bytes, width: int, height: int) -> bool:
@@ -38,11 +30,12 @@ async def wait_for_gedit_window(frames) -> None:
 
 async def smoke() -> None:
     source = _source()
-    profile = fixed_gedit_profile(source.LocalAppProfile)
-    async with source.private_x11_frames(profile) as frames:
+    async with source.fixed_gedit_frames() as frames:
         await wait_for_gedit_window(frames)
     print("screen_headless_fixed_gedit=pass", flush=True)
 
 
 if __name__ == "__main__":
+    if len(sys.argv) != 1:
+        sys.exit("The fixed Gedit smoke does not take arguments")
     asyncio.run(asyncio.wait_for(smoke(), 40))

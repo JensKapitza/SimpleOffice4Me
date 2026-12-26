@@ -1,9 +1,10 @@
 """Direct discovery uses bounded DNS without weakening target validation."""
 import http.client
 import socket
+import ssl
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app import federation_discovery_endpoint as endpoint
 
@@ -200,3 +201,72 @@ class FederationDiscoveryDNSDeadlineTests(unittest.TestCase):
                 )
                 self.assertEqual("https://peer.example.test", result["base_url"])
                 connect.assert_called_once_with("https", "8.8.8.8", 443, "peer.example.test", 1)
+
+    def test_sixteen_late_workers_keep_slots_until_completion(self):
+        slots = threading.BoundedSemaphore(16)
+        release = threading.Event()
+        started = threading.Semaphore(0)
+
+        def resolve(*args, **kwargs):
+            started.release()
+            release.wait(15)
+            return [dns_row("8.8.8.8")]
+
+        with patch.object(endpoint, "_DNS_LOOKUP_SLOTS", slots), patch.object(
+            endpoint.socket, "getaddrinfo", side_effect=resolve,
+        ) as dns, patch.object(endpoint, "_connection_for") as connect:
+            response = connect.return_value.getresponse.return_value
+            response.status = 200
+            response.headers = http.client.HTTPMessage()
+            response.getheader.return_value = None
+            response.length = None
+            response.read.return_value = b'{"peer_id":"synthetic"}'
+            acquired = 0
+            try:
+                for _ in range(16):
+                    with self.assertRaises(endpoint._DNSResolutionTimeout):
+                        endpoint.fetch_discovery_profile_auto(
+                            "peer.example.test", timeout=0.1, allow_private=False, allow_loopback=False,
+                        )
+                for _ in range(16):
+                    self.assertTrue(started.acquire(timeout=2))
+                with self.assertRaises(endpoint._DNSCapacityError):
+                    endpoint.fetch_discovery_profile_auto(
+                        "peer.example.test", timeout=0.1, allow_private=False, allow_loopback=False,
+                    )
+                self.assertEqual(16, dns.call_count)
+                self.assertTrue(all(call.args[1] == 443 for call in dns.call_args_list))
+                connect.assert_not_called()
+            finally:
+                release.set()
+                try:
+                    for _ in range(16):
+                        self.assertTrue(slots.acquire(timeout=3))
+                        acquired += 1
+                finally:
+                    for _ in range(acquired):
+                        slots.release()
+            dns.reset_mock()
+            dns.side_effect = None
+            dns.return_value = [dns_row("8.8.8.8")]
+            result = endpoint.fetch_discovery_profile_auto(
+                "peer.example.test", timeout=1, allow_private=False, allow_loopback=False,
+            )
+            self.assertEqual("https://peer.example.test", result["base_url"])
+            dns.assert_called_once_with("peer.example.test", 443, type=socket.SOCK_STREAM)
+            connect.assert_called_once_with("https", "8.8.8.8", 443, "peer.example.test", 1)
+            self.assertEqual("peer.example.test", connect.return_value.request.call_args.kwargs["headers"]["Host"])
+
+    def test_pinned_https_connect_verifies_original_hostname(self):
+        connection = endpoint._PinnedHTTPSConnection("8.8.8.8", 443, "peer.example.test", 2)
+        self.assertTrue(connection._context.check_hostname)
+        self.assertEqual(ssl.CERT_REQUIRED, connection._context.verify_mode)
+        raw, secured = Mock(), Mock()
+        with patch.object(connection, "_create_connection", return_value=raw) as connect, patch.object(
+            connection._context, "wrap_socket", return_value=secured,
+        ) as wrap:
+            connection.connect()
+            connect.assert_called_once_with(("8.8.8.8", 443), 2, connection.source_address)
+            wrap.assert_called_once_with(raw, server_hostname="peer.example.test")
+            self.assertIs(secured, connection.sock)
+        connection.close()

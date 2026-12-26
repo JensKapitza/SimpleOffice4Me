@@ -30,8 +30,11 @@
     "asar": true,
     "files": [
       "main.js",
+      "media_permissions.js",
+      "renderer_recovery.js",
       "backend_shutdown.js",
       "backend_startup.js",
+      "display_capture.js",
       "lan_proxy.js",
       "preload.js",
       "reveal.js",
@@ -51,17 +54,31 @@
       "output": "dist"
     },
     "win": {
-      "target": ["nsis", "portable"]
+      "target": [
+        "nsis",
+        "portable"
+      ]
     },
     "linux": {
-      "target": ["AppImage", "deb"],
+      "target": [
+        "AppImage",
+        "deb"
+      ],
       "category": "Office",
       "maintainer": "Jens Kapitza <j.kapitza@schwarze-allianz.de>",
       "synopsis": "SimpleOffice4Me desktop application"
     },
     "mac": {
-      "target": ["dmg", "zip"],
-      "category": "public.app-category.productivity"
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.productivity",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "SimpleOffice4Me uses the microphone only for audio features you start.",
+        "NSCameraUsageDescription": "SimpleOffice4Me uses the camera when you choose to scan or take a photo."
+      },
+      "entitlements": "build/entitlements.mac.plist"
     },
     "nsis": {
       "oneClick": false,
@@ -83,6 +100,7 @@
     "tar": "8.0.2",
     "semver@^5": "5.7.3",
     "semver@^6": "6.3.2",
-    "semver@^7": "7.8.6"
+    "semver@^7": "7.8.6",
+    "plist": "5.2.2"
   }
 }

@@ -1,0 +1,9 @@
+<resources>
+    <string name="webview_load_failed">Could not load the page. (Error %1$d)</string>
+    <string name="webview_http_server_error">Server error while loading the page (HTTP %1$d).</string>
+    <string name="webview_loading">Loading SimpleOffice4Me …</string>
+    <string name="startup_assets">Updating local application files …</string>
+    <string name="startup_python">Starting the Python runtime …</string>
+    <string name="startup_backend">Checking the local backend …</string>
+    <string name="startup_failed">Startup failed (stage %1$s, app version %2$s). Please close the app fully and open it again.</string>
+</resources>

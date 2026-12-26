@@ -115,11 +115,41 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 detail={"error_type": "CompanionProcessProbeError"},
             )
 
+    def test_android_admin_shows_local_services_not_desktop_process_or_exe_form(self) -> None:
+        self._promote_test_admin()
+        with patch("app.companion_agent.platform_name", return_value="android"), patch(
+            "app.remote_admin._linux_preset_host", return_value=False
+        ), patch("app.remote_admin.start") as start_worker, patch(
+            "app.remote_admin.install"
+        ) as install_worker, patch("app.remote_admin.RemoteAppCatalog.publish") as publish:
+            response = self.client.get("/admin/remote")
+            self.assertEqual(200, response.status_code)
+            self.assertIn(b"data-android-local-status", response.data)
+            self.assertIn(b"data-android-local-catalog", response.data)
+            self.assertNotIn(b'id="remote-app-executable"', response.data)
+            self.assertNotIn(b'action="/admin/remote/agent/start"', response.data)
+            for path in ("/admin/remote/agent/start", "/admin/remote/agent/install", "/admin/remote/apps"):
+                self.assertEqual(409, self.client.post(path, data={"_csrf_token": self.csrf}).status_code)
+            start_worker.assert_not_called()
+            install_worker.assert_not_called()
+            publish.assert_not_called()
+            local = self.client.get("/remote/apps?agent=local")
+            self.assertEqual(200, local.status_code)
+            self.assertIn(b"data-local-clock", local.data)
+        with patch("app.companion_agent.platform_name", return_value="windows"), patch(
+            "app.remote_admin._linux_preset_host", return_value=False
+        ):
+            windows = self.client.get("/admin/remote")
+            self.assertIn(b'id="remote-app-executable"', windows.data)
+            self.assertNotIn(b"data-android-local-catalog", windows.data)
+
     def test_linux_worker_report_is_admin_only_and_expires(self) -> None:
         import json
         import time
 
-        self.assertEqual(403, self.client.get("/admin/remote").status_code)
+        with patch("app.remote_admin.configured_worker_diagnosis") as diagnosis:
+            self.assertEqual(403, self.client.get("/admin/remote").status_code)
+            diagnosis.assert_not_called()
         self._promote_test_admin()
         self.root.mkdir(parents=True, exist_ok=True)
         report = self.root / "worker-test.json"
@@ -136,7 +166,13 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             report.write_text(json.dumps({
                 "schema": 1, "checked_at": 1, "profiles": {"libreoffice": "missing_program"},
             }), encoding="utf-8")
-            self.assertIn(b'data-linux-worker-state="unavailable"', self.client.get("/admin/remote").data)
+            expired = self.client.get("/admin/remote")
+            self.assertIn(b'data-linux-worker-state="unavailable"', expired.data)
+            self.assertIn(b'data-linux-worker-report-state="expired"', expired.data)
+            report.write_text("invalid", encoding="utf-8")
+            self.assertIn(b'data-linux-worker-report-state="invalid"', self.client.get("/admin/remote").data)
+            report.unlink()
+            self.assertIn(b'data-linux-worker-report-state="missing"', self.client.get("/admin/remote").data)
 
     def test_linux_admin_can_activate_and_disable_only_fixed_preset_ids(self) -> None:
         self._promote_test_admin()
@@ -164,6 +200,7 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
             self.assertEqual([], RemoteAppCatalog(self.root).all())
             overview = self.client.get("/admin/remote").get_data(as_text=True)
             self.assertIn("Startdienst noch nicht angebunden", overview)
+            self.assertIn("Hier kann keine Anwendung gestartet werden", overview)
             self.assertEqual(303, self.client.post(expected, data={
                 "action": "disable", "_csrf_token": self.csrf,
             }).status_code)
@@ -176,7 +213,12 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
 
         self._promote_test_admin()
         expected = "/admin/remote/linux-profiles/gimp"
-        with app_origin() as origin, sync_playwright() as pw:
+        report = Path(self.temp.name) / "mobile-worker-fixture.json"
+        with (
+            patch.dict(os.environ, {"SIMPLEOFFICE_LINUX_WORKER_STATUS_FILE": str(report)}),
+            app_origin() as origin,
+            sync_playwright() as pw,
+        ):
             browser = pw.chromium.launch()
             try:
                 page = browser.new_page(viewport={"width": 390, "height": 900}, service_workers="block")
@@ -204,6 +246,19 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 expect(page).to_have_url(origin + "/admin/remote#linux-profiles")
                 expect(gimp.locator('input[name="action"]')).to_have_value("disable")
                 self.assertEqual(LinuxRemotePresets(self.root).enabled(), {"gimp"})
+                expect(profiles.locator('[data-linux-worker-report-state="missing"]')).to_be_visible()
+                report.write_text(json.dumps({"schema": 1, "checked_at": 1,
+                                              "profiles": {"gimp": "missing_program"}}), encoding="utf-8")
+                page.reload(wait_until="domcontentloaded")
+                expect(profiles.locator('[data-linux-worker-report-state="expired"]')).to_be_visible()
+                report.write_text(json.dumps({"schema": 1, "checked_at": int(time.time()),
+                                              "profiles": {"gimp": "missing_program"}}), encoding="utf-8")
+                page.reload(wait_until="domcontentloaded")
+                expect(profiles.locator('[data-linux-worker-state="missing_program"]')).to_be_visible()
+                expect(profiles.locator("[data-linux-worker-report-state]")).to_have_count(0)
+                self.assertLessEqual(profiles.evaluate("el => el.scrollWidth"), 390)
+                gimp.get_by_role("button").focus()
+                expect(gimp.get_by_role("button")).to_be_focused()
                 if screenshot:
                     gimp.scroll_into_view_if_needed()
                     page.screenshot(path=str(Path(screenshot) / "02-preset-enabled.png"))
@@ -212,6 +267,62 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 with page.expect_navigation(wait_until="domcontentloaded"):
                     gimp.get_by_role("button").click()
                 expect(gimp.locator('input[name="action"]')).to_have_value("enable")
+            finally:
+                browser.close()
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_SMART_STATUS_BROWSER") == "1", "SMART status Chromium gate")
+    def test_smart_snapshot_refresh_in_mobile_and_desktop_browser(self) -> None:
+        from datetime import datetime, timezone
+        from playwright.sync_api import expect, sync_playwright
+        from tests.test_inventory_work_hub_browser import app_origin
+
+        self._promote_test_admin()
+        report = Path(self.temp.name) / "smart-browser-fixture.json"
+        with (
+            patch.dict(os.environ, {"SIMPLEOFFICE_SMART_STATUS_FILE": str(report)}),
+            patch("app.local_system_status.time") as clock,
+            app_origin(drain_requests=True) as origin,
+            sync_playwright() as pw,
+        ):
+            browser = pw.chromium.launch()
+            try:
+                for width, language, refresh in ((390, "de", "Status aktualisieren"), (1280, "en", "Refresh status")):
+                    with self.subTest(width=width, language=language):
+                        with app.app_context():
+                            db = database.get_db()
+                            db.execute("UPDATE user SET interface_language=? WHERE id=?", (language, self.user_id))
+                            db.commit()
+                        measured = int(time.time()) - 119
+                        clock.time.return_value = measured + 119
+                        report.write_text(json.dumps({"schema": 1, "checked_at": measured, "healthy": 0}))
+                        context = browser.new_context(viewport={"width": width, "height": 900}, service_workers="block")
+                        try:
+                            page = context.new_page()
+                            page.goto(origin + "/auth/login")
+                            user = page.locator('input[name="username"]')
+                            user.fill("ordinary-user")
+                            page.locator('input[name="password"]').fill("Remote-App-Test-Passphrase-42")
+                            with page.expect_navigation(wait_until="domcontentloaded"):
+                                page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                            page.goto(origin + "/remote/apps")
+                            expect(page.locator("html")).to_have_attribute("lang", language)
+                            expect(page.locator('[data-smart-health="0"]')).to_be_visible()
+                            utc = datetime.fromtimestamp(measured, timezone.utc).isoformat(timespec="seconds")
+                            expect(page.locator("[data-smart-checked-at]")).to_have_text(utc)
+                            expect(page.locator("[data-smart-checked-at]")).to_have_attribute("datetime", utc)
+                            link = page.get_by_role("link", name=refresh)
+                            expect(link).to_be_visible()
+                            status = page.locator("[data-smart-status]")
+                            self.assertLessEqual(status.evaluate("el => el.scrollWidth"), status.evaluate("el => el.clientWidth"))
+                            clock.time.return_value = measured + 120
+                            link.focus()
+                            with page.expect_navigation(wait_until="domcontentloaded"):
+                                link.press("Enter")
+                            expect(page.locator('[data-smart-status="unavailable"]')).to_be_visible()
+                            expect(page.locator("[data-smart-checked-at]")).to_have_count(0)
+                            expect(page.locator("[data-smart-health]")).to_have_count(0)
+                        finally:
+                            context.close()
             finally:
                 browser.close()
 
@@ -250,6 +361,27 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
 
         self.assertEqual(403, response.status_code)
         self.assertEqual([], RemoteAppCatalog(self.root).all())
+
+    def test_publication_route_requires_windows_and_preserves_explicit_grants(self) -> None:
+        self._promote_test_admin()
+        data = {
+            "label": "Synthetic App", "executable": str(self.executable),
+            "allowed_user_ids": str(self.user_id), "_csrf_token": self.csrf,
+        }
+        for platform in ("android", "linux", "macos"):
+            with self.subTest(platform=platform), patch(
+                "app.companion_agent.platform_name", return_value=platform
+            ):
+                self.assertEqual(409, self.client.post("/admin/remote/apps", data=data).status_code)
+                self.assertEqual([], RemoteAppCatalog(self.root).all())
+
+        with patch("app.companion_agent.platform_name", return_value="windows"):
+            self.assertIn(self.client.post("/admin/remote/apps", data=data).status_code, {302, 303})
+            catalog = RemoteAppCatalog(self.root)
+            entries = catalog.all()
+            self.assertEqual(1, len(entries))
+            self.assertEqual("Synthetic App", entries[0]["label"])
+            self.assertEqual([self.user_id], entries[0]["allowed_user_ids"])
 
     def test_catalog_launch_resolves_only_the_published_unchanged_executable(self) -> None:
         catalog = RemoteAppCatalog(self.root)
@@ -425,6 +557,21 @@ class RemoteAppCatalogSecurityTests(unittest.TestCase):
                 catalog.assert_not_called()
         self.assertEqual(302, app.test_client().get(endpoint + "?agent=remote").status_code)
         self.assertEqual("local", self.client.get(endpoint).get_json()["source"])
+
+    def test_html_catalog_rejects_wrong_agent_without_substituting_local(self) -> None:
+        endpoint = "/remote/apps"
+        for query in ("agent=peer-fixture", "agent=", "agent=LOCAL",
+                      "agent=local&agent=peer-fixture", "agent=local&agent=local"):
+            with self.subTest(query=query), patch("app.remote_apps._render_catalog", return_value="unexpected local catalog") as render:
+                response = self.client.get(endpoint + "?" + query)
+                self.assertEqual(404, response.status_code)
+                self.assertTrue(response.cache_control.no_store)
+                self.assertNotIn(b"unexpected local catalog", response.data)
+                render.assert_not_called()
+        for query in ("", "?agent=local"):
+            valid = self.client.get(endpoint + query)
+            self.assertEqual(200, valid.status_code)
+            self.assertIn(b"data-local-clock", valid.data)
 
     def test_admin_catalog_and_user_view_preserve_distinct_scope(self) -> None:
         catalog = RemoteAppCatalog(self.root)

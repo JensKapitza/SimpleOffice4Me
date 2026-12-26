@@ -10,6 +10,8 @@
      {% if speech_ocr_text_url %}
      data-speech-ocr-text-url="{{ speech_ocr_text_url }}"
      data-speech-ocr-text-ready="{{ 'Recognized text on page {page}.' if g.language == 'en' else 'Erkannter Text auf Seite {page}.' }}"
+     data-speech-ocr-isbn-one="{{ '1 ISBN suggestion.' if g.language == 'en' else '1 ISBN-Vorschlag.' }}"
+     data-speech-ocr-isbn-many="{{ '{count} ISBN suggestions.' if g.language == 'en' else '{count} ISBN-Vorschläge.' }}"
      data-speech-ocr-text-error="{{ 'The recognized text could not be displayed.' if g.language == 'en' else 'Der erkannte Text konnte nicht angezeigt werden.' }}"
      {% endif %}
      data-speech-ocr-loading="{{ 'Recognizing this page locally…' if g.language == 'en' else 'Diese Seite wird lokal erkannt …' }}"
@@ -47,12 +49,14 @@
      data-speech-play-required="{{ 'Audio is ready. Select Resume to play.' if g.language == 'en' else 'Die Sprachausgabe ist bereit. Tippe auf Fortsetzen.' }}">
   <div class="d-flex flex-wrap gap-2">
     <label class="form-label small mb-0">{{ 'Voice language' if g.language == 'en' else 'Vorlesesprache' }}
-      <select class="form-select form-select-sm w-auto" data-speech-language disabled>
+      <select class="form-select form-select-sm w-auto" data-speech-language data-no-help="true" aria-describedby="reader-voice-language-note" disabled>
         <option value="">{{ 'App default' if g.language == 'en' else 'App-Standard' }}</option>
-        <option value="de">Deutsch</option>
-        <option value="en">English</option>
+        {% for language in interface_languages if language.code in ("de", "en") %}
+        <option value="{{ language.code }}" translate="no">{{ language.flag }} {{ language.native_name }} · {{ language.display_name }}</option>
+        {% endfor %}
       </select>
     </label>
+    <span id="reader-voice-language-note" class="visually-hidden">{{ 'Only changes the voice, not the interface language.' if g.language == 'en' else 'Ändert nur die Stimme, nicht die Sprache der Oberfläche.' }}</span>
     <button class="btn btn-sm btn-outline-primary" type="button" data-speech-start disabled>{{ 'Read aloud' if g.language == 'en' else 'Vorlesen' }}</button>
     {% if speech_kind == 'pdf' %}
     <button class="btn btn-sm btn-outline-primary" type="button" data-speech-continuous disabled>{{ 'Read up to five pages' if g.language == 'en' else 'Bis zu fünf Seiten vorlesen' }}</button>
@@ -92,6 +96,8 @@
   <div class="small mt-1" data-speech-status role="status" aria-live="polite"></div>
   {% if speech_kind == 'pdf' and speech_ocr_text_url %}
   <div class="mt-2" data-speech-ocr-result hidden>
+    <p class="mb-1" data-speech-ocr-isbn hidden>{{ 'ISBN suggestions from this page:' if g.language == 'en' else 'ISBN-Vorschläge aus dieser Seite:' }}
+      <code data-speech-ocr-isbn-values></code></p>
     <label class="d-block small">
       {{ 'Recognized text. It is not saved and may contain errors.' if g.language == 'en' else 'Erkannter Text. Er wird nicht gespeichert und kann Fehler enthalten.' }}
       <textarea class="form-control" rows="5" data-speech-ocr-output readonly></textarea>

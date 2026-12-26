@@ -1,25 +1,55 @@
 {% extends "layout.html" %}
 {% block header %}{% include "documents/nav.html" %}{% endblock %}
 {% block body %}
+{% macro amount(cents) -%}
+  {%- set magnitude = cents|abs -%}
+  {{- '-' if cents < 0 else '' -}}{{ magnitude // 100 }}{{ '.' if g.language == 'en' else ',' }}{{ '%02d'|format(magnitude % 100) -}}
+{%- endmacro %}
 <main id="main-content" class="container-xl py-4">
-  <a class="btn btn-sm btn-outline-secondary mb-3" href="{{ url_for('.index', account_id=transaction.account_id) }}">← {{ 'Finances' if g.language == 'en' else 'Finanzen' }}</a>
+  {% include "finance/_assignment_flash.html" %}
+  <a class="btn btn-sm btn-outline-secondary mb-3" href="{{ url_for('.index', **return_params) }}">← {{ ('Back to bank bookings' if g.language == 'en' else 'Zurück zu den Buchungen') if match_context else ('Finances' if g.language == 'en' else 'Finanzen') }}</a>
   <h1 class="h2">{{ 'Assign bank transaction' if g.language == 'en' else 'Bankumsatz zuordnen' }}</h1>
   <section class="card mb-4"><div class="card-body">
     <div class="row">
       <div class="col-md-3"><strong>{{ transaction.booking_date }}</strong></div>
-      <div class="col-md-3">{{ '%.2f'|format(transaction.amount_cents / 100) }} {{ transaction.currency }}</div>
-      <div class="col-md-6"><strong>{{ transaction.counterparty_name }}</strong><br><span class="text-secondary">{{ transaction.purpose }}</span></div>
+      <div class="col-md-3">{{ amount(transaction.amount_cents) }} {{ transaction.currency }}</div>
+      <div class="col-md-6"><strong translate="no">{{ transaction.counterparty_name }}</strong><br><span class="text-secondary" translate="no">{{ transaction.purpose }}</span></div>
     </div>
   </div></section>
 
   {% if confirmed %}
   <div class="alert alert-success" role="status" aria-live="polite">
     <strong>{{ 'Confirmed assignment' if g.language == 'en' else 'Bestätigte Zuordnung' }}</strong>
-    {% for item in confirmed %}<div>{{ item.source_type }} · {{ item.source_id }} · Score {{ item.score }}</div>{% endfor %}
+    {% for item in confirmed %}
+    <div data-confirmed-match>
+      {% if item.source_type == 'eur_receipt' %}
+        {% if item.receipt_label %}
+          <span translate="no">{{ item.receipt_label.party }}</span>
+          {% if item.receipt_label.number or item.receipt_label.date %} · <span translate="no">{{ item.receipt_label.number or item.receipt_label.date }}</span>{% endif %}
+          · <a href="{{ url_for('eur.receipt_document', receipt_id=item.receipt_label.receipt_id) }}">{{ 'Download original receipt' if g.language == 'en' else 'Originalbeleg herunterladen' }}</a>
+        {% else %}
+          {{ 'Receipt details unavailable' if g.language == 'en' else 'Belegdetails nicht verfügbar' }}
+        {% endif %}
+        {% if item.allocated_cents > 0 %}
+          · {{ 'Assigned:' if g.language == 'en' else 'Zugeordnet:' }}
+          <span data-confirmed-allocation>{{ amount(item.allocated_cents) }} {{ transaction.currency }}</span>
+        {% endif %}
+      {% else %}
+        {{ item.source_type }} · {{ item.source_id }}
+      {% endif %}
+      · {% if item.source_type == 'eur_receipt' and item.score == 0 %}{{ 'Manually assigned' if g.language == 'en' else 'Manuell zugeordnet' }}{% else %}{{ 'Score' if g.language == 'en' else 'Bewertung' }} {{ item.score }}{% endif %}
+    </div>
+    {% endfor %}
   </div>
   {% endif %}
 
-  <div class="alert alert-info" role="status" aria-live="polite">{{ 'Payment amount:' if g.language == 'en' else 'Zahlungsbetrag:' }} {{ '%.2f'|format(allocation.total_cents / 100) }} · {{ 'already assigned:' if g.language == 'en' else 'bereits zugeordnet:' }} {{ '%.2f'|format(allocation.allocated_cents / 100) }} · <strong>{{ 'open:' if g.language == 'en' else 'offen:' }} {{ '%.2f'|format(allocation.remaining_cents / 100) }}</strong></div>
+  <div class="alert alert-info" role="status" aria-live="polite" data-allocation-summary>{{ 'Payment amount:' if g.language == 'en' else 'Zahlungsbetrag:' }} {{ amount(allocation.total_cents) }} · {{ 'already assigned:' if g.language == 'en' else 'bereits zugeordnet:' }} {{ amount(allocation.allocated_cents) }} · <strong>{{ 'open:' if g.language == 'en' else 'offen:' }} {{ amount(allocation.remaining_cents) }}</strong></div>
+  {% if can_enter_receipt and transaction.currency == 'EUR' and allocation.remaining_cents > 0 %}
+  <p class="mb-3"><a class="btn btn-outline-primary" href="{{ url_for('eur.receipts', _anchor='new-receipt-heading') }}">{{ 'Enter receipt' if g.language == 'en' else 'Beleg eingeben' }}</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('.choose_receipt', transaction_id=transaction.transaction_id, **match_context) }}">{{ 'Choose an existing receipt' if g.language == 'en' else 'Vorhandenen Beleg auswählen' }}</a>
+  <span class="d-block small text-secondary mt-1">{{ 'Save the receipt first, then return here to confirm its assignment.' if g.language == 'en' else 'Beleg zuerst speichern, danach hierher zurückkehren und die Zuordnung bestätigen.' }}</span></p>
+  {% endif %}
+
   <h2 class="h4">{{ 'Suggestions' if g.language == 'en' else 'Vorschläge' }}</h2>
   <p class="text-secondary">{{ 'Suggestions change neither the bank transaction nor invoice or contract. Only “Confirm assignment” saves the link.' if g.language == 'en' else 'Vorschläge verändern weder den Bankumsatz noch Rechnung oder Vertrag. Erst „Zuordnung bestätigen“ speichert die Verknüpfung.' }}</p>
   {% for proposal in proposals %}
@@ -33,7 +63,7 @@
       </div>
       <span class="badge text-bg-primary align-self-start">{{ proposal.score }} %</span>
     </div>
-    <form method="post" action="{{ url_for('.confirm_transaction_match', transaction_id=transaction.transaction_id) }}" class="mt-3">
+    <form method="post" action="{{ url_for('.confirm_transaction_match', transaction_id=transaction.transaction_id, **match_context) }}" class="mt-3">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source_type" value="{{ proposal.source_type }}">
       <input type="hidden" name="source_id" value="{{ proposal.source_id }}">

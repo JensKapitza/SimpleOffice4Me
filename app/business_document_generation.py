@@ -773,7 +773,9 @@ def _validate_project_sources(root: Path, row: dict[str, Any], actor: str) -> No
         events = {item["event_id"]: item for item in CalendarStore(root).events(actor)}
         for event_id in appointment_refs:
             event = events.get(event_id)
-            if not event or event.get("contact_id") != row.get("contact_id") or not event.get("billing", {}).get("billable"):
+            if (not event or event.get("status", "active") in {"cancelled", "deleted", "moved"}
+                    or event.get("contact_id") != row.get("contact_id")
+                    or not event.get("billing", {}).get("billable")):
                 raise ValueError("a selected billable appointment no longer exists")
 
 
