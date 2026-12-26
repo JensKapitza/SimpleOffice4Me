@@ -26,8 +26,8 @@
 
     <div class="template-editor-toolbar card mb-3">
       <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-action="undo" title="Rückgängig" aria-label="Rückgängig"><i class="fa-solid fa-rotate-left"></i></button>
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-action="redo" title="Wiederholen" aria-label="Wiederholen"><i class="fa-solid fa-rotate-right"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-action="undo">{{ 'Undo' if g.language == 'en' else 'Rückgängig' }}</button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-action="redo">{{ 'Redo' if g.language == 'en' else 'Wiederholen' }}</button>
         <span class="toolbar-divider"></span>
         <button type="button" class="btn btn-sm btn-outline-secondary fw-bold" data-format="bold" title="Fett">B</button>
         <button type="button" class="btn btn-sm btn-outline-secondary fst-italic" data-format="italic" title="Kursiv">I</button>
@@ -44,8 +44,8 @@
           {% for size in (7,8,9,10,11,12,14,16,18,20,24,28,32,36,48) %}<option value="{{ size }}">{{ size }} pt</option>{% endfor %}
         </select>
         <span class="toolbar-divider"></span>
-        {% for align, icon in [('left','fa-align-left'),('center','fa-align-center'),('right','fa-align-right'),('justify','fa-align-justify')] %}
-        <button type="button" class="btn btn-sm btn-outline-secondary" data-align="{{ align }}" title="{{ align }}"><i class="fa-solid {{ icon }}"></i></button>
+        {% for align, de, en in [('left', 'Linksbündig', 'Align left'), ('center', 'Zentrieren', 'Center'), ('right', 'Rechtsbündig', 'Align right'), ('justify', 'Blocksatz', 'Justify')] %}
+        <button type="button" class="btn btn-sm btn-outline-secondary" data-align="{{ align }}">{{ en if g.language == 'en' else de }}</button>
         {% endfor %}
         <span class="toolbar-divider"></span>
         <label class="small mb-0 d-flex align-items-center gap-1">Raster
@@ -60,11 +60,11 @@
         <label class="small mb-0">Y <input class="form-control form-control-sm metric-input" type="number" min="0" max="297" step="0.5" data-metric="y_mm"></label>
         <label class="small mb-0">B <input class="form-control form-control-sm metric-input" type="number" min="1" max="210" step="0.5" data-metric="width_mm"></label>
         <label class="small mb-0">H <input class="form-control form-control-sm metric-input" type="number" min="1" max="297" step="0.5" data-metric="height_mm"></label>
-        <div class="ms-auto d-flex gap-2">
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="layer-down" title="Eine Ebene nach hinten" aria-label="Eine Ebene nach hinten"><i class="fa-solid fa-layer-group"></i><span class="visually-hidden">-</span></button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="layer-up" title="Eine Ebene nach vorne" aria-label="Eine Ebene nach vorne"><i class="fa-solid fa-layer-group"></i><span class="visually-hidden">+</span></button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="duplicate-element" title="Duplizieren"><i class="fa-regular fa-copy"></i></button>
-          <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete-element" title="Löschen"><i class="fa-regular fa-trash-can"></i></button>
+        <div class="ms-auto d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="layer-down">{{ 'Send backward' if g.language == 'en' else 'Ebene nach hinten' }}</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="layer-up">{{ 'Bring forward' if g.language == 'en' else 'Ebene nach vorne' }}</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" data-action="duplicate-element">{{ 'Duplicate' if g.language == 'en' else 'Duplizieren' }}</button>
+          <button type="button" class="btn btn-sm btn-outline-danger" data-action="delete-element">{{ 'Delete' if g.language == 'en' else 'Löschen' }}</button>
         </div>
       </div>
     </div>

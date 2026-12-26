@@ -26,5 +26,5 @@ sudo apt install {{ packer_setup.packages }}</code></pre>
 <p>{{ 'Restart SimpleOffice if needed so its process can find the executables in PATH.' if g.language == 'en' else 'SimpleOffice bei Bedarf neu starten, damit der Prozess die Werkzeuge im PATH findet.' }}</p>
 </details>
 {% endif %}
-<a class="alert-link" href="{{ url_for('documents.phasegrid_compare', document_id=document_id) }}">{{ 'Check availability again' if g.language == 'en' else 'Verfügbarkeit erneut prüfen' }}</a>
+<a class="alert-link" href="{{ url_for('documents.phase_archive_compare' if request.endpoint == 'documents.phase_archive_compare' else 'documents.phasegrid_compare', document_id=document_id) }}">{{ 'Check availability again' if g.language == 'en' else 'Verfügbarkeit erneut prüfen' }}</a>
 </aside>

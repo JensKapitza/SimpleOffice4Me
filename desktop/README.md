@@ -12,13 +12,16 @@ Electron zeigt **keine Kopie der Anwendung**. Es startet das echte SimpleOffice4
 Wähle in **Bildschirm → Teilen** einen ganzen Bildschirm. Wenn die Freigabe Ton
 angefordert hat, fragt Electron getrennt nach dem Systemton. **Nur Bild** ist
 die Voreinstellung. **Bild und gesamten Systemton teilen** überträgt den Ton
-aller Programme und Benachrichtigungen, nicht das Mikrofon. Fensterfreigaben
+aller Programme und Benachrichtigungen. Das Mikrofon wird nicht separat
+geöffnet; bereits im Systemton hörbare Mikrofonwiedergabe kann enthalten sein. Fensterfreigaben
 bleiben ohne Windows-Systemton. **Abbrechen** beendet auch die Bildfreigabe.
-Die lokale Vorschau ist stumm; Ton hört der Empfänger, ggf. nach einem Klick
-auf Wiedergabe im Videoplayer. Beim Senden zeigt die App an, ob ein aktiver
-Audiotrack angehängt ist. Das ist keine Bestätigung der Empfängerwiedergabe.
-Der native Dialog verwendet die Electron-Sprache (DE/EN), die Anzeige auf der
-Webseite deine SimpleOffice-Kontosprache.
+Die lokale Vorschau bleibt stumm. Nach Freigabe am Empfänger ausdrücklich
+prüfen, ob der gewählte Ton hörbar ist; ggf. Wiedergabe anklicken.
+Ein aktiver Audiotrack bestätigt keinen Empfang. Endet nur der Audiotrack,
+bleibt die Bildfreigabe ohne Systemton; endet die Quelle oder schlägt die
+Verbindung fehl, werden lokale Tracks gestoppt. Keine automatische neue
+Aufnahme. Der native Dialog verwendet die Electron-Sprache (DE/EN), die
+Anzeige auf der Webseite deine SimpleOffice-Kontosprache.
 
 ## Entwicklung
 
@@ -136,3 +139,24 @@ ist damit kein Laufzeiterfolg nachgewiesen.
 `node --test tests/desktop_start_smoke.test.cjs` prüft den Testtreiber mit
 Positiv-/Negativfällen und echten Node-Kindprozessen/Inspector-Verbindungen.
 Diese Tests sind ausdrücklich kein Windows-Electron-Paketnachweis.
+
+## Kamera und Mikrofon unter macOS
+
+Die App fragt macOS erst beim Start einer lokalen Aufnahme oder eines Scans
+nach dem jeweils benötigten Gerät. Bildschirmfreigabe bleibt separat. Das
+DMG-Smoke prüft die Zwecktexte und bei aktivem Hardened Runtime die beiden
+Geräte-Entitlements in der installierbaren App, öffnet aber keinen
+Systemdialog und nutzt keine reale Kamera. Wird die Hauptseite während der
+Anfrage neu geladen oder der Renderer beendet, muss die Aufnahme auf der
+neuen Seite erneut angefordert werden. Die macOS-Systemfreigabe selbst wird
+nicht widerrufen. Wurde der Zugriff abgelehnt,
+kannst du ihn unter Systemeinstellungen → Datenschutz & Sicherheit →
+Mikrofon bzw. Kamera für SimpleOffice4Me erlauben und die App neu starten.
+
+Nach einem erkannten Absturz des Browserfensters kannst du die lokale Startseite
+auf Wunsch einmal neu öffnen. Nicht gespeicherte Eingaben werden nicht
+wiederhergestellt; eine Absturzschleife wird nicht automatisch neu geladen.
+Andere Abstürze sind damit nicht automatisch erklärt. Für die Eingrenzung
+helfen macOS-Version, Intel/Apple Silicon, die Aktion unmittelbar vor dem
+Absturz und, sofern vorhanden, der SimpleOffice4Me-Absturzbericht aus
+„Konsole“ → „Absturzberichte“. Keine privaten Pfade oder Nutzdaten mitsenden.

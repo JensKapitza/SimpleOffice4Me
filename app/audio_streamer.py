@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .audio_output_discovery import WindowsFFmpegUnavailable, require_windows_ffplay
 from .component_runtime import resolve_command, uses_apk_media_tools
 from simpleoffice_service_lifecycle import ServiceState, error_detail
 from simpleoffice_sip_runtime import auto_sip_bind_host
@@ -30,6 +31,10 @@ _HOST_RE = re.compile(r"[A-Za-z0-9.-]{1,253}\Z")
 _SESSION_LOCK = threading.RLock()
 _PROCESS_WAIT_SECONDS = 2
 _MAX_STREAM_TARGETS = 16
+
+
+class WindowsReceiverOutputRequired(ValueError):
+    """Windows has no virtual receiver sink; no local output means no receive session."""
 
 
 def _port(value: Any) -> int:
@@ -101,6 +106,8 @@ def sender_command(*, source: str, backend: str, destinations: list[tuple[str, i
         raise RuntimeError("Das FFmpeg der APK verarbeitet nur lokale Dateien, nicht Desktop-RTP.")
     ffmpeg = resolve_command("ffmpeg", document_root)
     if not ffmpeg:
+        if platform.system() == "Windows":
+            raise WindowsFFmpegUnavailable("FFmpeg fehlt; Audio-Dienst ist nicht verfügbar")
         raise RuntimeError("ffmpeg ist nicht installiert")
     backend = str(backend or "pulse").strip().lower()
     source = str(source or "default").strip() or "default"
@@ -145,6 +152,8 @@ def decoder_command(sdp_path: str | Path, bind: str = "127.0.0.1",
         raise RuntimeError("Das FFmpeg der APK verarbeitet nur lokale Dateien, nicht Desktop-RTP.")
     ffmpeg = resolve_command("ffmpeg", document_root)
     if not ffmpeg:
+        if platform.system() == "Windows":
+            raise WindowsFFmpegUnavailable("FFmpeg fehlt; Audio-Dienst ist nicht verfügbar")
         raise RuntimeError("ffmpeg ist nicht installiert")
     return [
         ffmpeg, "-hide_banner", "-loglevel", "warning",
@@ -168,21 +177,26 @@ def receiver_playback_command(device: str = "", document_root: str | Path | None
     """Use the existing PCM fanout; Windows supports the system output only."""
     if platform.system() != "Windows":
         return paplay_command(device)
-    if device not in {"", "default"}:
+    if not device:
+        raise WindowsReceiverOutputRequired("Windows-Systemstandard ist nicht ausgewählt")
+    if device != "default":
         raise ValueError("Windows-Receiver unterstützt nur den Systemstandard-Ausgang")
-    ffplay = resolve_command("ffplay", document_root)
-    if not ffplay:
-        raise RuntimeError("FFplay fehlt; Windows-Wiedergabe ist nicht verfügbar")
+    ffplay = require_windows_ffplay(document_root)
     return [ffplay, "-nodisp", "-autoexit", "-loglevel", "error", "-f", "s16le",
             "-ar", "48000", "-ch_layout", "stereo", "-i", "pipe:0"]
 
 
 def _receiver_preflight(clean, document_root=None):
+    if platform.system() == "Windows":
+        if clean["virtual_microphone"]:
+            raise ValueError("Virtuelle Mikrofone sind unter Windows nicht unterstützt")
+        if not clean["speaker_devices"]:
+            raise WindowsReceiverOutputRequired("Windows-Systemstandard ist nicht ausgewählt")
+        if clean["speaker_devices"] != ["default"]:
+            raise ValueError("Windows-Receiver unterstützt nur den Systemstandard-Ausgang")
     decoder_command(Path("stream.sdp"), clean["bind"] or auto_sip_bind_host(), document_root)
     for device in clean["speaker_devices"]:
         receiver_playback_command(device, document_root)
-    if clean["virtual_microphone"] and platform.system() == "Windows":
-        raise ValueError("Virtuelle Mikrofone sind unter Windows nicht unterstützt")
     if clean["virtual_microphone"]:
         paplay_command()
         if not shutil.which("pactl"):
@@ -438,6 +452,8 @@ class LiveAudioManager:
         if service == "sender" and not value["destinations"]:
             raise ValueError("Mindestens ein Ziel ist erforderlich")
         if service == "receiver" and not value["speaker_devices"] and not value["virtual_microphone"]:
+            if platform.system() == "Windows":
+                raise WindowsReceiverOutputRequired("Windows-Systemstandard ist nicht ausgewählt")
             raise ValueError("Mindestens einen Ausgang oder virtuelles Mikrofon wählen")
         arguments = {key: item for key, item in value.items() if key not in {"enabled", "autostart", "retry_limit"}}
         try:
@@ -517,6 +533,8 @@ class LiveAudioManager:
                     "virtual_microphone": virtual_microphone, "virtual_sink": virtual_sink, "bind": bind})
         request = {key: clean[key] for key in ("port", "speaker_devices", "virtual_microphone", "virtual_sink", "bind")}
         if not clean["speaker_devices"] and not clean["virtual_microphone"]:
+            if platform.system() == "Windows":
+                raise WindowsReceiverOutputRequired("Windows-Systemstandard ist nicht ausgewählt")
             raise ValueError("Mindestens einen Ausgang oder virtuelles Mikrofon wählen")
         with _SESSION_LOCK:
             if not _restart and self.requested["receiver"] == request and self._receiver_alive():
@@ -625,8 +643,14 @@ class LiveAudioManager:
                 "last_audio_at": receiver.last_audio_at if receiver else None,
             })
             if result["receiver"]["running"]:
-                receiving = receiver.last_audio_at is not None and time.time() - receiver.last_audio_at < 10
-                result["receiver"]["health"] = {"ok": receiving, "message": "PCM empfangen und an Player übergeben" if receiving else "Empfang bereit; wartet auf Audiodaten"}
+                age = time.time() - receiver.last_audio_at if receiver.last_audio_at is not None else -1
+                receiving = 0 <= age < 10 and receiver.bytes_received > 0
+                # last_audio_at proves decoder output, not successful player writes or playback.
+                result["receiver"]["health"] = {
+                    "ok": receiving,
+                    "message": ("Audiodaten dekodiert; Wiedergabe nicht bestätigt" if receiving
+                                else "Empfang bereit; wartet auf Audiodaten"),
+                }
                 result["receiver"]["active_connection"] = receiving
                 if not receiving:
                     result["receiver"]["state"] = "waiting"

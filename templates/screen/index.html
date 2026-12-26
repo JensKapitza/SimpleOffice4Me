@@ -30,7 +30,7 @@
             <label for="screen-share-code" class="form-label fw-semibold">Verbindungscode für Empfänger</label>
             <div class="input-group input-group-lg">
               <input id="screen-share-code" class="form-control font-monospace text-center fs-3 fw-semibold" readonly aria-describedby="screen-code-help">
-              <button class="btn btn-outline-secondary" id="screen-copy-code" type="button" title="Verbindungscode kopieren"><i class="fas fa-copy" aria-hidden="true"></i><span class="visually-hidden">Code kopieren</span></button>
+              <button class="btn btn-outline-secondary" id="screen-copy-code" type="button">{{ 'Copy code' if g.language == 'en' else 'Code kopieren' }}</button>
             </div>
             <div id="screen-code-help" class="form-text">Den Code nur an die Person weitergeben, die den Bildschirm empfangen soll.</div>
           </div>
@@ -45,8 +45,8 @@
         <button class="btn btn-primary btn-lg" id="screen-share-start" type="button"><i class="fas fa-display me-1" aria-hidden="true"></i>Teilen starten</button>
         <button class="btn btn-outline-danger btn-lg" id="screen-share-stop" type="button" disabled>Beenden</button>
       </div>
-      <p id="screen-share-audio-status" class="small mt-2 mb-0" role="status" hidden
-         data-with-audio="{{ 'System audio is being shared' if g.language == 'en' else 'Systemton wird geteilt' }}"
+      <p id="screen-share-audio-status" class="small mt-2 mb-0" role="status" aria-live="polite"
+         data-with-audio="{{ 'Audio track available (reception not confirmed)' if g.language == 'en' else 'Tonspur für Freigabe erfasst (Empfang nicht bestätigt)' }}"
          data-video-only="{{ 'Video only' if g.language == 'en' else 'Nur Bild' }}"></p>
       <div id="screen-share-link-box" class="d-none mt-3"><label for="screen-share-link">Zuschauer-Link (Anmeldung erforderlich)</label><div class="input-group"><input id="screen-share-link" class="form-control" readonly><input id="screen-proxy-link" class="form-control mt-2" readonly aria-label="LAN-Proxy-Link" placeholder="LAN-Proxy deaktiviert"><button id="screen-copy-proxy-link" type="button" class="btn btn-outline-secondary mt-2">LAN-Link kopieren</button><button id="screen-copy-link" type="button" class="btn btn-outline-secondary">Link kopieren</button></div></div><video id="screen-local-preview" class="w-100 bg-dark rounded mt-3 d-none" autoplay muted playsinline></video>
     </div>

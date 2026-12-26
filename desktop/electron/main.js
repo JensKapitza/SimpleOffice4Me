@@ -1,7 +1,7 @@
 'use strict';
 
-const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session } = require('electron');
-const {chooseDisplayMedia} = require('./display_capture');
+const { app, BrowserWindow, desktopCapturer, dialog, ipcMain, shell, session, systemPreferences } = require('electron');
+const {createDisplayMediaHandler} = require('./display_capture');
 const { spawn } = require('node:child_process');
 const {stopWindowsBackend, createBackendQuitHandler} = require('./backend_shutdown');
 const {waitForBackend} = require('./backend_startup');
@@ -234,6 +234,9 @@ function isLocalUrl(value) {
   }
 }
 
+const {installMediaPermissionPolicy} = require('./media_permissions');
+const {createRendererRecovery} = require('./renderer_recovery');
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1320,
@@ -254,6 +257,23 @@ function createWindow() {
   });
 
   mainWindow.removeMenu();
+  const window = mainWindow;
+  const recover = createRendererRecovery({
+    available: () => !quitting && !window.isDestroyed() && isLocalUrl(window.webContents.getURL()),
+    prompt: async () => (await dialog.showMessageBox(window, {
+      type: 'error',
+      title: 'SimpleOffice4Me',
+      message: 'Das Fenster reagiert nach einem Absturz nicht mehr.',
+      detail: 'Du kannst die Startseite neu öffnen. Nicht gespeicherte Eingaben können verloren sein.',
+      buttons: ['Startseite neu öffnen', 'Nicht neu laden'],
+      defaultId: 1, cancelId: 1, noLink: true,
+    })).response === 0,
+    reload: () => window.loadURL(backendUrl),
+  });
+  window.webContents.on('render-process-gone', (_event, details) => {
+    console.error('SimpleOffice4Me renderer stopped:', details.reason, details.exitCode);
+    if (process.platform === 'darwin') void recover(details.reason);
+  });
   mainWindow.once('ready-to-show', () => mainWindow.show());
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (isLocalUrl(url)) return { action: 'allow' };
@@ -291,24 +311,18 @@ app.whenReady().then(async () => {
   const window = createWindow();
   await window.loadFile(path.join(__dirname, 'loading.html'));
 
-  session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
-    return isLocalUrl(requestingOrigin) && ['media', 'display-capture'].includes(permission);
+  installMediaPermissionPolicy(session.defaultSession, {
+    platform: process.platform, systemPreferences, isLocalUrl,
+    // Only the current app main window may request camera/microphone; other
+    // local windows opened from it stay denied. Read dynamically so a main
+    // window recreated on macOS 'activate' is the bound one.
+    isAppWindowContents: contents =>
+      Boolean(mainWindow && !mainWindow.isDestroyed() && contents === mainWindow.webContents),
   });
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(Boolean(webContents && isLocalUrl(webContents.getURL()) && ['media', 'display-capture'].includes(permission)));
-  });
-  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
-    let streams = null;
-    try {
-      streams = await chooseDisplayMedia(request, {
-        getWindow: () => mainWindow, isLocalUrl, desktopCapturer, dialog,
-        platform: process.platform, locale: app.getLocale()
-      });
-    } catch (error) {
-      console.error('Display capture selection failed:', error);
-    }
-    callback(streams);
-  }, {useSystemPicker: true});
+  session.defaultSession.setDisplayMediaRequestHandler(createDisplayMediaHandler({
+    getWindow: () => mainWindow, isLocalUrl, desktopCapturer, dialog,
+    platform: process.platform, locale: app.getLocale()
+  }, () => console.error('Display capture selection failed.')), {useSystemPicker: process.platform === 'darwin'});
 
   try {
     await startBackend();

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {EventEmitter} = require('node:events');
 const {test} = require('node:test');
-const {chooseDisplayMedia} = require('../desktop/electron/display_capture');
+const {chooseDisplayMedia, createDisplayMediaHandler} = require('../desktop/electron/display_capture');
 
 function fixture({source = 'screen:0:0', replies = [0, 0], platform = 'win32', locale = 'de-DE'} = {}) {
   const frame = {};
@@ -31,9 +31,25 @@ test('Windows system sound requires affirmative consent after choosing a screen'
   const {request, context, video, modals} = fixture({replies: [0, 1]});
   assert.deepEqual(await chooseDisplayMedia(request, context), {video, audio: 'loopback'});
   assert.equal(modals.length, 2);
+  assert.equal(modals[0].defaultId, modals[0].cancelId);
   assert.equal(modals[1].defaultId, 0);
   assert.equal(modals[1].cancelId, 2);
   assert.match(modals[1].detail, /Benachrichtigungen/);
+});
+
+test('default native source action cancels without opening system audio consent', async () => {
+  for (const locale of ['de-DE', 'en-US']) {
+    const f = fixture({locale});
+    f.context.desktopCapturer.getSources = async () => [f.video, {id: 'window:1:0', name: 'Window'}];
+    f.context.dialog.showMessageBox = async (_window, settings) => {
+      f.modals.push(settings);
+      return {response: settings.defaultId};
+    };
+    assert.equal(await chooseDisplayMedia(f.request, f.context), null);
+    assert.equal(f.modals.length, 1);
+    assert.equal(f.modals[0].defaultId, 2);
+    assert.equal(f.modals[0].cancelId, 2);
+  }
 });
 
 test('default or declined sound returns video only; cancel grants neither', async () => {
@@ -78,7 +94,49 @@ test('Electron English locale localizes native consent without changing its safe
   const {request, context, video, modals} = fixture({locale: 'en-US'});
   assert.deepEqual(await chooseDisplayMedia(request, context), {video});
   assert.equal(modals[0].buttons.at(-1), 'Cancel');
+  assert.equal(modals[0].defaultId, modals[0].buttons.length - 1);
   assert.deepEqual(modals[1].buttons, ['Video only', 'Share video and all system audio', 'Cancel']);
   assert.match(modals[1].detail, /notifications/);
   assert.equal(modals[1].defaultId, 0);
+});
+
+test('malformed picker responses or invalid source types never grant media', async () => {
+  for (const replies of [['0', 1], [0, '1']]) {
+    const f = fixture({replies});
+    assert.equal(await chooseDisplayMedia(f.request, f.context), null);
+    assert.equal(f.webContents.listenerCount('did-start-navigation'), 0);
+    assert.equal(f.webContents.listenerCount('render-process-gone'), 0);
+  }
+  const f = fixture();
+  f.context.desktopCapturer.getSources = async () => [{id:'audio:1', name:'Not a display'}];
+  assert.equal(await chooseDisplayMedia(f.request, f.context), null);
+  assert.equal(f.modals.length, 0);
+});
+
+test('current webContents URL and renderer lifetime are checked before grant', async () => {
+  const away = fixture();
+  away.webContents.getURL = () => 'https://other.invalid';
+  assert.equal(await chooseDisplayMedia(away.request, away.context), null);
+  assert.equal(away.modals.length, 0);
+  const destroyed = fixture({replies:[0, contents => { contents.isDestroyed = () => true; return 1; }]});
+  assert.equal(await chooseDisplayMedia(destroyed.request, destroyed.context), null);
+  assert.equal(destroyed.webContents.listenerCount('did-start-navigation'), 0);
+});
+
+test('native wrapper denies concurrent request and invokes each callback at most once', async () => {
+  const f=fixture();
+  let resolveFirst;
+  f.context.desktopCapturer.getSources=()=>new Promise(resolve=>{resolveFirst=resolve;});
+  let first=[],second=[],later=[];
+  const handler=createDisplayMediaHandler(f.context);
+  const pending=handler(f.request,value=>first.push(value));
+  await handler(f.request,value=>second.push(value));
+  assert.deepEqual(second,[null]);
+  assert.deepEqual(first,[]);
+  resolveFirst([f.video]);
+  await pending;
+  assert.deepEqual(first,[{video:f.video}]);
+  f.context.desktopCapturer.getSources=async()=>[f.video];
+  await handler({...f.request,userGesture:false},value=>{later.push(value);throw Error('destroyed callback');});
+  assert.deepEqual(later,[null]);
 });
