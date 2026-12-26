@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import unittest
 
+from bs4 import BeautifulSoup
 from jinja2 import ChoiceLoader, DictLoader, Environment, FileSystemLoader, select_autoescape
 
 
@@ -41,9 +42,9 @@ class StatementBatchPurposeTests(unittest.TestCase):
         )
 
     def test_long_purposes_keep_distinct_escaped_suffixes(self):
-        for language, label, warning, evidence in (
-            ("de", "Vollständigen Zweck anzeigen", "Zeile prüfen", "PDF-Text"),
-            ("en", "Show full purpose", "Check row", "PDF text"),
+        for language, label, warning, evidence, page_label, line_label in (
+            ("de", "Vollständigen Zweck anzeigen", "Zeile prüfen", "PDF-Text", "PDF-Seite", "Zeile"),
+            ("en", "Show full purpose", "Check row", "PDF text", "PDF page", "line"),
         ):
             with self.subTest(language=language):
                 html = self.render(language)
@@ -53,8 +54,15 @@ class StatementBatchPurposeTests(unittest.TestCase):
                 self.assertIn("TEST-0042</div>", html)
                 self.assertNotIn("<Referenz>", html)
                 self.assertEqual(html.count(warning), 2)
-                self.assertIn(f"{evidence} · 11", html)
-                self.assertIn(f"{evidence} · 12", html)
+                rows = BeautifulSoup(html, "html.parser").select("tbody tr")
+                expected_purposes = ("TEST-0041 <Referenz>", "TEST-0042", "Kurzer Zweck")
+                self.assertEqual(len(expected_purposes), len(rows))
+                for line, (row, purpose) in enumerate(zip(rows, expected_purposes, strict=True), start=11):
+                    cells = row.find_all("td", recursive=False)
+                    purpose_cell = cells[1].select_one("details div") if line < 13 else cells[1]
+                    self.assertTrue(purpose_cell.get_text(" ", strip=True).endswith(purpose))
+                    source = " ".join(cells[-1].get_text(" ", strip=True).split())
+                    self.assertEqual(f"{page_label} 1 · {evidence} · {line_label} {line}", source)
                 self.assertEqual(html.count('<summary><span translate="no">'), 2)
                 self.assertIn('<span translate="no">Kurzer Zweck</span>', html)
                 self.assertEqual(html.count('<span translate="no">Lokale Gegenpartei</span>'), 3)

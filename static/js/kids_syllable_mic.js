@@ -4,6 +4,7 @@
   const IDLE_MS = 30000;
   const RESUME_TIMEOUT_MS = 5000;
   const WINDOW_MS = 32;
+  const VOICE_HINT_MS = 1200;
 
   // A relative display scale, not a calibrated sound pressure measurement.
   function levelPercent(rms) {
@@ -12,9 +13,15 @@
   }
 
   function createSampler({openStream, makeContext, schedule, cancel, clock, active, onState, onHit, detector, measure, onLevel = () => {},
-    scheduleTimeout = (callback, delay) => setTimeout(callback, delay), cancelTimeout = (id) => clearTimeout(id)}) {
+    onVoiceHint = () => {}, scheduleTimeout = (callback, delay) => setTimeout(callback, delay),
+    cancelTimeout = (id) => clearTimeout(id)}) {
     let generation = 0, owned = null;
     const stopTracks = (stream) => stream?.getTracks().forEach(track => track.stop());
+    function clearVoiceHint(session) {
+      if (!session?.voiceHint) return;
+      session.voiceHint = false;
+      onVoiceHint(false);
+    }
     function stop(reason = 'paused') {
       generation += 1;
       const session = owned;
@@ -28,6 +35,7 @@
       try { session.analyser?.disconnect(); } catch { /* closed */ }
       try { Promise.resolve(session.context?.close()).catch(() => {}); } catch { /* closed */ }
       session.samples?.fill(0);
+      clearVoiceHint(session);
       onLevel(0);
       onState(reason);
       return true;
@@ -35,7 +43,7 @@
     async function start(mode) {
       if (owned || !active()) return;
       const version = ++generation;
-      const session = {frame: null, state: 'permission'};
+      const session = {frame: null, state: 'permission', voiceHint: false};
       const fresh = () => generation === version && owned === session && active();
       owned = session;
       onState('permission');
@@ -81,6 +89,12 @@
         source.connect(analyser);
         const filter = detector(mode, context.sampleRate);
         let lastHit = clock(), lastRead = null, level = 0;
+        let firstSound = null, lastSound = null, audibleMs = 0;
+        function resetVoiceHint() {
+          firstSound = lastSound = null;
+          audibleMs = 0;
+          clearVoiceHint(session);
+        }
         session.state = 'calibrating';
         onState(session.state);
 
@@ -95,10 +109,27 @@
               analyser.getFloatTimeDomainData(samples);
               const outcome = filter.process(samples, now);
               if (outcome.state === 'noisy') { stop('noisy'); return; }
-              if (outcome.state !== session.state) { session.state = outcome.state; onState(outcome.state); }
+              if (outcome.state !== session.state) {
+                resetVoiceHint();
+                session.state = outcome.state;
+                onState(outcome.state);
+              }
               if (measure && fresh()) {
-                const next = Math.max(levelPercent(measure(samples).rms), level - 4);
+                const heard = levelPercent(measure(samples).rms);
+                const next = Math.max(heard, level - 4);
                 if (next !== level) { level = next; onLevel(level); }
+                if (mode === 'voice' && outcome.state === 'listening' && fresh()) {
+                  if (outcome.hit || (lastSound !== null && now - lastSound > VOICE_HINT_MS)) resetVoiceHint();
+                  if (heard > 0 && !outcome.hit) {
+                    firstSound ??= now;
+                    if (lastSound !== null && now - lastSound <= 48) audibleMs += now - lastSound;
+                    lastSound = now;
+                    if (!session.voiceHint && audibleMs >= 320 && now - firstSound >= VOICE_HINT_MS) {
+                      session.voiceHint = true;
+                      onVoiceHint(true);
+                    }
+                  }
+                }
               }
               if (outcome.hit && fresh()) { lastHit = now; onHit(); }
             } catch {
@@ -122,7 +153,13 @@
     const find = (name) => panel.querySelector(`[data-syll-mic-${name}]`);
     const controls = [...panel.querySelectorAll('[data-syll-mic-mode]')];
     const status = find('status'), review = find('review'), countLabel = find('count'), targetLabel = find('target');
-    const levelBox = find('level-box'), meter = find('level');
+    const levelBox = find('level-box'), meter = find('level'), voiceHint = find('voice-hint');
+    const voiceHintText = text('Ton kommt an. Sprich das Wort langsam mit kurzen Pausen oder tippe auf die Hände.',
+      'Sound is coming through. Try saying the word slowly, with short pauses, or tap the hands.');
+    function showVoiceHint(shown) {
+      const message = shown ? voiceHintText : '';
+      if (voiceHint && voiceHint.textContent !== message) voiceHint.textContent = message;
+    }
     const add = find('add'), subtract = find('subtract'), use = find('use'), pause = find('pause');
     const reasons = {
       permission: text('Bitte erlaube nur das Mikrofon.', 'Please allow the microphone only.'),
@@ -154,6 +191,7 @@
     function message(reason) {
       status.textContent = reasons[reason] || '';
       levelBox.hidden = !['calibrating', 'listening'].includes(reason);
+      if (reason !== 'listening') showVoiceHint(false);
       render();
     }
     function change(by) {
@@ -172,6 +210,7 @@
       detector: scope.KidsSyllableSignal.createDetector,
       measure: scope.KidsSyllableSignal.frameFeatures,
       onLevel: (level) => { meter.value = level; },
+      onVoiceHint: showVoiceHint,
     });
 
     function setTask(replacement) {

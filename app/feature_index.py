@@ -66,6 +66,11 @@ SECTIONS = (
     )),
     ("Finanzen", "Finance", (
         Link("Finanzübersicht", "Finance overview", "contact_audit.euer.finance.index", ""),
+        Link("Bankkonten und Buchungen", "Bank accounts and bookings", "contact_audit.euer.finance.index", "",
+             (("_anchor", "finance-accounts-heading"),)),
+        Link("Konten und Quellen", "Accounts and sources", "contact_audit.euer.finance.source_profiles_view", ""),
+        Link("Kontoauszug fotografieren / Scan-Muster prüfen", "Photograph statement / review scan sample",
+             "contact_audit.euer.finance.statement_scan_sample", "contacts"),
         Link("Gespeicherte Auszugs-PDFs prüfen", "Review saved statement PDFs",
              "contact_audit.euer.finance.statement_scan_batch", "documents"),
         Link("EÜR-Belege", "Income and expense receipts", "eur.receipts", ""),
@@ -107,6 +112,8 @@ SECTIONS = (
         Link("Sicherheit", "Security", "documents.security_center", ""),
         Link("Einstellungen", "Settings", "documents.settings", ""),
         Link("Einrichtung", "Setup", "documents.first_run_setup", ""),
+        Link("Komponentenstatus (OCR, Piper, FFmpeg)", "Component status (OCR, Piper, FFmpeg)",
+             "optional_setup.index", "", (("_anchor", "component-manager"),)),
         Link("Logbuch", "Logbook", "documents.logbook", ""),
         Link("Benutzerverwaltung", "User administration", "admin.users", "admin"),
         Link("Server und LAN-Proxy", "Server and LAN proxy", "admin_server.server_settings", "admin"),
@@ -198,6 +205,11 @@ def index():
     def feature_allowed(feature: str) -> bool:
         return has_feature(user, feature)
 
+    stop_only = False
+    if usage == "solo_projects" and not feature_allowed("projects"):
+        from .documents_routes_personal_project_clock import has_running_personal_project_timer
+        stop_only = has_running_personal_project_timer(int(user["id"]))
+
     visible = []
     for de, en, links in SECTIONS:
         entries = []
@@ -214,6 +226,10 @@ def index():
             # The legacy Inbox overview is intentionally not newly linked
             # while its reader scope is being verified separately.
             withheld = link.gate == "withheld"
+            if stop_only and link.endpoint == "documents.personal_project_clock":
+                label = "Stop running project timer" if english else "Laufende Projektzeit stoppen"
+                entries.append((label, href, False))
+                continue
             allowed = not withheld and _allowed(link, user, employee, feature_allowed)
             entries.append((link.en if english else link.de, href if allowed else None, withheld))
         if entries:

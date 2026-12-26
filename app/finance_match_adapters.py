@@ -9,7 +9,7 @@ from typing import Any
 from .business_documents import invoice_state, invoices
 from .finance_matching import MatchCandidate, propose_matches
 from .finance_store import FinanceStore
-from .finance_eur_receipts import SOURCE_TYPE as EUR_RECEIPT_SOURCE, candidates as eur_receipt_candidates
+from .finance_eur_receipts import SOURCE_TYPE as EUR_RECEIPT_SOURCE, candidates as eur_receipt_candidates, confirmed_receipt_labels
 from .euer_store import EuerStore
 from .rental_billing import RentalBillingStore
 from .contact_store import ContactStore
@@ -108,6 +108,16 @@ def rental_candidates(root: Path, actor: str) -> list[MatchCandidate]:
             description=f"Mietkonto {row.get('kind', '')} {row.get('note', '')}".strip(),
         ))
     return result
+
+
+def confirmed_match_details(root: Path, actor: str, rows: list[dict[str, Any]],
+                            include_eur_receipts: bool) -> list[dict[str, Any]]:
+    labels = confirmed_receipt_labels(root, actor, rows) if include_eur_receipts else {}
+    return [
+        {**row, "receipt_label": labels.get(row["source_id"])}
+        if row["source_type"] == EUR_RECEIPT_SOURCE else row
+        for row in rows
+    ]
 
 
 def proposals_for_transaction(root: Path, store: FinanceStore, transaction_id: str, actor: str, *, limit: int = 12, include_eur_receipts: bool = True) -> list[dict[str, Any]]:

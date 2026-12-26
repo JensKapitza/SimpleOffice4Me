@@ -79,6 +79,7 @@
     <p class="small mb-0" data-intake-filter-status role="status" aria-live="polite" aria-atomic="true"></p>
   </div>
   {% endif %}
+  <p id="intake-confirmation-summary" class="small mb-0" role="status" tabindex="-1"></p>
   <div id="intake-draft-cards" class="row g-3">
     {% for draft in drafts %}
     {% include "inventory/_intake_card.html" %}

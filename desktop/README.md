@@ -7,6 +7,22 @@ Die Desktop-Ausgabe besteht bewusst aus zwei getrennten Build-Bereichen:
 
 Electron zeigt **keine Kopie der Anwendung**. Es startet das echte SimpleOffice4Me-Backend ausschließlich auf `127.0.0.1`, wartet auf dessen HTTP-Endpunkt und lädt danach genau diese lokale Anwendung in ein abgesichertes `BrowserWindow`.
 
+## Bildschirm-Freigabe unter Windows
+
+Wähle in **Bildschirm → Teilen** einen ganzen Bildschirm. Wenn die Freigabe Ton
+angefordert hat, fragt Electron getrennt nach dem Systemton. **Nur Bild** ist
+die Voreinstellung. **Bild und gesamten Systemton teilen** überträgt den Ton
+aller Programme und Benachrichtigungen. Das Mikrofon wird nicht separat
+geöffnet; bereits im Systemton hörbare Mikrofonwiedergabe kann enthalten sein. Fensterfreigaben
+bleiben ohne Windows-Systemton. **Abbrechen** beendet auch die Bildfreigabe.
+Die lokale Vorschau bleibt stumm. Nach Freigabe am Empfänger ausdrücklich
+prüfen, ob der gewählte Ton hörbar ist; ggf. Wiedergabe anklicken.
+Ein aktiver Audiotrack bestätigt keinen Empfang. Endet nur der Audiotrack,
+bleibt die Bildfreigabe ohne Systemton; endet die Quelle oder schlägt die
+Verbindung fehl, werden lokale Tracks gestoppt. Keine automatische neue
+Aufnahme. Der native Dialog verwendet die Electron-Sprache (DE/EN), die
+Anzeige auf der Webseite deine SimpleOffice-Kontosprache.
+
 ## Entwicklung
 
 ```bash

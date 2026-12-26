@@ -25,7 +25,17 @@
   let uploading = false;
   let saved = false;
   let lastSaved = '';
-  const editedElsewhere = () => document.querySelector('[data-intake-editor][data-so-dirty="1"]');
+  // A restored or early edit may predate the deferred dirty-event listeners.
+  // Never reload over a draft whose live controls differ from its server values.
+  const editedElsewhere = () => Boolean(document.querySelector('[data-intake-editor][data-so-dirty="1"]')) ||
+    Array.from(document.querySelectorAll('[data-intake-editor] input:not([type="hidden"]), [data-intake-editor] select')).some(field => {
+      if (field.tagName === 'SELECT') {
+        const initial = Array.from(field.options).find(option => option.defaultSelected) || field.options[0];
+        return field.value !== (initial?.value ?? '');
+      }
+      if (field.type === 'checkbox' || field.type === 'radio') return field.checked !== field.defaultChecked;
+      return field.value !== field.defaultValue;
+    });
   const batchKey = 'simpleoffice.intake.batch-location';
   if (batch) {
     const scope = batch.dataset.intakeBatchScope;
@@ -80,11 +90,12 @@
   };
   const retryNote = intakeText("Speicherung nicht bestätigt. Bitte denselben Scan erneut speichern.", "Save not confirmed. Retry saving the same scan.");
 
-  async function addSavedCard(id) {
+  async function addSavedCard(id, {replace, requireConfirmed = false, onUnconfirmed} = {}) {
     const list = document.querySelector('#intake-draft-cards');
     if (!list || typeof DOMParser !== 'function' || typeof AbortController !== 'function') return false;
     const existing = document.getElementById('draft-' + id);
-    if (existing) return existing.parentElement === list;
+    if (existing && !replace) return existing.parentElement === list;
+    if (replace && (existing !== replace || existing.parentElement !== list)) return false;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3500);
     try {
@@ -100,11 +111,21 @@
       const card = parsed.body.firstElementChild;
       if (parsed.body.children.length !== 1 || card?.tagName !== 'ARTICLE' ||
           card.id !== 'draft-' + id || !card.hasAttribute('data-intake-draft-state')) return false;
+      if (requireConfirmed && card.dataset.intakeDraftState !== 'confirmed') {
+        onUnconfirmed?.(card);
+        return false;
+      }
       const element = document.importNode(card, true);
       bindIntakeCardControls(element);
-      list.append(element);
+      if (replace) {
+        if (replace.parentElement !== list) return false;
+        replace.querySelector('[data-intake-editor]')?.dispatchEvent(
+          new Event('simpleoffice:form-saved', {bubbles: true}),
+        );
+        replace.replaceWith(element);
+      } else list.append(element);
       list.dispatchEvent(new Event('intake:cards-changed'));
-      return true;
+      return element;
     } catch (_) {
       // The upload is already committed, so a failed card read must not retry it.
       return false;
@@ -112,6 +133,109 @@
       clearTimeout(timer);
     }
   }
+
+  const draftList = document.querySelector('#intake-draft-cards');
+  const pendingConfirmations = new WeakMap();
+  const confirmationSummary = document.querySelector('#intake-confirmation-summary');
+  const focusConfirmed = card => {
+    if (card.hidden && confirmationSummary) {
+      confirmationSummary.textContent = intakeText(
+        "Exemplar gespeichert. Der aktuelle Filter blendet die Karte aus.",
+        "Item saved. The current filter hides its card.",
+      );
+      confirmationSummary.focus();
+    } else card.querySelector('h3')?.focus();
+  };
+  draftList?.addEventListener('submit', async event => {
+    const editor = event.target;
+    const button = event.submitter;
+    if (event.defaultPrevented || !editor.matches?.('[data-intake-editor]') ||
+        !button?.hasAttribute('data-intake-confirm') || !window.fetch) return;
+    if (pendingConfirmations.has(editor)) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const card = editor.closest('article');
+    const id = card?.id.slice(6);
+    if (!/^[0-9a-f]{32}$/.test(id ?? '') || card.parentElement !== draftList) return;
+    const url = new URL(button.formAction, window.location.href);
+    if (url.origin !== window.location.origin) return;
+    const live = card.querySelector('[data-intake-confirm-status]');
+    if (!live || typeof AbortController !== 'function') return;
+    event.preventDefault();
+    event.stopPropagation(); // Keep unsaved edits tracked until a persisted card replaces B.
+    if (confirmationSummary) confirmationSummary.textContent = '';
+    // Read the data before disabling controls; the server still checks CSRF and revision.
+    const data = new FormData(editor);
+    const controls = Array.from(editor.elements).filter(control => !control.disabled);
+    controls.forEach(control => { control.disabled = true; });
+    const restore = () => controls.forEach(control => { control.disabled = false; });
+    const hasUnclearOutcome = editor.dataset.intakeConfirmUnclear === '1';
+    const originalLabel = button.dataset.intakeConfirmLabel || button.textContent;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    pendingConfirmations.set(editor, controller);
+    editor.dataset.soAsyncSave = '1';
+    live.textContent = intakeText("Bestätigung wird geprüft …", "Checking confirmation …");
+    try {
+      let confirmed = false;
+      if (!hasUnclearOutcome) {
+        try {
+          const response = await window.fetch(url.toString(), {
+            method: 'POST', credentials: 'same-origin', redirect: 'error',
+            headers: {Accept: 'application/json'}, body: data, signal: controller.signal,
+          });
+          const reply = await response.json();
+          confirmed = response.ok && reply.ok && reply.draft?.id === id && Boolean(reply.draft.confirmed);
+          if (!confirmed && reply?.error && [400, 409, 422].includes(response.status)) {
+            if (response.status === 409 && reply.draft?.id === id) {
+              const replacement = await addSavedCard(id, {replace: card});
+              if (replacement) {
+                replacement.querySelector('[data-intake-confirm-status]').textContent = reply.error;
+                replacement.querySelector('h3')?.focus();
+                return;
+              }
+            }
+            live.textContent = reply.error;
+            return;
+          }
+        } catch (_) { /* A lost response does not imply the server failed to save. */ }
+      }
+      let unchangedRevision = false;
+      const updated = await addSavedCard(id, {
+        replace: card, requireConfirmed: true,
+        onUnconfirmed: current => {
+          const revision = current.querySelector('[data-intake-editor] [name="revision"]')?.value;
+          unchangedRevision = typeof revision === 'string' && revision === data.get('revision');
+        },
+      });
+      if (updated) {
+        focusConfirmed(updated);
+        return;
+      }
+      if (hasUnclearOutcome && unchangedRevision) {
+        delete editor.dataset.intakeConfirmUnclear;
+        button.textContent = originalLabel;
+        live.textContent = intakeText(
+          "Noch nicht bestätigt. Du kannst dieselbe Karte erneut bestätigen.",
+          "Not confirmed yet. You can confirm this same card again.",
+        );
+        return;
+      }
+      editor.dataset.intakeConfirmUnclear = '1';
+      button.dataset.intakeConfirmLabel = originalLabel;
+      button.textContent = intakeText("Gespeicherten Stand prüfen", "Check saved state");
+      live.textContent = confirmed
+        ? intakeText("Bestätigt, aber die Karte konnte nicht geladen werden.", "Confirmed, but the card could not be loaded.")
+        : intakeText("Bestätigung unklar. Gespeicherten Stand prüfen; andere Eingaben bleiben erhalten.", "Confirmation unclear. Check saved state; other edits are preserved.");
+    } finally {
+      clearTimeout(timer);
+      restore();
+      pendingConfirmations.delete(editor);
+      delete editor.dataset.soAsyncSave;
+    }
+  });
 
   openSaved.addEventListener('click', () => {
     if (!lastSaved || uploading || nativeCapture && !saved) return;
@@ -191,6 +315,7 @@
     const data = nativeCapture || new FormData(form);
     nativeDestinationEditable = false;
     lockCapture(true);
+    form.dataset.soAsyncSave = "1";
     try {
       const {response, parsed} = await sendCapture(data, Boolean(nativeCapture));
       if (!response.ok || !parsed.ok || !/^[0-9a-f]{32}$/.test(parsed.draft?.id)) {
@@ -245,6 +370,7 @@
       status.textContent = nativeCapture ? retryNote
         : 'Speicherung nicht bestätigt. Eingabe bleibt erhalten; bitte erneut speichern.';
     } finally {
+      delete form.dataset.soAsyncSave;
       uploading = false;
       if (!saved) {
         submit.textContent = nativeCapture ? intakeText("Scan erneut speichern", "Retry saving scan") : initialSubmitLabel;
