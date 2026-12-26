@@ -3,10 +3,10 @@
 # The caller separately verifies the production certificate, package and version.
 set -euo pipefail
 
-[[ "$#" == 5 && ( "$1" == stage || "$1" == verify ) ]] || exit 64
+[[ "$#" == 5 && ( "$1" == stage || "$1" == verify-staged || "$1" == verify ) ]] || exit 64
 mode=$1
 [[ ! -L "$2" && ! -L "$3" && ! -L "$5" ]] || exit 64
-if [[ "$mode" == stage ]]; then
+if [[ "$mode" != verify ]]; then
     [[ "${GITHUB_ACTIONS:-}" == true && "${SIMPLEOFFICE_ANDROID_ABI:-}" == arm64-v8a \
        && "${SIMPLEOFFICE_ANDROID_DEVICE_SMS:-}" == 0 && -d "${RUNNER_TEMP:-}" ]] || exit 64
 fi
@@ -27,13 +27,22 @@ sources=(
 )
 native_sbom=SimpleOffice4Me-Android-native-media.cdx.json
 companions=("${sources[@]}" "$native_sbom")
+audit_receipt=Android-Python-Audit.json
 [[ "$apk" == "$directory/${apk##*/}" ]] || exit 64
 verify_asset_set() {
-    local include_sources=$1 item name found
+    local phase=$1 item name found
     local expected=("${apk##*/}" "${apk##*/}.sha256")
-    if [[ "$include_sources" == yes ]]; then expected+=("${companions[@]}"); fi
+    case "$phase" in
+        initial) ;;
+        staged) expected+=("${companions[@]}") ;;
+        collector) expected+=("${companions[@]}" "$audit_receipt") ;;
+        *) return 1 ;;
+    esac
     for name in "${expected[@]}"; do
-        [[ -f "$directory/$name" && -s "$directory/$name" && ! -L "$directory/$name" ]] || return 1
+        if [[ ! -f "$directory/$name" || ! -s "$directory/$name" || -L "$directory/$name" ]]; then
+            printf 'Signed Android evidence: missing or invalid required asset: %s\n' "$name" >&2
+            return 1
+        fi
     done
     shopt -s dotglob nullglob
     for item in "$directory/"*; do
@@ -41,10 +50,17 @@ verify_asset_set() {
         for name in "${expected[@]}"; do
             if [[ "${item##*/}" == "$name" ]]; then found=yes; break; fi
         done
-        [[ "$found" == yes ]] || return 1
+        if [[ "$found" != yes ]]; then
+            echo "Signed Android evidence: unexpected asset in exact $phase set." >&2
+            return 1
+        fi
     done
 }
-if [[ "$mode" == stage ]]; then verify_asset_set no; else verify_asset_set yes; fi
+case "$mode" in
+    stage) verify_asset_set initial ;;
+    verify-staged) verify_asset_set staged ;;
+    verify) verify_asset_set collector ;;
+esac
 original_digest=$(sha256sum -- "$apk")
 receipt="$directory/${apk##*/}.sha256"
 [[ $(wc -c < "$receipt") -le 512 ]]
@@ -81,7 +97,9 @@ if [[ "$mode" == stage ]]; then
         mv -- "$intermediate/$file" "$directory/$file"
     done
 fi
-verify_asset_set yes
+# The stage and disposable rehearsal run before the Python audit. Collectors
+# require the receipt asset, whose contents are independently checked downstream.
+if [[ "$mode" == verify ]]; then verify_asset_set collector; else verify_asset_set staged; fi
 verify_sources "$directory"
 python -m tools.android_native_media_sbom verify "$apk" "$directory" --trusted-checkout "$checkout" --commit "$GITHUB_SHA"
 [[ "$(sha256sum -- "$apk")" == "$original_digest" ]]

@@ -37,15 +37,21 @@ class SignedMediaWorkflowsTests(unittest.TestCase):
             self.assertNotIn("stage_android_piper_test_voice", step)
         self.assertIn("cmp --silent", SIGNED[positions[-3]:positions[-2]])
         self.assertIn("android_signed_media_evidence.sh stage", receipt)
+        self.assertLess(SIGNED.index("android_signed_media_evidence.sh stage"),
+                        SIGNED.index("tools.android_apk_python_audit receipt"))
+        self.assertLess(SIGNED.index("tools.android_apk_python_audit receipt"), positions[-1])
 
     def test_both_collectors_verify_only_after_regular_signer_check(self):
         for workflow in (PREVIEW, STABLE):
             with self.subTest(workflow="preview" if workflow is PREVIEW else "stable"):
                 self.assertLess(workflow.index("tools.verify_project_release_apk"),
-                                workflow.index("android_signed_media_evidence.sh verify"))
-                self.assertLess(workflow.index("android_signed_media_evidence.sh verify"),
+                                workflow.index("android_signed_media_evidence.sh verify "))
+                self.assertLess(workflow.index("android_signed_media_evidence.sh verify "),
                                 workflow.index("tools/generate_sbom.py"))
                 self.assertIn("dump permissions", workflow)
+                self.assertNotIn("android_signed_media_evidence.sh verify-staged", workflow)
+                self.assertLess(workflow.index("android_signed_media_evidence.sh verify "),
+                                workflow.index("android_apk_python_audit verify"))
         collect, publish = PREVIEW.split("\n  publish:\n", 1)
         for artifact in SOURCE_FILES:
             self.assertIn(artifact, collect)
@@ -61,7 +67,7 @@ class SignedMediaWorkflowsTests(unittest.TestCase):
         rehearsal = Path("tools/run_android_release_media_rehearsal.sh").read_text()
         self.assertLess(rehearsal.index('rm -- "$key"'), rehearsal.index("android_signed_media_evidence.sh stage"))
         self.assertLess(rehearsal.index("run_android_piper_acceptance.sh"), rehearsal.index("android_signed_media_evidence.sh stage"))
-        self.assertLess(rehearsal.index("android_signed_media_evidence.sh stage"), rehearsal.index("android_signed_media_evidence.sh verify"))
+        self.assertLess(rehearsal.index("android_signed_media_evidence.sh stage"), rehearsal.index("android_signed_media_evidence.sh verify-staged"))
         self.assertIn('cmp --silent "$apk" "$evidence_apk"', rehearsal)
         self.assertIn('SIMPLEOFFICE_ANDROID_FFMPEG_SOURCE="$ffmpeg_source"', rehearsal)
         self.assertIn("trap 'rm -rf -- \"$stage\"' EXIT", rehearsal)
@@ -75,7 +81,7 @@ class SignedMediaWorkflowsTests(unittest.TestCase):
 
     def test_rehearsal_evidence_copy_fails_closed_on_receipt_error_or_byte_change(self):
         rehearsal = Path("tools/run_android_release_media_rehearsal.sh").read_text()
-        block = rehearsal.split("# Exercise the exact production evidence contract", 1)[1]
+        block = rehearsal.split("# Exercise the exact pre-audit native evidence contract", 1)[1]
         block = block[block.index('evidence_dir='):block.index("printf 'Android native-media source")]
         prologue = """set -euo pipefail
 stage="$FIXTURE/stage"
@@ -90,8 +96,8 @@ bash() {
     [[ -s "$3" && -d "$4" && -s "$6" ]]
     printf '%s\\n' "$2" >> "$FIXTURE/trace"
     [[ "$CASE" != "stage failure" || "$2" != stage ]]
-    [[ "$CASE" != "verify failure" || "$2" != verify ]]
-    if [[ "$CASE" == "changed copy" && "$2" == verify ]]; then
+    [[ "$CASE" != "verify failure" || "$2" != verify-staged ]]
+    if [[ "$CASE" == "changed copy" && "$2" == verify-staged ]]; then
         printf altered > "$3"
     fi
 }
@@ -110,7 +116,7 @@ bash() {
                 self.assertEqual(case == "success", result.returncode == 0, result.stderr)
                 self.assertEqual(data, apk.read_bytes())
                 trace = (root / "trace").read_text().splitlines()
-                self.assertEqual(["stage"] if case == "stage failure" else ["stage", "verify"], trace)
+                self.assertEqual(["stage"] if case == "stage failure" else ["stage", "verify-staged"], trace)
                 if case == "success":
                     copy = next((stage / "release-evidence").glob("*.apk"))
                     self.assertEqual(data, copy.read_bytes())
