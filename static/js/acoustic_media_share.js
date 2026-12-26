@@ -708,18 +708,22 @@
   });
 
 
-  async function playProbe() {
-    const ctx = new contextType();
+  async function playProbe(op) {
+    const ctx = op.ctx = new contextType();
+    op.deadline = setTimeout(() => finish(op, msg('Prüfsignal konnte nicht gesendet werden.',
+      'Could not send the probe signal.')), 10000);
     await ctx.resume();
+    if (active !== op) return;
     const profile = fast.profile(ctx.sampleRate, 'qpsk');
     const samples = fast.probeSamples(profile, 2);
     const buffer = ctx.createBuffer(1, samples.length, profile.rate);
     buffer.getChannelData(0).set(samples);
     const source = ctx.createBufferSource();
     source.buffer = buffer;
+    op.sources.add(source);
     source.connect(ctx.destination);
+    source.onended = () => finish(op, msg('Prüfsignal gesendet.', 'Probe signal sent.'));
     source.start();
-    source.onended = () => ctx.close().catch(() => {});
   }
 
   function findProbeLag(recording, template) {
@@ -737,12 +741,11 @@
   }
 
   if (probeSend) probeSend.addEventListener('click', async () => {
-    if (!fast || probeSend.disabled) return;
-    probeSend.disabled = true;
+    if (!fast || probeSend.disabled || active || preparing || !isFast() || !supported()) return;
+    const op = begin();
     status.textContent = msg('Prüfsignal wird gesendet …', 'Sending the probe signal …');
-    try { await playProbe(); status.textContent = msg('Prüfsignal gesendet.', 'Probe signal sent.'); }
-    catch { status.textContent = msg('Prüfsignal konnte nicht gesendet werden.', 'Could not send the probe signal.'); }
-    finally { update(); }
+    try { await playProbe(op); }
+    catch { finish(op, msg('Prüfsignal konnte nicht gesendet werden.', 'Could not send the probe signal.')); }
   });
 
   if (probeListen) probeListen.addEventListener('click', async () => {
