@@ -383,6 +383,18 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
               raise SystemExit("Required repeat case ZIP browser acceptance did not pass")
           PYTHON
+      - name: Verify case archive errors return to the same case in Chromium
+        env:
+          SIMPLEOFFICE_DOCUMENT_CASES_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+
+          name = "tests.test_document_cases.DocumentCasesHttpTests.test_archive_error_keyboard_returns_to_same_case_without_retry"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required archive error return browser acceptance did not pass")
+          PYTHON
       - name: Verify literal document search excerpts in Chromium
         env:
           SIMPLEOFFICE_DOCUMENT_EXCERPT_BROWSER: '1'
