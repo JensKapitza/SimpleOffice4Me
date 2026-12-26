@@ -119,7 +119,8 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                 self.assertNotIn("older-", booked_imports.get_text(" ", strip=True))
                 self.assertIsNotNone(booked_dom.find(id="bank-booking-" + selected_booking["transaction_id"]))
                 self.assertIsNone(booked_dom.find(id="bank-booking-" + older_booking["transaction_id"]))
-                for account, batch in ((own, wrong), (own, hidden), (foreign, hidden), (own, "missing")):
+                for account, batch in ((own, wrong), (own, hidden), (foreign, hidden), (own, "missing"),
+                                       (empty, target), (unknown, target)):
                     denied = self.client.get(url, query_string={"account_id": account, "statement_focus": batch})
                     self.assertEqual(404, denied.status_code)
                     self.assertNotIn("foreign-private.csv", denied.get_data(as_text=True))
@@ -219,7 +220,8 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                                         else "Show new bookings from this import"), exact=True)
                                     expect(bookings).to_be_visible()
                                     bookings.focus()
-                                    page.keyboard.press("Enter")
+                                    with page.expect_navigation(wait_until="domcontentloaded"):
+                                        page.keyboard.press("Enter")
                                     query = parse_qs(urlsplit(page.url).query)
                                     self.assertEqual([target["batch_id"]], query["statement_focus"])
                                     self.assertEqual([target["batch_id"]], query["booking_import"])
