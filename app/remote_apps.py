@@ -88,6 +88,9 @@ def _render_catalog(root: str, *, peer_clock=None, peer_error=None, peer_selecte
 @bp.get("")
 @login_required
 def index():
+    # Keep the HTML and typed capability source selection identical.
+    if not is_local_agent_selection(request.args.getlist("agent")):
+        abort(404)
     return _render_catalog(current_app.config["DOCUMENT_ROOT"])
 
 

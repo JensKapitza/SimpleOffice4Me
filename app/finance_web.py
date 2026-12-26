@@ -5,6 +5,7 @@ import hashlib
 import ipaddress
 import json
 import os
+import sqlite3
 import time
 from pathlib import Path
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
@@ -33,7 +34,7 @@ from .settings_store import (
 )
 from .finance_booking_view import _bank_booking_view, booking_origins, booking_period_choices, booking_return_params
 from .finance_statements import FinanceStatementImporter
-from .finance_store import FinanceStore
+from .finance_store import FinanceStore, LegacyStatementAmbiguous
 from .finance_fints import (
     FinTSAuthenticationRequired, FinTSFeatureUnavailable, FinTSUnavailable,
     discover_accounts_with_capabilities,
@@ -529,11 +530,22 @@ def statement_commit():
             account_id=request.form.get("account_id", "").strip(),
             statement_index=int(request.form.get("statement_index", "0")),
         )
+    except LegacyStatementAmbiguous:
+        flash("The earlier import cannot be reliably assigned to one statement. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Der Altimport kann keinem Auszugsabschnitt eindeutig zugeordnet werden. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+        return redirect(url_for(".index"))
+    except (OSError, sqlite3.Error):
+        flash("The statement import could not be completed. Check the current bookings before retrying."
+              if g.language == "en" else "Der Auszugsimport konnte nicht abgeschlossen werden. Bitte vor einem erneuten Versuch die aktuellen Buchungen prüfen.")
+        return redirect(url_for(".index"))
     except (ValueError, TypeError) as exc:
         flash(translate(g.language, "finweb.statement.import.failed").format(exc=exc))
         return redirect(url_for(".index"))
     account = result.get("account") or {}
-    if result["status"] == "already_imported":
+    if result["status"] == "legacy_recorded":
+        flash("An earlier import record exists for this statement. Its completeness has not been verified. Check the existing bookings; nothing new was imported."
+              if g.language == "en" else "Ein Altimport ist vorhanden. Seine Vollständigkeit ist nicht nachgewiesen. Bitte vorhandene Buchungen prüfen; es wurde nichts neu importiert.")
+    elif result["status"] == "already_imported":
         flash(translate(g.language, "finweb.statement.already.imported"))
     else:
         flash(

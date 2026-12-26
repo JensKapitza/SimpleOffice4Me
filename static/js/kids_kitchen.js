@@ -37,7 +37,14 @@
   const temperature = root.querySelector('[data-temperature]');
   const hotPlate = root.querySelector('[data-hot-plate]');
 
+  const speechControls = root.querySelector('[data-kitchen-speech-controls]');
   let game = null;
+
+  function moveSpeechControls(name) {
+    const slot = root.querySelector(`[data-kitchen-speech-slot="${name}"]`);
+    // Move the existing live region and buttons, not a second player/status.
+    if (slot && speechControls && speechControls.parentElement !== slot) slot.appendChild(speechControls);
+  }
 
   function speak(value) {
     if (window.KidsShared) {
@@ -102,17 +109,23 @@
     }
     const summary = root.querySelector('[data-result-temperature]');
     if (summary) summary.textContent = temperature ? temperature.textContent : '';
+    moveSpeechControls("result");
     if (resultTitle) resultTitle.focus();
     speak([praise, title].filter(Boolean).join(' '));
   }
 
   function start(levelId) {
     game = logic.createGame(levelId);
+    root.dataset.activeLevel = game.levelId;
+    root.querySelectorAll('[data-step]').forEach((button) => {
+      button.hidden = !game.steps.includes(button.dataset.step);
+    });
     if (praiseElement) praiseElement.textContent = '';
     if (temperature) temperature.textContent = '';
     if (setup) setup.hidden = true;
     if (result) result.hidden = true;
     if (play) play.hidden = false;
+    moveSpeechControls("play");
     updateStove();
     if (titleElement) {
       const level = (config.levels || {})[game.levelId] || {};
@@ -122,7 +135,15 @@
       );
     }
     showStep();
-    if (titleElement) titleElement.focus();
+    if (game.levelId === '2-3') {
+      const help = root.querySelector('[data-step="fetch-adult"]');
+      if (help) {
+        help.focus({preventScroll: true});
+        // Age selection can scroll the page; bring the actual child action
+        // into view rather than focusing the title above it.
+        help.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+      }
+    } else if (titleElement) titleElement.focus();
   }
 
   function onTap(event) {
@@ -159,13 +180,22 @@
       if (game && !game.done) showStep();
     });
   }
+  function returnToSetup() {
+    const previousLevel = game?.levelId;
+    window.KidsShared?.stopAudio?.();
+    if (play) play.hidden = true;
+    if (result) result.hidden = true;
+    if (setup) setup.hidden = false;
+    moveSpeechControls("setup");
+    game = null;
+    delete root.dataset.activeLevel;
+    const levels = [...root.querySelectorAll('[data-level]')];
+    const previous = levels.find(button => button.dataset.level === previousLevel);
+    (previous || levels[0])?.focus();
+  }
+
   if (backButton) {
-    backButton.addEventListener('click', () => {
-      if (play) play.hidden = true;
-      if (result) result.hidden = true;
-      if (setup) setup.hidden = false;
-      game = null;
-    });
+    backButton.addEventListener('click', returnToSetup);
   }
   if (playAgainButton) {
     playAgainButton.addEventListener('click', () => {
@@ -173,11 +203,6 @@
     });
   }
   if (resultBackButton) {
-    resultBackButton.addEventListener('click', () => {
-      if (result) result.hidden = true;
-      if (play) play.hidden = true;
-      if (setup) setup.hidden = false;
-      game = null;
-    });
+    resultBackButton.addEventListener('click', returnToSetup);
   }
 })();

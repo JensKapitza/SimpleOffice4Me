@@ -62,6 +62,129 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         return self.client.post(self.url, data={"sample": (io.BytesIO(data), "Muster.pdf"), "page": page},
                                 headers={"X-CSRF-Token": "m" * 40} if csrf else {})
 
+    def test_live_camera_header_only_for_authorized_rendered_upload_preview(self):
+        from app.document_store import DocumentStore
+        from app.finance_scan_sample import ScanSample
+        from tests.finance_scan_fixtures import sample_pdf
+        from PIL import Image
+
+        def check(response, status, camera):
+            self.assertEqual(status, response.status_code)
+            policy = response.headers["Permissions-Policy"]
+            self.assertTrue(policy.startswith(f"camera={camera},"), policy)
+            self.assertIn("microphone=()", policy)
+            self.assertIn("display-capture=()", policy)
+
+        check(app.test_client().get(self.url), 302, "()")
+        check(self.client.get(self.url), 200, "(self)")
+        check(self.submit(b"invalid"), 400, "()")
+        with io.BytesIO() as data:
+            Image.new("RGB", (20, 20), "white").save(data, format="JPEG")
+            photo = data.getvalue()
+        with patch("app.finance_scan_sample.render_scan_photo", return_value=ScanSample(1, "", 20, 20, (), ())):
+            check(self.client.post(self.url, data={"photo": (io.BytesIO(photo), "synthetic.jpg")},
+                                   headers={"X-CSRF-Token": "m" * 40}), 200, "(self)")
+        saved = DocumentStore(self.root).import_upload(io.BytesIO(sample_pdf()), "synthetic.pdf", "scan-user")
+        archive_url = f"{self.url}/from-document/{saved['document_id']}"
+        check(self.client.get(archive_url), 200, "()")
+        check(self.client.get("/documents/business/bookkeeping/finances"), 200, "()")
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        check(self.client.get(self.url), 403, "()")
+
+    def test_camera_policy_remains_denied_when_session_changes_during_render(self):
+        from app.finance_scan_upload_web import render_template
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+
+        def render_then_revoke(*args, **kwargs):
+            result = render_template(*args, **kwargs)
+            db.get_db().execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+            db.get_db().commit()
+            return result
+
+        with patch("app.finance_scan_upload_web.render_template", side_effect=render_then_revoke):
+            response = self.client.get(self.url)
+        self.assertEqual(403, response.status_code)
+        self.assertIn("camera=()", response.headers["Permissions-Policy"])
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(b"scan-camera-photo", response.data)
+
+    def test_error_response_offers_fresh_live_camera_page_without_enabling_camera(self):
+        from bs4 import BeautifulSoup
+
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.submit(b"not a PDF")
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                self.assertIsNotNone(html.select_one("#scan-camera-photo"))
+                self.assertIsNotNone(html.select_one("#scan-camera-file"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
+                self.assertEqual("scan-camera-retry-hint", retry["aria-describedby"])
+                self.assertEqual("Opens the preview. Start the camera there when ready." if language == "en" else "Öffnet die Vorschau. Die Kamera startest du erst dort.", html.select_one("#scan-camera-retry-hint").get_text(" ", strip=True))
+                self.assertEqual("Return to live camera" if language == "en" else "Zur Live-Kamera zurück", retry.get_text(" ", strip=True))
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                fresh_html = BeautifulSoup(fresh.data, "html.parser")
+                self.assertIsNotNone(fresh_html.select_one("#scan-camera-live"))
+                self.assertEqual("-1", fresh_html.select_one("#scan-camera-title")["tabindex"])
+
+    def test_repeated_error_retry_always_changes_the_navigation_url(self):
+        from bs4 import BeautifulSoup
+
+        for current, expected in (("1", "2"), ("2", "1")):
+            with self.subTest(current=current):
+                current_url = self.url + "?camera_retry=" + current
+                response = self.client.post(current_url, data={"sample": (io.BytesIO(b"not a PDF"), "Muster.pdf"), "page": "1"},
+                                            headers={"X-CSRF-Token": "m" * 40})
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                link = BeautifulSoup(response.data, "html.parser").select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=" + expected + "#scan-camera-title", link["href"])
+                self.assertNotEqual(current_url, link["href"].split("#", 1)[0])
+                fresh = self.client.get(link["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+
+    def test_error_return_remains_read_only_and_respects_revocation(self):
+        from app.finance_scan_sample import ScanPreviewError
+        from bs4 import BeautifulSoup
+
+        for code, status in (("photo_large", 413), ("unreadable", 422), ("busy", 503)):
+            with self.subTest(code=code):
+                with patch("app.finance_scan_upload_web.render_uploaded_scan_sample",
+                           side_effect=ScanPreviewError(code, status)) as reader:
+                    response = self.submit(b"%PDF-1.6")
+                    reader.assert_called_once()
+                self.assertEqual(status, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                self.assertNotIn("public", fresh.headers["Cache-Control"])
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        revoked = self.client.get(self.url + "?camera_retry=1#scan-camera-title")
+        self.assertEqual(403, revoked.status_code)
+        self.assertIn("camera=()", revoked.headers["Permissions-Policy"])
+        self.assertNotIn(b"scan-camera-live", revoked.data)
+
     def test_requires_login_and_csrf_protection(self):
         self.assertEqual(app.test_client().get(self.url).status_code, 302)
         with patch("app.finance_scan_sample.render_scan_sample") as sample:

@@ -56,12 +56,19 @@ def preview_uploaded_statement(owner, root, maximum, private_response):
         if selection and not any(token == selection for token, _, _ in choices):
             result, applied, selection, error, status = None, None, "", "profile_changed", 409
         check_actor()
-        return private_response(make_response(
+        response = private_response(make_response(
             render_template("finance/scan_sample.html", result=result, error=error, folders=folders,
                             upload_profiles=choices, selected_upload_profile=selection,
                             applied=applied, photo_source=photo_source,
+                            live_camera_allowed=status == 200,
                             photo_max_bytes=limit, photo_max_pixels=SCAN_PHOTO_MAX_PIXELS), status,
         ))
+        check_actor()
+        # Only the rendered, authorized upload preview offers live camera
+        # capture. The central policy also requires this exact endpoint.
+        if response.status_code == 200:
+            g.finance_scan_camera_ready = True
+        return response
 
     if request.method == "GET":
         return show()
