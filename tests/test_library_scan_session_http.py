@@ -177,6 +177,75 @@ class LibraryScanSessionHttpTest(unittest.TestCase):
         self.assertEqual(1, response.json["scan_session"]["missing"])
         self.assertEqual(1, len(ObjectStore(self.root).objects("A Book")))
 
+    def test_missing_replay_keeps_capture_url_and_count(self):
+        session = self.start()
+        first = self.assign(session, code="9780000000000")
+        repeated = self.assign(session, code="9780000000000")
+        self.assertEqual(404, first.status_code)
+        self.assertEqual(404, repeated.status_code)
+        self.assertTrue(repeated.json["replayed"])
+        self.assertTrue(repeated.json["not_found"])
+        self.assertEqual(first.json["capture_url"], repeated.json["capture_url"])
+        self.assertEqual(1, repeated.json["scan_session"]["total"])
+        self.assertNotIn("request_fingerprint", first.json["scan_session"]["recent"][0])
+        self.assertNotIn("request_fingerprint", repeated.json["scan_session"]["recent"][0])
+        self.assertNotIn("request_fingerprint", self.client.get("/library/scan-session").json["session"]["recent"][0])
+        self.assertIsNone(LibraryStore(self.root).assignment(self.book["object_id"]))
+
+    def test_replay_with_different_input_is_not_success(self):
+        session = self.start()
+        self.assertEqual(200, self.assign(session).status_code)
+        repeated = self.assign(session, code="9780000000000")
+        self.assertEqual(409, repeated.status_code)
+        self.assertFalse(repeated.json["ok"])
+        self.assertTrue(repeated.json["replay_unknown"])
+        self.assertNotIn("capture_url", repeated.json)
+        self.assertEqual(1, repeated.json["scan_session"]["total"])
+
+    def test_failed_assignment_replay_is_not_success(self):
+        from unittest.mock import patch
+        scan_session = self.start()
+        with patch("app.library.scan_routes.assign_object_to_location", side_effect=ValueError("fixture")) as assign:
+            first = self.assign(scan_session)
+            repeated = self.assign(scan_session)
+            self.assertEqual(1, assign.call_count)
+        self.assertEqual(400, first.status_code)
+        self.assertEqual(400, repeated.status_code)
+        self.assertFalse(repeated.json["ok"])
+        self.assertTrue(repeated.json["replayed"])
+        self.assertEqual(1, repeated.json["scan_session"]["errors"])
+        self.assertEqual(1, repeated.json["scan_session"]["total"])
+
+    def test_old_ack_without_recent_result_remains_unknown(self):
+        from app.library.scan_sessions import MAX_RECENT_SCANS, ScanSessionStore
+        scan_session = self.start()
+        self.assertEqual(200, self.assign(scan_session).status_code)
+        sessions = ScanSessionStore(self.root)
+        for i in range(MAX_RECENT_SCANS):
+            sessions.record("reader", session_id=scan_session["session_id"],
+                            scan_id=f"other-{i}", location_id=self.location["location_id"],
+                            outcome="missing")
+        repeated = self.assign(scan_session)
+        self.assertEqual(409, repeated.status_code)
+        self.assertTrue(repeated.json["replay_unknown"])
+        self.assertFalse(repeated.json["ok"])
+        self.assertEqual(1 + MAX_RECENT_SCANS, repeated.json["scan_session"]["total"])
+
+    def test_malformed_legacy_recent_result_is_unknown_not_success(self):
+        from unittest.mock import patch
+        scan_session = self.start()
+        self.assertEqual(200, self.assign(scan_session).status_code)
+        with patch("app.library.scan_sessions.ScanSessionStore.get", return_value={
+            **scan_session, "processed_scan_ids": ["scan-1"], "recent": ["legacy-invalid"],
+        }):
+            checked = self.client.get("/library/scan-session")
+            self.assertEqual(200, checked.status_code)
+            self.assertEqual([], checked.json["session"]["recent"])
+            repeated = self.assign(scan_session)
+            self.assertEqual(409, repeated.status_code)
+            self.assertTrue(repeated.json["replay_unknown"])
+            self.assertFalse(repeated.json["ok"])
+
     def test_scan_errors_follow_the_selected_interface_language(self):
         with self.client.session_transaction() as state:
             state["simpleoffice_language"] = "en"
