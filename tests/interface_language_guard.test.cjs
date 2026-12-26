@@ -37,7 +37,10 @@ function exercise(script, {withFetch = true, status = 204, response = null} = {}
     },
   };
   const window = {location: {reload() { reloads += 1; }}};
-  if (withFetch) window.fetch = async (target, options) => { posts.push([target, options]); return response ?? {status}; };
+  if (withFetch) window.fetch = async (target, options) => {
+    posts.push([target, options]);
+    return typeof response === "function" ? response() : (response ?? {status});
+  };
   const FormData = function(candidate) {
     assert.equal(candidate, form);
     return [["language", "en"], ["_csrf_token", "synthetic"]];
@@ -146,5 +149,64 @@ test("language choice waits for an already active inventory save", async () => {
   assert.equal(view.posts.length, 0);
   assert.equal(await view.submit([]), true);
   assert.equal(view.posts.length, 1);
+  assert.equal(view.reloads, 1);
+});
+
+test("a late failed language change preserves edits and offers a retry without a reload", async () => {
+  const template = fs.readFileSync(path.join(__dirname, "../templates/documents/nav.html"), "utf8");
+  const hint = template.split("\n").find(line => line.includes("data-interface-language-error"));
+  assert.ok(hint);
+  assert.match(hint, /Finish any unsaved edits, then try changing the language again/);
+  assert.match(hint, /Schließe erst offene Änderungen ab und versuche dann erneut/);
+  assert.doesNotMatch(hint, /reload|lade die seite neu/i);
+  const blockedHint = template.split("\n").find(line => line.includes("data-interface-language-pending"));
+  assert.ok(blockedHint);
+  // A new dirty retry may follow an earlier unconfirmed POST. Do not claim
+  // that the server-side preference definitely stayed unchanged.
+  assert.doesNotMatch(blockedHint, /language was not changed|sprache wurde nicht geändert/i);
+
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
+  const view = exercise(bundle, {response});
+  const attempt = view.submit([]);
+  assert.equal(view.posts.length, 1);
+  const draft = {amount: "24.90", file: "synthetic.pdf"};
+  view.setDirty([draft]);
+  finish({status: 503});
+
+  assert.equal(await attempt, true);
+  assert.equal(view.reloads, 0);
+  assert.equal(view.error.hidden, false);
+  assert.equal(view.saved.hidden, true);
+  assert.deepEqual(draft, {amount: "24.90", file: "synthetic.pdf"});
+  assert.equal(view.form.getAttribute("aria-busy"), undefined);
+  assert.equal(await view.submit([draft]), true);
+  assert.equal(view.posts.length, 1);
+  assert.equal(view.pending.hidden, false);
+});
+
+
+test("an interrupted language response cannot discard a new draft and a clean explicit retry still works", async () => {
+  let reject, requests = 0;
+  const interrupted = new Promise((resolve, refuse) => { reject = refuse; });
+  const view = exercise(bundle, {response: () => (++requests === 1 ? interrupted : {status: 204})});
+  const attempted = view.submit([]);
+  const draft = {amount: "73.91", attachment: "synthetic.txt", comment: "open draft"};
+  view.setDirty([draft]);
+  reject(new Error("synthetic response interrupted"));
+  assert.equal(await attempted, true);
+  assert.equal(view.error.hidden, false);
+  assert.equal(view.reloads, 0);
+  assert.equal(view.form.getAttribute("aria-busy"), undefined);
+  assert.equal(await view.submit([draft]), true);
+  assert.equal(view.posts.length, 1);
+  assert.equal(view.pending.hidden, false);
+  assert.equal(view.error.hidden, false);
+  assert.deepEqual(draft, {amount: "73.91", attachment: "synthetic.txt", comment: "open draft"});
+  assert.equal(await view.submit([]), true);
+  assert.equal(view.posts.length, 2);
+  assert.equal(view.posts[1][1].body.toString(), "language=en&_csrf_token=synthetic");
+  assert.equal(view.error.hidden, true);
+  assert.equal(view.pending.hidden, true);
   assert.equal(view.reloads, 1);
 });

@@ -66,6 +66,7 @@ MAX_PREVIEW_MAX_PIXELS = 250_000_000
 DEFAULT_PIPER_MODEL = ""
 DEFAULT_PIPER_MODEL_EN = ""
 PIPER_READER_THORSTEN = "thorsten-scratch"
+PIPER_KIDS_THORSTEN = "thorsten-scratch"
 DEFAULT_PIPER_READER_CHOICE = ""
 MAX_PIPER_MODEL_CHARS = 1000
 
@@ -114,6 +115,7 @@ DEFAULT_MEDIA_SETTINGS: dict[str, Any] = {
     "piper_model": DEFAULT_PIPER_MODEL,
     "piper_model_en": DEFAULT_PIPER_MODEL_EN,
     "piper_reader_choice": DEFAULT_PIPER_READER_CHOICE,
+    "piper_kids_choice": "",
     "android_private_speech": False,
     "android_speech": None,
 }
@@ -137,6 +139,8 @@ def normalize_media_settings(media: dict[str, Any]) -> dict[str, Any]:
         normalized["android_speech"] = None
     if normalized.get("piper_reader_choice") != PIPER_READER_THORSTEN:
         normalized["piper_reader_choice"] = DEFAULT_PIPER_READER_CHOICE
+    if normalized.get("piper_kids_choice") != PIPER_KIDS_THORSTEN:
+        normalized["piper_kids_choice"] = ""
     (
         normalized["archive_deep_index_enabled"],
         normalized["archive_max_load_per_cpu"],
@@ -272,6 +276,9 @@ def validate_media_settings(media: dict[str, Any]) -> dict[str, Any]:
     reader_choice = media.get("piper_reader_choice", DEFAULT_PIPER_READER_CHOICE)
     if reader_choice not in (DEFAULT_PIPER_READER_CHOICE, PIPER_READER_THORSTEN):
         raise ValueError("unsupported Reader voice selection")
+    kids_choice = media.get("piper_kids_choice", "")
+    if kids_choice not in ("", PIPER_KIDS_THORSTEN):
+        raise ValueError("unsupported Kids voice selection")
     return {
         "upload_limit_mib": upload_limit_mib,
         "chat_attachment_max_bytes": chat_attachment_max_bytes,
@@ -295,6 +302,7 @@ def validate_media_settings(media: dict[str, Any]) -> dict[str, Any]:
         "piper_model": validate_piper_model(media.get("piper_model", DEFAULT_PIPER_MODEL)),
         "piper_model_en": validate_piper_model(media.get("piper_model_en", DEFAULT_PIPER_MODEL_EN)),
         "piper_reader_choice": reader_choice,
+        "piper_kids_choice": kids_choice,
         "android_private_speech": android_speech,
         "android_speech": validate_android_speech(media.get("android_speech")),
     }

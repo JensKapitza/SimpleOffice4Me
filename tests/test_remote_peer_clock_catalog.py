@@ -73,6 +73,28 @@ class PeerClockCatalogTests(FederationAdminUiFixture, unittest.TestCase):
             self.assertEqual(response.status_code, 400)
             fetch.assert_called_once()
 
+    def test_clock_only_label_is_specific_in_both_languages_without_fetching(self):
+        self.configure(True)
+        with patch("app.remote_apps.fetch_peer_clock", side_effect=AssertionError("network")) as fetch:
+            for language, heading, button in (
+                ("de", "Uhrzeit eines gekoppelten Peers", "Uhrzeit abrufen"),
+                ("en", "Clock from a paired peer", "Request clock"),
+            ):
+                with self.subTest(language=language):
+                    with self.client.session_transaction() as state:
+                        state["simpleoffice_language"] = language
+                    page = self.client.get(self.path + "?agent=local")
+                    self.assertEqual(200, page.status_code)
+                    dom = BeautifulSoup(page.data, "html.parser")
+                    self.assertEqual(heading, dom.select_one("#peer-clock-title").get_text(strip=True))
+                    form = dom.select_one('form[action="/remote/apps/peer-clock"]')
+                    self.assertEqual(button, form.select_one("button").get_text(strip=True))
+                    self.assertEqual("post", form["method"])
+                    self.assertIsNotNone(dom.select_one("time[data-local-clock]"))
+                    self.assertIsNone(dom.select_one("time[data-peer-clock]"))
+                    self.assertNotIn(b"clock-reader.example.test", page.data)
+            fetch.assert_not_called()
+
     def test_revoked_or_non_admin_never_reaches_network(self):
         self.configure(False)
         with patch("app.federation_remote_clock_client.resolve_pinned_endpoint", side_effect=AssertionError("network")):

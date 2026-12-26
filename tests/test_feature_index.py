@@ -148,6 +148,71 @@ class FeatureIndexTest(unittest.TestCase):
                 self.assertIsNone(row.find("a"))
                 self.assertEqual(403, self.client.get(urlsplit(links[label]).path).status_code)
 
+    def test_component_status_link_is_read_only_for_normal_user(self):
+        target = "/setup/optional"
+        self.assertEqual("/auth/login", urlsplit(self.client.get(target).location).path)
+        for user in ("index-reader", "index-admin"):
+            self.login(user)
+            for lang, label in (("de", "Komponentenstatus (OCR, Piper, FFmpeg)"),
+                                ("en", "Component status (OCR, Piper, FFmpeg)")):
+                with self.subTest(user=user, lang=lang):
+                    with self.client.session_transaction() as state:
+                        state["simpleoffice_language"] = lang
+                    with patch("app.optional_local_setup.queue") as queue:
+                        link = self.read_index().find("a", href=target + "#component-manager")
+                        self.assertIsNotNone(link)
+                        self.assertEqual(label, link.get_text(" ", strip=True))
+                        response = self.client.get(link["href"])
+                        self.assertEqual(200, response.status_code)
+                        self.assertIn("no-store", response.headers["Cache-Control"])
+                        page = BeautifulSoup(response.data, "html.parser")
+                        self.assertIsNotNone(page.select_one("#component-manager-title"))
+                        if user == "index-reader":
+                            self.assertIsNone(page.select_one('#component-manager button[name="feature"]'))
+                            self.assertIsNone(page.select_one('form[action="/setup/optional/install-all"]'))
+                            token = page.select_one('form[action="/setup/optional/preference"] [name="_csrf_token"]')["value"]
+                            for path, data in (("install", {"feature": "piper-engine"}), ("install-all", {})):
+                                self.assertEqual(403, self.client.post(target + "/" + path,
+                                    data={"_csrf_token": token, **data}).status_code)
+                        queue.assert_not_called()
+
+    def test_statement_sample_has_direct_localized_link_and_same_access_as_target(self):
+        target = "/documents/business/bookkeeping/finances/statements/scan-sample"
+        self.assertEqual("/auth/login", urlsplit(self.client.get(target).location).path)
+        self.login("index-reader")
+        for lang, label in (("de", "Kontoauszug fotografieren / Scan-Muster prüfen"),
+                            ("en", "Photograph statement / review scan sample")):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                link = self.read_index().find("a", href=target)
+                self.assertIsNotNone(link)
+                self.assertEqual(label, link.get_text(" ", strip=True))
+                preview = self.client.get(link["href"])
+                self.assertEqual(200, preview.status_code)
+                self.assertIn("no-store", preview.headers["Cache-Control"])
+                page = BeautifulSoup(preview.data, "html.parser")
+                camera = page.select_one("section[aria-labelledby='scan-camera-title']")
+                self.assertIsNotNone(camera)
+                self.assertEqual("environment", camera.select_one("#scan-camera-photo")["capture"])
+                self.assertEqual("post", camera.find("form")["method"])
+        for feature, status in (("contacts", 403), ("documents", 200)):
+            with self.subTest(feature=feature), app.app_context():
+                db = database.get_db()
+                db.execute("DELETE FROM user_permission WHERE user_id=?", (self.users["index-reader"],))
+                db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                           (self.users["index-reader"], feature))
+                db.commit()
+                index = self.read_index()
+                row = next(item for item in index.select("li") if item.get_text(" ", strip=True).startswith(
+                    "Photograph statement / review scan sample"))
+                if status == 403:
+                    self.assertIn("No access", row.get_text(" ", strip=True))
+                    self.assertIsNone(row.find("a"))
+                else:
+                    self.assertEqual(target, row.find("a")["href"])
+                self.assertEqual(status, self.client.get(target).status_code)
+
     def test_statement_pdf_link_matches_both_existing_feature_gates(self):
         target = "/documents/business/bookkeeping/finances/statements/scan-batch"
         self.login("index-reader")
@@ -231,6 +296,32 @@ class FeatureIndexTest(unittest.TestCase):
             db.commit()
         index = self.read_index()
         entry = next(item for item in index.select("li") if item.get_text(" ", strip=True).startswith("Konten und Quellen"))
+        self.assertIn("Kein Zugriff", entry.get_text(" ", strip=True))
+        self.assertIsNone(entry.find("a"))
+        self.assertEqual(403, self.client.get(target).status_code)
+
+    def test_bank_accounts_direct_link_is_localized_and_retains_finance_gate(self):
+        self.login("index-reader")
+        target = "/documents/business/bookkeeping/finances"
+        for language, label in (("de", "Bankkonten und Buchungen"), ("en", "Bank accounts and bookings")):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                links = self.read_index().select(f'a[href="{target}#finance-accounts-heading"]')
+                self.assertEqual(1, len(links))
+                self.assertEqual(label, links[0].get_text(strip=True))
+                response = self.client.get(urlsplit(links[0]["href"]).path)
+                self.assertEqual(200, response.status_code)
+                self.assertEqual("GET", response.request.method)
+                self.assertIsNotNone(BeautifulSoup(response.data, "html.parser").select_one("#finance-accounts-heading"))
+        self.login("index-reader")
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-reader"], "contacts"))
+            db.commit()
+        entry = next(item for item in self.read_index().select("li")
+                     if item.get_text(" ", strip=True).startswith("Bankkonten und Buchungen"))
         self.assertIn("Kein Zugriff", entry.get_text(" ", strip=True))
         self.assertIsNone(entry.find("a"))
         self.assertEqual(403, self.client.get(target).status_code)
@@ -487,6 +578,36 @@ class FeatureIndexTest(unittest.TestCase):
                                         expect(keyboard_page).to_have_url(origin + source_path)
                                         expect(keyboard_page.get_by_role("heading", name="Konten und Quellen",
                                                                          exact=True)).to_be_visible()
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        bank = keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name="Bankkonten und Buchungen", exact=True,
+                                        )
+                                        bank_path = "/documents/business/bookkeeping/finances#finance-accounts-heading"
+                                        expect(bank).to_have_attribute("href", bank_path)
+                                        with keyboard_page.expect_navigation() as navigation:
+                                            bank.press("Enter")
+                                        self.assertEqual("GET", navigation.value.request.method)
+                                        expect(keyboard_page).to_have_url(origin + bank_path)
+                                        expect(keyboard_page.locator("#finance-accounts-heading")).to_be_visible()
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        sample = keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name="Kontoauszug fotografieren / Scan-Muster prüfen", exact=True)
+                                        sample_path = "/documents/business/bookkeeping/finances/statements/scan-sample"
+                                        expect(sample).to_have_attribute("href", sample_path)
+                                        with keyboard_page.expect_navigation() as navigation:
+                                            sample.press("Enter")
+                                        self.assertEqual("GET", navigation.value.request.method)
+                                        expect(keyboard_page).to_have_url(origin + sample_path)
+                                        expect(keyboard_page.get_by_role("heading", name="Kontoauszug-Muster analysieren",
+                                                                         exact=True)).to_be_visible()
+                                        expect(keyboard_page.locator("#scan-camera-title")).to_be_visible()
+                                        keyboard_page.goto(origin + "/funktionen")
+                                        components = keyboard_page.get_by_role("main").get_by_role(
+                                            "link", name="Komponentenstatus (OCR, Piper, FFmpeg)", exact=True)
+                                        expect(components).to_have_attribute("href", "/setup/optional#component-manager")
+                                        components.press("Enter")
+                                        expect(keyboard_page).to_have_url(origin + "/setup/optional#component-manager")
+                                        expect(keyboard_page.locator("#component-manager-title")).to_be_visible()
                             else:
                                 page.goto(origin + "/funktionen")
                                 row = page.get_by_role("main").get_by_role("listitem").filter(has_text="Dokumentensuche")
