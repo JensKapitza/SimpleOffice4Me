@@ -30,6 +30,22 @@ jobs:
           python-version: '3.14'
       - name: Verify existing venv selection and rejection before installation
         run: python -m unittest discover -s tests -p test_windows_runtime_start.py -v
+      - name: Verify update wrapper service-state contract
+        run: python -m unittest discover -s tests -p test_update_wrapper_status.py -v
+      - name: Verify the read-only Windows service identity probe
+        shell: pwsh
+        run: |
+          @'
+          import sys, unittest
+          names = ["tests.test_service_control.ServiceControlTests." + n for n in (
+              "test_windows_probe_never_signals_a_process",
+              "test_windows_read_only_query_distinguishes_absence_and_failed_inspection",
+              "test_windows_probe_is_bounded_and_redacts_failures",
+              "test_windows_probe_checks_actual_owned_child_without_signals",
+          )]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          sys.exit(0 if result.wasSuccessful() and result.testsRun == len(names) and not result.skipped else 1)
+          '@ | python -
 
   pr-regression:
     name: PR regression (Python ${{ matrix.python-version }})
@@ -192,7 +208,7 @@ jobs:
           python -m unittest discover -s tests -p 'test_start_script.py' -v
           python -m unittest discover -s tests -p 'test_android_apk_build_matrix.py' -v
           python -m unittest tests.test_finance_fints_sync_http -v
-          python -m unittest -v tests.test_release_updater tests.test_git_worktree_updater
+          python -m unittest -v tests.test_release_updater tests.test_git_worktree_updater tests.test_update_wrapper_status tests.test_service_control
           python -m unittest -v tests.test_software_distribution tests.test_software_artifacts tests.test_software_artifact_config
           python -m unittest tests.test_inventory_station_setup -v
           python -m unittest -v tests.test_inventory_mixed_intake.MixedIntakeTests.test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent
