@@ -27,6 +27,15 @@ class PullRequestRuntimeMatrixTests(unittest.TestCase):
         self.assertIn("name: PR regression (Python ${{ matrix.python-version }})", self.job)
         self.assertIn("python-version: ${{ matrix.python-version }}", self.job)
 
+    def test_pr_regression_time_budget_keeps_all_blocking_checks(self):
+        # The old 15-minute limit cancelled two healthy hosted runs at 904s
+        # while executing the unchanged regression steps. Keep the same gate.
+        self.assertRegex(self.job, r"(?m)^    timeout-minutes: 25$")
+        self.assertNotIn("continue-on-error:", self.job)
+        self.assertIn("Verify PhasePack, archive benchmarks and exact 7-Zip extraction", self.job)
+        self.assertIn("Run launcher, packaging, Android workflow and runtime regression tests", self.job)
+        self.assertIn("Check physical stock confirmations", self.job)
+
     def test_full_ci_keeps_314_blocking_and_315_experimental(self):
         self.assertIn("if: github.event_name != 'pull_request'", self.full_job)
         self.assertIn("name: Python ${{ matrix.python-version }} (${{ matrix.runtime }})", self.full_job)
