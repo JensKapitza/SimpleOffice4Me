@@ -12,14 +12,15 @@ def private_finance_response(response):
     return response
 
 
-def finance_session_is_current() -> bool:
+def finance_session_is_current(*, documents: bool = False) -> bool:
     actor = get_db().execute(
         "SELECT id, username, is_admin, is_disabled, auth_version FROM user WHERE id = ?",
         (g.user["id"],),
     ).fetchone()
     return bool(actor is not None and actor["username"] == str(g.user["username"])
                 and actor["auth_version"] == session.get("auth_version")
-                and has_feature(actor, "contacts"))
+                and has_feature(actor, "contacts")
+                and (not documents or has_feature(actor, "documents")))
 
 
 def finance_access_denied_response():

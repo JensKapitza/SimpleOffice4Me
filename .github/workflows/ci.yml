@@ -499,6 +499,10 @@ jobs:
               "test_mobile_can_choose_a_saved_unranked_partial_receipt",
               "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
               "test_persisted_pdf_provenance_and_ambiguous_closing_balance",
+              "tests.test_finance_scan_structured_preview_http.StructuredPreviewHttpTests."
+              "test_archived_preview_rechecks_current_session_on_every_response",
+              "tests.test_finance_scan_sample_http.FinanceScanSampleHTTPTests."
+              "test_archived_preview_rechecks_actor_document_and_acl_around_render",
               "tests.test_finance_account_navigation.FinanceAccountNavigationBrowserTest."
               "test_account_jump_by_keyboard_at_mobile_and_desktop",
               "tests.test_finance_fints_sync_http.FinTSTransactionSyncHTTPTests."
@@ -538,7 +542,7 @@ jobs:
       - name: Verify PhaseGrid archives in offline Chromium
         env:
           SIMPLEOFFICE_PHASEGRID_BROWSER: '1'
-        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_large_measured_archive_downloads_in_browser_and_reopens_offline tests.test_phase_archive_large_http.LargePhaseArchiveHttpTests.test_large_measured_raw_archive_downloads_and_reopens_in_actual_offline_browser
+        run: python -m unittest -v tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_real_download_restores_offline_with_checksum_gate tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_bundle_decoder_restores_files_and_metadata_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_unified_decoder_opens_current_and_legacy_downloads_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_large_measured_archive_downloads_in_browser_and_reopens_offline tests.test_phasegrid_documents.PhaseGridDocumentsTests.test_measured_size_comparison_is_readable_and_download_reachable_by_keyboard tests.test_phase_archive_large_http.LargePhaseArchiveHttpTests.test_large_measured_raw_archive_downloads_and_reopens_in_actual_offline_browser
       - name: Verify Quick Search desktop reveal and ordinary web fallback
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

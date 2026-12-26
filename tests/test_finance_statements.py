@@ -325,6 +325,23 @@ class FinanceStatementTests(unittest.TestCase):
             self.assertEqual(1, self.importer.commit(raw, "explicit.csv", "jens",
                                                     account_id=account_id)["created"])
 
+    def test_csv_blank_directional_iban_uses_explicit_counterparty_in_preview_and_commit(self):
+        own = "DE89370400440532013000"
+        for iban in ("DE12500105170648489890", "DE44500105175407324931"):
+            raw = (f"Buchungstag;Betrag;Auftraggeber-IBAN;Empfänger-IBAN;Gegenkonto-IBAN;EndToEndId\n"
+                   f"2026-09-01;10,00; ;{own};{iban};E2E-BLANK\n").encode()
+            account_id = self.account["account_id"]
+            preview = self.importer.preview(raw, "blank.csv", "jens", account_id=account_id)
+            row = preview["statements"][0]["transactions"][0]
+            self.assertEqual(iban, row["counterparty_iban"])
+            self.assertFalse(row["counterparty_iban_unverified"])
+            self.assertEqual(1, preview["summary"]["new"])
+            self.assertEqual(" ", row["raw"]["Auftraggeber-IBAN"])
+            result = self.importer.commit(raw, "blank.csv", "jens", account_id=account_id)
+            self.assertEqual(1, result["created"])
+            self.assertEqual(iban, result["transactions"][0]["counterparty_iban"])
+            self.assertEqual(row["raw"], json.loads(result["transactions"][0]["raw_json"]))
+
     def test_camt_total_has_no_single_sender_or_component_reference(self):
         raw = b"""<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.08"><Stmt>
 <Acct><Id><IBAN>DE89370400440532013000</IBAN></Id><Ccy>EUR</Ccy></Acct>

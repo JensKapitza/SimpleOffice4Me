@@ -226,6 +226,10 @@ def _csv_counterparty(source, columns, amount, account_iban):
     name = next((source.get(columns.get(key, ""), "") for key in (f"{party}_name", "counterparty_name")
                  if text(source.get(columns.get(key, ""), ""), 300)), "")
     field = columns.get(f"{party}_iban") or columns.get("counterparty_iban")
+    # A blank directional cell is not a claim; an explicit counterparty
+    # cell can supply it. Never fall back from a nonempty malformed claim.
+    if field and not str(source.get(field, "") or "").strip():
+        field = columns.get("counterparty_iban") or field
     generic = not field and not ({"sender_iban", "recipient_iban", "counterparty_iban"} & columns.keys())
     if generic:
         field = columns.get("generic_iban")
