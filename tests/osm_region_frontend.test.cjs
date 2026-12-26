@@ -134,6 +134,24 @@ test('retry reset replaces stale download bytes with explicit zero', () => {
   assert.equal(p.download.textContent, '0 B');
 });
 
+test('unknown download count with known total is indeterminate in both languages', () => {
+  for (const [english, unknownLabel] of [[false, 'Fortschritt unbekannt'], [true, 'Progress unknown']]) {
+    const p = progressFixture(english);
+    const status = {state: 'retrying', expected_bytes: 1000, expected_size: '1000 B'};
+    p.update({...status, downloaded_bytes: 205, downloaded_size: '205 B'});
+    assert.equal(p.bar.value, 20.5);
+    for (const updates of [{downloaded_bytes: null}, {}]) {
+      p.update({...status, ...updates});
+      assert.equal(p.bar.value, null);
+      assert.equal(p.label.textContent, unknownLabel);
+      assert.equal(p.download.textContent, '—');
+    }
+    p.update({...status, downloaded_bytes: 0});
+    assert.equal(p.bar.value, 0);
+    assert.equal(p.download.textContent, '0 B / 1000 B · 0%');
+  }
+});
+
 test('missing download count clears an old byte label', () => {
   const p = progressFixture(true);
   p.update({state: 'retrying', downloaded_bytes: 205, downloaded_size: '205 B'});

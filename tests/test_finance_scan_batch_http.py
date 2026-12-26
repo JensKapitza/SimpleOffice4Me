@@ -18,9 +18,11 @@ from tests.http_api_fixture import PublicHttpTestCase
 URL = "/documents/business/bookkeeping/finances/statements/scan-batch"
 
 
-def pdf(number, *, total=2):
+def pdf(number, *, total=2, physical_page=1):
     payload = BytesIO()
     writer = canvas.Canvas(payload, pagesize=(400, 600))
+    for _ in range(physical_page - 1):
+        writer.showPage()
     writer.drawString(280, 550, f"Seite {number} / {total}")
     writer.drawString(35, 505, "Alter Saldo 1.234,56 EUR")
     writer.drawString(35, 380, f"0{number}.11.2026")
@@ -80,6 +82,39 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
         self.assertIn("PDF-Text", text)
         self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
 
+    def test_row_evidence_distinguishes_pdf_page_from_printed_folio(self):
+        later = DocumentStore(self.root).import_upload(
+            pdf(2, physical_page=3), "Demo-mehrseitig.pdf", "owner",
+        )
+        fields = self.fields | {"source_0": self.token(later), "page_0": "3"}
+        for language, page_label, method in (
+            ("de", "PDF-Seite", "PDF-Text · Zeile"),
+            ("en", "PDF page", "PDF text · line"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.post(URL, data=fields)
+                self.assertEqual(200, response.status_code)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                result = BeautifulSoup(response.data, "html.parser").select_one(
+                    'section[aria-labelledby="batch-review-title"]',
+                )
+                tables = result.select("article table")
+                self.assertEqual(2, len(tables))
+                for table, filename, physical_page in zip(
+                    tables, ("Demo-erste.pdf", "Demo-mehrseitig.pdf"), (1, 3), strict=True,
+                ):
+                    caption = table.select_one("caption .visually-hidden")
+                    self.assertIsNotNone(caption, "table name lacks the originating document and PDF page")
+                    self.assertEqual(f"· {filename} · {page_label} {physical_page}", caption.get_text(" ", strip=True))
+                    source_cells = table.select("tbody tr > td:last-child")
+                    self.assertEqual(1, len(source_cells))
+                    source = " ".join(source_cells[0].get_text(" ", strip=True).split())
+                    self.assertRegex(source, rf"^{page_label} {physical_page} · {method} [0-9]+$")
+                self.assertIn("2/2", result.select("article")[1].get_text(" ", strip=True))
+                self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
+
     def test_complete_page_numbers_do_not_claim_that_statement_identity_was_verified(self):
         for language, explanation in (
             ("de", "Sie wurden nicht mit den PDFs abgeglichen."),
@@ -95,6 +130,9 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
                 result = page.select_one('section[aria-labelledby="batch-review-title"]')
                 self.assertEqual("batch-identity-note", result["aria-describedby"])
                 self.assertIn(explanation, result.select_one("#batch-identity-note").get_text(" ", strip=True))
+                amount = "-5.00" if language == "en" else "-5,00"
+                self.assertEqual([amount, amount],
+                                 [cell.get_text(strip=True) for cell in result.select("tbody tr > td:nth-of-type(3)")])
                 status = ("All printed pages are in this selection." if language == "en"
                           else "Alle gedruckten Seiten sind in dieser Auswahl.")
                 self.assertIn(status, result.select_one('[role="status"]').get_text(" ", strip=True))

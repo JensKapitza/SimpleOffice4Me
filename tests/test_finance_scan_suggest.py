@@ -42,6 +42,22 @@ class FinanceScanSuggestTests(unittest.TestCase):
         ])
         self.assertEqual(regions, ())
 
+    def test_exact_balance_labels_keep_old_and_ocr_transliterated_rows_separate(self):
+        for label in ("Zwischensaldo", "SaldoVortrag", "UEBERTRAG", "Übertrag"):
+            with self.subTest(label=label):
+                regions = propose_statement_regions([
+                    line(.30, (.08, "03.11.2026"), (.32, "Material"), (.82, "-39,90")),
+                    line(.32, (.32, label), (.82, "1.285,10")),
+                    line(.34, (.32, "Footer is not a continuation")),
+                ])
+                self.assertEqual([(r.kind, r.row_numbers) for r in regions],
+                                 [("balance", (2,)), ("booking_table", (1,)), ("booking_group", (1,))])
+
+    def test_similar_counterparty_words_do_not_invent_balance_regions(self):
+        for label in ("Überweisung", "Uebertragung", "Saldoänderung", "Zwischensaldoanzeige"):
+            with self.subTest(label=label):
+                self.assertEqual((), propose_statement_regions([line(.32, (.32, label), (.82, "1.285,10"))]))
+
     def test_mixed_pages_rejected(self):
         with self.assertRaises(ValueError):
             propose_statement_regions([line(.05, (.90, "1/2")), line(.05, (.90, "2/2"),page=2)])

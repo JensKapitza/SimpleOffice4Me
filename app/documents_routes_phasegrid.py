@@ -16,15 +16,16 @@ import subprocess
 import sys
 import zipfile
 
-from flask import abort, g, jsonify, make_response, render_template, request, send_file
+from flask import abort, g, jsonify, make_response, render_template, request, send_file, session
 
 from tools.phasegrid_canvas import name_key, names_ok, pack_bundle
 from tools.phasegrid_codec import EXTENSION, pack as phasegrid_pack, unpack as phasegrid_unpack
 
-from . import phase_archive
-from .access_control import is_admin
+from . import phase_archive, phase_archive_stream
+from .access_control import has_feature, is_admin
 from .auth import login_required
-from .documents_core import bp
+from .db import get_db
+from .documents_core import bp, _storage
 from .documents_routes_simpleoffice_file import (
     _PHASEPACK_SLOT, _archive_busy_error, _archive_limit_error, _phasepack_input, _private, _read_original,
 )
@@ -176,12 +177,120 @@ def phasegrid_download(document_id):
                                   download_name=filename + EXTENSION))
 
 
+def _unified_source(document_id):
+    """Select the authorized exact revision before choosing the bounded path."""
+    document, stored = _transfer_document(document_id)
+    if stored.size < 0:
+        abort(404)
+    if stored.size > phase_archive_stream.LARGE_RAW_LIMIT:
+        _archive_limit_error(document_id, stored.size, phase_archive_stream.LARGE_RAW_LIMIT)
+    return document, stored
+
+
+def _current_large_source(document_id, actor, actor_id, auth_version):
+    # The user or feature permission may change while large storage is read.
+    current = get_db().execute(
+        "SELECT id, username, is_admin, is_disabled, auth_version FROM user WHERE id = ?", (actor_id,),
+    ).fetchone()
+    if (current is None or current["username"] != actor or current["auth_version"] != auth_version
+            or not has_feature(current, "documents")):
+        abort(403)
+    document, stored = _transfer_document(document_id)
+    return stored, str(document.get("sha256") or "")
+
+
+def _large_changed(document_id):
+    return _private(make_response(render_template(
+        "documents/phasegrid_download_changed.html", document_id=document_id, unified=True,
+    ), 409))
+
+
+def _large_archive(document_id, document, stored):
+    actor = str(g.user["username"])
+    actor_id, auth_version = g.user["id"], session.get("auth_version")
+    filename = Path(str(document["last_path"])).name
+    digest = str(document.get("sha256") or "")
+    try:
+        # Stage via existing actor-specific storage, not a document path.
+        return phase_archive_stream.prepare_verified_large_raw(
+            _storage(actor), stored, sha256=digest, filename=filename,
+            revalidate=lambda: _current_large_source(document_id, actor, actor_id, auth_version),
+        )
+    except phase_archive_stream.LargeRawBusy:
+        _archive_busy_error(document_id)
+    except ValueError:
+        abort(_large_changed(document_id))
+    except OSError:
+        _archive_busy_error(document_id)
+
+
+class _LargeArchiveDelivery:
+    """Close the independent staging lease on EOF, failure or WSGI close."""
+
+    def __init__(self, lease):
+        self.lease = lease
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            chunk = self.lease.read(phase_archive_stream.CHUNK_BYTES)
+        except BaseException:
+            self.close()
+            raise
+        if chunk:
+            return chunk
+        self.close()
+        raise StopIteration
+
+    def close(self):
+        self.lease.close()
+
+
+def _large_archive_response(lease):
+    # Use send_file only to construct the normal safe attachment headers.
+    # Explicit bounded iterator owns the lease irrespective of the WSGI
+    # server's file wrapper. HEAD and client disconnect close it as well.
+    try:
+        response = send_file(lease, mimetype=phase_archive.MIME, as_attachment=True,
+                             download_name=lease.info.filename + phase_archive.EXTENSION,
+                             conditional=False, etag=False)
+        response.response = _LargeArchiveDelivery(lease)
+        response.content_length = lease.info.archive_size
+        response.call_on_close(lease.close)
+        return _private(response)
+    except BaseException:
+        lease.close()
+        raise
+
+
+def _large_comparison(document_id, document, stored):
+    started = perf_counter()
+    with _large_archive(document_id, document, stored) as lease:
+        info = lease.info
+        milliseconds = (perf_counter() - started) * 1000
+        response = _private(make_response(render_template(
+            "documents/phase_archive_large_compare.html", document_id=document_id,
+            info=info, milliseconds=milliseconds,
+        )))
+        # Also recheck after rendering metadata before delivering the page.
+        current_stored, current_sha256 = _current_large_source(
+            document_id, str(g.user["username"]), g.user["id"], session.get("auth_version"))
+        if current_stored != stored or current_sha256 != info.original_sha256:
+            return _large_changed(document_id)
+        return response
+
+
 @bp.route("/<document_id>/phasegrid/archive/compare", methods=["GET", "POST"])
 @login_required
 def phase_archive_compare(document_id):
     mode = request.form.get("analysis_mode") if request.method == "POST" else "quick"
     if mode not in {"quick", "standard", "deep"}:
         abort(400)
+    document, stored = _unified_source(document_id)
+    if stored.size > phase_archive.SINGLE_LIMIT:
+        return _large_comparison(document_id, document, stored)
     with _phasepack_input(document_id, limit=phase_archive.SINGLE_LIMIT) as (filename, content):
         trace = [] if mode != "quick" else None
         start = perf_counter()
@@ -204,6 +313,9 @@ def phase_archive_compare(document_id):
 @bp.get("/<document_id>/phasegrid/archive")
 @login_required
 def phase_archive_download(document_id):
+    document, stored = _unified_source(document_id)
+    if stored.size > phase_archive.SINGLE_LIMIT:
+        return _large_archive_response(_large_archive(document_id, document, stored))
     with _phasepack_input(document_id, limit=phase_archive.SINGLE_LIMIT) as (filename, content):
         archive, _ = phase_archive.pack(content, filename)
         return _archive_response(filename, archive)
@@ -219,6 +331,17 @@ def _archive_response(filename, archive):
 def phasegrid_download_measured(document_id):
     """Return only the archive measured by this comparison, never a newer one."""
     unified = request.form.get("format") == "unified"
+    if unified:
+        document, stored = _unified_source(document_id)
+        if stored.size > phase_archive.SINGLE_LIMIT:
+            expected = request.form.get("archive_sha256", "")
+            if not re.fullmatch(r"[a-f0-9]{64}", expected):
+                abort(400)
+            lease = _large_archive(document_id, document, stored)
+            if lease.info.archive_sha256 != expected:
+                lease.close()
+                return _large_changed(document_id)
+            return _large_archive_response(lease)
     input_options = {"limit": phase_archive.SINGLE_LIMIT} if unified else {}
     with _phasepack_input(document_id, **input_options) as (filename, content):
         expected = request.form.get("archive_sha256", "")
@@ -251,10 +374,12 @@ def phase_archive_decoder():
         title = "Open a PhaseGrid archive offline"
         help_text = "Open current PhaseGrid archives and older PhasePack and PhaseGrid files. Your files stay on this device."
         pick = "Choose archive"
+        cancel = "Cancel verification"
     else:
         title = "PhaseGrid-Archiv offline öffnen"
         help_text = "Neue PhaseGrid-Archive und bisherige PhasePack- und PhaseGrid-Dateien lassen sich hier öffnen. Die Dateien bleiben auf deinem Gerät."
         pick = "Archiv auswählen"
+        cancel = "Prüfung abbrechen"
     html = (
         f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -264,6 +389,7 @@ def phase_archive_decoder():
         f'<h1>{title}</h1><p>{help_text}</p>'
         f'<label for="canvas-input">{pick}</label> '
         '<input type="file" id="canvas-input" accept=".phasegrid,.phasegrid-bundle,.cvb,.simpleoffice-phasepack">'
+        f'<button type="button" id="canvas-cancel" hidden>{cancel}</button>'
         '<p role="status" aria-live="polite" id="canvas-state"></p><ul id="canvas-results"></ul>'
         '</main><script>' + script + '</script></body></html>'
     )

@@ -62,6 +62,129 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         return self.client.post(self.url, data={"sample": (io.BytesIO(data), "Muster.pdf"), "page": page},
                                 headers={"X-CSRF-Token": "m" * 40} if csrf else {})
 
+    def test_live_camera_header_only_for_authorized_rendered_upload_preview(self):
+        from app.document_store import DocumentStore
+        from app.finance_scan_sample import ScanSample
+        from tests.finance_scan_fixtures import sample_pdf
+        from PIL import Image
+
+        def check(response, status, camera):
+            self.assertEqual(status, response.status_code)
+            policy = response.headers["Permissions-Policy"]
+            self.assertTrue(policy.startswith(f"camera={camera},"), policy)
+            self.assertIn("microphone=()", policy)
+            self.assertIn("display-capture=()", policy)
+
+        check(app.test_client().get(self.url), 302, "()")
+        check(self.client.get(self.url), 200, "(self)")
+        check(self.submit(b"invalid"), 400, "()")
+        with io.BytesIO() as data:
+            Image.new("RGB", (20, 20), "white").save(data, format="JPEG")
+            photo = data.getvalue()
+        with patch("app.finance_scan_sample.render_scan_photo", return_value=ScanSample(1, "", 20, 20, (), ())):
+            check(self.client.post(self.url, data={"photo": (io.BytesIO(photo), "synthetic.jpg")},
+                                   headers={"X-CSRF-Token": "m" * 40}), 200, "(self)")
+        saved = DocumentStore(self.root).import_upload(io.BytesIO(sample_pdf()), "synthetic.pdf", "scan-user")
+        archive_url = f"{self.url}/from-document/{saved['document_id']}"
+        check(self.client.get(archive_url), 200, "()")
+        check(self.client.get("/documents/business/bookkeeping/finances"), 200, "()")
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        check(self.client.get(self.url), 403, "()")
+
+    def test_camera_policy_remains_denied_when_session_changes_during_render(self):
+        from app.finance_scan_upload_web import render_template
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+
+        def render_then_revoke(*args, **kwargs):
+            result = render_template(*args, **kwargs)
+            db.get_db().execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+            db.get_db().commit()
+            return result
+
+        with patch("app.finance_scan_upload_web.render_template", side_effect=render_then_revoke):
+            response = self.client.get(self.url)
+        self.assertEqual(403, response.status_code)
+        self.assertIn("camera=()", response.headers["Permissions-Policy"])
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(b"scan-camera-photo", response.data)
+
+    def test_error_response_offers_fresh_live_camera_page_without_enabling_camera(self):
+        from bs4 import BeautifulSoup
+
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.submit(b"not a PDF")
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                self.assertIsNotNone(html.select_one("#scan-camera-photo"))
+                self.assertIsNotNone(html.select_one("#scan-camera-file"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
+                self.assertEqual("scan-camera-retry-hint", retry["aria-describedby"])
+                self.assertEqual("Opens the preview. Start the camera there when ready." if language == "en" else "Öffnet die Vorschau. Die Kamera startest du erst dort.", html.select_one("#scan-camera-retry-hint").get_text(" ", strip=True))
+                self.assertEqual("Return to live camera" if language == "en" else "Zur Live-Kamera zurück", retry.get_text(" ", strip=True))
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                fresh_html = BeautifulSoup(fresh.data, "html.parser")
+                self.assertIsNotNone(fresh_html.select_one("#scan-camera-live"))
+                self.assertEqual("-1", fresh_html.select_one("#scan-camera-title")["tabindex"])
+
+    def test_repeated_error_retry_always_changes_the_navigation_url(self):
+        from bs4 import BeautifulSoup
+
+        for current, expected in (("1", "2"), ("2", "1")):
+            with self.subTest(current=current):
+                current_url = self.url + "?camera_retry=" + current
+                response = self.client.post(current_url, data={"sample": (io.BytesIO(b"not a PDF"), "Muster.pdf"), "page": "1"},
+                                            headers={"X-CSRF-Token": "m" * 40})
+                self.assertEqual(400, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                link = BeautifulSoup(response.data, "html.parser").select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=" + expected + "#scan-camera-title", link["href"])
+                self.assertNotEqual(current_url, link["href"].split("#", 1)[0])
+                fresh = self.client.get(link["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+
+    def test_error_return_remains_read_only_and_respects_revocation(self):
+        from app.finance_scan_sample import ScanPreviewError
+        from bs4 import BeautifulSoup
+
+        for code, status in (("photo_large", 413), ("unreadable", 422), ("busy", 503)):
+            with self.subTest(code=code):
+                with patch("app.finance_scan_upload_web.render_uploaded_scan_sample",
+                           side_effect=ScanPreviewError(code, status)) as reader:
+                    response = self.submit(b"%PDF-1.6")
+                    reader.assert_called_once()
+                self.assertEqual(status, response.status_code)
+                self.assertIn("camera=()", response.headers["Permissions-Policy"])
+                html = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNone(html.select_one("#scan-camera-live"))
+                retry = html.select_one("#scan-camera-retry")
+                self.assertEqual(self.url + "?camera_retry=1#scan-camera-title", retry["href"])
+                fresh = self.client.get(retry["href"])
+                self.assertEqual(200, fresh.status_code)
+                self.assertIn("camera=(self)", fresh.headers["Permissions-Policy"])
+                self.assertNotIn("public", fresh.headers["Cache-Control"])
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        revoked = self.client.get(self.url + "?camera_retry=1#scan-camera-title")
+        self.assertEqual(403, revoked.status_code)
+        self.assertIn("camera=()", revoked.headers["Permissions-Policy"])
+        self.assertNotIn(b"scan-camera-live", revoked.data)
+
     def test_requires_login_and_csrf_protection(self):
         self.assertEqual(app.test_client().get(self.url).status_code, 302)
         with patch("app.finance_scan_sample.render_scan_sample") as sample:
@@ -91,6 +214,54 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
             })
             self.assertEqual(response.status_code, 413)
             sample.assert_not_called()
+
+    def test_single_jpeg_uses_private_photo_preview_without_booking_or_storage(self):
+        from PIL import Image
+        from app.finance_scan_sample import ScanSample
+
+        stream = io.BytesIO()
+        Image.new("RGB", (240, 160), "white").save(stream, format="JPEG")
+        contents = stream.getvalue()
+        headers = {"X-CSRF-Token": "m" * 40}
+
+        def submit(payload, **extra):
+            return self.client.post(self.url, data={"photo": (io.BytesIO(payload), "sample.jpg"), **extra},
+                                    headers=headers)
+
+        response = self.client.get(self.url)
+        self.assertIn(b'id="scan-camera-open"', response.data)
+        self.assertIn(b'capture="environment"', response.data)
+        with patch("app.finance_scan_sample.render_scan_photo") as reader:
+            reader.return_value = ScanSample(1, "", 240, 160, (), ())
+            self.assertEqual(submit(contents, page="2").status_code, 400)
+            self.assertEqual(submit(b"%PDF- fake photo").status_code, 400)
+            self.assertEqual(submit(contents, sample=(io.BytesIO(b"%PDF- fake"), "file.pdf")).status_code, 400)
+            reader.assert_not_called()
+            result = submit(contents)
+            reader.assert_called_once_with(contents, language="de")
+            self.assertEqual(result.status_code, 200)
+            cache_directives = {
+                field.strip().split("=", 1)[0].lower()
+                for field in result.headers["Cache-Control"].split(",")
+            }
+            self.assertIn("no-store", cache_directives)
+            self.assertNotIn("public", cache_directives)
+            self.assertIn("Quelle: Foto".encode(), result.data)
+        self.assertFalse(any(self.root.rglob("sample.jpg")))
+        self.assertFalse(any(self.root.rglob("photo-work.pdf")))
+        with patch("app.finance_web._finance_controls", return_value=(32, 60)):
+            too_many_bytes = submit(contents)
+        with patch("app.finance_scan_sample.SCAN_PHOTO_MAX_PIXELS", 10_000):
+            too_many_pixels = submit(contents)
+        for response in (too_many_bytes, too_many_pixels):
+            self.assertEqual(response.status_code, 413)
+            self.assertIn("kleinerer Auflösung".encode(), response.data)
+            cache_directives = {
+                field.strip().split("=", 1)[0].lower()
+                for field in response.headers["Cache-Control"].split(",")
+            }
+            self.assertIn("no-store", cache_directives)
+            self.assertNotIn("public", cache_directives)
 
     def test_valid_large_pdf_reaches_sample_handler(self):
         from reportlab.pdfgen import canvas
@@ -224,7 +395,7 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         reference = profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
         headers = {"X-CSRF-Token": "m" * 40}
         response = self.client.post(self.url, data={"sample": (io.BytesIO(sample_pdf(shift=36)), "new.pdf"),
-                                                    "page": "1", "compare_folder": target.folder_id}, headers=headers)
+                                                    "page": "1", "compare_folder": f"{target.folder_id}:{reference.version}:{reference.digest}"}, headers=headers)
         self.assertEqual(response.status_code, 200)
         page = response.get_data(as_text=True)
         self.assertIn("Fiktiver Eingang · v1", page)
@@ -232,13 +403,212 @@ class FinanceScanSampleHTTPTests(unittest.TestCase):
         self.assertEqual(profiles.read(scope, target.folder_id, target.folder_id), reference)
         other_scope = f"user:{actor_id + 1}"
         foreign = profiles.create_target(other_scope, "Fremder Musterordner")
-        profiles.save(other_scope, foreign.folder_id, foreign.folder_id, layout, expected_version=0)
+        foreign_revision = profiles.save(other_scope, foreign.folder_id, foreign.folder_id, layout, expected_version=0)
         with patch("app.finance_scan_sample.render_scan_sample") as reader:
             denied = self.client.post(self.url, data={"sample": (io.BytesIO(b"%PDF-1.6"), "x.pdf"),
-                                                      "page": "1", "compare_folder": foreign.folder_id}, headers=headers)
+                                                      "page": "1", "compare_folder": f"{foreign.folder_id}:{foreign_revision.version}:{foreign_revision.digest}"}, headers=headers)
             self.assertEqual(denied.status_code, 404)
             self.assertNotIn("Fremder Musterordner", denied.get_data(as_text=True))
             reader.assert_not_called()
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_upload_profile_selection_is_bound_and_stale_preview_discarded(self):
+        from bs4 import BeautifulSoup
+        from app.finance_scan_profiles import FolderScanProfiles
+        from app.finance_scan_sample import render_scan_sample
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        target = profiles.create_target(scope, "Fiktiver Eingang")
+        first = next(group for group in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if group.kind == "booking_group")
+        layout = {"version": 1, "groups": [{"kind": "booking_group", "bounds": list(first.bounds),
+                                            "lines": [list(line) for line in first.line_bounds]}]}
+        rev = profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
+        key = f"{target.folder_id}:{rev.version}:{rev.digest}"
+        headers = {"X-CSRF-Token": "m" * 40}
+
+        def submit(selection):
+            return self.client.post(self.url, data={"sample": (io.BytesIO(sample_pdf()), "fixture.pdf"),
+                                                    "page": "1", "compare_folder": selection}, headers=headers)
+
+        response = self.client.get(self.url)
+        self.assertIn(key, response.get_data(as_text=True))
+        response = submit(key)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(key, BeautifulSoup(response.data, "html.parser")
+                         .select_one("#scan-compare-folder option[selected]")["value"])
+        newer = profiles.save(scope, target.folder_id, target.folder_id, {
+            **layout, "regions": [{"kind": "folio", "bounds": [.02, .02, .2, .15]}],
+        }, expected_version=1)
+        new_key = f"{target.folder_id}:{newer.version}:{newer.digest}"
+        with patch("app.finance_scan_sample.render_scan_sample") as reader:
+            for selection, status in ((key, 409), (target.folder_id, 400),
+                                      (f"{target.folder_id}:2:" + "0" * 64, 409)):
+                with self.subTest(selection=selection):
+                    stale = submit(selection)
+                    self.assertEqual(status, stale.status_code)
+                    self.assertNotIn(b"data:image/png", stale.data)
+                    self.assertEqual("no-store", stale.headers["Cache-Control"])
+            reader.assert_not_called()
+
+        def during_preview(payload, page, *, language):
+            sample = render_scan_sample(payload, page, language=language)
+            profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=2)
+            return sample
+
+        with patch("app.finance_scan_sample.render_scan_sample", side_effect=during_preview):
+            stale = submit(new_key)
+        self.assertEqual(409, stale.status_code)
+        self.assertNotIn(b"data:image/png", stale.data)
+        self.assertIsNone(BeautifulSoup(stale.data, "html.parser")
+                          .select_one("#scan-compare-folder option[selected]"))
+        self.assertEqual(3, profiles.read(scope, target.folder_id, target.folder_id).version)
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_upload_profile_rechecks_at_render_and_rejects_repeated_token(self):
+        from bs4 import BeautifulSoup
+        from werkzeug.datastructures import MultiDict
+        from app.finance_scan_profiles import FolderScanProfiles
+        from app.finance_scan_sample import render_scan_sample
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        target = profiles.create_target(scope, "Fiktiver Eingang")
+        first = next(group for group in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if group.kind == "booking_group")
+        layout = {"version": 1, "groups": [{"kind": "booking_group", "bounds": list(first.bounds),
+                                            "lines": [list(line) for line in first.line_bounds]}]}
+        rev = profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
+        token = f"{target.folder_id}:{rev.version}:{rev.digest}"
+        headers = {"X-CSRF-Token": "m" * 40}
+        with patch("app.finance_scan_sample.render_scan_sample") as extract:
+            response = self.client.post(self.url, data=MultiDict([
+                ("sample", (io.BytesIO(sample_pdf()), "fixture.pdf")), ("page", "1"),
+                ("compare_folder", token), ("compare_folder", token),
+            ]), headers=headers)
+            self.assertEqual(400, response.status_code)
+            extract.assert_not_called()
+
+        original_read = FolderScanProfiles.read
+        reads = 0
+
+        def change_before_render(store, owner, folder_id, profile_id, **kwargs):
+            nonlocal reads
+            reads += 1
+            if reads == 3:
+                profiles.save(scope, target.folder_id, target.folder_id, {
+                    **layout, "regions": [{"kind": "folio", "bounds": [.02, .02, .2, .15]}],
+                }, expected_version=1)
+            return original_read(store, owner, folder_id, profile_id, **kwargs)
+
+        with patch.object(FolderScanProfiles, "read", change_before_render):
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = "en"
+            response = self.client.post(self.url, data={"sample": (io.BytesIO(sample_pdf()), "fixture.pdf"),
+                                                        "page": "1", "compare_folder": token}, headers=headers)
+        self.assertEqual(3, reads)
+        self.assertEqual(409, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(b"data:image/png", response.data)
+        page = BeautifulSoup(response.data, "html.parser")
+        self.assertIsNone(page.select_one("#scan-compare-folder option[selected]"))
+        self.assertIn("The folder template changed", page.select_one("[role=alert]").get_text())
+        self.assertIn("Fiktiver Eingang · v2", page.select_one("#scan-compare-folder").get_text(" ", strip=True))
+        self.assertEqual(2, profiles.read(scope, target.folder_id, target.folder_id).version)
+        with self.client.session_transaction() as state:
+            state["simpleoffice_language"] = "de"
+        response = self.client.post(self.url, data={"sample": (io.BytesIO(sample_pdf()), "fixture.pdf"),
+                                                    "page": "1", "compare_folder": token}, headers=headers)
+        self.assertEqual(409, response.status_code)
+        self.assertIn("Die Ordnervorlage wurde geändert", response.get_data(as_text=True))
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_uploaded_preview_rechecks_finance_access_without_archive_access(self):
+        from app.finance_scan_sample import render_scan_sample
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'documents', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+        self.assertEqual(200, self.submit(sample_pdf()).status_code)
+
+        def during_preview(payload, page, *, language):
+            sample = render_scan_sample(payload, page, language=language)
+            db.get_db().execute("INSERT INTO user_permission(user_id, feature, enabled, updated_at) VALUES (?, 'contacts', 0, CURRENT_TIMESTAMP)", (actor_id,))
+            db.get_db().commit()
+            return sample
+
+        with patch("app.finance_scan_sample.render_scan_sample", side_effect=during_preview):
+            response = self.submit(sample_pdf())
+        self.assertEqual(403, response.status_code)
+        self.assertNotIn(b"data:image/png", response.data)
+
+    @unittest.skipUnless(shutil.which("pdftotext") and shutil.which("pdftoppm"), "local PDF tools required")
+    def test_upload_preview_rechecks_session_after_processing_and_on_error(self):
+        from app.finance_scan_profiles import FolderScanProfiles
+        from app.finance_scan_sample import render_scan_sample, ScanPreviewError
+        from tests.finance_scan_fixtures import sample_pdf
+
+        with app.app_context():
+            actor_id = db.get_db().execute("SELECT id FROM user WHERE username='scan-user'").fetchone()[0]
+        scope = f"user:{actor_id}"
+        profiles = FolderScanProfiles(self.root)
+        target = profiles.create_target(scope, "Fiktiver Eingang")
+        first = next(group for group in render_scan_sample(sample_pdf(), 1, language="de").regions
+                     if group.kind == "booking_group")
+        layout = {"version": 1, "groups": [{"kind": "booking_group", "bounds": list(first.bounds),
+                                            "lines": [list(line) for line in first.line_bounds]}]}
+        profiles.save(scope, target.folder_id, target.folder_id, layout, expected_version=0)
+
+        def renew_session():
+            with app.app_context():
+                version = db.get_db().execute("SELECT auth_version FROM user WHERE id=?", (actor_id,)).fetchone()[0]
+            with self.client.session_transaction() as state:
+                state["user_id"] = actor_id
+                state["auth_version"] = version
+
+        for failure, language in ((False, "de"), (True, "en")):
+            with self.subTest(failure=failure, language=language):
+                renew_session()
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+
+                def during_preview(payload, page, *, language):
+                    db.get_db().execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+                    db.get_db().commit()
+                    if failure:
+                        raise ScanPreviewError("unreadable", 422)
+                    return render_scan_sample(payload, page, language=language)
+
+                with patch("app.finance_scan_sample.render_scan_sample", side_effect=during_preview):
+                    response = self.submit(sample_pdf())
+                self.assertEqual(403, response.status_code)
+                self.assertEqual("no-store", response.headers["Cache-Control"])
+                self.assertNotIn(b"data:image/png", response.data)
+                self.assertNotIn(b"Fiktiver Eingang", response.data)
+
+        renew_session()
+        original_read = FolderScanProfiles.read
+
+        def revoke_while_listing(store, owner, folder_id, profile_id, **kwargs):
+            result = original_read(store, owner, folder_id, profile_id, **kwargs)
+            db.get_db().execute("UPDATE user SET auth_version=auth_version+1 WHERE id=?", (actor_id,))
+            db.get_db().commit()
+            return result
+
+        with patch.object(FolderScanProfiles, "read", revoke_while_listing):
+            response = self.client.get(self.url)
+        self.assertEqual(403, response.status_code)
+        self.assertEqual("no-store", response.headers["Cache-Control"])
+        self.assertNotIn(b"Fiktiver Eingang", response.data)
 
     def test_existing_pdf_opens_read_only_without_reupload_or_changed_revision(self):
         import shutil
