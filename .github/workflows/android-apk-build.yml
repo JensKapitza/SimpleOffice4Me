@@ -279,9 +279,11 @@ jobs:
           key_password="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
           echo "::add-mask::$store_password"
           echo "::add-mask::$key_password"
-          keytool -genkeypair -noprompt -storetype JKS \
-            -keystore "$key_store" -storepass "$store_password" \
-            -keypass "$key_password" -alias release-smoke \
+          # Keep random values out of the Java launcher's argument parsing.
+          store_password="$store_password" key_password="$key_password" \
+            keytool -genkeypair -noprompt -storetype JKS \
+            -keystore "$key_store" -storepass:env store_password \
+            -keypass:env key_password -alias release-smoke \
             -keyalg RSA -keysize 2048 -validity 2 \
             -dname 'CN=SimpleOffice4Me CI Release Smoke'
           {
