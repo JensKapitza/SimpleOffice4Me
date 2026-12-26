@@ -219,6 +219,10 @@ def incoming_duplicate_sender(values: dict[str, Any]) -> str:
     """
     if int(values.get("amount_cents", 0)) <= 0:
         return ""
+    # A missing or cross-account batch cannot establish the source format.
+    # Batchless manual/FinTS rows retain their existing semantics.
+    if values.get("import_batch_id") and not values.get("source_type"):
+        return ""
     sender = known_sender_iban(values.get("counterparty_iban"))
     if sender and values.get("source_type") == "csv":
         return confirmed_csv_counterparty_iban(values)

@@ -94,3 +94,38 @@ class FinanceSenderIdentityTests(unittest.TestCase):
                 self.assertEqual(expected, confirmed_csv_counterparty_iban({
                     **values, "raw_json": bank_raw_json(raw),
                 }))
+
+    def test_reference_lookup_does_not_trust_missing_or_foreign_import_batch(self):
+        with sqlite3.connect(":memory:") as db:
+            db.row_factory = sqlite3.Row
+            db.executescript(SCHEMA)
+            for account in ("mine", "foreign"):
+                db.execute(
+                    "INSERT INTO finance_account(account_id, kind, name, owner, created_at, updated_at) "
+                    "VALUES (?, 'bank', ?, 'tester', 0, 0)", (account, account),
+                )
+                db.execute(
+                    "INSERT INTO finance_import_batch(batch_id, account_id, source_type, imported_by, imported_at) "
+                    "VALUES (?, ?, 'csv', 'tester', 0)", (account + "-batch", account),
+                )
+            row = dict(account_id="mine", bank_transaction_id="", end_to_end_id="ref",
+                       mandate_id="", amount_cents=1000, booking_date="2026-09-01",
+                       currency="EUR", counterparty_iban="DE12500105170648489890", fingerprint="new")
+            other = "DE44500105175407324931"
+            for batch, expected in (
+                ("", "distinct"),
+                ("mine-batch", "distinct"),
+                ("missing-batch", "likely_duplicate"),
+                ("foreign-batch", "likely_duplicate"),
+            ):
+                with self.subTest(batch=batch):
+                    db.execute("DELETE FROM finance_bank_transaction")
+                    db.execute(
+                        "INSERT INTO finance_bank_transaction(account_id,import_batch_id,end_to_end_id,"
+                        "amount_cents,booking_date,currency,counterparty_iban,raw_json,transaction_id,"
+                        "fingerprint,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,0)",
+                        ("mine", batch, "ref", 1000, row["booking_date"], "EUR", other,
+                         bank_raw_json({"Auftraggeber-IBAN": other}), "old", "old"),
+                    )
+                    self.assertEqual((None, expected), find_bank_duplicate(db, row))
+                    self.assertEqual(1, db.execute("SELECT COUNT(*) FROM finance_bank_transaction").fetchone()[0])

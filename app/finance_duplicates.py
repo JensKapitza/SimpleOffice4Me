@@ -23,11 +23,11 @@ def find_bank_duplicate(db: sqlite3.Connection, row: dict[str, Any]) -> tuple[di
     # Unknown/invalid on either side stays conservative (warn); only two
     # different checksum-valid senders prove distinct incoming payments.
     for field, query in (
-        ("end_to_end_id", "SELECT t.counterparty_iban, t.amount_cents, t.raw_json, b.source_type "
+        ("end_to_end_id", "SELECT t.counterparty_iban, t.amount_cents, t.raw_json, t.import_batch_id, b.source_type "
          "FROM finance_bank_transaction t LEFT JOIN finance_import_batch b ON t.import_batch_id=b.batch_id "
          "AND t.account_id=b.account_id "
          "WHERE t.account_id=? AND t.end_to_end_id=? AND t.amount_cents=? AND t.booking_date=? AND t.currency=?"),
-        ("mandate_id", "SELECT t.counterparty_iban, t.amount_cents, t.raw_json, b.source_type "
+        ("mandate_id", "SELECT t.counterparty_iban, t.amount_cents, t.raw_json, t.import_batch_id, b.source_type "
          "FROM finance_bank_transaction t LEFT JOIN finance_import_batch b ON t.import_batch_id=b.batch_id "
          "AND t.account_id=b.account_id "
          "WHERE t.account_id=? AND t.mandate_id=? AND t.amount_cents=? AND t.booking_date=? AND t.currency=?"),
