@@ -368,9 +368,18 @@ jobs:
             sudo apt-get "${apt_sources[@]}" -o APT::Get::List-Cleanup=0 update -qq
             sudo apt-get "${apt_sources[@]}" install -y --no-install-recommends poppler-utils
           fi
-          python -m unittest -v \
-            tests.test_reader_pdf_find.ReaderPdfFindTests.test_selected_pdf_page_highlight_only \
-            tests.test_reader_pdf_find.ReaderPdfFindTests.test_pdf_highlight_browser_tracks_selected_page_and_resizes
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_reader_pdf_find.ReaderPdfFindTests.' + method for method in (
+              'test_selected_pdf_page_highlight_only',
+              'test_pdf_highlight_browser_tracks_selected_page_and_resizes',
+              'test_document_search_posts_current_pdf_phrase_and_keeps_saved_position',
+              'test_document_search_to_reader_keyboard_unique_page_and_two_page_choice',
+              'test_reader_source_ranges_recheck_access_and_revision_after_staging')]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 5 or result.skipped:
+              raise SystemExit('Required Reader PDF search and authorization acceptance did not pass')
+          PYTHON
       - name: Verify private Amazon order and real receipt preview in mobile Chromium
         timeout-minutes: 5
         env:
@@ -590,6 +599,19 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
               raise SystemExit('Required short-workspace acceptance did not pass')
           PYTHON
+      - name: Verify zoom does not falsely mark an on-screen keyboard
+        env:
+          SIMPLEOFFICE_MOBILE_VIEWPORT_BROWSER: '1'
+        run: |
+          node --test tests/mobile_viewport.test.cjs
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_mobile_viewport.MobileViewportBrowserTests.' + method for method in (
+              'test_pinch_zoom_no_keyboard_state', 'test_reduced_layout_viewport_proxy_no_keyboard_state')]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
+              raise SystemExit('Required mobile viewport acceptance did not pass')
+          PYTHON
       - name: Install Firefox for document-import acceptance
         timeout-minutes: 8
         run: python -m playwright install --with-deps firefox
@@ -653,6 +675,21 @@ jobs:
         env:
           SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER: '1'
         run: python -m unittest -v tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_revoked_timer_owner_can_reach_stop_link_with_keyboard_on_mobile_and_desktop
+      - name: Verify private clock project entry and refresh by keyboard
+        env:
+          SIMPLEOFFICE_PRIVATE_CLOCK_INDEX_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+
+          required = (
+              "tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_running_timer_refresh_and_stop_are_separate_keyboard_actions",
+              "tests.test_personal_usage_wizard.PersonalUsageWizardTest.test_project_link_preselects_without_starting_or_replacing_timer",
+          )
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(required))
+          if not result.wasSuccessful() or result.testsRun != len(required) or result.skipped:
+              raise SystemExit("Required private clock keyboard acceptance did not pass")
+          PYTHON
       - name: Validate rendered folder-picker HTML5
         shell: bash
         run: |
