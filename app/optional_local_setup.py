@@ -20,8 +20,9 @@ from . import (
 )
 from .document_store_core import CONTROL_DIR, atomic_json_write
 from .component_runtime import managed_command, resolve_command
+from . import desktop_piper_python
 from .file_lock import exclusive_file_lock
-from .media_settings import PIPER_READER_THORSTEN
+from .media_settings import PIPER_READER_THORSTEN, PIPER_KIDS_THORSTEN
 from .settings_store import SettingsStore
 
 VOICE_PACKAGE = "voice-package"
@@ -272,10 +273,13 @@ def piper_engine_available(root: str | Path) -> bool:
     return bool(resolve_command("piper", root))
 
 
-def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") -> str:
+def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "",
+          desktop_first_start: bool = False) -> str:
     if feature not in FEATURES:
         raise ValueError("unknown optional capability")
     root = Path(root).resolve()
+    if desktop_first_start and (feature != PIPER_ENGINE or not desktop_piper_python.first_start_enabled()):
+        return "unsupported"
     if feature == "kids-hand" and (manual_hand_directory or not optional_hand_game_install.install_supported()):
         return "manual"
     if feature == PIPER_ENGINE and bundled_android_runtime():
@@ -293,6 +297,8 @@ def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") ->
     with exclusive_file_lock(_job_lock(root)):
         data = _read(root)
         state = _job_state(data.get(feature))
+        if desktop_first_start and (data.get("_desktop_piper_first_start") or state in {"cancelled", "cancelling"}):
+            return state or "failed"
         if state in _ACTIVE:
             return state
         if bundled_android_runtime() and (feature == ENGLISH_VOICE_PACKAGE
@@ -311,7 +317,7 @@ def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") ->
             VOICE_PACKAGE: _VOICE_INSTALL_SPACE,
             "kids-hand": _HAND_INSTALL_SPACE,
             ENGLISH_VOICE_PACKAGE: _ENGLISH_VOICE_INSTALL_SPACE,
-            PIPER_ENGINE: _PIPER_ENGINE_INSTALL_SPACE,
+            PIPER_ENGINE: _PIPER_ENGINE_INSTALL_SPACE + (128 * 1024 * 1024 if desktop_piper_python.bundle_path() else 0),
             FFMPEG_RUNTIME: _FFMPEG_INSTALL_SPACE,
             OCR_RUNTIME: _OCR_INSTALL_SPACE,
         }[feature]
@@ -325,6 +331,8 @@ def queue(root: str | Path, feature: str, *, manual_hand_directory: str = "") ->
         job_id = uuid4().hex
         local_event = threading.Event()
         try:
+            if desktop_first_start:
+                data["_desktop_piper_first_start"] = True
             data[feature] = {"id": job_id, "started": time.time(), "state": "queued",
                              "progress": {"file": "", "received": 0, "total": 0}}
             atomic_json_write(_job_file(root), data)
@@ -373,6 +381,7 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
     voice = _voice_file_status(media.get("piper_model"))
     english = _voice_file_status(media.get("piper_model_en"))
     reader_selected = media.get("piper_reader_choice") == PIPER_READER_THORSTEN
+    kids_general_selected = media.get("piper_kids_choice") == PIPER_KIDS_THORSTEN
     if english == "missing" and voice == "configured":
         english = "shared-fallback" if reader_selected else "fallback"
     installed = bool(kids_piper_assets.installed_model(root))
@@ -388,6 +397,11 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
         if configured and not android_piper_backend.supports_model(configured):
             voice = "invalid"
     jobs = _read(root)
+    # Keep availability distinct from the existing setup job. An old "ready"
+    # job cannot establish that its executable still exists.
+    piper_job = _job_state(jobs.get(PIPER_ENGINE))
+    piper_install_status = (("failed" if piper_job == "ready" else piper_job)
+                            if not available and not android else "")
     voice_job = _job_state(jobs.get(VOICE_PACKAGE))
     if voice_job in _ACTIVE:
         voice_package = voice_job
@@ -423,17 +437,31 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
     # A regular configured voice takes priority on the live Kids endpoint.
     if not available:
         kids_voice = "engine-missing"
+    elif kids_general_selected:
+        kids_voice = "configured" if installed else "invalid"
     elif voice == "configured":
         kids_voice = "shared"
     elif str(media.get("piper_model") or "").strip():
         kids_voice = "invalid"
     else:
         kids_voice = "ready" if kids_fallback else "installed-disabled" if installed else "missing"
+    # General German Kids speech is distinct from the maze-only opt-in.
+    if not available:
+        kids_general_voice = "engine-missing"
+    elif kids_general_selected:
+        kids_general_voice = "configured" if installed else "invalid"
+    elif voice == "configured":
+        kids_general_voice = "shared"
+    elif str(media.get("piper_model") or "").strip():
+        kids_general_voice = "invalid"
+    else:
+        kids_general_voice = "installed-disabled" if installed else "missing"
     reader_default = voice
     if reader_selected:
         reader_default = "reader-thorsten" if installed else "reader-thorsten-invalid"
     return {
         "piper": "engine-found" if available else "engine-missing",
+        "piper_install_status": piper_install_status,
         "reader_default": reader_default,
         "reader_thorsten_selected": reader_selected,
         "reader_thorsten_available": installed and available,
@@ -442,6 +470,9 @@ def readiness(root: str | Path, *, manual_hand_directory: str = "") -> dict[str,
         "english_voice_package": english_package,
         "voice_package": voice_package,
         "kids_voice": kids_voice,
+        "kids_general_voice": kids_general_voice,
+        "kids_general_selected": kids_general_selected,
+        "kids_general_available": installed and available,
         "kids_hand": ("ready" if hand else "manual") if hand_manual else status("kids-hand", hand, "missing"),
     }
 
@@ -519,7 +550,8 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "install_feature": PIPER_ENGINE if not piper and can_install_piper else None,
          "download_bytes": (sum(item.size for item in optional_piper_runtime.manifest())
                             if not piper and can_install_piper else 0),
-         "required_bytes": _PIPER_ENGINE_INSTALL_SPACE if not piper and can_install_piper else 0,
+         "required_bytes": (_PIPER_ENGINE_INSTALL_SPACE + (128 * 1024 * 1024 if desktop_piper_python.bundle_path() else 0))
+                           if not piper and can_install_piper else 0,
          "version": "1.8.0" if native_piper else optional_piper_runtime.installed_version(root),
          "license": optional_piper_runtime.LICENSE,
          "wheel_python": optional_piper_runtime.wheel_python_version(),
@@ -547,6 +579,13 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
          "license": optional_ffmpeg_runtime.LICENSE,
          "license_url": optional_ffmpeg_runtime.LICENSE_URL,
          "artifact": None if android_ffmpeg else optional_ffmpeg_runtime.artifact(),
+         # Resolution detects an executable; it is not a fresh functional check.
+         "tool_detection": {
+             "ffmpeg": "detected" if ffmpeg else "missing",
+             "ffprobe": "detected" if ffprobe else "missing",
+             "ffplay": "not_required" if android_ffmpeg else "detected" if ffplay else "missing",
+         },
+         "android_missing_tool": ("ffmpeg" if not ffmpeg else "ffprobe") if android_ffmpeg and bool(ffmpeg) != bool(ffprobe) else None,
          "detail": "android-system-playback" if android_ffmpeg else ("ffplay-available" if ffplay else "ffplay-missing")},
         {"id": "thorsten-scratch", "status": str(readiness_state["voice_package"]), "managed": True,
          "install_feature": VOICE_PACKAGE if voice_download_supported else None,
@@ -585,6 +624,8 @@ def component_inventory(root: str | Path, *, manual_hand_directory: str = "") ->
     ]
     python_runtime = f"{platform.python_implementation()} {platform.python_version()}"
     return {"runtime": runtime, "architecture": architecture, "python_runtime": python_runtime,
+            "desktop_piper_seed": desktop_piper_python.first_start_enabled(),
+            "packaged": bool(getattr(sys, "frozen", False)),
             "components": components,
             "voice_download_supported": voice_download_supported,
             "english_voice_download_supported": english_voice_download_supported,

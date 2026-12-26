@@ -44,7 +44,9 @@ class ImportantWinsRegressionTests(unittest.TestCase):
 
     def test_service_worker_keeps_sensitive_app_data_out_of_cache(self):
         text = self.read("static/service-worker.js")
-        self.assertIn('CACHE_NAME = `${CACHE_PREFIX}v2`', text)
+        cache_version = re.search(r'CACHE_NAME = `\$\{CACHE_PREFIX\}v([1-9][0-9]*)`;', text)
+        self.assertIsNotNone(cache_version, "The app shell must keep a versioned cache")
+        self.assertGreaterEqual(int(cache_version.group(1)), 2)
         self.assertIn('url.pathname.startsWith("/static/")', text)
         self.assertIn('request.headers.has("range")', text)
         self.assertIn('no-store', text)

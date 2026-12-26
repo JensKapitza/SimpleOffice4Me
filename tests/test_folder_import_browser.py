@@ -67,6 +67,13 @@ class FolderImportBrowserTests(unittest.TestCase):
         app.config.update(self.saved)
         self.temp.cleanup()
 
+    def _authenticate_context(self, context):
+        context.add_cookies([{
+            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+            "value": self.cookie,
+            "url": self.base_url,
+        }])
+
     def _select_folder_files(self, page, paths):
         page.locator("#document-folder").evaluate(
             """(input, paths) => {
@@ -116,10 +123,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                     if native:
                         args["user_agent"] = "Mozilla/5.0 SimpleOffice4Me-Android/test"
                     with browser.new_context(**args) as context:
-                        context.add_cookies([{
-                            "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                            "value": self.cookie, "url": self.base_url,
-                        }])
+                        self._authenticate_context(context)
                         page = context.new_page()
                         page.goto(f"{self.base_url}/documents/")
                         if native:
@@ -155,10 +159,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -237,10 +238,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 320, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -333,10 +331,7 @@ class FolderImportBrowserTests(unittest.TestCase):
                 browser = self._launch_chromium(playwright)
                 context = browser.new_context(viewport={"width": 320, "height": 800})
                 try:
-                    context.add_cookies([{
-                        "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                        "value": self.cookie, "url": self.base_url,
-                    }])
+                    self._authenticate_context(context)
                     page = context.new_page()
                     page.goto(f"{self.base_url}/documents/")
                     page.locator("#document-files").set_input_files({
@@ -372,10 +367,16 @@ class FolderImportBrowserTests(unittest.TestCase):
                     expect(total).to_have_attribute("max", str(len(pdf)))
                     expect(page.locator("#pick-document-files")).to_be_disabled()
                     allow_response.set()
-                    expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
-                    expect(active).to_be_hidden()
-                    expect(total).to_have_attribute("value", str(len(pdf)))
-                    expect(progress.locator("[data-import-confirmed]")).to_contain_text("1 / 1")
+                    uploaded_document = page.locator(".document-tree summary").get_by_text(filename, exact=True)
+                    expect(uploaded_document).to_have_count(1)
+                    uploaded_document.evaluate("""element => {
+                      for (let folder = element.closest('.document-tree-folder'); folder;
+                           folder = folder.parentElement.closest('.document-tree-folder')) folder.open = true;
+                    }""")
+                    expect(uploaded_document).to_be_visible()
+                    expect(page.locator("#main-content .alert-info").filter(
+                        has_text="vollständig und hashbasiert importiert",
+                    )).to_have_count(1)
                     root = Path(app.config["DOCUMENT_ROOT"])
                     stored = list(root.rglob(filename))
                     self.assertEqual(1, len(stored))
@@ -395,10 +396,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 320, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -441,10 +439,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -481,10 +476,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -535,10 +527,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_progress_browser(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -607,10 +596,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -681,10 +667,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 360, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie, "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 self.assertEqual(200, context.request.post(
                     f"{self.base_url}/documents/upload", multipart=manifest,
@@ -712,11 +695,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 360, "height": 800})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -780,7 +759,13 @@ class FolderImportBrowserTests(unittest.TestCase):
                 self.assertTrue(page.locator("#archive").is_enabled())
                 self.assertEqual("files", page.locator("#document-files").get_attribute("name"))
                 page.locator("#document-upload-form button[type=submit]").click()
-                expect(page.locator("#document-selection")).to_contain_text(_FILE_COMPLETED_RE)
+                plain_document = page.locator(".document-tree summary").get_by_text("plain.txt", exact=True)
+                expect(plain_document).to_have_count(1)
+                plain_document.evaluate("""element => {
+                  for (let folder = element.closest('.document-tree-folder'); folder;
+                       folder = folder.parentElement.closest('.document-tree-folder')) folder.open = true;
+                }""")
+                expect(plain_document).to_be_visible()
             finally:
                 context.close()
                 browser.close()
@@ -791,27 +776,60 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
-                if not page.locator("#document-folder").evaluate("input => 'webkitdirectory' in input"):
-                    self.skipTest("Chromium on this host does not expose webkitdirectory")
                 page.evaluate("""() => {
                   window.SimpleOfficeDocumentUpload.send = async () => new Response(JSON.stringify({
                     ok: false,
                     stored: 0,
+                    refresh_documents: true,
                     expected: 1,
                     errors: ['read-only destination'],
                   }), {status: 409, headers: {'Content-Type': 'application/json'}});
                 }""")
-                self._select_folder_files(page, ["root/locked.txt"])
+                page.locator("#document-files").set_input_files({
+                    "name": "locked.txt", "mimeType": "text/plain", "buffer": b"fixture",
+                })
                 page.locator("#document-upload-form button[type=submit]").click()
                 expect(page.locator("#document-selection")).to_contain_text("read-only destination")
+            finally:
+                context.close()
+                browser.close()
+
+    def test_direct_import_keeps_page_when_later_batch_is_rejected(self):
+        from playwright.sync_api import expect, sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = self._launch_progress_browser(playwright)
+            context = browser.new_context(viewport={"width": 360, "height": 800})
+            self._authenticate_context(context)
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/")
+                page.evaluate("""() => {
+                  document.getElementById('document-upload-form').dataset.maxUploadBytes = '7000';
+                  window.fixtureImportBatches = [];
+                  window.SimpleOfficeDocumentUpload.send = async (url, options) => {
+                    const files = options.body.getAll('files');
+                    window.fixtureImportBatches.push([
+                      options.body.get('refresh_documents'), files.length,
+                    ]);
+                    const first = window.fixtureImportBatches.length === 1;
+                    return new Response(JSON.stringify(first
+                      ? {ok: true, stored: files.length, refresh_documents: true}
+                      : {ok: false, stored: 0, error: 'Second batch rejected'}),
+                      {status: first ? 200 : 409, headers: {'Content-Type': 'application/json'}});
+                  };
+                }""")
+                page.locator("#document-files").set_input_files([
+                    {"name": name, "mimeType": "text/plain", "buffer": payload}
+                    for name, payload in (("data.txt", b"a" * 512), ("empty.txt", b""))
+                ])
+                page.locator("#document-upload-form button[type=submit]").click()
+                expect(page.locator("#document-selection")).to_contain_text("Second batch rejected")
+                self.assertEqual([["1", 1], ["1", 1]], page.evaluate("window.fixtureImportBatches"))
             finally:
                 context.close()
                 browser.close()
@@ -822,11 +840,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -880,11 +894,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = self._launch_chromium(playwright)
             context = browser.new_context(viewport={"width": 390, "height": 844})
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")
@@ -928,11 +938,7 @@ class FolderImportBrowserTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = playwright.webkit.launch()
             context = browser.new_context(**playwright.devices["iPhone 14"])
-            context.add_cookies([{
-                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
-                "value": self.cookie,
-                "url": self.base_url,
-            }])
+            self._authenticate_context(context)
             try:
                 page = context.new_page()
                 page.goto(f"{self.base_url}/documents/")

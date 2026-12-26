@@ -104,8 +104,11 @@ def register_and_login(page, base_url: str, username: str) -> None:
         status = response.status if response else "no-response"
         raise RuntimeError(f"Anmeldeseite nicht erreichbar: {status}")
     validate_same_origin_target(base_url=base_url, target_url=page.url)
-    with page.expect_navigation(wait_until="domcontentloaded"):
-        page.get_by_role("button", name="German", exact=True).click()
+    if page.locator("html").get_attribute("lang") != "de":
+        with page.expect_navigation(wait_until="domcontentloaded"):
+            page.locator('form[action="/auth/language"] button[name="language"][value="de"]').click()
+    if page.locator("html").get_attribute("lang") != "de":
+        raise AssertionError("Expected German after the explicit language selection")
     validate_same_origin_target(base_url=base_url, target_url=page.url)
     response = page.goto(
         f"{base_url}/auth/register", wait_until="domcontentloaded"
@@ -758,33 +761,31 @@ def run_peer_to_peer(
         upload_form.locator(
             "input[type='file'][name='files']"
         ).set_input_files(str(peer_b_fixture))
-        upload_form.get_by_role(
-            "button",
-            name="Vollständig importieren",
-            exact=True,
-        ).click()
-        upload_status = page_b.locator("#document-selection")
-        try:
-            page_b.wait_for_function(
-                """() => {
-                  const node = document.querySelector('#document-selection');
-                  return node && (node.textContent.includes('Dateiimport abgeschlossen:')
-                    || node.textContent.includes('Dateiimport nach ')
-                      && node.textContent.includes('fehlgeschlagen:'));
-                }""",
-                timeout=60000,
-            )
-        except PlaywrightTimeoutError as exc:
-            raise RuntimeError(
-                "Peer B upload timed out: " + compact(upload_status.inner_text())
-            ) from exc
-        upload_result = compact(upload_status.inner_text())
-        if upload_status.get_attribute("role") == "alert":
-            raise RuntimeError("Peer B upload failed: " + upload_result)
-        if not upload_result.startswith("Dateiimport abgeschlossen: 1 Datei(en),"):
-            raise RuntimeError("Peer B upload returned an unexpected status: " + upload_result)
-        # The async upload does not refresh the index listing itself.
-        page_b.reload(wait_until="domcontentloaded")
+        with page_b.expect_response(
+            lambda reply: reply.request.method == "POST"
+            and reply.url.endswith("/documents/upload"),
+            timeout=60000,
+        ) as upload_reply:
+            upload_form.get_by_role(
+                "button", name="Vollständig importieren", exact=True,
+            ).click()
+        confirmed = upload_reply.value
+        if not confirmed.ok:
+            raise RuntimeError(f"Peer B upload was not confirmed (HTTP {confirmed.status})")
+        # A document navigation can release the POST response body in Chromium.
+        # The authenticated receipt below is the persistence confirmation.
+        # No manual reload: an accepted file must appear in the freshly
+        # rendered list before Quick Search and peer isolation are exercised.
+        imported = page_b.locator(".document-tree summary").get_by_text(peer_b_filename, exact=True)
+        imported.wait_for(state="attached", timeout=60000)
+        imported.evaluate("""element => {
+          for (let folder = element.closest('.document-tree-folder'); folder;
+               folder = folder.parentElement.closest('.document-tree-folder')) folder.open = true;
+        }""")
+        imported.wait_for(state="visible", timeout=60000)
+        page_b.locator("#main-content .alert-info").filter(
+            has_text="vollständig und hashbasiert importiert",
+        ).first.wait_for(timeout=60000)
         quick_search = page_b.locator("input[name='quick']")
         quick_search.fill(peer_b_filename)
         page_b.get_by_role(

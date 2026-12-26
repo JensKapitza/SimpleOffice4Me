@@ -179,11 +179,14 @@ beschrieben.
 
 ### Update ohne Git-Abhängigkeit
 
-Der normale Updatepfad benötigt keine lokale Git-Installation und keine
-`.git`-Arbeitskopie mehr. `update.sh` und `update.bat` laden den gewählten
-GitHub-Stand als HTTPS-Quellarchiv, prüfen die Archivstruktur, ersetzen nur den
-verwalteten Programmbaum und schreiben Revision und Version anschließend in
-`.simpleoffice-release.json`.
+Portable Installationen benötigen kein Git. `update.sh` und `update.bat` laden
+dort den gewählten GitHub-Stand als HTTPS-Quellarchiv und schreiben die Revision
+in `.simpleoffice-release.json`.
+
+In einem Git-Klon aktualisieren dieselben Skripte dagegen den aktuellen Branch
+per Fast-Forward vom konfigurierten Upstream. Ein Quellarchiv wird dort nie
+über den Checkout gelegt. Unversionierte Dateien, die beim Update überdeckt
+würden, werden vorher in einem benachbarten Sicherungsordner abgelegt.
 
 Der Grund ist die Trennung von Entwicklung und Betrieb: Git bleibt ein gutes
 Werkzeug für Entwickler, soll aber keine Laufzeitvoraussetzung für Desktop-,
@@ -362,9 +365,9 @@ lösen die reguläre Installation aus; alte installierte Projektmetadaten reiche
 nicht als Nachweis.
 Konfiguration und Sicherheitsgrenzen stehen unter
 [Produktionsbetrieb mit Waitress](docs/PRODUKTIONSBETRIEB.md). Updates laufen
-mit `update.sh` oder `update.bat` ohne lokale Git-Abhängigkeit über ein
-HTTPS-Quellarchiv einer konkreten GitHub-Revision. Archivgrenzen, Rollback,
-Versionierung und lokale/offline Archive sind in
+mit `update.sh` oder `update.bat`. Portable Installationen nutzen das HTTPS-
+Quellarchiv einer konkreten GitHub-Revision, Git-Klone den konfigurierten
+Upstream. Archivgrenzen, Rollback, Versionierung und lokale/offline Archive sind in
 [Git-freies Update](docs/GIT_FREIES_UPDATE.md) beschrieben.
 Die technische CRA-Arbeitsakte, sichere Standardwerte, SBOM-Erzeugung,
 Schwachstellenmeldung und die Release-Prüfung stehen in
@@ -410,8 +413,9 @@ mehrwertiger CardDAV-/Thunderbird-Felder stehen in
 
 ## Tests
 
-Die automatisierten Tests werden bei Pull Requests über GitHub Actions
-ausgeführt. Funktionsbezogene Tests befinden sich im Verzeichnis `tests/`.
+Die blockierenden Python-Regressionstests laufen bei Pull Requests auf CPython
+3.14. CPython 3.11 bleibt installierbar, hat aber keinen eigenen CI-Lauf mehr.
+Funktionsbezogene Tests befinden sich im Verzeichnis `tests/`.
 
 ### Optionales LiteLLM-Gateway
 

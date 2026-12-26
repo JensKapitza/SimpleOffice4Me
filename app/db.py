@@ -2,6 +2,7 @@ import sqlite3
 from .sqlite_utils import connect as sqlite_connect
 import time
 from datetime import datetime, timezone
+from uuid import uuid4
 
 import click
 from flask import current_app, g
@@ -75,6 +76,8 @@ def ensure_auth_database() -> None:
             password TEXT NOT NULL
         )"""
     )
+    from .finance_source_profiles import ensure_source_profiles
+    ensure_source_profiles(db)
     db.execute(
         """CREATE TABLE IF NOT EXISTS oauth_identity (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -90,7 +93,7 @@ def ensure_auth_database() -> None:
     db.execute("CREATE INDEX IF NOT EXISTS oauth_identity_user_id ON oauth_identity(user_id)")
     # Additive migration: existing installations retain their user accounts.
     columns = {row[1] for row in db.execute("PRAGMA table_info(user)").fetchall()}
-    for name in ("display_name", "email", "avatar_url", "profile_source", "profile_updated_at", "theme"):
+    for name in ("display_name", "email", "avatar_url", "profile_source", "profile_updated_at", "theme", "interface_language"):
         if name not in columns:
             db.execute(f"ALTER TABLE user ADD COLUMN {name} TEXT")
     additions = {
@@ -158,6 +161,15 @@ def ensure_auth_database() -> None:
         (timestamp, timestamp - 24 * 60 * 60),
     )
     # Keep authentication DDL in startup migrations; request handlers must not commit it.
+    # This namespace must travel with the auth database, not a document-only backup.
+    db.execute("""CREATE TABLE IF NOT EXISTS document_case_identity (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        namespace TEXT NOT NULL CHECK(length(namespace)=32)
+    )""")
+    db.execute(
+        "INSERT OR IGNORE INTO document_case_identity(id,namespace) VALUES(1,?)",
+        (uuid4().hex,),
+    )
     db.execute("""CREATE TABLE IF NOT EXISTS registration_settings (
         id INTEGER PRIMARY KEY CHECK(id=1),
         enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1))

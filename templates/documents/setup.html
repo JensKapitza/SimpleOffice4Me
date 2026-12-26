@@ -4,6 +4,32 @@
 {% block body %}
 <main id="main-content" class="container py-4 setup-mobile-safe">
   <div class="d-flex justify-content-between align-items-start flex-wrap gap-2"><div><h1>{{ 'Set up SimpleOffice' if g.language == 'en' else 'SimpleOffice einrichten' }}</h1><p class="lead">{{ 'In four steps like a NAS: check connection, create access, connect devices, mark completion.' if g.language == 'en' else 'In vier Schritten wie bei einem NAS: Verbindung prüfen, Zugänge erzeugen, Geräte verbinden, Abschluss markieren.' }}</p></div><a class="btn btn-outline-secondary" href="{{ url_for('documents.export_first_run_setup') }}">{{ 'Download guide' if g.language == 'en' else 'Anleitung herunterladen' }}</a></div>
+  {% set en = g.language == 'en' %}
+  <section class="card mb-4" id="usage-mode">
+    <div class="card-body">
+      <h2 class="h4">{{ 'How do you use SimpleOffice?' if en else 'Wie nutzt du SimpleOffice?' }}</h2>
+      <p>{{ 'This makes your menus simpler. It does not change access rights or delete data.' if en else 'Das räumt deine Menüs auf. Rechte und vorhandene Daten bleiben unverändert.' }}</p>
+      <form method="post" action="{{ url_for('documents.save_usage_mode') }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <fieldset>
+          <legend class="h6">{{ 'Choose how you work' if en else 'Nutzung auswählen' }}</legend>
+          {% set choices = [('solo', 'Alone, without time recording', 'Allein, ohne Zeiterfassung'),
+                            ('solo_projects', 'Alone, with a private project timer', 'Allein, mit privater Projekt-Stempeluhr'),
+                            ('team', 'With a team and staff administration', 'Mit Team und Personalverwaltung')] %}
+          {% for value, label_en, label_de in choices %}
+            <div class="form-check">
+              <input class="form-check-input" type="radio" name="usage_mode" id="usage-{{ value }}" value="{{ value }}" required {% if value == 'solo_projects' and not feature_enabled('projects') %}disabled{% endif %} {% if setup.usage_mode == value %}checked{% endif %}>
+              <label class="form-check-label" for="usage-{{ value }}">{{ label_en if en else label_de }}{% if value == 'solo_projects' and not feature_enabled('projects') %} ({{ 'project access needed' if en else 'Projektzugriff erforderlich' }}){% endif %}</label>
+            </div>
+          {% endfor %}
+        </fieldset>
+        <button class="btn btn-primary mt-3" type="submit">{{ 'Save choice' if en else 'Nutzung speichern' }}</button>
+        {% if setup.usage_mode == 'solo_projects' and feature_enabled('projects') %}
+          <a class="btn btn-outline-secondary mt-3" href="{{ url_for('documents.personal_project_clock') }}">{{ 'Open private project timer' if en else 'Private Projekt-Stempeluhr öffnen' }}</a>
+        {% endif %}
+      </form>
+    </div>
+  </section>
   {% if not remote.secure_transport %}<div class="alert alert-danger"><strong>{{ 'HTTPS missing.' if g.language == 'en' else 'HTTPS fehlt.' }}</strong> {{ 'App passwords may only be used outside this machine after setting up a trusted TLS reverse proxy.' if g.language == 'en' else 'App-Passwörter dürfen außerhalb dieses Rechners erst nach Einrichtung eines vertrauenswürdigen TLS-Reverse-Proxys verwendet werden.' }}</div>{% endif %}
   <ol class="list-group list-group-numbered mb-4">
     <li class="list-group-item"><strong>{{ 'Check server address:' if g.language == 'en' else 'Serveradresse prüfen:' }}</strong> <code>{{ remote.origin }}</code></li>
@@ -11,10 +37,14 @@
     <li class="list-group-item"><strong>{{ 'Connect Windows, Linux or macOS.' if g.language == 'en' else 'Windows, Linux oder macOS verbinden.' }}</strong> {{ 'The ready addresses are below.' if g.language == 'en' else 'Die fertigen Adressen stehen unten.' }}</li>
     <li class="list-group-item"><strong>{{ 'Save completion.' if g.language == 'en' else 'Abschluss speichern.' }}</strong> {{ 'All settings stay changeable.' if g.language == 'en' else 'Alle Einstellungen bleiben änderbar.' }}</li>
   </ol>
-  <div class="alert alert-info" role="status" aria-live="polite">
+  <div class="alert alert-info" role="status" aria-live="polite" id="setup-optional-extras">
     <strong>{{ 'Optional local extras' if g.language == 'en' else 'Optionale lokale Extras' }}</strong>
-    {{ 'Set up Reader and Mail speech and Kids dependencies now or later. No automatic downloads.' if g.language == 'en' else 'Vorlesen für Reader und Mail und Kids-Abhängigkeiten jetzt oder später einrichten. Nichts wird automatisch geladen.' }}
-    <a class="alert-link" href="{{ url_for('optional_setup.index') }}">{{ 'Open optional setup' if g.language == 'en' else 'Optionale Einrichtung öffnen' }}</a>
+    {{ 'Check document and OCR components, and set up Reader and Mail speech and Kids dependencies now or later. Opening this page does not start a download.' if en else 'Komponenten für Dokumente und OCR prüfen und Vorlesen für Reader und Mail sowie Kids-Abhängigkeiten jetzt oder später einrichten. Beim Öffnen dieser Seite wird nichts heruntergeladen.' }}
+    <p class="small mt-2 mb-0">{{ 'The Linux AppImage may prepare the Piper engine once in the background on first start. Voices remain optional.' if en else 'Das Linux-AppImage kann beim ersten Start einmal die Piper-Engine im Hintergrund einrichten. Stimmen bleiben optional.' }}</p>
+    <div class="d-flex flex-wrap gap-3 mt-2">
+      <a class="alert-link" href="{{ url_for('optional_setup.index') }}">{{ 'Open optional setup' if g.language == 'en' else 'Optionale Einrichtung öffnen' }}</a>
+      <a class="alert-link" href="{{ url_for('optional_setup.index', _anchor='component-manager') }}">{{ 'Check document and OCR components' if g.language == 'en' else 'Dokument- und OCR-Komponenten prüfen' }}</a>
+    </div>
   </div>
   <section class="card mb-4"><div class="card-body"><h2 class="h4">{{ '1. Services and rights' if g.language == 'en' else '1. Dienste und Rechte' }}</h2>
     <div class="row g-2 mb-3"><div class="col-md-3">{{ 'WebDAV/SFTP' if remote.sftp_mode == 'integrated' else 'WebDAV' }}: <span class="badge text-bg-{{ 'success' if remote.webdav_enabled else 'secondary' }}">{{ ('ready' if remote.webdav_enabled else 'not set up') if g.language == 'en' else ('bereit' if remote.webdav_enabled else 'nicht eingerichtet') }}</span></div><div class="col-md-3">CalDAV: <span class="badge text-bg-{{ 'success' if remote.caldav_enabled else 'secondary' }}">{{ ('ready' if remote.caldav_enabled else 'not set up') if g.language == 'en' else ('bereit' if remote.caldav_enabled else 'nicht eingerichtet') }}</span></div><div class="col-md-3">CardDAV: <span class="badge text-bg-{{ 'success' if remote.carddav_enabled else 'secondary' }}">{{ ('ready' if remote.carddav_enabled else 'not set up') if g.language == 'en' else ('bereit' if remote.carddav_enabled else 'nicht eingerichtet') }}</span></div><div class="col-md-3">{{ 'SFTP service:' if g.language == 'en' else 'SFTP-Dienst:' }} <span class="badge text-bg-{{ 'success' if remote.sftp_running else 'warning' }}">{{ ('Running' if remote.sftp_running else ('Unavailable' if remote.sftp_state == 'unavailable' else 'Stopped')) if g.language == 'en' else ('Läuft' if remote.sftp_running else ('Nicht verfügbar' if remote.sftp_state == 'unavailable' else 'Gestoppt')) }}</span></div></div>

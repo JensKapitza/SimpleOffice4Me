@@ -30,6 +30,11 @@ def _now() -> int:
     return int(time.time())
 
 
+class LegacyStatementAmbiguous(ValueError):
+    """The original file has a legacy batch with no reliable section identity."""
+
+
+BANK_BOOKING_PAGE_SIZE = 100
 FINTS_CHALLENGE_TTL_SECONDS = 5 * 60
 MAX_ACTIVE_FINTS_CHALLENGES_PER_USER = 3
 MAX_ACTIVE_FINTS_CHALLENGES = 100
@@ -176,6 +181,19 @@ class FinanceStore:
     def initialize(self) -> None:
         with self._db() as db:
             db.executescript(SCHEMA)
+            # Serialize the index migration. Legacy rows remain explicitly
+            # unknown (-1); there is no guessed rewrite of existing bookings.
+            batch_columns = {str(row["name"]) for row in db.execute("PRAGMA table_info(finance_import_batch)")}
+            batch_indexes = {str(row["name"]) for row in db.execute("PRAGMA index_list(finance_import_batch)")}
+            if ("statement_index" not in batch_columns or "finance_import_segment_uq" not in batch_indexes
+                    or "finance_import_file_uq" in batch_indexes):
+                db.execute("BEGIN IMMEDIATE")
+                batch_columns = {str(row["name"]) for row in db.execute("PRAGMA table_info(finance_import_batch)")}
+                if "statement_index" not in batch_columns:
+                    db.execute("ALTER TABLE finance_import_batch ADD COLUMN statement_index INTEGER NOT NULL DEFAULT -1 CHECK(statement_index >= -1)")
+                db.execute("CREATE UNIQUE INDEX IF NOT EXISTS finance_import_segment_uq "
+                           "ON finance_import_batch(account_id, file_sha256, statement_index) WHERE file_sha256 <> ''")
+                db.execute("DROP INDEX IF EXISTS finance_import_file_uq")
             # Forward-only additive migration for databases created by an
             # earlier Finance Core draft. Never drop or rewrite finance data.
             columns = {str(row["name"]) for row in db.execute("PRAGMA table_info(finance_bank_connection)").fetchall()}
@@ -231,26 +249,68 @@ class FinanceStore:
             else: row = db.execute("SELECT * FROM finance_account WHERE owner=? AND iban=?", (actor, normalized)).fetchone()
         return dict(row) if row else None
 
-    def create_import_batch(self, account_id: str, values: dict[str, Any], actor: str) -> tuple[dict[str, Any], bool]:
-        actor = self._actor(actor); digest = text(values.get("file_sha256"), 64).casefold()
-        if digest and not re.fullmatch(r"[0-9a-f]{64}", digest): raise ValueError("file_sha256 must be a SHA-256 digest")
-        row = {"batch_id": new_id("batch"), "account_id": text(account_id, 100), "source_type": text(values.get("source_type", "file"), 40) or "file", "source_name": text(values.get("source_name"), 300), "file_sha256": digest, "period_start": iso_date(values.get("period_start"), "period_start", allow_empty=True), "period_end": iso_date(values.get("period_end"), "period_end", allow_empty=True), "imported_by": actor, "imported_at": _now(), "row_count": max(0, int(values.get("row_count", 0) or 0)), "status": "imported"}
+    @contextmanager
+    def statement_import_transaction(self) -> Iterator[sqlite3.Connection]:
+        """One write transaction for a selected statement, rows and audit."""
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            yield db
+
+    def legacy_import_batch(self, account_id: str, digest: str, actor: str, *,
+                            _transaction: sqlite3.Connection | None = None) -> dict[str, Any] | None:
+        """Read an owner-scoped legacy import without assigning an absent segment."""
+        actor = self._actor(actor)
+        with (nullcontext(_transaction) if _transaction is not None else self._db()) as db:
+            row = db.execute("""SELECT b.* FROM finance_import_batch b
+                JOIN finance_account a ON a.account_id=b.account_id
+                WHERE a.owner=? AND b.account_id=? AND b.file_sha256=? AND b.statement_index=-1""",
+                (actor, account_id, digest)).fetchone()
+        return dict(row) if row else None
+
+    def create_import_batch(self, account_id: str, values: dict[str, Any], actor: str, *,
+                            legacy_batch_id: str = "", legacy_statement_index: int = -1,
+                            _transaction: sqlite3.Connection | None = None) -> tuple[dict[str, Any], bool]:
+        actor = self._actor(actor); digest = text(values.get("file_sha256"), 64).casefold()
+        statement_index = values.get("statement_index", -1)
+        if type(statement_index) is not int or statement_index < -1:
+            raise ValueError("statement_index must be a nonnegative integer or legacy -1")
+        if digest and not re.fullmatch(r"[0-9a-f]{64}", digest): raise ValueError("file_sha256 must be a SHA-256 digest")
+        row = {"batch_id": new_id("batch"), "account_id": text(account_id, 100), "source_type": text(values.get("source_type", "file"), 40) or "file", "source_name": text(values.get("source_name"), 300), "file_sha256": digest, "period_start": iso_date(values.get("period_start"), "period_start", allow_empty=True), "period_end": iso_date(values.get("period_end"), "period_end", allow_empty=True), "statement_index": statement_index, "imported_by": actor, "imported_at": _now(), "row_count": max(0, int(values.get("row_count", 0) or 0)), "status": "imported"}
+        with (nullcontext(_transaction) if _transaction is not None else self._db()) as db:
+            if _transaction is None:
+                db.execute("BEGIN IMMEDIATE")
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (row["account_id"],)).fetchone()
             if not account or str(account["owner"]) != actor: raise ValueError("account not found")
             if digest:
-                existing = db.execute("SELECT * FROM finance_import_batch WHERE account_id=? AND file_sha256=?", (row["account_id"], digest)).fetchone()
+                existing = db.execute("SELECT * FROM finance_import_batch WHERE account_id=? AND file_sha256=? AND statement_index=?",
+                                      (row["account_id"], digest, statement_index)).fetchone()
                 if existing: return dict(existing), False
-            db.execute("INSERT INTO finance_import_batch(batch_id,account_id,source_type,source_name,file_sha256,period_start,period_end,imported_by,imported_at,row_count,status) VALUES(:batch_id,:account_id,:source_type,:source_name,:file_sha256,:period_start,:period_end,:imported_by,:imported_at,:row_count,:status)", row)
+                if statement_index == -1:
+                    # An unsegmented caller must never implicitly insert over
+                    # an already known segment of the same original file.
+                    existing = db.execute("SELECT * FROM finance_import_batch WHERE account_id=? AND file_sha256=?",
+                                          (row["account_id"], digest)).fetchone()
+                    if existing:
+                        raise ValueError("Auszugsabschnitt muss eindeutig ausgewählt werden")
+                else:
+                    legacy = db.execute("SELECT * FROM finance_import_batch WHERE account_id=? AND file_sha256=? AND statement_index=-1",
+                                        (row["account_id"], digest)).fetchone()
+                    if legacy:
+                        if legacy["batch_id"] != legacy_batch_id or legacy_statement_index < 0:
+                            raise LegacyStatementAmbiguous("Altimport nicht eindeutig einem Auszugsabschnitt zuordenbar")
+                        if legacy_statement_index == statement_index:
+                            return dict(legacy), False
+            db.execute("INSERT INTO finance_import_batch(batch_id,account_id,source_type,source_name,file_sha256,period_start,period_end,statement_index,imported_by,imported_at,row_count,status) VALUES(:batch_id,:account_id,:source_type,:source_name,:file_sha256,:period_start,:period_end,:statement_index,:imported_by,:imported_at,:row_count,:status)", row)
             self._audit(db, actor, "import_batch_created", "import_batch", row["batch_id"], {"account_id": row["account_id"], "file_sha256": digest})
         return row, True
 
-    def import_bank_transaction(self, values: dict[str, Any], actor: str) -> tuple[dict[str, Any], str]:
+    def import_bank_transaction(self, values: dict[str, Any], actor: str, *,
+                                _transaction: sqlite3.Connection | None = None) -> tuple[dict[str, Any], str]:
         """Append bank raw data; fingerprints warn but never silently deduplicate."""
         actor = self._actor(actor); account_id = text(values.get("account_id"), 100)
         row = {"transaction_id": new_id("tx"), "account_id": account_id, "import_batch_id": text(values.get("import_batch_id"), 100), "booking_date": iso_date(values.get("booking_date"), "booking_date"), "value_date": iso_date(values.get("value_date"), "value_date", allow_empty=True), "amount_cents": signed_cents(values.get("amount_cents")), "currency": currency(values.get("currency", "EUR")), "counterparty_name": text(values.get("counterparty_name"), 300), "counterparty_iban": normalize_iban(values.get("counterparty_iban")), "purpose": text(values.get("purpose"), 2000), "bank_transaction_id": text(values.get("bank_transaction_id"), 300), "end_to_end_id": text(values.get("end_to_end_id"), 300), "mandate_id": text(values.get("mandate_id"), 300), "duplicate_state": "distinct", "raw_json": json.dumps(values.get("raw", {}), ensure_ascii=False, sort_keys=True, separators=(",", ":"))[:100000], "created_at": _now()}
         row["fingerprint"] = transaction_fingerprint(row)
-        with self._db() as db:
+        with (nullcontext(_transaction) if _transaction is not None else self._db()) as db:
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (account_id,)).fetchone()
             if not account or str(account["owner"]) != actor: raise ValueError("account not found")
             if row["import_batch_id"]:
@@ -455,8 +515,105 @@ class FinanceStore:
         if not row: raise ValueError("bank transaction not found")
         return dict(row)
 
+    def statement_period_summaries(self, actor: str) -> dict[str, dict[str, str]]:
+        """Latest known recorded import interval for each own active account.
+
+        Import intervals may reflect dates on imported rows, not continuous bank
+        coverage or a balance. No import and an undated import are distinct.
+        """
+        with self._db() as db:
+            rows = db.execute("""
+                WITH ranked AS (
+                    SELECT a.account_id, b.batch_id, b.period_start, b.period_end,
+                           CASE WHEN b.period_start <> '' AND b.period_end <> ''
+                                     AND b.period_start <= b.period_end THEN 1 ELSE 0 END AS known,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY a.account_id
+                               ORDER BY CASE WHEN b.period_start <> '' AND b.period_end <> ''
+                                                  AND b.period_start <= b.period_end THEN 1 ELSE 0 END DESC,
+                                        b.period_end DESC, b.period_start DESC,
+                                        b.imported_at DESC, b.batch_id DESC
+                           ) AS rank
+                    FROM finance_account a
+                    LEFT JOIN finance_import_batch b ON b.account_id=a.account_id
+                    WHERE a.owner=? AND a.active=1
+                )
+                SELECT account_id, batch_id, period_start, period_end, known
+                FROM ranked WHERE rank=1
+            """, (self._actor(actor),)).fetchall()
+        return {
+            row["account_id"]: {
+                "state": "known" if row["known"] else ("unknown" if row["batch_id"] else "none"),
+                "period_start": row["period_start"] if row["known"] else "",
+                "period_end": row["period_end"] if row["known"] else "",
+            }
+            for row in rows
+        }
+
+    def statement_imports(self, account_id: str, actor: str, *, batch_id: str = "") -> list[dict[str, Any]]:
+        """List bounded import metadata, never file paths or contents."""
+        with self._db() as db:
+            rows = db.execute("""
+                SELECT b.batch_id, b.source_name, b.period_start, b.period_end, b.row_count
+                FROM finance_import_batch b
+                JOIN finance_account a ON a.account_id=b.account_id
+                WHERE a.owner=? AND a.active=1 AND b.account_id=? AND (?='' OR b.batch_id=?)
+                ORDER BY b.imported_at DESC, b.batch_id DESC LIMIT 25
+            """, (self._actor(actor), account_id, batch_id, batch_id)).fetchall()
+        return [dict(row) for row in rows]
+
+    def booking_import_origins(self, account_id: str, actor: str, batch_ids: set[str]) -> dict[str, dict[str, Any]]:
+        """Read only the import references present on the current booking page."""
+        if not batch_ids:
+            return {}
+        if len(batch_ids) > BANK_BOOKING_PAGE_SIZE:
+            raise ValueError("too many booking import references")
+        # A fixed number of bound variables makes the read bounded independently of input.
+        values = (*sorted(batch_ids), *([""] * (BANK_BOOKING_PAGE_SIZE - len(batch_ids))))
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT b.batch_id, b.source_type, b.source_name
+                   FROM finance_import_batch b JOIN finance_account a ON a.account_id=b.account_id
+                   WHERE a.owner=? AND a.active=1 AND b.account_id=? AND b.batch_id IN (
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                   )""",
+                (self._actor(actor), account_id, *values),
+            ).fetchall()
+        return {row["batch_id"]: dict(row) for row in rows}
+
+    def booking_match_amounts(self, account_id: str, actor: str, transaction_ids: set[str]) -> dict[str, int]:
+        """Read confirmed amounts only, scoped to the current account and bounded page."""
+        if not transaction_ids:
+            return {}
+        if len(transaction_ids) > BANK_BOOKING_PAGE_SIZE:
+            raise ValueError("too many booking references")
+        values = (*sorted(transaction_ids), *([""] * (BANK_BOOKING_PAGE_SIZE - len(transaction_ids))))
+        with self._db() as db:
+            rows = db.execute(
+                """SELECT t.transaction_id, COALESCE(SUM(m.allocated_cents), 0) AS allocated
+                   FROM finance_bank_transaction t
+                   JOIN finance_account a ON a.account_id=t.account_id
+                   LEFT JOIN finance_transaction_match m ON m.transaction_id=t.transaction_id
+                        AND m.owner=a.owner AND m.state='confirmed'
+                   WHERE a.owner=? AND a.active=1 AND t.account_id=? AND t.transaction_id IN (
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,
+                       ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?
+                   )
+                   GROUP BY t.transaction_id""",
+                (self._actor(actor), account_id, *values),
+            ).fetchall()
+        return {row["transaction_id"]: int(row["allocated"]) for row in rows}
+
     def bank_transactions(self, account_id: str, actor: str, *, limit: int = 500, offset: int = 0,
-                          booking_from: str = "", booking_to: str = "") -> list[dict[str, Any]]:
+                          booking_from: str = "", booking_to: str = "",
+                          import_batch_id: str = "") -> list[dict[str, Any]]:
         actor, limit = self._actor(actor), max(1, min(int(limit), 5000))
         with self._db() as db:
             account = db.execute("SELECT owner FROM finance_account WHERE account_id=?", (text(account_id, 100),)).fetchone()
@@ -465,8 +622,9 @@ class FinanceStore:
             end = iso_date(booking_to, "booking_to") if booking_to else "9999-12-31"
             rows = db.execute("""SELECT * FROM finance_bank_transaction
                 WHERE account_id=? AND booking_date>=? AND booking_date<=?
+                  AND (?='' OR import_batch_id=?)
                 ORDER BY booking_date DESC, created_at DESC, transaction_id DESC LIMIT ? OFFSET ?""",
-                (account_id, start, end, limit, max(0, int(offset)))).fetchall()
+                (account_id, start, end, import_batch_id, import_batch_id, limit, max(0, int(offset)))).fetchall()
         return [dict(row) for row in rows]
 
     def create_entry(self, values: dict[str, Any], actor: str) -> dict[str, Any]:

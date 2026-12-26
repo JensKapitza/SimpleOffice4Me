@@ -125,6 +125,8 @@ def main() -> None:
     binary = DIST / ("simpleoffice-python.exe" if os.name == "nt" else "simpleoffice-python")
     if not binary.is_file():
         raise SystemExit(f"PyInstaller-Binary fehlt: {binary}")
+    if sys.platform.startswith("linux") and platform.machine().casefold() in {"x86_64", "amd64"}:
+        run(python, str(HERE / "build_piper_python.py"), str(DIST / "piper-python"))
     print(f"Desktop-Backend gebaut: {binary}")
 
 

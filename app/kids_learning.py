@@ -17,6 +17,7 @@ from .private_read_aloud import (
     MAX_SPEECH_AUDIO_BYTES, ReadAloudError, android_speech_available, private_audio_response, read_aloud_error,
 )
 from .settings_store import SettingsStore
+from .media_settings import PIPER_KIDS_THORSTEN
 
 
 bp = Blueprint("kids_learning", __name__, url_prefix="/kids/lernen")
@@ -55,6 +56,10 @@ def _kids_tts_model(language: str) -> str:
     except (OSError, ValueError, KeyError):
         return ""
     english = language.lower().startswith("en")
+    if not english and media.get("piper_kids_choice") == PIPER_KIDS_THORSTEN:
+        # Explicit scoped choice: the verified managed model only. If its files
+        # disappear, fail closed instead of silently switching to a shared voice.
+        return kids_piper_assets.installed_model(current_app.config["DOCUMENT_ROOT"])
     model = str(media.get("piper_model_en", "") or "") if english else ""
     if not model:
         model = str(media.get("piper_model", "") or "")
@@ -183,6 +188,13 @@ def index():
     except (OSError, json.JSONDecodeError):
         language_vocabulary = []
     return render_template("kids/learning.html", language_vocabulary=language_vocabulary, kids_mode=True)
+
+
+@bp.get("/kasse")
+@login_required
+def register_game():
+    """Play shop: no payments, storage, or server-side game state."""
+    return render_template("kids/register.html", kids_mode=True)
 
 
 @bp.get("/shinobi")

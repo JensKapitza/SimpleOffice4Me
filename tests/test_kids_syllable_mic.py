@@ -1,4 +1,6 @@
 """Public authenticated microphone route contract; no device exercised here."""
+from bs4 import BeautifulSoup
+
 from app import app
 from tests.http_api_fixture import PublicHttpTestCase
 
@@ -27,8 +29,13 @@ class SyllableMicrophoneRouteTests(PublicHttpTestCase):
                 self.assertIn("data-syll-mic-count", page.text)
                 self.assertIn("data-syll-mic-level-box hidden", page.text)
                 self.assertIn('id="syll-mic-level"', page.text)
-                self.assertIn("data-syll-mic-voice-hint hidden", page.text)
-                self.assertIn("Sound is coming through." if lang == "en" else "Ton kommt an.", page.text)
+                hint = BeautifulSoup(page.text, "html.parser").select_one("[data-syll-mic-voice-hint]")
+                self.assertIsNotNone(hint)
+                self.assertEqual("status", hint["role"])
+                self.assertEqual("polite", hint["aria-live"])
+                self.assertEqual("true", hint["aria-atomic"])
+                self.assertFalse(hint.has_attr("hidden"))
+                self.assertEqual("", hint.get_text(strip=True))
                 self.assertIn("Microphone level" if lang == "en" else "Mikrofonpegel", page.text)
                 self.assertIn("data-syll-mic-target", page.text)
                 self.assertIn("kids_syllable_signal.js", page.text)

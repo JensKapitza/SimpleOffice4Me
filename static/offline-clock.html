@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f766e">
+  <title>Stempeluhr offline / Time clock offline</title>
+  <style>
+    body{font:1rem system-ui,sans-serif;margin:0;background:#f8fafc;color:#172033}
+    main{max-width:34rem;margin:12vh auto;padding:2rem}
+    h1{color:#0f766e}
+    .retry{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box;padding:.7rem 1rem;border-radius:.5rem;background:#0f766e;color:white;font-weight:600}
+    .retry:focus-visible{outline:3px solid #172033;outline-offset:3px}
+  </style>
+</head>
+<body>
+<main>
+  <h1>Keine Verbindung / <span lang="en">Offline</span></h1>
+  <p>Die Stempeluhr erreicht den Server gerade nicht. Diese Seite bestätigt keine Buchung. Wenn du gerade gestempelt hast, prüfe nach dem Wiederverbinden zuerst die letzte Buchung, bevor du erneut stempelst.</p>
+  <p lang="en">The time clock cannot reach the server. This page does not confirm a clock entry. If you just clocked in or out, check your last entry after reconnecting before trying again.</p>
+  <a class="retry" href="/personnel?pwa=clock">Erneut versuchen / <span lang="en">Try again</span></a>
+</main>
+</body>
+</html>

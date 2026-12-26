@@ -26,11 +26,21 @@ class MixedIntakeTests(unittest.TestCase):
     setup = fixture.CapturePersistRouteTests
     password = setup.password
     keys = setup.keys
-    setUp = setup.setUp
     tearDown = setup.tearDown
     login = setup.login
 
     path = "/inventory/capture/intake"
+
+    def setUp(self):
+        fixture.CapturePersistRouteTests.setUp(self)
+        # These assertions intentionally check German wording. The scanner
+        # fragment and the main page now honor the same account language.
+        csrf = self.get_page().select_one('input[name="_csrf_token"]')["value"]
+        switched = self.client.post("/documents/settings/language", data={
+            "language": "de", "_csrf_token": csrf,
+        })
+        self.assertEqual(302, switched.status_code)
+        self.assertEqual("de", self.get_page().html["lang"])
 
     def get_page(self, who=None):
         page = (who or self.client).get(self.path)
@@ -67,6 +77,49 @@ class MixedIntakeTests(unittest.TestCase):
         self.assertEqual(self.post(f'/{first["id"]}/edit', who=self.bob, revision="1", title="No").status_code, 404)
         self.assertEqual(self.post(f'/{first["id"]}/edit', csrf=False, revision="1", title="No").status_code, 403)
         self.assertEqual(ObjectStore(self.documents).objects(), [])
+
+    def test_private_card_fragment_reuses_editor_and_does_not_run_analysis(self):
+        title = "Synthetic <draft>"
+        draft = self.photo(title=title, barcode="9780140328721")
+        route = f"{self.path}/{draft['id']}/card"
+        with mock.patch("app.object_vision._run_tesseract") as ocr, \
+                mock.patch("app.inventory_catalog.lookup_catalog") as catalog:
+            response = self.client.get(route)
+        ocr.assert_not_called()
+        catalog.assert_not_called()
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        fragment = BeautifulSoup(response.data, "html.parser")
+        card = fragment.select_one(f"article#draft-{draft['id']}")
+        self.assertIsNotNone(card)
+        self.assertEqual(1, len(fragment.select("article")))
+        self.assertEqual(title, card.select_one('input[name="title"]')["value"])
+        self.assertIsNone(card.find("draft"))
+        editor = card.select_one("form[data-intake-editor]")
+        full = self.get_page().select_one(f"article#draft-{draft['id']} form[data-intake-editor]")
+        self.assertEqual(full["action"], editor["action"])
+        self.assertEqual(full.select_one('input[name="revision"]')["value"],
+                         editor.select_one('input[name="revision"]')["value"])
+        self.assertEqual(404, self.bob.get(route).status_code)
+        self.assertEqual([], ObjectStore(self.documents).objects())
+
+    def test_acknowledged_capture_returns_fresh_key_and_original_retry_is_idempotent(self):
+        token = uuid.uuid4().hex
+        first = self.post(capture_token=token, barcode="9780140328721")
+        self.assertEqual(first.status_code, 201, first.data)
+        next_token = first.json["next_capture_token"]
+        self.assertRegex(next_token, r"^[0-9a-f]{32}$")
+        self.assertNotEqual(next_token, token)
+        retry = self.post(capture_token=token, barcode="9780140328721")
+        self.assertEqual(retry.json["draft"]["id"], first.json["draft"]["id"])
+        second = self.post(capture_token=next_token, barcode="9783161484100")
+        self.assertEqual(second.status_code, 201, second.data)
+        self.assertNotEqual(second.json["draft"]["id"], first.json["draft"]["id"])
+        self.assertEqual(len(self.get_page().select("article")), 2)
+        rejected = self.post(capture_token=second.json["next_capture_token"], barcode="invalid")
+        self.assertEqual(rejected.status_code, 400)
+        self.assertNotIn("next_capture_token", rejected.json)
+        self.assertEqual(len(self.get_page().select("article")), 2)
 
     def test_batch_destination_validation_retry_and_session_scope(self):
         location = LibraryStore(self.documents).create_location("Synthetic shelf", "anna")["location_id"]
@@ -449,8 +502,8 @@ class MixedIntakeTests(unittest.TestCase):
         title_sources = title.select('[data-intake-source-kind]')
         self.assertEqual(["Manuell", "Open Library", "Google Books", "OCR (mögliche Titelzeile)"],
                          [node.select_one(".badge").get_text(strip=True) for node in title_sources])
-        self.assertEqual(2, sum(node.select_one('[translate="no"]').get_text(strip=True) == "A Book: Ä Edition"
-                                for node in title_sources))
+        self.assertEqual(2, sum(node.select_one('div.text-break[translate="no"]').get_text(strip=True)
+                                == "A Book: Ä Edition" for node in title_sources))
         self.assertIn("Titel nicht eindeutig erkannt", title_sources[-1].get_text(" ", strip=True))
         edition = sources.select_one('[data-intake-source-field="edition"]')
         self.assertIn("Belegt durch Open Library",

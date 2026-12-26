@@ -1,0 +1,13 @@
+{% set archive_delta = archive_size - original_size %}
+<p id="archive-size-outcome">
+  {% if archive_delta > 0 %}
+    {{ 'The archive is larger by' if g.language == 'en' else 'Das Archiv ist größer um' }} {{ archive_delta }} Byte.
+  {% elif archive_delta < 0 %}
+    {{ 'The archive is smaller by' if g.language == 'en' else 'Das Archiv ist kleiner um' }} {{ -archive_delta }} Byte.
+  {% else %}
+    {{ 'The archive and original are the same size.' if g.language == 'en' else 'Archiv und Original sind gleich groß.' }}
+  {% endif %}
+  {% if archive_delta >= 0 %}
+    {{ 'Keep the original unless you specifically need a PhaseGrid archive.' if g.language == 'en' else 'Lade das Original herunter, wenn du kein PhaseGrid-Archiv brauchst.' }}
+  {% endif %}
+</p>

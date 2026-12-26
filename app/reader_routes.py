@@ -1,6 +1,7 @@
 """Integrated PDF/EPUB bookshelf and reader routes."""
 from __future__ import annotations
 
+from base64 import b64encode
 from contextlib import contextmanager
 import io
 import re
@@ -47,7 +48,7 @@ def _keep_reader_html_private(response):
     """Exclude personalized book and shelf HTML from HTTP caches."""
     if request.endpoint in {"reader.shelf", "reader.open_book", "reader.pdf_isbn"} and response.mimetype == "text/html":
         response.headers["Cache-Control"] = "private, no-store"
-        if request.endpoint == "reader.pdf_isbn":
+        if request.endpoint == "reader.pdf_isbn" or (request.endpoint == "reader.open_book" and request.method == "POST"):
             response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
@@ -219,11 +220,29 @@ def shelf():
     )
 
 
-@bp.get("/<document_id>")
+def _search_handoff_phrase(document: dict[str, Any], kind: str) -> str:
+    """Accept an explicit, version-bound literal through the form body only."""
+    if kind != "pdf":
+        abort(404)
+    if (request.content_length is None or request.content_length > 4096
+            or request.mimetype != "application/x-www-form-urlencoded"
+            or set(request.form) != {"_csrf_token", "phrase", "document_version"}
+            or any(len(request.form.getlist(key)) != 1 for key in request.form)):
+        abort(400)
+    phrase = " ".join(request.form["phrase"].split())
+    if not 2 <= len(phrase) <= 120:
+        abort(400)
+    if request.form["document_version"] != reader_version(document):
+        abort(409)
+    return phrase
+
+
+@bp.route("/<document_id>", methods=("GET", "POST"))
 @login_required
 def open_book(document_id: str):
     _require_documents()
     document, kind = _book(document_id)
+    inspection_phrase = _search_handoff_phrase(document, kind) if request.method == "POST" else ""
     state = _reading().state(document_id, _actor())
     annotations = _reading().annotations(document_id, _actor())
     attributes = document.get("attributes", {}) if isinstance(document.get("attributes"), dict) else {}
@@ -269,7 +288,9 @@ def open_book(document_id: str):
     except ReaderDocumentRejected:
         return render_template(
             "reader/error.html", document=document, format=kind,
-            message="Passwortgeschützte PDF-Dateien werden im Reader nicht unterstützt.",
+            message=("The Reader does not support password-protected PDFs."
+                     if g.language == "en" else
+                     "Passwortgeschützte PDF-Dateien werden im Reader nicht unterstützt."),
         ), 422
     except (ValueError, OSError) as exc:
         current_app.logger.info(
@@ -278,7 +299,9 @@ def open_book(document_id: str):
         )
         return render_template(
             "reader/error.html", document=document, format=kind,
-            message="Das Dokument konnte nicht sicher verarbeitet werden und wird nicht im Reader angezeigt.",
+            message=("This document could not be processed safely and is not shown in the Reader."
+                     if g.language == "en" else
+                     "Das Dokument konnte nicht sicher verarbeitet werden und wird nicht im Reader angezeigt."),
         ), 422
     except Exception as exc:
         current_app.logger.warning(
@@ -286,7 +309,9 @@ def open_book(document_id: str):
         )
         return render_template(
             "reader/error.html", document=document, format=kind,
-            message="Das Dokument konnte nicht sicher für den Reader verarbeitet werden.",
+            message=("This document could not be prepared safely for the Reader."
+                     if g.language == "en" else
+                     "Das Dokument konnte nicht sicher für den Reader verarbeitet werden."),
         ), 422
 
     payload["title"] = str(
@@ -300,7 +325,13 @@ def open_book(document_id: str):
         detected_updates["reader_detected_title"] = detected_title
     if detected_author and attributes.get("reader_detected_author") != detected_author:
         detected_updates["reader_detected_author"] = detected_author
-    if detected_updates:
+    if inspection_phrase:
+        # The source was parsed outside the visibility check; re-read before
+        # rendering a query or allowing the client to look up its current text.
+        latest, latest_kind = _book(document_id)
+        if latest_kind != kind or reader_version(latest) != payload["version"]:
+            abort(409)
+    elif detected_updates:
         try:
             _documents().update_metadata(document_id, attributes=detected_updates, author=_actor())
         except (OSError, ValueError, PermissionError):
@@ -312,9 +343,11 @@ def open_book(document_id: str):
     )
     return render_template(
         "reader/book.html", document=document, book=payload, reader_state=state,
-        annotations=annotations, speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
+        annotations=annotations, inspection_phrase=inspection_phrase,
+        speech_pdf_limit_mib=MAX_READ_ALOUD_PDF_MIB,
         speech_epub_limit_mib=MAX_READ_ALOUD_EPUB_MIB, speech_native_pdf_ocr=android_pdf_ocr.configured(),
         pdf_isbn_available=not hasattr(sys, "getandroidapilevel"),
+        pdf_highlight_available=not hasattr(sys, "getandroidapilevel"),
     )
 
 
@@ -399,9 +432,18 @@ def find_pdf_text(document_id: str):
     if not request.is_json or request.content_length is None or request.content_length > 4096:
         return read_aloud_error("invalid_request", 400)
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or set(data) != {"query", "start_page", "document_version"}:
+    fields = {"query", "start_page", "document_version"}
+    optional_page = fields | {"highlight_page"}
+    if not isinstance(data, dict) or set(data) not in (fields, optional_page, optional_page | {"highlight_preview"}):
         return read_aloud_error("invalid_request", 400)
     query, start, version = data["query"], data["start_page"], data["document_version"]
+    highlight_page = data.get("highlight_page")
+    include_preview = data.get("highlight_preview", False)
+    if type(include_preview) is not bool:
+        return read_aloud_error("invalid_request", 400)
+    if "highlight_page" in data and (
+            type(highlight_page) is not int or not 1 <= highlight_page <= MAX_PDF_INSPECT_PAGES):
+        return read_aloud_error("invalid_request", 400)
     if (not isinstance(query, str) or not 2 <= len(query) <= 120
             or type(start) is not int or not 1 <= start <= MAX_PDF_INSPECT_PAGES
             or not isinstance(version, str) or not 1 <= len(version) <= 256):
@@ -424,10 +466,22 @@ def find_pdf_text(document_id: str):
             raise ReadAloudError("pdf_extractor_unavailable", 503)
         if not _PDF_FIND_SLOT.acquire(blocking=False):
             raise ReadAloudError("read_aloud_busy", 503)
+        pattern = re.compile(re.escape(query), re.IGNORECASE)
+        geometry = None
+        preview_png = None
         try:
             with staged_speech_pdf(storage, document, MAX_READ_ALOUD_PDF_BYTES) as source:
                 if not embedded_android:
                     total, pages = pdf_find_window(source, start)
+                    if (highlight_page is not None and start <= highlight_page < start + len(pages)
+                            and pattern.search(" ".join(pages[highlight_page - start].split()))):
+                        from .reader_pdf_highlight import native_pdf_highlight, render_highlight_page
+                        if include_preview:
+                            preview = render_highlight_page(source, highlight_page, query)
+                            if preview is not None:
+                                preview_png, geometry = preview
+                        else:
+                            geometry = native_pdf_highlight(source, highlight_page, query)
                 else:
                     total, pages = android_pdf_ocr.extract_window(source, start)
         finally:
@@ -437,20 +491,27 @@ def find_pdf_text(document_id: str):
             raise ReadAloudError("document_unavailable", 404)
         if version != reader_version(current):
             raise ReadAloudError("document_changed", 409)
-        pattern = re.compile(re.escape(query), re.IGNORECASE)
         hits = []
         has_text = False
+        all_pages_have_text = bool(pages)
         for number, page in enumerate(pages, start=start):
             text = " ".join(page.split())
             has_text = has_text or bool(text)
+            all_pages_have_text = all_pages_have_text and bool(text) and "\uFFFD" not in text
             match = pattern.search(text)
             if match:
                 left, right = max(0, match.start() - 70), min(len(text), match.end() + 70)
-                hits.append({"page": number, "before": ("…" if left else "") + text[left:match.start()],
-                             "match": match.group(), "after": text[match.end():right] + ("…" if right < len(text) else "")})
+                hit = {"page": number, "before": ("…" if left else "") + text[left:match.start()],
+                       "match": match.group(), "after": text[match.end():right] + ("…" if right < len(text) else "")}
+                if number == highlight_page and geometry is not None:
+                    hit["geometry"] = geometry
+                    if preview_png is not None:
+                        hit["preview_png"] = b64encode(preview_png).decode("ascii")
+                hits.append(hit)
         last = start + len(pages) - 1
         response = jsonify(hits=hits, first_page=start, last_page=last, total_pages=total,
-                           next_page=last + 1 if last < total else None, has_text=has_text)
+                           next_page=last + 1 if last < total else None, has_text=has_text,
+                           all_pages_have_text=all_pages_have_text)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"

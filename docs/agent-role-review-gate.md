@@ -62,6 +62,50 @@ nacheinander ausgeführt. Beim Schließen oder Wechsel der SHA werden
 verbleibende PRs neu geprüft; eine SHA ohne offenen Main-PR verliert
 ihre frühere Freigabe.
 
+
+### Kommentar-Ereignisse bündeln / Coalesce comment events
+
+```text
+PR #A: Owner-Kommentar 1 [läuft] → 2 [wartet] → 3 [ersetzt wartenden 2]
+                  → aktueller PR-Head, alle sichtbaren Rollenkommentare
+PR #B: Owner-Kommentare → eigener PR-Kanal
+Push / PR-Lifecycle (A → B → C) → eigene Lauf-ID, alte + neue Heads
+                  ↓
+SHA-Kanal H: alle offenen Main-PRs mit H erneut prüfen → Commitstatus
+```
+
+Entwurf / sketch: Ein laufender Workflow wird nicht abgebrochen. Nur offene
+Wartepositionen für Kommentare des vorhandenen autorisierten Kommentarautors
+in demselben PR dürfen einander ersetzen. Auch gewöhnlicher Text, andere
+Groß-/Kleinschreibung oder ein bearbeiteter/gelöschter Kommentar lösen die
+Prüfung des aktuell sichtbaren Heads aus; **sie zählen dadurch nicht als
+Rollenbeleg**. Der strenge Marker-, Autor-, Zeitstempel- und SHA-Prüfer bleibt
+unverändert. Bei Löschung durch einen Moderator bleibt die ID des
+Kommentarautors maßgebend. Nicht-PR- und fremde Kommentare sowie PR-Lifecycle-
+und Push-Läufe haben eigene Laufgruppen; alte Heads werden weiterhin bei
+Synchronisation/Schließen berücksichtigt. SHA-Serialisierung bleibt erhalten.
+
+GitHub-Ereignisse und REST-Abfragen sind nicht atomar; ein bisher grüner
+Status kann vor dem neuen Lauf noch sichtbar sein. Fehlgeschlagene Läufe
+und neue Köpfe weiterhin als offene Prüfung behandeln, vor Merge aktuelle
+Rollenbefunde unabhängig abgleichen. Der technische Gate-Workflow wird nicht
+gelockert und der Branchschutz nicht geändert. Die Änderung kann auch
+einzelne gewöhnliche Owner-Kommentare zusätzlich prüfen; weniger
+Warteschlangenläufe sind ein Ziel, keine gemessene Runner-Minuten-Ersparnis.
+
+EN: Only pending comments of the existing trusted comment author on the same
+PR are replaceable; a running workflow is not cancelled. Every admitted
+comment triggers a live recheck regardless of body (including ordinary text,
+case variants, edits and deletions), without counting as evidence. Strict
+evidence checks, per-SHA locking, all matching open main PRs, and unique
+non-comment/lifecycle/push runs remain. Asynchronous API/status visibility is
+not atomic: await current status and independently verify live role evidence
+before merge. Local tests model pending replacement and API results; hosted
+scheduler behavior and queue/runner impact still need actual measurement.
+
+GitHub-Referenz / GitHub reference: [Concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+und [Expressions](https://docs.github.com/en/actions/reference/workflows-and-actions/expressions).
+
 1. Workflow nach Review in `main` übernehmen. Ein Push nach `main`, der
    den Gate-Workflow oder seinen Python-Prüfer ändert, stößt einmalig die
    Statusprüfung für alle bereits offenen Main-PRs an. Der Lauf erzeugt
@@ -105,3 +149,7 @@ ihre frühere Freigabe.
    `merge_group`-Verhalten vor Pflichtschaltung mitgetestet werden.
 
 Tests: `python -m unittest -v tests.test_agent_role_review_check`.
+
+## Visueller Nachweis in der Review
+
+Für jeden PR nach `main` prüfen UX und Release den [visuellen Lösungsnachweis](../.agents/AGENTS.md#visueller-lösungsnachweis-für-jeden-pr). Das ist eine dokumentierte Review-Regel, keine zusätzliche automatisierte Branchschutzprüfung. Screenshots oder Skizzen ersetzen keine Tests.

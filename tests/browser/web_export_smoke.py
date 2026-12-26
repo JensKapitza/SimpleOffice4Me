@@ -16,8 +16,11 @@ def login(page):
     # The smoke uses German labels; set its locale explicitly instead of
     # depending on the application default.
     page.goto(BASE_URL+"/auth/login",wait_until="domcontentloaded")
-    with page.expect_navigation(wait_until="domcontentloaded"):
-        page.get_by_role("button",name="German",exact=True).click()
+    if page.locator("html").get_attribute("lang") != "de":
+        with page.expect_navigation(wait_until="domcontentloaded"):
+            page.locator('form[action="/auth/language"] button[name="language"][value="de"]').click()
+    if page.locator("html").get_attribute("lang") != "de":
+        raise AssertionError("Expected German after the explicit language selection")
     page.goto(BASE_URL+"/auth/register",wait_until="domcontentloaded")
     if page.locator("#username").count():
         page.locator("#username").fill(USER); page.locator("#password").fill(PASSWORD)

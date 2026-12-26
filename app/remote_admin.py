@@ -1,17 +1,16 @@
 """Administrator UI for the optional SimpleOffice Remote companion features."""
 from __future__ import annotations
 
-import time
-
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 
 from .access_control import audit, is_admin
 from .auth import login_required
+from . import companion_agent
 from .companion_agent import CompanionLifecycleBusy, CompanionProcessProbeError, install, start, status, stop
 from .db import get_db
 from .linux_remote_presets import LINUX_REMOTE_PRESETS, LinuxRemotePresets, LinuxRemotePresetStateError, linux_preset_host as _linux_preset_host
 from .remote_app_catalog import RemoteAppCatalog
-from simpleoffice_linux_worker_readiness import configured_worker_readiness
+from simpleoffice_linux_worker_readiness import configured_worker_diagnosis
 from .translations import translate
 
 bp = Blueprint("remote_admin", __name__, url_prefix="/admin/remote")
@@ -55,11 +54,14 @@ def index():
             linux_presets = LinuxRemotePresets(_root()).enabled()
         except LinuxRemotePresetStateError:
             preset_error = True
+    worker_state, worker_profiles = (
+        configured_worker_diagnosis(linux_presets) if linux_presets else ("", {})
+    )
     return render_template(
         "admin/remote.html", agent=status(_root()), apps=_catalog().all(), users=users,
         linux_profiles=LINUX_REMOTE_PRESETS.values() if linux_host else (),
         linux_enabled=linux_presets, linux_preset_error=preset_error,
-        linux_worker_readiness=configured_worker_readiness(linux_presets, now=int(time.time())) if linux_presets else {},
+        linux_worker_state=worker_state, linux_worker_readiness=worker_profiles,
     )
 
 
@@ -88,6 +90,8 @@ def configure_linux_profile(profile_id: str):
 @bp.post("/agent/install")
 @admin_required
 def install_agent():
+    if companion_agent.platform_name() == "android":
+        abort(409)
     try:
         result = install(_root())
     except CompanionLifecycleBusy:
@@ -100,6 +104,9 @@ def install_agent():
 @bp.post("/agent/start")
 @admin_required
 def start_agent():
+    # The desktop process launcher is not the Android in-app service.
+    if companion_agent.platform_name() == "android":
+        abort(409)
     try:
         result = start(_root())
     except CompanionLifecycleBusy:
@@ -130,6 +137,8 @@ def stop_agent():
 @bp.post("/apps")
 @admin_required
 def publish_app():
+    if companion_agent.platform_name() != "windows":
+        abort(409)
     try:
         active_ids = {
             str(row["id"]) for row in get_db().execute(

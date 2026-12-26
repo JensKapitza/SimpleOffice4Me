@@ -26,6 +26,10 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .document_store import CONTROL_DIR, utc_now
 from .file_lock import exclusive_file_lock
+from .osm_download_space import (
+    check_download_space, disk_exhausted, partial_size_for_failure_status,
+    remove_completed_snapshot, write_download_completion_status, write_download_failure_status,
+)
 from .osm_download_snapshot import load_snapshot_identity, save_snapshot_identity
 from .settings_store import SettingsStore
 
@@ -303,7 +307,7 @@ class LocalAddressIndex:
         downloaded = int(status.get("downloaded_bytes", 0) or 0)
         status["expected_size"] = human_bytes(expected)
         status["downloaded_size"] = human_bytes(downloaded)
-        if expected > 0:
+        if expected > 0 and status.get("downloaded_bytes", 0) is not None:
             status["progress_percent"] = min(100, round(downloaded * 100 / expected, 1))
         source = self.downloaded_source()
         status["source_available"] = source is not None
@@ -526,6 +530,7 @@ class LocalAddressIndex:
                     headers["Range"] = f"bytes={resume_from}-"
                     headers["If-Range"] = saved_identity[1]
                 request = Request(url, headers=headers)
+                published = False
                 try:
                     with _open_geofabrik(request, timeout=read_timeout) as response:
                         status_code = int(getattr(response, "status", response.getcode()) or 0)
@@ -534,17 +539,18 @@ class LocalAddressIndex:
                         if resume_from and not can_resume:
                             resume_from = 0
                         total = resume_from
-                        range_end = None
                         if status_code == 206:
-                            range_end, response_total = _resume_range(response.headers, resume_from)
+                            body_end, response_total = _resume_range(response.headers, resume_from)
                             if response_identity is None or response_identity != saved_identity:
                                 raise ValueError("OSM download changed snapshot while resuming")
                         else:
                             response_total = _remote_total(response.headers)
+                            body_end = response_total or None
                         if response_total:
                             expected = response_total
                         if expected > max_bytes:
                             raise ValueError("OSM download exceeds configured size limit")
+                        check_download_space(self.data_dir, response_total, resume_from, partial)
                         mode = "ab" if can_resume else "wb"
                         next_status = total + 8 * 1024 * 1024
                         if not can_resume:
@@ -558,10 +564,10 @@ class LocalAddressIndex:
                                 if not block:
                                     break
                                 total += len(block)
-                                if range_end is not None and total > range_end:
+                                if body_end is not None and total > body_end:
                                     # Reject the entire invalid response, including earlier blocks.
                                     output.truncate(resume_from)
-                                    raise ValueError("OSM download exceeded its Content-Range")
+                                    raise ValueError(f"OSM download exceeded its {'Content-Range' if status_code == 206 else 'Content-Length'}")
                                 if total > max_bytes:
                                     raise ValueError("OSM download exceeds configured size limit")
                                 output.write(block)
@@ -583,9 +589,10 @@ class LocalAddressIndex:
                     if not partial.is_file():
                         raise RuntimeError("OSM partial download disappeared unexpectedly")
                     partial.replace(target)
-                    identity_path.unlink(missing_ok=True)
-                    self._write_status(
-                        state="downloaded",
+                    published = True
+                    remove_completed_snapshot(identity_path)
+                    write_download_completion_status(
+                        self._write_status, state="downloaded",
                         downloaded_at=utc_now(),
                         downloaded_bytes=total,
                         expected_bytes=expected or total,
@@ -597,27 +604,31 @@ class LocalAddressIndex:
                     )
                     return target
                 except (TimeoutError, OSError) as exc:
-                    last_error = exc
-                    total = partial.stat().st_size if partial.is_file() else 0
-                    self._write_status(
-                        state="retrying" if attempt < max_attempts else "error",
+                    disk_full = disk_exhausted(exc)
+                    last_error = ValueError("Not enough disk space to continue the OSM download") if disk_full else exc
+                    retry = not published and not disk_full and attempt < max_attempts
+                    if not published:
+                        total = partial_size_for_failure_status(partial)
+                    status_saved = write_download_failure_status(
+                        self._write_status, state="retrying" if retry else "error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
-                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected else None,
+                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected and total is not None else None,
                         download_attempt=attempt,
                         download_attempts=max_attempts,
-                        error=str(exc)[:500],
+                        error=str(last_error)[:500],
                     )
-                    if attempt >= max_attempts:
+                    if not retry or not status_saved:
                         break
                     time.sleep(min(2 ** (attempt - 1), 10))
                 except Exception as exc:
-                    total = partial.stat().st_size if partial.is_file() else 0
-                    self._write_status(
-                        state="error",
+                    if not published:
+                        total = partial_size_for_failure_status(partial)
+                    write_download_failure_status(
+                        self._write_status, state="error",
                         downloaded_bytes=total,
                         expected_bytes=expected,
-                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected else None,
+                        progress_percent=min(100, round(total * 100 / expected, 1)) if expected and total is not None else None,
                         download_attempt=attempt,
                         download_attempts=max_attempts,
                         error=str(exc)[:500],
