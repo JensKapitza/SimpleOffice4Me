@@ -206,7 +206,7 @@ jobs:
           sudo apt-get "${apt_scope[@]}" update
           sudo apt-get "${apt_scope[@]}" install -y --no-install-recommends dbus-x11 xvfb xauth xdotool thunar poppler-utils tesseract-ocr tesseract-ocr-eng tesseract-ocr-deu fonts-liberation
           # Use the same pinned client as the browser tests; Electron supplies the browser.
-          python -m pip install "playwright==1.65.3"
+          python -m pip install "playwright==1.66.0"
           SIMPLEOFFICE_TEST_REAL_DBUS=1 python - <<'PYTEST'
           import unittest
           name = "tests.test_linux_startup_diagnosis.LinuxStartupDiagnosisTests.test_real_private_bus_child_and_workspace_cleanup"

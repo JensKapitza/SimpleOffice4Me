@@ -88,10 +88,10 @@ setup(
     ],
     install_requires=RUNTIME_DEPENDENCIES,
     extras_require={
-        "web-export": ["playwright==1.65.3"],
+        "web-export": ["playwright==1.66.0"],
         "security": ["pip-audit>=2.7,<3"],
         "sbom": ["packaging>=26.3,<27"],
-        "quality": ["ruff==0.17.6"],
+        "quality": ["ruff==0.17.8"],
         "ocr": [
             "rapidocr==3.10.1",
             "onnxruntime==1.32.0",
