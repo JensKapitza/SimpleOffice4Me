@@ -1,6 +1,7 @@
 import errno
 import hashlib
 import io
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -198,3 +199,22 @@ class RealOrdinaryDocumentFinalizerTest(unittest.TestCase):
             raise PermissionError("revoked test")
         with self.assertRaises(PermissionError):
             self.complete(upload_id, authorize=denied)
+
+    @unittest.skipUnless(sys.platform == "linux", "real Linux renameat2 primitive")
+    def test_android_rename_lost_receipt_recovers_exact_document(self):
+        upload_id = self.upload()
+        target = document_target(self.account, upload_id, self.filename)
+        with patch("app.upload_document_publish._android_rename_available", return_value=True), \
+                patch("app.upload_document_publish.os.link", side_effect=AssertionError("hardlink not selected")):
+            with patch.object(DocumentReceipt, "finish", side_effect=OSError("lost simulated commit")):
+                with self.assertRaises(OSError):
+                    self.complete(upload_id)
+            old_id = self.store.get_document(target)["document_id"]
+            self.assertEqual(self.payload, (self.root / target).read_bytes())
+            result = self.complete(upload_id)
+        self.assertTrue(result["replayed"])
+        self.assertEqual(old_id, result["document_id"])
+        self.assertEqual(self.digest, self.store.get_document(old_id)["sha256"])
+        self.assertFalse(self.stage._path(upload_id).exists())
+        self.assertEqual("committed", document_stage_status(
+            self.stage, upload_id, self.account, self.owner, self.binding)["state"])

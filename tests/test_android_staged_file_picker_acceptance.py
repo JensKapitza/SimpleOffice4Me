@@ -9,6 +9,7 @@ import tempfile
 from contextlib import contextmanager, redirect_stdout
 import unittest
 from pathlib import Path
+from types import ModuleType
 from unittest.mock import MagicMock, Mock, patch
 
 from tools.android_staged_file_picker_acceptance import (
@@ -127,6 +128,7 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         device.adb.side_effect = [
             "ranchu", "1", "10123",
             "private path or token DO-NOT-LOG\ndocument_staging_ambiguous stage=hardlink detail=permission\n"
+            "document_staging_ambiguous stage=rename_noreplace detail=unsupported\n"
             "document_staging_ambiguous stage=import_stream detail=forbidden\n"
             "document_staging_ambiguous stage=untrusted detail=none\n"
             "document_staging_ambiguous stage=import_stream detail=private\n"
@@ -138,6 +140,7 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         self.assertEqual([
             "Native staged ambiguous state=confirmation_required fixture_originals=1",
             "Native staged ambiguous stage=hardlink detail=permission",
+            "Native staged ambiguous stage=rename_noreplace detail=unsupported",
             "Native staged ambiguous stage=import_stream detail=forbidden",
         ], output.getvalue().splitlines())
         self.assertIn("method:'GET'", page.evaluate.call_args.args[0])
@@ -296,9 +299,14 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         manager = MagicMock()
         manager.__enter__.return_value = runtime
         manager.__exit__.return_value = False
+        playwright = ModuleType("playwright")
+        sync_api = ModuleType("playwright.sync_api")
+        sync_api.sync_playwright = Mock(return_value=manager)
+        playwright.sync_api = sync_api
+        fake_modules = {"playwright": playwright, "playwright.sync_api": sync_api}
         cleanup = subprocess.CalledProcessError(1, ["adb", "forward", "--remove"])
         primary = RuntimeError("original staged failure")
-        with patch("playwright.sync_api.sync_playwright", return_value=manager), \
+        with patch.dict(sys.modules, fake_modules), \
                 patch.object(cli, "webview_port", return_value=12345), \
                 patch.object(cli, "_adb", side_effect=["Status: ok", cleanup]), \
                 redirect_stdout(io.StringIO()) as output, self.assertRaises(RuntimeError) as failed:
@@ -307,7 +315,7 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
                 raise primary
         self.assertIs(primary, failed.exception)
         self.assertIn("failed_after_primary_failure", output.getvalue())
-        with patch("playwright.sync_api.sync_playwright", return_value=manager), \
+        with patch.dict(sys.modules, fake_modules), \
                 patch.object(cli, "webview_port", return_value=12345), \
                 patch.object(cli, "_adb", side_effect=["Status: ok", cleanup]), \
                 self.assertRaises(subprocess.CalledProcessError) as failed_cleanup:

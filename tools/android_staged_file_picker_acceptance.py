@@ -157,7 +157,7 @@ def _ambiguous_log_markers(text):
             continue
         phase, detail = match.groups()
         if ((phase in _AMBIGUOUS_PHASES and detail in _ADAPTER_DETAILS)
-                or (phase == "hardlink" and detail in _LINK_DETAILS)):
+                or (phase in {"hardlink", "rename_noreplace"} and detail in _LINK_DETAILS)):
             marker = (phase, detail)
             if marker not in markers:
                 markers.append(marker)

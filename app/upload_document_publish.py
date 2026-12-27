@@ -6,8 +6,10 @@ import hashlib
 import hmac
 import logging
 import os
+import platform
 import re
 import stat
+import sys
 from pathlib import Path
 
 from .safe_paths import PRIVATE_STAGE_SEGMENT
@@ -35,6 +37,53 @@ def _private_directory(root: Path, directory: Path, parent: Path):
 
 def _identity(info):
     return info.st_dev, info.st_ino
+
+
+def _android_rename_available():
+    # Bionic exposes renameat2 beginning with Android API 30. The platform
+    # supplies the running device level; sys.getandroidapilevel() reports the
+    # interpreter's build-time level and may be lower than the running device.
+    if not hasattr(sys, "getandroidapilevel"):
+        return False
+    try:
+        level = platform.android_ver().api_level
+    except (AttributeError, ImportError, OSError, TypeError, ValueError):
+        return False
+    return type(level) is int and level >= 30
+
+
+def _rename_noreplace(temporary, destination, source_dir, target_dir, created):
+    """Atomically move the verified inode on the checked filesystem, never replacing."""
+    try:
+        import ctypes
+
+        libc = "libc.so" if hasattr(sys, "getandroidapilevel") else None
+        rename = ctypes.CDLL(libc, use_errno=True).renameat2
+    except (ImportError, AttributeError) as exc:
+        raise OSError(errno.ENOSYS, "atomic no-replace rename unavailable") from exc
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                       ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    source_fd = os.open(temporary.parent, flags)
+    try:
+        target_fd = os.open(destination.parent, flags)
+        try:
+            current = os.stat(temporary.name, dir_fd=source_fd, follow_symlinks=False)
+            if (_identity(os.fstat(source_fd)) != _identity(source_dir)
+                    or _identity(os.fstat(target_fd)) != _identity(target_dir)
+                    or not stat.S_ISREG(current.st_mode)
+                    or _identity(current) != _identity(created)):
+                raise ValueError("publication directory or private file changed")
+            # RENAME_NOREPLACE = 1 (Linux and Bionic public ABI).
+            if rename(source_fd, os.fsencode(temporary.name), target_fd,
+                      os.fsencode(destination.name), 1) != 0:
+                number = ctypes.get_errno()
+                raise OSError(number, "atomic no-replace rename failed")
+        finally:
+            os.close(target_fd)
+    finally:
+        os.close(source_fd)
 
 
 def publish_verified_stream(root, destination, source, total, directory, upload_id, expected_sha256, *, before_publish=None):
@@ -74,10 +123,16 @@ def publish_verified_stream(root, destination, source, total, directory, upload_
                 or _identity(current_target) != _identity(target_dir)
                 or _identity(temporary.lstat()) != _identity(created)):
             raise ValueError("publication directory or private file changed")
-        # Hard linking is atomic and refuses an existing file or symlink.
-        # No fallback to replace/copy on filesystems without hard-link support.
+        # Both primitives are atomic and refuse an existing file or symlink.
+        # Android API 30+ supports no-replace rename where hard links may be denied.
+        # Select before attempting publication; never retry with replace/copy.
+        use_rename = _android_rename_available()
+        phase = "rename_noreplace" if use_rename else "hardlink"
         try:
-            os.link(temporary, destination, follow_symlinks=False)
+            if use_rename:
+                _rename_noreplace(temporary, destination, source_dir, target_dir, created)
+            else:
+                os.link(temporary, destination, follow_symlinks=False)
         except (OSError, NotImplementedError) as exc:
             # Do not expose paths, raw exceptions, or replace with a weaker rename.
             number = getattr(exc, "errno", None)
@@ -89,7 +144,7 @@ def publish_verified_stream(root, destination, source, total, directory, upload_
                     errno.EXDEV: "cross_device", errno.EEXIST: "exists",
                     errno.ENOSPC: "space", errno.EROFS: "read_only", errno.EINVAL: "invalid",
                 }.get(number, "other")
-            _LOG.error("document_staging_ambiguous stage=hardlink detail=%s", detail)
+            _LOG.error("document_staging_ambiguous stage=%s detail=%s", phase, detail)
             raise
         return written
     finally:

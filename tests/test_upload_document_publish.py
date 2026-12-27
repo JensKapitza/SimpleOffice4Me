@@ -1,11 +1,14 @@
+import errno
 import hashlib
 import io
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from app import upload_document_publish as publication
 from app.safe_paths import PRIVATE_STAGE_SEGMENT
 from app.upload_staging import ChunkStaging
 from app.v2.adapters.document_store import DocumentStoreStorageAdapter
@@ -136,3 +139,79 @@ class VerifiedDocumentPublicationTest(unittest.TestCase):
         result = self.adapter.import_stream_at(self.location, io.BytesIO(b"ordinary"), max_bytes=8)
         self.assertTrue(result.ok, result.error)
         self.assertEqual(b"ordinary", self.target.read_bytes())
+
+    def test_android_api_selection_is_platform_owned(self):
+        if not hasattr(sys, "getandroidapilevel"):
+            self.assertFalse(publication._android_rename_available())
+        for level, expected in ((0, False), (24, False), (29, False), (30, True), (36, True), ("36", False), (True, False)):
+            with self.subTest(level=level), patch.object(sys, "getandroidapilevel", create=True, return_value=24), \
+                    patch.object(publication.platform, "android_ver", create=True, return_value=Mock(api_level=level)):
+                self.assertEqual(expected, publication._android_rename_available())
+        with patch.object(sys, "getandroidapilevel", create=True, return_value=24), \
+                patch.object(publication.platform, "android_ver", create=True, side_effect=OSError("unavailable")):
+            self.assertFalse(publication._android_rename_available())
+
+    @unittest.skipUnless(sys.platform == "linux", "real Linux renameat2 primitive")
+    def test_android_rename_publishes_verified_inode_without_link(self):
+        observed = []
+        def check():
+            observed.append(self.partial.stat().st_ino)
+            self.assertFalse(self.target.exists())
+        with patch.object(publication, "_android_rename_available", return_value=True), \
+                patch.object(publication.os, "link", side_effect=AssertionError("hardlink not selected")):
+            result = self.publish(private_publish_check=check)
+        self.assertTrue(result.ok, result.error)
+        self.assertEqual(self.payload, self.target.read_bytes())
+        self.assertEqual(self.digest, result.value.version)
+        self.assertEqual(observed, [self.target.stat().st_ino])
+        self.assertFalse(self.partial.exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "real Linux renameat2 primitive")
+    def test_android_rename_refuses_racing_file_or_dangling_symlink(self):
+        original = publication._rename_noreplace
+        for kind in ("file", "symlink"):
+            def race(*args):
+                if kind == "file":
+                    self.target.write_bytes(b"other writer")
+                else:
+                    self.target.symlink_to(self.root / "missing")
+                return original(*args)
+            with self.subTest(kind=kind), patch.object(publication, "_android_rename_available", return_value=True), \
+                    patch.object(publication, "_rename_noreplace", side_effect=race):
+                result = self.publish()
+                self.assertFalse(result.ok)
+                self.assertEqual(ErrorCode.CONFLICT, result.error.code)
+                if kind == "file":
+                    self.assertEqual(b"other writer", self.target.read_bytes())
+                else:
+                    self.assertTrue(self.target.is_symlink())
+                    self.assertFalse((self.root / "missing").exists())
+                self.assertFalse(self.partial.exists())
+                self.target.unlink()
+
+    def test_android_rename_failure_never_falls_back_to_link_or_replace(self):
+        for number in (errno.ENOSYS, errno.EOPNOTSUPP, errno.EPERM, errno.EXDEV):
+            with self.subTest(number=number), patch.object(publication, "_android_rename_available", return_value=True), \
+                    patch.object(publication, "_rename_noreplace", side_effect=OSError(number, "private fixture")), \
+                    patch.object(publication.os, "link") as hardlink, self.assertLogs(publication._LOG, "ERROR") as log:
+                result = self.publish()
+                self.assertFalse(result.ok)
+                hardlink.assert_not_called()
+                self.assertFalse(self.target.exists())
+                self.assertFalse(self.partial.exists())
+                self.assertIn("stage=rename_noreplace detail=", log.output[0])
+                self.assertNotIn("private fixture", log.output[0])
+
+    @unittest.skipUnless(sys.platform == "linux", "real Linux descriptor binding")
+    def test_android_rename_rechecks_target_directory_identity(self):
+        original = publication._rename_noreplace
+        def race(*args):
+            self.target.parent.rename(self.root / "old-inbox")
+            self.target.parent.mkdir()
+            return original(*args)
+        with patch.object(publication, "_android_rename_available", return_value=True), \
+                patch.object(publication, "_rename_noreplace", side_effect=race):
+            self.assertFalse(self.publish().ok)
+        self.assertFalse(self.target.exists())
+        self.assertFalse((self.root / "old-inbox" / self.target.name).exists())
+        self.assertFalse(self.partial.exists())
