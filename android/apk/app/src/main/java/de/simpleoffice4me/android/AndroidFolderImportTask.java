@@ -6,6 +6,8 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteException;
 import android.net.Uri;
 import android.os.CancellationSignal;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.util.Log;
 import android.webkit.CookieManager;
@@ -32,7 +34,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Streams a user-selected SAF tree through the authenticated document upload route. */
-final class AndroidFolderImportTask implements Runnable {
+final class AndroidFolderImportTask implements Runnable, AndroidFolderImportRetirements.Task {
     interface Listener {
         void onUpdate(String state, int completedFiles, int totalFiles, String message);
     }
@@ -71,6 +73,7 @@ final class AndroidFolderImportTask implements Runnable {
     private long completedBytes;
     private String completedSortKey = "";
     private final AtomicBoolean grantsReleased = new AtomicBoolean();
+    private final AndroidFolderImportTeardown teardown = new AndroidFolderImportTeardown();
 
     AndroidFolderImportTask(Context context, List<Uri> treeUris, List<Uri> ownedGrantUris,
             String csrfToken, String importId, long maxRequestBytes, Listener listener) {
@@ -89,20 +92,58 @@ final class AndroidFolderImportTask implements Runnable {
         cancelActiveWork();
         if (preparedUpload != null && !running && !finished) {
             finished = true;
-            closePreparedInventory();
-            releaseOwnedGrants();
-            notifyListener("cancelled", 0, 0, "Ordnerimport abgebrochen.");
+            try {
+                closePreparedInventory();
+                releaseOwnedGrants();
+                notifyListener("cancelled", 0, 0, "Ordnerimport abgebrochen.");
+            } catch (RuntimeException error) {
+                teardown.fail();
+                throw error;
+            }
         }
         return true;
     }
 
     synchronized boolean pauseForActivityDestroy() {
-        if (finished) return true;
-        preservingForActivityDestroy = true;
-        cancelled = true;
-        cancelActiveWork();
-        if (!running) closePreparedInventory();
+        return pauseForActivityDestroy(null);
+    }
+
+    /** Observe local resource cleanup on the Activity owner thread, not server commit. */
+    synchronized boolean pauseForActivityDestroy(Runnable onQuiescent) {
+        boolean alreadyRequested = teardown.paused();
+        teardown.requestPause();
+        if (onQuiescent != null && !teardown.register(
+                new Handler(Looper.getMainLooper())::post, onQuiescent)) {
+            throw new IllegalStateException("Folder teardown observer already registered");
+        }
+        if (alreadyRequested || teardown.quiescent()) return true;
+        try {
+            if (!finished) {
+                preservingForActivityDestroy = true;
+                cancelled = true;
+                cancelActiveWork();
+            }
+            if (!teardown.active()) {
+                if (!finished) closePreparedInventory();
+                teardown.markQuiescent();
+            }
+        } catch (RuntimeException error) {
+            teardown.fail();
+            throw error;
+        }
         return true;
+    }
+
+    @Override
+    public synchronized AndroidFolderImportRetirements.State retirementState() {
+        if (teardown.failed()) return AndroidFolderImportRetirements.State.FAILED;
+        return finished && !teardown.active()
+                ? AndroidFolderImportRetirements.State.CLEAN : AndroidFolderImportRetirements.State.PENDING;
+    }
+
+    @Override
+    public void observePause(Runnable onQuiescent) {
+        pauseForActivityDestroy(onQuiescent);
     }
 
     private void cancelActiveWork() {
@@ -167,7 +208,7 @@ final class AndroidFolderImportTask implements Runnable {
     @Override
     public void run() {
         synchronized (this) {
-            if (finished) return;
+            if (finished || !teardown.enter()) return;
             running = true;
             retryPending = false;
         }
@@ -308,14 +349,25 @@ final class AndroidFolderImportTask implements Runnable {
             notifyListener(cancelled ? "cancelled" : "error", 0, 0,
                     cancelled ? "Ordnerimport abgebrochen." : "Ordnerimport fehlgeschlagen. Bitte Ordnerzugriff prüfen.");
         } finally {
-            running = false;
-            HttpURLConnection active = connection;
-            if (active != null) active.disconnect();
-            if (terminal) releaseOwnedGrants();
-            if (terminal || preservingForActivityDestroy) closePreparedInventory();
-            if (!terminal && !retryPending && preparedUpload != null && !confirmed && !cancelled) {
-                notifyListener("preview", preparedUpload.files.size(), preparedUpload.files.size(),
-                        preparedUpload.previewMessage);
+            synchronized (this) {
+                boolean cleanupSucceeded = false;
+                try {
+                    // Keep the existing preview/confirm ordering while excluding
+                    // pause/cancel from the inventory's final cleanup.
+                    running = false;
+                    HttpURLConnection active = connection;
+                    if (active != null) active.disconnect();
+                    if (terminal) releaseOwnedGrants();
+                    if (terminal || preservingForActivityDestroy) closePreparedInventory();
+                    if (!terminal && !retryPending && preparedUpload != null && !confirmed && !cancelled) {
+                        notifyListener("preview", preparedUpload.files.size(), preparedUpload.files.size(),
+                                preparedUpload.previewMessage);
+                    }
+                    cleanupSucceeded = true;
+                } finally {
+                    teardown.leave(cleanupSucceeded);
+                    if (teardown.paused()) teardown.markQuiescent();
+                }
             }
         }
     }
