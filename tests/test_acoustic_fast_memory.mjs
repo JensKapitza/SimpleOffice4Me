@@ -4,9 +4,9 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/acoustic_media_storage.js', import.meta.url), 'utf8');
 const start = source.indexOf('    const parts = new Map();', source.indexOf('  async function openSink(meta) {'));
-const end = source.indexOf('\n  function listenFast', start);
+const end = source.indexOf('\n  window.AcousticMediaStorage', start);
 assert.ok(start >= 0 && end > start);
 const memory = 'function openMemory(meta) {\n' + source.slice(start, end);
 const digest = bytes => createHash('sha256').update(bytes).digest();

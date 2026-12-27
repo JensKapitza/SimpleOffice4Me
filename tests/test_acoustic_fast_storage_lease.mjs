@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(process.env.LEASE_SOURCE || new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+const source = readFileSync(process.env.LEASE_SOURCE || new URL('../static/js/acoustic_media_storage.js', import.meta.url), 'utf8');
 const start = source.indexOf('async function acquireStorageLease(');
 const end = source.indexOf('\n  async function acquireOpfsLease', start);
 const leaseSource = end < 0 ? source.slice(start) : source.slice(start, end);

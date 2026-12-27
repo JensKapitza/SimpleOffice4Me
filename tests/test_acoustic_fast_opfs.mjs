@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../static/js/acoustic_media_share.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../static/js/acoustic_media_storage.js', import.meta.url), 'utf8');
 const start = source.indexOf('  const hexId =');
 const marker = '    } catch { /* Fall through to IndexedDB. */';
 const end = source.indexOf(marker, start);
