@@ -569,7 +569,7 @@
     try {
       op.ctx = new contextType();
       const resumed = op.ctx.resume();
-      resumed.catch(() => {});
+      resumed.catch(error => { if (active === op) failure(op, error, true); });
       op.stream = await navigator.mediaDevices.getUserMedia({
         audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
       });
@@ -599,7 +599,7 @@
     try {
       openFastAudioContext(op);
       const resumed = op.ctx.resume();
-      resumed.catch(() => {});
+      resumed.catch(error => { if (active === op) failure(op, error); });
       op.stream = await navigator.mediaDevices.getUserMedia({
         audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
       });
@@ -678,7 +678,7 @@
     try {
       openFastAudioContext(op);
       const resumed = op.ctx.resume();
-      resumed.catch(() => {});
+      resumed.catch(error => { if (active === op) failure(op, error); });
       op.stream = await navigator.mediaDevices.getUserMedia({
         audio: {channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false}, video: false,
       });
