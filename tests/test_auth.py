@@ -95,6 +95,8 @@ class AuthTest(unittest.TestCase):
             with patch.dict("os.environ", {"SIMPLEOFFICE_MAX_UPLOAD_MIB": "2048"}, clear=True):
                 self.assertEqual(1024 * MIB, configured_upload_limit_bytes(root))
             self.assertEqual(512 * MIB, configured_upload_limit_bytes())
+            store.save({"media": {"upload_limit_mib": 0}}, "auth-test")
+            self.assertEqual(512 * MIB, configured_upload_limit_bytes(root))
 
     def test_webdav_quota_comes_from_settings_file_not_environment(self):
         with tempfile.TemporaryDirectory() as temp:

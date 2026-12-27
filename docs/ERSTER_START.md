@@ -117,7 +117,11 @@ PDFs kann der Indexlauf entsprechend länger dauern.
 Web-Uploads sind standardmäßig auf insgesamt 512 MiB pro HTTP-Anfrage
 begrenzt. Mehrere gleichzeitig ausgewählte Dateien teilen sich dieses Limit.
 Für größere Scanstapel kann es unter **Einstellungen → Dokumente & Medien**
-zwischen 1 und 4096 MiB angepasst werden (Neustart erforderlich). Die
+zwischen 1 und 4096 MiB angepasst werden (Neustart erforderlich). Der Wert 0
+aktiviert ressourcenbasierten Upload für den lokalen angemeldeten Android-Amazon-Import
+mit gültigem Sicherheitstoken und bekannter Dateigröße; sonst bleiben 512 MiB
+oder engere Dienstgrenzen wirksam. Android übernimmt positive Werte ohne zusätzliche
+256-MiB-Grenze. Die
 Umgebungsvariable `SIMPLEOFFICE_MAX_UPLOAD_MIB` ist entfernt und wird nicht
 mehr gelesen. Ein vorgeschalteter Reverse Proxy muss mindestens dasselbe
 Limit erlauben. Bricht ein Import mit einem Fehler ab oder überschreitet er die

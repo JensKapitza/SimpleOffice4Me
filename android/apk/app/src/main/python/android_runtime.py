@@ -395,7 +395,7 @@ def start(
             ANDROID_PRIVATE_SMS_LEASE_ACTIVE=_android_sms_lease_active,
         )
     app.config["TEMPLATES_AUTO_RELOAD"] = False
-    app.config["MAX_CONTENT_LENGTH"] = min(int(app.config["MAX_CONTENT_LENGTH"]), 256 * 1024 * 1024)
+    app.config["UPLOAD_RESOURCE_STREAMING_ENABLED"] = True
     # The native bootstrap runs on every cold app start. A long cookie lifetime
     # prevents the embedded WebView from ever falling back to the browser login
     # screen while the app remains open; password-enabled launches are still

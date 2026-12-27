@@ -85,7 +85,7 @@ def configured_upload_limit_bytes(document_root: str | Path | None = None) -> in
         return DEFAULT_UPLOAD_LIMIT_MIB * MIB
     from .settings_store import SettingsStore
     limit_mib = SettingsStore(document_root).settings()["media"]["upload_limit_mib"]
-    return max(MIN_UPLOAD_LIMIT_MIB, min(limit_mib, MAX_UPLOAD_LIMIT_MIB)) * MIB
+    return (max(MIN_UPLOAD_LIMIT_MIB, min(limit_mib, MAX_UPLOAD_LIMIT_MIB)) or DEFAULT_UPLOAD_LIMIT_MIB) * MIB
 
 
 def _s3_boot_settings(document_root) -> dict:
@@ -123,7 +123,8 @@ def configured_s3_overlay_upload_limit_bytes(max_content_bytes: int, s3_max_uplo
 
 def apply_upload_limit_settings(app_config: dict, upload_limit_mib: int, s3_max_upload_mib: int | None = None) -> None:
     """Apply the persisted global request cap and keep the S3 cap subordinate."""
-    app_config['MAX_CONTENT_LENGTH'] = upload_limit_mib * MIB
+    app_config['UPLOAD_LIMIT_MIB'] = upload_limit_mib
+    app_config['MAX_CONTENT_LENGTH'] = (upload_limit_mib or DEFAULT_UPLOAD_LIMIT_MIB) * MIB
     app_config['S3_OVERLAY_MAX_UPLOAD_BYTES'] = configured_s3_overlay_upload_limit_bytes(
         app_config['MAX_CONTENT_LENGTH'], s3_max_upload_mib,
     )
@@ -327,12 +328,8 @@ app.config['MCP_ENABLED'] = _mcp_config.is_enabled()
 def request_too_large(_error):
     if request.endpoint in {"library.book_scan", "library.book_scan_publications"}:
         return library.book_scan_routes.upload_too_large()
-    limit_mib = int(app.config['MAX_CONTENT_LENGTH']) // MIB
-    return (
-        f"Anfrage zu groß. Das konfigurierte Upload-Limit beträgt {limit_mib} MiB.\n",
-        413,
-        {"Content-Type": "text/plain; charset=utf-8"},
-    )
+    return upload_too_large_response()
+
 
 from simpleoffice_server_config import effective_server_settings as _effective_server_settings
 _trusted_proxy_hops = 0
@@ -593,9 +590,15 @@ def restrict_error_relay_role():
     abort(404)
 
 
+from .upload_ingress import limit_resource_streaming_upload, release_resource_streaming_upload, upload_too_large_response
+
+app.teardown_request(release_resource_streaming_upload)
+
+
 @app.before_request
 def bound_document_upload_form_parts():
-    """Allow a 1000-file upload plus metadata without relaxing other routes."""
+    """Apply resource-backed local upload policy and bounded multipart metadata."""
+    limit_resource_streaming_upload()
     if request.endpoint in {"documents.upload", "documents.upload_preview"} and request.method == "POST":
         # 1000 file parts + one path manifest + folder flag + CSRF field, with
         # a small bounded margin for future upload form fields.

@@ -58,6 +58,13 @@ Die maximale von Waitress angenommene HTTP-Anfrage wird automatisch an
 das gespeicherte Uploadlimit beziehungsweise Flasks `MAX_CONTENT_LENGTH`
 angeglichen (`SIMPLEOFFICE_MAX_UPLOAD_MIB` ist entfernt). Damit widersprechen
 sich Proxy-, WSGI- und Anwendungsgrenze nicht innerhalb von SimpleOffice4Me.
+Bei der expliziten Einstellung 0 bleiben Waitress, LAN-Proxy und nicht dafür
+ausgelegte Pfade auf 512 MiB beziehungsweise strengere Dienstbudgets begrenzt.
+Nur im lokalen Android-App-WebView darf die authentifizierte Amazon-Uploadanfrage
+mit bekanntem Content-Length und gültigem CSRF-Header die feste Grenze überschreiten.
+Eine gleichzeitige Anfrage ist zulässig; als dynamisches Budget dient die Hälfte
+des aktuell freien temporären Speichers nach Abzug einer 256-MiB-Reserve.
+Archiv-/Entpack-, Formularmetadaten- und Berechtigungsprüfungen bleiben wirksam.
 
 ## Voraussetzungen
 

@@ -31,14 +31,14 @@
         <div class="col-md-6">
           <label class="form-label" for="upload-limit-mib">{{ 'Maximum size per upload request (MiB)' if g.language == 'en' else 'Maximale Größe je Upload-Anfrage (MiB)' }}</label>
           <input class="form-control" id="upload-limit-mib" type="number" name="upload_limit_mib"
-                 value="{{ media.upload_limit_mib }}" min="1" max="4096" step="1" required>
-          <div class="form-text">{{ 'Limits the whole request (for multiple files together). Default 512 MiB; allowed 1–4096 MiB. Applies after restart of the web process; S3 uploads stay additionally limited by their own limit.' if g.language == 'en' else 'Begrenzt die gesamte Anfrage (bei mehreren Dateien zusammen). Standard 512 MiB; zulässig 1–4096 MiB. Gilt nach Neustart des Webprozesses; S3-Uploads bleiben zusätzlich durch ihr eigenes Limit begrenzt.' }}</div>
+                 value="{{ media.upload_limit_mib }}" min="0" max="4096" step="1" required>
+          <div class="form-text">{{ 'Default 512 MiB; 1–4096 MiB for the whole request. 0 removes the fixed ingress limit for the signed-in, local Android Amazon ZIP upload; available temporary storage and archive safeguards still apply. Other paths (including server/desktop/LAN and S3) retain their 512 MiB resource bound or stricter service limits in 0 mode. Applies after restart.' if g.language == 'en' else 'Standard 512 MiB; 1–4096 MiB für die gesamte Anfrage. 0 hebt die feste Uploadgrenze für den angemeldeten lokalen Android-Amazon-ZIP-Import auf; freier temporärer Speicher und Archivschutz bleiben maßgeblich. Andere Pfade (auch Server/Desktop/LAN und S3) behalten im 0-Modus 512 MiB Ressourcengrenze oder strengere Dienstgrenzen. Gilt nach Neustart.' }}</div>
         </div>
         <div class="col-md-6">
           <label class="form-label" for="chat-attachment-max-bytes">{{ 'Maximum size per chat attachment (bytes; 0 = adopt upload limit)' if g.language == 'en' else 'Maximale Größe je Chat-Anhang (Bytes; 0 = Upload-Limit übernehmen)' }}</label>
           <input class="form-control" id="chat-attachment-max-bytes" type="number" name="chat_attachment_max_bytes"
                  value="{{ media.chat_attachment_max_bytes }}" min="0" max="{{ max_chat_attachment_bytes }}" step="1" required>
-          <div class="form-text">{{ '0 follows the global upload limit. A custom limit is additionally capped by it. Maximum' if g.language == 'en' else '0 folgt dem globalen Upload-Limit. Ein eigener Grenzwert wird zusätzlich dadurch begrenzt. Maximal' }} {{ max_chat_attachment_bytes }} Bytes (4096 MiB).</div>
+          <div class="form-text">{{ '0 follows the global upload limit (512 MiB resource bound in 0 mode). A custom limit is additionally capped by it. Maximum' if g.language == 'en' else '0 folgt dem globalen Upload-Limit (im 0-Modus 512 MiB Ressourcengrenze). Ein eigener Grenzwert wird zusätzlich dadurch begrenzt. Maximal' }} {{ max_chat_attachment_bytes }} Bytes (4096 MiB).</div>
         </div>
         <div class="col-md-6">
           <label class="form-label" for="archive-ocr-enabled">{{ 'OCR for archive content' if g.language == 'en' else 'OCR für Archivinhalte' }}</label>
