@@ -19,6 +19,63 @@ class MotionTargetSelectionTest(unittest.TestCase):
         self.assertIsNone(choose_foreground([(older, True, False), (current, True, False)]))
         self.assertIsNone(choose_foreground([(older, True, True), (current, True, True)]))
 
+    def test_launcher_requires_one_local_target_including_hidden_old_page(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+        from tools.android_motion_acceptance import ORIGIN, assert_only_local_page
+
+        expected = Mock(url=ORIGIN + "/documents")
+        expected.is_closed.return_value = False
+        old = Mock(url=ORIGIN + "/datalogger/android-motion")
+        old.is_closed.return_value = False
+        external = Mock(url="https://external.test")
+        external.is_closed.return_value = False
+        browser = SimpleNamespace(contexts=[SimpleNamespace(pages=[expected, external]),
+                                            SimpleNamespace(pages=[old])])
+        with patch("tools.android_motion_acceptance.time.monotonic", side_effect=[0, 0, 16]), \
+                patch("tools.android_motion_acceptance.time.sleep"):
+            with self.assertRaisesRegex(AssertionError, r"count=2"):
+                assert_only_local_page(browser, expected)
+        old.evaluate.assert_not_called()
+        old.is_closed.return_value = True
+        with patch("tools.android_motion_acceptance.time.monotonic", side_effect=[0, 0]):
+            assert_only_local_page(browser, expected)
+
+    def test_fresh_launcher_evidence_is_bounded_and_stale_csrf_cannot_be_ignored(self):
+        import contextlib
+        import hashlib
+        import io
+        from unittest.mock import Mock, patch
+        from tools.android_motion_acceptance import OLD_VIEW_MARKER, session_evidence, verify_fresh_launcher_session
+
+        page = Mock()
+        page.evaluate.return_value = ""
+        page.locator.return_value.input_value.return_value = "fresh-synthetic-csrf"
+        cookies = [{"name": "session", "value": "fresh-synthetic-cookie"}]
+        lab = Mock()
+        lab.samples.return_value = []
+        output = io.StringIO()
+        with patch("tools.android_motion_acceptance.webview_cookies", return_value=cookies), \
+                contextlib.redirect_stdout(output):
+            fresh = session_evidence(page)
+            self.assertEqual(hashlib.sha256(b"fresh-synthetic-cookie").hexdigest(), fresh[1])
+            verify_fresh_launcher_session(page, lab, "synthetic-channel", ("old-synthetic-csrf", "old-digest"))
+            lab.reject_stale_motion_csrf.assert_called_once_with(cookies, "synthetic-channel", "old-synthetic-csrf")
+            self.assertEqual(2, lab.samples.call_count)
+            for stale in (("fresh-synthetic-csrf", "old-digest"), ("old-synthetic-csrf", fresh[1])):
+                with self.assertRaisesRegex(AssertionError, "fresh native session"):
+                    verify_fresh_launcher_session(page, lab, "synthetic-channel", stale)
+            page.evaluate.return_value = OLD_VIEW_MARKER
+            with self.assertRaisesRegex(AssertionError, "old view marker"):
+                verify_fresh_launcher_session(page, lab, "synthetic-channel", ("old-synthetic-csrf", "old-digest"))
+        self.assertNotIn("synthetic-cookie", output.getvalue())
+        self.assertNotIn("synthetic-csrf", output.getvalue())
+        self.assertEqual(1, lab.reject_stale_motion_csrf.call_count)
+        for invalid in ([], cookies + cookies, [{"name": "session", "value": "bad\nvalue"}]):
+            with patch("tools.android_motion_acceptance.webview_cookies", return_value=invalid):
+                with self.assertRaisesRegex(AssertionError, "bounded synthetic"):
+                    session_evidence(page)
+
     def test_startup_waits_for_page_event_after_empty_webview_context(self):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch

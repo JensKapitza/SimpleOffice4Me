@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -153,6 +154,22 @@ class AndroidNativeIntegrationTests(unittest.TestCase):
         self.assertIn('input[type=file][name=files]', activity)
         self.assertIn('Vollständig importieren bestätigen', activity)
         self.assertIn('currentPath.startsWith("/auth/")', activity)
+
+    def test_pending_shared_files_do_not_override_single_file_picker(self):
+        activity = self.read(JAVA / "MainActivity.java")
+        chooser = activity.split("public boolean onShowFileChooser(", 1)[1].split("webView.setWebViewClient(", 1)[0]
+        guard = re.search(
+            r"if\s*\(\s*params\.getMode\(\)\s*==\s*FileChooserParams\.MODE_OPEN_MULTIPLE"
+            r"\s*&&\s*intentRouter\.hasPendingSharedFiles\(\)\s*&&\s*isDocumentsIndexUrl\(view\.getUrl\(\)\)\s*\)\s*\{",
+            chooser,
+        )
+        self.assertIsNotNone(guard, "Pending shared files must not replace a single-file picker")
+        branch, following = chooser[guard.end():].split("}", 1)
+        self.assertIn("intentRouter.consumeSharedFiles()", branch)
+        self.assertIn("callback.onReceiveValue(shared)", branch)
+        self.assertEqual(1, chooser.count("intentRouter.consumeSharedFiles()"))
+        self.assertIn("Intent chooser = params.createIntent();", following)
+        self.assertIn("FileChooserParams.parseResult(resultCode, data)", activity)
 
     def test_downloads_use_storage_access_framework_and_local_origin_only(self):
         handler = self.read(JAVA / "AndroidDownloadHandler.java")

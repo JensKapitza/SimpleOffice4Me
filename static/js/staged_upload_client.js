@@ -10,12 +10,15 @@
   const yieldTask = () => new Promise(resolve => setTimeout(resolve, 0));
   const fail = code => Object.assign(new Error(code), {code});
 
-  function validResume(record, size, hash, source) {
-    return record && ID.test(record.upload_id || '') && DIGEST.test(record.sha256 || '') && PROFILE.test(source || '') && record.total_bytes === size &&
-      record.sha256 === hash && record.source_profile_id === source;
+  function validResume(record, size, hash, source, documentMode = false) {
+    return record && ID.test(record.upload_id || '') && DIGEST.test(record.sha256 || '') && record.total_bytes === size &&
+      record.sha256 === hash && (documentMode ? record.filename === source && typeof source === 'string' && source.length > 0
+        : PROFILE.test(source || '') && record.source_profile_id === source);
   }
 
-  function verifiedStatus(value, expectedId, total) {
+  function verifiedStatus(value, expectedId, total, documentMode = false) {
+    if (documentMode && expectedId && value && value.upload_id === expectedId && value.total_bytes === total &&
+        value.offset === total && ['committed', 'confirmation_required'].includes(value.state)) return value;
     if (!value || !ID.test(value.upload_id || '') || (expectedId && value.upload_id !== expectedId)
         || value.total_bytes !== total || !Number.isSafeInteger(value.offset) || value.offset < 0
         || value.offset > total || !Number.isSafeInteger(value.chunk_bytes)
@@ -31,6 +34,8 @@
     const transport = options.fetch || scope.fetch.bind(scope);
     const Sha256 = options.Sha256 || scope.SimpleOfficeStreamHash?.Sha256;
     if (!Sha256) throw fail('hash_unavailable');
+    const documentMode = options.purpose === 'document-file';
+    const sourceHeaders = source => documentMode ? {'Upload-Filename': encodeURIComponent(source)} : {'Upload-Source-Profile': source};
     const report = options.report || (() => {});
     const checkpoint = options.checkpoint || (() => {});
     let running = null, active = null, record = null, selected = null, selectedHash = null;
@@ -46,7 +51,13 @@
     }
     async function read(file, offset, end) {
       checkStop();
-      const bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+      let bytes;
+      try {
+        bytes = new Uint8Array(await file.slice(offset, end).arrayBuffer());
+      } catch (_) {
+        checkStop();
+        throw fail('file_unreadable');
+      }
       checkStop();
       if (bytes.length !== end - offset) throw fail('file_changed');
       return bytes;
@@ -91,12 +102,13 @@
     }
     function remember(value, hash, source) {
       record = {upload_id: value.upload_id, offset: value.offset, total_bytes: value.total_bytes,
-        chunk_bytes: value.chunk_bytes, sha256: hash, source_profile_id: source};
+        chunk_bytes: value.chunk_bytes || record?.chunk_bytes, sha256: hash,
+        ...(documentMode ? {filename: source} : {source_profile_id: source})};
       checkpoint({...record});
     }
     async function run(file, source, resume) {
       try {
-        if (!Number.isSafeInteger(file.size) || file.size <= 0 || !PROFILE.test(source || '')) throw fail('invalid_selection');
+        if (!Number.isSafeInteger(file.size) || file.size <= 0 || (documentMode ? typeof source !== 'string' || source !== file.name || !source : !PROFILE.test(source || ''))) throw fail('invalid_selection');
         if (selected !== file || !selectedHash) {
           selected = file;
           selectedHash = null;
@@ -107,16 +119,16 @@
         const previous = resume || record;
         let status;
         if (previous) {
-          if (!validResume(previous, file.size, selectedHash, source)) throw fail('resume_mismatch');
+          if (!validResume(previous, file.size, selectedHash, source, documentMode)) throw fail('resume_mismatch');
           record = {...previous};
           // The server might have committed an in-flight chunk after a lost reply.
           status = verifiedStatus(await (await request(endpoint(previous.upload_id),
-            {method: 'GET', headers: {'Accept': 'application/json', 'Upload-Source-Profile': source}})).json(), previous.upload_id, file.size);
+            {method: 'GET', headers: {'Accept': 'application/json', ...sourceHeaders(source)}})).json(), previous.upload_id, file.size, documentMode);
         } else {
           status = verifiedStatus(await (await request(base, {method: 'POST',
             headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
-            body: JSON.stringify({purpose: 'amazon-zip', total_bytes: file.size,
-              sha256: selectedHash, source_profile_id: source})})).json(), null, file.size);
+            body: JSON.stringify({purpose: documentMode ? 'document-file' : 'amazon-zip', total_bytes: file.size,
+              sha256: selectedHash, ...(documentMode ? {filename: source} : {source_profile_id: source})})})).json(), null, file.size);
           if (status.offset !== 0) throw fail('invalid_status');
         }
         remember(status, selectedHash, source);
@@ -129,7 +141,7 @@
           announce('sending_chunk', {loaded: offset, total: file.size, chunkBytes: bytes.length});
           const next = verifiedStatus(await (await request(endpoint(record.upload_id), {
             method: 'PUT', headers: {'Content-Type': 'application/octet-stream',
-              'Accept': 'application/json', 'Upload-Source-Profile': source, 'Upload-Offset': String(offset), 'Upload-Chunk-SHA256': digest},
+              'Accept': 'application/json', ...sourceHeaders(source), 'Upload-Offset': String(offset), 'Upload-Chunk-SHA256': digest},
             body: bytes,
           })).json(), record.upload_id, file.size);
           if (next.offset !== end || next.chunk_bytes !== record.chunk_bytes) throw fail('invalid_ack');
@@ -140,8 +152,18 @@
         checkStop();
         announce('processing', {loaded: file.size, total: file.size});
         const response = await request(endpoint(record.upload_id, '/finalize'), {
-          method: 'POST', headers: {'Accept': 'text/html', 'Upload-Source-Profile': source}, body: null,
+          method: 'POST', headers: {'Accept': documentMode ? 'application/json' : 'text/html', ...sourceHeaders(source)}, body: null,
         }, {stoppable: false, allowError: true});
+        if (documentMode) {
+          if (!response.ok) throw fail('http_' + response.status);
+          const receipt = await response.json();
+          if (!receipt || !/^[0-9a-f]{32}$|^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(receipt.document_id || '')
+              || typeof receipt.replayed !== 'boolean') throw fail('invalid_finalize');
+          record = null;
+          checkpoint(null);
+          announce('complete', {loaded: file.size, total: file.size});
+          return {state: 'complete', documentId: receipt.document_id, replayed: receipt.replayed};
+        }
         if (!response.ok) {
           if (response.headers?.get('X-Upload-Consumed') === '1') {
             const html = await response.text();
@@ -186,7 +208,7 @@
     async function cancel(saved = null, source = '') {
       if (phase === 'processing') return false;
       if (!record && saved) {
-        if (!validResume(saved, saved.total_bytes, saved.sha256, source)
+        if (!validResume(saved, saved.total_bytes, saved.sha256, source, documentMode)
             || !Number.isSafeInteger(saved.total_bytes) || saved.total_bytes <= 0) return false;
         record = {...saved};
       }
@@ -195,7 +217,7 @@
       if (running) await running;
       if (record) {
         try {
-          await request(endpoint(record.upload_id), {method: 'DELETE', headers: {'Accept': 'application/json', 'Upload-Source-Profile': record.source_profile_id}},
+          await request(endpoint(record.upload_id), {method: 'DELETE', headers: {'Accept': 'application/json', ...sourceHeaders(documentMode ? record.filename : record.source_profile_id)}},
             {stoppable: false});
         } catch (error) {
           if (error.code !== 'http_404') {

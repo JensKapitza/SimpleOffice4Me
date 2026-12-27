@@ -6,4 +6,8 @@
     <string name="startup_python">Python-Laufzeit wird gestartet …</string>
     <string name="startup_backend">Lokales Backend wird geprüft …</string>
     <string name="startup_failed">Start fehlgeschlagen (Phase %1$s, App-Version %2$s). Bitte die App vollständig schließen und erneut öffnen.</string>
+    <string name="startup_replacement_wait">Vorherige Ansicht wird sicher beendet …</string>
+    <string name="startup_replacement_blocked">Die vorherige Sitzung konnte nicht sicher beendet werden. Bitte eine aktive Bildschirm-/Audiofreigabe über die Systembenachrichtigung beenden und SimpleOffice4Me vollständig schließen und erneut starten.</string>
+    <string name="startup_replacement_previous_locked">SimpleOffice4Me wird sicher neu geöffnet. Bitte die App vollständig schließen, falls der Neustart nicht gelingt.</string>
+    <string name="startup_replacement_view_blocked">Diese Ansicht konnte nicht sicher geöffnet werden. Bitte SimpleOffice4Me vollständig schließen und erneut starten.</string>
 </resources>

@@ -79,6 +79,25 @@ class RuntimeInventoryTest(unittest.TestCase):
 
 
 class RuntimeInventoryComponentHTTPTest(PublicHttpTestCase):
+    def test_inventory_upload_availability_is_current_not_shared_cached(self):
+        clear_runtime_inventory()
+        self.addCleanup(clear_runtime_inventory)
+        with patch.dict(app.config, UPLOAD_LIMIT_MIB=0, UPLOAD_STAGING_AVAILABLE=True), patch(
+            "app.runtime_inventory.shutil.which", return_value=None
+        ), patch("app.component_runtime.shutil.which", return_value=None), patch(
+            "app.documents_routes_staged_upload.document_staging_available", side_effect=[True, False]
+        ) as available:
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = "de"
+            first = self.client.get("/admin/inventory")
+            second = self.client.get("/admin/inventory")
+        self.assertEqual(200, first.status_code)
+        self.assertEqual(200, second.status_code)
+        self.assertIn("V1-Einzeldatei: ressourcenbasiert", first.get_data(as_text=True))
+        self.assertNotIn("V1-Einzeldatei: ressourcenbasiert", second.get_data(as_text=True))
+        self.assertIn("Fortsetzbarer Einzeldateipfad derzeit nicht verfügbar", second.get_data(as_text=True))
+        self.assertEqual(2, available.call_count)
+
     def test_ffmpeg_component_reports_each_detection_without_running_or_installing(self):
         member = app.test_client()
         self._register(self.client, "component-probe-viewer")

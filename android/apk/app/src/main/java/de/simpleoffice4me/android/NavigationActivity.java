@@ -24,6 +24,23 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public final class NavigationActivity extends MainActivity {
+    private static final java.util.Set<NavigationActivity> ACTIVE_NAVIGATION =
+            java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+    static synchronized NavigationActivity uniqueCurrentNavigation() {
+        if (ACTIVE_NAVIGATION.size() > 1) {
+            throw new IllegalStateException("Mehrere lokale Navigationsansichten sind aktiv.");
+        }
+        return ACTIVE_NAVIGATION.isEmpty() ? null : ACTIVE_NAVIGATION.iterator().next();
+    }
+
+    private static synchronized void registerNavigation(NavigationActivity activity) {
+        ACTIVE_NAVIGATION.add(activity);
+    }
+
+    private static synchronized void unregisterNavigation(NavigationActivity activity) {
+        ACTIVE_NAVIGATION.remove(activity);
+    }
     static final long EXIT_CONFIRM_WINDOW_MS = 1800L;
     private static final String REMOTE_BUILD_GRADLE =
             "https://raw.githubusercontent.com/JensKapitza/SimpleOffice4Me/main/android/apk/app/build.gradle";
@@ -40,8 +57,42 @@ public final class NavigationActivity extends MainActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        android.content.Intent incoming = getIntent();
+        String ticket = incoming == null ? null : incoming.getStringExtra(AndroidLauncherReplacement.INTERNAL_TICKET);
+        if (incoming != null) incoming.removeExtra(AndroidLauncherReplacement.INTERNAL_TICKET);
+        AndroidLauncherReplacement replacement = AndroidLauncherReplacement.PROCESS;
+        String generation = AndroidBroadcastOwnerGate.PROCESS.screenGeneration();
+        boolean claimed = ticket != null && replacement.expectedLaunch(ticket, generation);
+        boolean ordinary = replacement.allowsOrdinaryNavigation(generation)
+                && (ticket == null || (savedInstanceState != null && replacement.allowsRecreation(ticket, generation)));
+        boolean allowed = claimed || ordinary;
+        if (!allowed) blockRuntimeStart();
+        registerNavigation(this);
         BootstrapActivity.startupStage("navigation-creating");
         super.onCreate(savedInstanceState);
+        if (!allowed) {
+            // A process/system restore without the live native session must
+            // begin a fresh authentication, not revive an old WebView cookie.
+            // Historical share/URI extras are not replayed after process death.
+            if (replacement.idle() && (generation.isEmpty() || (ticket == null || savedInstanceState != null)
+                    && !replacement.allowsOrdinaryNavigation(generation))) {
+                try {
+                    android.content.Intent bootstrap = new android.content.Intent(this, BootstrapActivity.class)
+                            .setAction(android.content.Intent.ACTION_MAIN)
+                            .addCategory(android.content.Intent.CATEGORY_LAUNCHER);
+                    startActivity(bootstrap);
+                    finish();
+                } catch (RuntimeException unavailable) {
+                    // The locked native recovery text remains visible.
+                }
+            }
+            return;
+        }
+        if (claimed && !replacement.completeLaunch(ticket, generation)) {
+            prepareForSessionReplacement();
+            finish();
+            return;
+        }
         BootstrapActivity.startupStage("navigation-created");
         registerNetworkMonitor();
         navigationExecutor.execute(this::checkForUpdate);
@@ -190,6 +241,8 @@ public final class NavigationActivity extends MainActivity {
 
     @Override
     protected void onDestroy() {
+        AndroidActivityRetirements.Barrier retirement =
+                AndroidActivityRetirements.PROCESS.begin(replacementOwnerQueue(), replacementExecutor(), navigationExecutor);
         ConnectivityManager manager = connectivityManager;
         ConnectivityManager.NetworkCallback callback = networkCallback;
         networkCallback = null;
@@ -202,5 +255,7 @@ public final class NavigationActivity extends MainActivity {
         }
         navigationExecutor.shutdownNow();
         super.onDestroy();
+        unregisterNavigation(this);
+        retirement.destroyed();
     }
 }

@@ -118,17 +118,24 @@ Web-Uploads sind standardmäßig auf insgesamt 512 MiB pro HTTP-Anfrage
 begrenzt. Mehrere gleichzeitig ausgewählte Dateien teilen sich dieses Limit.
 Für größere Scanstapel kann es unter **Einstellungen → Dokumente & Medien**
 zwischen 1 und 4096 MiB angepasst werden (Neustart erforderlich). Der Wert 0
-aktiviert ressourcenbasierte Gesamtdateigrößen für den fortsetzbaren Amazon-ZIP-Import
-auf unterstützten Server-, Desktop- und Android-Laufzeiten. Die Anwendung überträgt
-begrenzte Dateiteile, prüft sie auf dem Server und speichert nur einen privaten
-Zwischenstand bis zum ausdrücklichen Abschluss/Abbruch oder spätestens nach 24 Stunden
-ohne bestätigte Übertragungsaktivität. Andere Uploadpfade behalten 512 MiB oder engere
-Dienstgrenzen. Android übernimmt positive Werte ohne zusätzliche 256-MiB-Grenze. Die
+aktiviert ressourcenbasierte Gesamtdateigrößen für die fortsetzbare Amazon-ZIP-Vorschau
+und normale Einzeldateien im V1-Dokumentenspeicher auf unterstützten Laufzeiten.
+Unter **Dokumente** führt die normale Dateiauswahl eine einzelne Datei über 8 MiB
+ohne feste Archivablage oder zusätzliche Vorschau-Metadaten zum fortsetzbaren
+Einzeldatei-Import. Alternativ dort direkt **Große Einzeldatei (fortsetzbar)** wählen.
+Die Anwendung überträgt begrenzte Dateiteile, prüft sie auf dem Server und speichert
+nur einen privaten Zwischenstand bis zum ausdrücklichen Abschluss/Abbruch oder
+spätestens nach 24 Stunden ohne bestätigte Übertragungsaktivität. Bei einer
+Unterbrechung dieselbe Datei auswählen und fortsetzen; einen ungeklärten
+Abschluss nicht als neuen Import wiederholen. Ordner, feste Archivablage,
+Akten, Shadow/V2 und andere nicht unterstützte Pfade behalten 512 MiB oder
+engere Dienstgrenzen. Android übernimmt positive Werte ohne zusätzliche 256-MiB-Grenze. Die
 Umgebungsvariable `SIMPLEOFFICE_MAX_UPLOAD_MIB` ist entfernt und wird nicht
 mehr gelesen. Ein vorgeschalteter Reverse Proxy muss mindestens dasselbe
-Limit erlauben. Bricht ein Import mit einem Fehler ab oder überschreitet er die
-Grenze, wird seine unvollständige Staging-Datei automatisch entfernt. Bei einem
-harten Prozessabbruch kann sie beim nächsten Start weiterhin sichtbar sein.
+Limit erlauben. Ein direkter Import räumt seine unvollständige temporäre Datei
+bei einem Fehler auf. Beim fortsetzbaren Import bleibt der private Zwischenstand
+für die Wiederaufnahme erhalten; erst nach vollständiger Prüfung wird das Original
+veröffentlicht. Berechtigungen und verfügbarer Speicher werden erneut geprüft.
 
 Optional kann der über WebDAV sichtbare Dokumentbaum zusätzlich begrenzt
 werden. Administratoren verwalten das Kontingent nach der Einrichtung unter

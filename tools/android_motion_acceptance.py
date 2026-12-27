@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 from datetime import datetime
+import hashlib
 import math
 import re
 import subprocess
@@ -13,10 +14,52 @@ from urllib.parse import urlsplit
 from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 
 from tools.android_emulator_smoke import _adb
-from tools.android_motion_fixture_http import MotionFixture, webview_cookies
+from tools.android_motion_fixture_http import COOKIE_VALUE, MotionFixture, webview_cookies
 from tools.android_nfc_fallback_acceptance import APP, ORIGIN, webview_port
 
 PAGE = ORIGIN + "/datalogger/android-motion"
+OLD_VIEW_MARKER = "simpleoffice-motion-fixture-old-view"
+
+
+def session_evidence(page):
+    """Bounded synthetic session evidence; credentials are never logged."""
+    csrf = page.locator("[data-motion-csrf]").input_value()
+    cookies = webview_cookies(page, "/datalogger/channels")
+    values = [entry.get("value") for entry in cookies if entry.get("name") == "session"]
+    if (not isinstance(csrf, str) or not COOKIE_VALUE.fullmatch(csrf) or len(values) != 1
+            or not isinstance(values[0], str) or not COOKIE_VALUE.fullmatch(values[0])):
+        raise AssertionError("Expected a bounded synthetic native session and CSRF token")
+    return csrf, hashlib.sha256(values[0].encode("ascii")).hexdigest()
+
+
+def assert_only_local_page(browser, page, *, seconds=15):
+    """The launcher must retire the old target, not merely hide or focus around it."""
+    deadline = time.monotonic() + seconds
+    local = []
+    while time.monotonic() < deadline:
+        try:
+            # Pump pending CDP target notifications on the already selected page.
+            page.evaluate("() => true")
+        except PlaywrightError:
+            pass
+        local = [candidate for context in browser.contexts for candidate in context.pages
+                 if not candidate.is_closed() and candidate.url.startswith(ORIGIN + "/")]
+        if len(local) == 1 and local[0] is page:
+            return
+        time.sleep(0.25)
+    raise AssertionError(f"Launcher replacement did not leave exactly one local WebView target (count={len(local)})")
+
+
+def verify_fresh_launcher_session(page, lab, channel, old_evidence):
+    assert page.evaluate("() => window.name") != OLD_VIEW_MARKER, "Launcher retained the old view marker"
+    fresh_csrf, fresh_cookie = session_evidence(page)
+    old_csrf, old_cookie = old_evidence
+    assert fresh_csrf != old_csrf and fresh_cookie != old_cookie, "Launcher did not establish a fresh native session"
+    cookies = webview_cookies(page, "/datalogger/channels")
+    assert lab.samples(cookies, channel) == [], "Old preview changed persistent data"
+    lab.reject_stale_motion_csrf(cookies, channel, old_csrf)
+    assert lab.samples(cookies, channel) == [], "Stale CSRF attempted an unexpected persistent sample"
+    print("Android motion: one fresh native WebView and previous CSRF rejected without saving", flush=True)
 
 
 def open_motion(page):
@@ -166,15 +209,20 @@ def verify_pause(page, lab, serial):
     page.locator("#motion-channel").select_option(channel)
     expect(save).to_be_enabled()
     assert samples(page, lab, channel) == [], "Sensor preview already changed persistent data"
+    old_evidence = session_evidence(page)
+    page.evaluate("marker => { window.name = marker; }", OLD_VIEW_MARKER)
     _adb("shell", "input", "keyevent", "KEYCODE_HOME", serial=serial)
     expect(save).to_be_disabled(timeout=15000)
     expect(page.locator('[data-motion-save] [name="value"]')).to_have_value("")
+    assert page.evaluate("() => window.name") == OLD_VIEW_MARKER, "Home unexpectedly replaced the existing WebView"
+    assert page.locator("[data-motion-csrf]").input_value() == old_evidence[0], "Home unexpectedly replaced the session CSRF"
     print("Android motion: background clears the unsaved preview", flush=True)
-    return channel
+    return channel, old_evidence
 
 
-def verify_history_navigation(page, lab, channel):
+def verify_history_navigation(page, lab, channel, old_evidence):
     status = open_motion(page)
+    verify_fresh_launcher_session(page, lab, channel, old_evidence)
     capture(page, status)
     page.locator("#motion-channel").select_option(channel)
     history = page.locator("[data-motion-open-channel] button[type=submit]")
@@ -251,10 +299,10 @@ def main():
         cli.error("Android hardware is not an emulator")
     with motion_fixture(serial) as lab:
         with android_page(serial) as page:
-            channel = verify_pause(page, lab, serial)
+            channel, old_evidence = verify_pause(page, lab, serial)
         launch(serial)
-        with android_page(serial) as page:
-            verify_history_navigation(page, lab, channel)
+        with android_page(serial, require_single_local=True) as page:
+            verify_history_navigation(page, lab, channel, old_evidence)
             magnitude = verify_save(page, lab, channel)
             status = open_motion(page)
             capture(page, status)
@@ -317,7 +365,7 @@ def foreground_page(browser, *, seconds=45):
 
 
 @contextmanager
-def android_page(serial):
+def android_page(serial, *, require_single_local=False):
     port = webview_port(serial)
     try:
         with sync_playwright() as runtime:
@@ -325,6 +373,8 @@ def android_page(serial):
                 f"http://127.0.0.1:{port}", no_defaults=True, timeout=15000
             )
             page = foreground_page(browser)
+            if require_single_local:
+                assert_only_local_page(browser, page)
             page.set_default_timeout(20000)
             page.wait_for_url(ORIGIN + "/**", timeout=60000)
             yield page

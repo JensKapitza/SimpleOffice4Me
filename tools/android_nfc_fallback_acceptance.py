@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from datetime import date
 from http.client import HTTPConnection, HTTPException
 import json
+import os
 import re
 import subprocess
 import time
@@ -141,6 +142,7 @@ def apk_webview(serial):
     if "Status: ok" not in launch:
         raise AssertionError("Android launcher did not start the APK")
     port = webview_port(serial)
+    completed = False
     try:
         with sync_playwright() as runtime:
             browser = runtime.chromium.connect_over_cdp(
@@ -156,8 +158,14 @@ def apk_webview(serial):
             page.set_default_timeout(25000)
             page.wait_for_url(f"{ORIGIN}/**", timeout=120000)
             yield page
+        completed = True
     finally:
-        _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
+        try:
+            _adb("forward", "--remove", f"tcp:{port}", serial=serial, timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            if completed:
+                raise
+            print("simpleoffice_android_cdp_cleanup=failed_after_primary_failure", flush=True)
 
 
 def verify_offline_photo_ocr(page):
@@ -330,10 +338,17 @@ def main():
     cli.add_argument("--content-insets", action="store_true", help="Verify actual WebView bounds exclude system bars")
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--folder-picker", action="store_true")
+    cli.add_argument("--staged-file-picker", action="store_true")
+    cli.add_argument("--staged-file-picker-only", action="store_true",
+                     help="Verify only the same staged picker on its own disposable emulator")
     cli.add_argument("--acoustic-media", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
     cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
     args = cli.parse_args()
+    if args.staged_file_picker_only and any((args.staged_file_picker, args.folder_picker, args.pdf_reader,
+            args.photo_ocr, args.photo_capture, args.content_insets, args.device_source_dialogs,
+            args.acoustic_media, args.contact_preview, args.calendar_roundtrip_day is not None)):
+        cli.error("The dedicated staged file picker must not share other acceptance scenarios")
     if args.contact_preview and args.calendar_roundtrip_day is not None:
         cli.error("Use separate disposable emulators for the calendar and contact scenarios")
     serial = args.serial
@@ -341,6 +356,15 @@ def main():
         cli.error("Only a fresh disposable emulator serial is accepted")
     if _adb("shell", "getprop", "ro.hardware", serial=serial).strip() not in {"ranchu", "goldfish"}:
         cli.error("Android hardware is not an emulator")
+    if args.staged_file_picker_only:
+        if (serial != "emulator-5566" or os.environ.get("GITHUB_ACTIONS") != "true"
+                or os.environ.get("SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_SERIAL") != serial):
+            cli.error("Dedicated staged-file mode requires the newly provisioned CI emulator")
+        from tools.android_staged_file_picker_acceptance import verify_staged_single_import
+
+        with apk_webview(serial) as page:
+            verify_staged_single_import(page=page, device=NativeSourceDevice("adb", serial), origin=ORIGIN, serial=serial)
+        return
     if args.photo_ocr:
         _adb("shell", "cmd", "connectivity", "airplane-mode", "enable", serial=serial, timeout=15)
         _adb("shell", "svc", "wifi", "disable", serial=serial, timeout=15)
@@ -386,6 +410,10 @@ def main():
 
         if args.acoustic_media and not args.folder_picker:
             verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+        if args.staged_file_picker and not args.folder_picker:
+            from tools.android_staged_file_picker_acceptance import verify_staged_single_import
+
+            verify_staged_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
 
     if args.folder_picker:
         from tools.android_folder_picker_acceptance import verify_restored_import, verify_single_import
@@ -394,6 +422,10 @@ def main():
         with apk_webview(serial) as page:
             verify_restored_import(page, ORIGIN)
             verify_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+            if args.staged_file_picker:
+                from tools.android_staged_file_picker_acceptance import verify_staged_single_import
+
+                verify_staged_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
             # Reuse the same authenticated WebView and its verified Documents view.
             if args.pdf_reader:
                 verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)

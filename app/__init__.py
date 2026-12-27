@@ -616,6 +616,9 @@ def verify_browser_request():
     from .finance_amazon_staging_web import limit_staged_request
 
     limit_staged_request()
+    from .documents_routes_staged_upload import limit_document_staging_request
+
+    limit_document_staging_request()
     wireguard_profiles_admin.limit_request()
     if request.method == "POST" and request.endpoint == "reader.open_book":
         if request.mimetype != "application/x-www-form-urlencoded":

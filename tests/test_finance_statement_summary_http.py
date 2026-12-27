@@ -195,6 +195,9 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                                     context.add_cookies([{"name": name, "value": cookie.value, "url": origin}])
                                     page = context.new_page()
                                     page.goto(origin + "/documents/business/bookkeeping/finances")
+                                    page.wait_for_load_state("load")
+                                    page.bring_to_front()
+                                    page.wait_for_function("document.hasFocus() && document.visibilityState === 'visible'")
                                     row = page.locator("#finance-accounts > .list-group-item").filter(
                                         has_text="Period fixture")
                                     period = row.locator("[data-finance-statement-period]")
@@ -210,7 +213,10 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                                         if focused.evaluate("el => el === document.activeElement"):
                                             break
                                     expect(focused).to_be_focused()
+                                    first_destination = focused.evaluate("el => el.href")
                                     page.keyboard.press("Enter")
+                                    expect(page).to_have_url(first_destination)
+                                    page.wait_for_load_state("load")
                                     imports = page.locator("#statement-imports")
                                     expect(imports).to_have_attribute("open", "")
                                     expect(imports).to_contain_text("selected-period.csv")
@@ -220,10 +226,40 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                                     bookings = imports.get_by_role("link", name=(
                                         "Neue Buchungen aus diesem Import anzeigen" if lang == "de"
                                         else "Show new bookings from this import"), exact=True)
+                                    # The previous fragment navigation must finish before the next
+                                    # keyboard action. Verify native page and link focus, not just
+                                    # visibility; a real missing Enter/GET still fails the gate.
+                                    page.bring_to_front()
+                                    page.wait_for_function("document.hasFocus() && document.visibilityState === 'visible'")
                                     expect(bookings).to_be_visible()
+                                    destination = bookings.evaluate("el => el.href")
                                     bookings.focus()
-                                    with page.expect_navigation(wait_until="domcontentloaded"):
-                                        page.keyboard.press("Enter")
+                                    expect(bookings).to_be_focused()
+                                    self.assertTrue(bookings.evaluate(
+                                        "el => document.hasFocus() && document.activeElement === el"))
+                                    try:
+                                        with page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                                            page.keyboard.press("Enter")
+                                        self.assertIsNotNone(navigation.value)
+                                        self.assertEqual(200, navigation.value.status)
+                                        self.assertEqual("GET", navigation.value.request.method)
+                                        expect(page).to_have_url(destination)
+                                        page.wait_for_load_state("load")
+                                    except Exception as error:
+                                        # Fixed booleans only; no account, link or page text, and
+                                        # never retry the key or replace it with a click.
+                                        try:
+                                            status = bookings.evaluate("""el => ({
+                                                linkFocused: document.activeElement === el,
+                                                documentFocused: document.hasFocus(),
+                                                visibleDocument: document.visibilityState === 'visible',
+                                                connected: el.isConnected,
+                                                importsOpen: el.closest("details")?.open === true
+                                            })""", timeout=1000)
+                                        except Exception:
+                                            status = {"linkAvailable": False}
+                                        error.add_note(f"Finance import keyboard navigation: {status}")
+                                        raise
                                     query = parse_qs(urlsplit(page.url).query)
                                     self.assertEqual([target["batch_id"]], query["statement_focus"])
                                     self.assertEqual([target["batch_id"]], query["booking_import"])
@@ -232,7 +268,11 @@ class FinanceStatementSummaryHTTPTests(PublicHttpTestCase):
                                     expect(page.locator("#bank-booking-" + older_booking["transaction_id"])).to_have_count(0)
                                     back = imports.locator("[data-finance-all-imports-link]")
                                     back.focus()
+                                    expect(back).to_be_focused()
+                                    back_destination = back.evaluate("el => el.href")
                                     page.keyboard.press("Enter")
+                                    expect(page).to_have_url(back_destination)
+                                    page.wait_for_load_state("load")
                                     expect(imports).to_contain_text("old-")
                                     expect(imports).not_to_contain_text("selected-period.csv")
                                     link = row.get_by_role("link", name=action, exact=True)

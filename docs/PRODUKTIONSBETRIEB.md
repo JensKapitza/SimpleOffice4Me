@@ -60,9 +60,15 @@ angeglichen (`SIMPLEOFFICE_MAX_UPLOAD_MIB` ist entfernt). Damit widersprechen
 sich Proxy-, WSGI- und Anwendungsgrenze nicht innerhalb von SimpleOffice4Me.
 Bei Einstellung 0 bleiben Waitress, LAN-Proxy und nicht dafür ausgelegte Pfade
 auf 512 MiB beziehungsweise strengere Dienstbudgets je Anfrage begrenzt. Der
-fortsetzbare Amazon-ZIP-Import umgeht keine Transportgrenze, sondern teilt die
-authentifizierte Übertragung in bestätigte maximal 8-MiB-Anfragen. Nur die
-Gesamtdatei hat bei 0 keine feste MiB-Grenze. Der Server reserviert verfügbaren
+fortsetzbare Amazon-ZIP-Import und gewöhnliche V1-Einzeldatei-Import umgehen
+keine Transportgrenze, sondern teilen die authentifizierte Übertragung in
+bestätigte maximal 8-MiB-Anfragen. Nur die Gesamtdatei hat bei 0 keine feste
+MiB-Grenze. V1 benötigt eine service-private Ablage auf demselben Dateisystem
+wie das Ziel; die atomare Veröffentlichung darf kein bestehendes Original
+überschreiben. Der Abschlussnachweis bleibt sieben Tage gültig und bindet
+Wiederholungen an die ursprüngliche Dokument-ID. Ordner-, feste Archiv-,
+Akten-, Shadow- und V2-Importe bleiben bis zur jeweiligen sicheren Anbindung
+separate begrenzte Pfade. Der Server reserviert verfügbaren
 Speicher für alle aktiven Zwischenübertragungen mit 256 MiB Reserve und hält die
 private Zwischenablage außerhalb der Dokumentwurzel; aktive Uploads/Teil-Hashes
 sind nicht als Dokumente indexiert oder im Dokument-Backup enthalten. Nach 24

@@ -175,9 +175,12 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("git") and shutil.which("bash"), "needs git and bash")
     def test_native_pdf_changes_select_required_emulator_acceptance(self):
+        from fnmatch import fnmatchcase
         from textwrap import dedent
 
         workflow = Path(".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        pr_filters = workflow.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
+        patterns = [line.strip()[3:-1] for line in pr_filters.splitlines() if line.strip().startswith("- '")]
         step = workflow.split("id: nfc-fallback\n", 1)[1].split("\n      -", 1)[0]
         gate = dedent(step.split("        run: |\n", 1)[1])
         java = "android/apk/app/src/main/java/de/simpleoffice4me/android/"
@@ -186,8 +189,20 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             java + "PdfRasterGeometry.java": {"pdf-reader=true", "pdf-ocr=true", "needed=true"},
             java + "PdfOcrRaster.java": {"pdf-ocr=true", "needed=true"},
             java + "AndroidContentInsets.java": {"content-insets=true", "needed=true"},
-            "tools/android_nfc_fallback_acceptance.py": {"content-insets=true", "pdf-reader=true", "folder-picker=true", "needed=true"},
-            "tools/run_android_nfc_fallback_acceptance.sh": {"content-insets=true", "pdf-ocr=true", "folder-picker=true", "needed=true"},
+            "tools/android_nfc_fallback_acceptance.py": {"content-insets=true", "pdf-reader=true", "folder-picker=true", "staged-file-picker=true", "needed=true"},
+            "tools/run_android_nfc_fallback_acceptance.sh": {"content-insets=true", "pdf-ocr=true", "folder-picker=true", "staged-file-picker=true", "needed=true"},
+            "tools/android_staged_file_picker_acceptance.py": {"staged-file-picker=true", "needed=true"},
+            "tools/android_staged_picker_diagnostics.py": {"staged-file-picker=true", "needed=true"},
+            "tests/test_android_staged_file_picker_acceptance.py": {"staged-file-picker=true", "needed=true"},
+            "app/documents_routes_staged_upload.py": {"staged-file-picker=true", "needed=true"},
+            "app/upload_document_finalize.py": {"staged-file-picker=true", "needed=true"},
+            "app/upload_document_publish.py": {"staged-file-picker=true", "needed=true"},
+            "app/upload_staging.py": {"staged-file-picker=true", "needed=true"},
+            "app/upload_staging_runtime.py": {"staged-file-picker=true", "needed=true"},
+            "static/js/document_staged_upload_ui.js": {"staged-file-picker=true", "needed=true"},
+            "static/js/staged_upload_client.js": {"staged-file-picker=true", "needed=true"},
+            "static/js/stream_sha256.js": {"staged-file-picker=true", "needed=true"},
+            "templates/documents/_staged_upload.html": {"staged-file-picker=true", "needed=true"},
             "static/js/document_reader.js": {"pdf-reader=true", "needed=true"},
             "docs/unrelated.md": set(),
         }
@@ -206,6 +221,8 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "base")
             for path, expected in cases.items():
                 with self.subTest(path=path):
+                    if "staged-file-picker=true" in expected:
+                        self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns), path)
                     fixture = root / path
                     fixture.parent.mkdir(parents=True, exist_ok=True)
                     fixture.write_text("synthetic\n", encoding="utf-8")

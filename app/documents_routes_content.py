@@ -188,6 +188,7 @@ def index():
             )["results"]
         except ValueError as exc:
             quick_error = str(exc)
+    from .documents_routes_staged_upload import document_staging_available
     return render_template(
         "documents/index.html",
         document_tree=_document_tree(documents),
@@ -196,6 +197,7 @@ def index():
         quick_results=quick_results,
         quick_error=quick_error,
         max_upload_bytes=current_app.config["MAX_CONTENT_LENGTH"],
+        document_staging_enabled=document_staging_available(),
         **result,
     )
 

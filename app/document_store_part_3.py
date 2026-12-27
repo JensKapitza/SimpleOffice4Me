@@ -274,11 +274,20 @@ class _DocumentStorePart3:
         *,
         max_bytes: int = 512 * 1024 * 1024,
         document_id: str = "",
+        private_staging_directory: Path | None = None,
+        private_staging_id: str = "",
+        expected_sha256: str = "",
+        private_publish_check: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Atomically create one managed file from a bounded stream."""
         self._require_actor(actor)
         if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1:
             raise ValueError("document size limit must be a positive number of bytes")
+        private_publish = private_staging_directory is not None
+        if private_publish != bool(private_staging_id and expected_sha256) or (
+            not private_publish and (private_staging_id or expected_sha256 or private_publish_check is not None)
+        ):
+            raise ValueError("incomplete verified publication parameters")
         relative = self._safe_managed_relative_path(relative_path, require_name=True)
         destination = self.root / relative
         if not destination.parent.is_dir() or destination.parent.is_symlink():
@@ -298,30 +307,38 @@ class _DocumentStorePart3:
         with exclusive_file_lock(self.control / ".document-content.lock"):
             if destination.exists():
                 raise FileExistsError("destination resource already exists")
-            # Keep the temporary basename short. Appending a UUID to a long
-            # managed filename can exceed Windows' path limit even when the
-            # final destination itself is still valid.
-            temporary = destination.with_name(f".{uuid.uuid4().hex}.partial")
-            written = 0
-            source = getattr(stream, "stream", stream)
-            try:
-                with temporary.open("xb") as handle:
-                    while True:
-                        chunk = source.read(1024 * 1024)
-                        if chunk is None:
-                            raise ValueError("document stream returned no bytes")
-                        chunk = bytes(chunk)
-                        if not chunk:
-                            break
-                        written += len(chunk)
-                        if written > max_bytes:
-                            raise ValueError("document exceeds the configured upload size limit")
-                        handle.write(chunk)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-                temporary.replace(destination)
-            finally:
-                temporary.unlink(missing_ok=True)
+            if private_publish:
+                from .upload_document_publish import publish_verified_stream
+                written = publish_verified_stream(
+                    self.root, destination, getattr(stream, "stream", stream),
+                    max_bytes, private_staging_directory, private_staging_id, expected_sha256,
+                    before_publish=private_publish_check,
+                )
+            else:
+                # Keep the temporary basename short. Appending a UUID to a long
+                # managed filename can exceed Windows' path limit even when the
+                # final destination itself is still valid.
+                temporary = destination.with_name(f".{uuid.uuid4().hex}.partial")
+                written = 0
+                source = getattr(stream, "stream", stream)
+                try:
+                    with temporary.open("xb") as handle:
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if chunk is None:
+                                raise ValueError("document stream returned no bytes")
+                            chunk = bytes(chunk)
+                            if not chunk:
+                                break
+                            written += len(chunk)
+                            if written > max_bytes:
+                                raise ValueError("document exceeds the configured upload size limit")
+                            handle.write(chunk)
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                    temporary.replace(destination)
+                finally:
+                    temporary.unlink(missing_ok=True)
             self._scan_file(
                 destination,
                 force_hash=True,

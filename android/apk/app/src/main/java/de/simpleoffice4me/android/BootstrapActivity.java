@@ -70,6 +70,14 @@ public final class BootstrapActivity extends Activity {
     private TextView status;
     private ProgressBar progress;
     private volatile boolean destroyed;
+    private static final long REPLACEMENT_TIMEOUT_MS = 20_000;
+    private final AndroidLauncherReplacement replacement = AndroidLauncherReplacement.PROCESS;
+    private AndroidLauncherReplacement.Attempt replacementAttempt;
+    private NavigationActivity previousNavigation;
+    private AndroidBroadcastOwnerGate.Bootstrap bootstrapAttempt;
+    private boolean startupRequested;
+    private boolean finishRequested;
+    private boolean navigationOpened;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -171,7 +179,89 @@ public final class BootstrapActivity extends Activity {
     }
 
     private void beginNativeStartup(String accountEmail) {
+        if (startupRequested || destroyed) return;
+        startupRequested = true;
+        try {
+            previousNavigation = NavigationActivity.uniqueCurrentNavigation();
+            replacementAttempt = replacement.begin(previousNavigation,
+                    AndroidBroadcastOwnerGate.PROCESS.screenGeneration(),
+                    android.os.SystemClock.elapsedRealtime(), REPLACEMENT_TIMEOUT_MS);
+            if (replacementAttempt == null) {
+                replacementFailed();
+                return;
+            }
+            showStatus(getString(R.string.startup_replacement_wait), true);
+            if (previousNavigation != null) previousNavigation.prepareForSessionReplacement();
+            // The old credential is still current. These explicit scoped
+            // stops apply only to a deliberate fresh launcher session.
+            String generation = AndroidBroadcastOwnerGate.PROCESS.screenGeneration();
+            if (!generation.isEmpty()) {
+                if (!ScreenCaptureService.captureQuiescent()) {
+                    ScreenCaptureService.retireGeneration(generation);
+                    // The preflight waits for acknowledged resource cleanup,
+                    // not merely a posted stop request.
+                }
+                // Fresh bootstrap already invalidates this process-owned
+                // receiver's runtime lease; cancel its pending consent now.
+                AndroidBroadcastReceiveService.stopLocally(this);
+            }
+            pollReplacement(accountEmail);
+        } catch (RuntimeException error) {
+            replacementFailed();
+        }
+    }
+
+    private void pollReplacement(String accountEmail) {
+        if (destroyed || replacementAttempt == null) return;
+        try {
+            NavigationActivity current = NavigationActivity.uniqueCurrentNavigation();
+            AndroidFolderImportRetirements.State folderState = MainActivity.retiredFolderImportState();
+            AndroidActivityRetirements.State activityState =
+                    AndroidActivityRetirements.PROCESS.poll(mainHandler::post);
+            if (folderState == AndroidFolderImportRetirements.State.FAILED
+                    || activityState == AndroidActivityRetirements.State.FAILED) {
+                replacementFailed();
+                return;
+            }
+            boolean clean = folderState == AndroidFolderImportRetirements.State.CLEAN
+                    && activityState == AndroidActivityRetirements.State.CLEAN
+                    && ScreenCaptureService.captureQuiescent()
+                    && !AndroidBroadcastReceiveService.activeLocally()
+                    && !AndroidBroadcastTalk.activeLocally();
+            AndroidLauncherReplacement.Decision decision = replacement.preflight(
+                    replacementAttempt, current, clean, android.os.SystemClock.elapsedRealtime());
+            if (decision == AndroidLauncherReplacement.Decision.FAILED) {
+                replacementFailed();
+            } else if (decision == AndroidLauncherReplacement.Decision.READY) {
+                previousNavigation = null;
+                startAuthenticatedRuntime(accountEmail);
+            } else {
+                // Finish only after the SAF pause and owner drain were observed.
+                // All native destruction/executors must then complete before auth.
+                if (current != null && current == previousNavigation && !finishRequested
+                        && folderState == AndroidFolderImportRetirements.State.CLEAN) {
+                    finishRequested = true;
+                    current.finish();
+                }
+                mainHandler.postDelayed(() -> pollReplacement(accountEmail), 100);
+            }
+        } catch (RuntimeException error) {
+            replacementFailed();
+        }
+    }
+
+    private void replacementFailed() {
+        replacement.abort(replacementAttempt);
+        replacementAttempt = null;
+        previousNavigation = null;
+        AndroidBroadcastOwnerGate.PROCESS.abandon(bootstrapAttempt);
+        startupStage("replacement-blocked");
+        showStatus(getString(R.string.startup_replacement_blocked), false);
+    }
+
+    private void startAuthenticatedRuntime(String accountEmail) {
         var audioAttempt = AndroidBroadcastOwnerGate.PROCESS.begin();
+        bootstrapAttempt = audioAttempt;
         startupStage("clearing-session");
         clearPreviousWebSession();
         startupStage("cleared-session");
@@ -316,20 +406,50 @@ public final class BootstrapActivity extends Activity {
     private void applyCookiesAndOpen(List<String> cookies, AndroidBroadcastOwnerGate.Bootstrap audioAttempt,
                                      String bootstrapToken) {
         mainHandler.post(() -> {
-            if (destroyed) {
+            if (destroyed || navigationOpened) {
                 AndroidBroadcastOwnerGate.PROCESS.abandon(audioAttempt);
                 return;
             }
-            CookieManager manager = CookieManager.getInstance();
-            manager.setAcceptCookie(true);
-            for (String cookie : cookies) {
-                if (cookie != null && !cookie.trim().isEmpty()) manager.setCookie(LOCAL_URL, cookie);
+            String ticket;
+            try {
+                boolean clean = MainActivity.retiredFolderImportState() == AndroidFolderImportRetirements.State.CLEAN
+                        && AndroidActivityRetirements.PROCESS.poll(mainHandler::post) == AndroidActivityRetirements.State.CLEAN
+                        && ScreenCaptureService.captureQuiescent()
+                        && !AndroidBroadcastReceiveService.activeLocally() && !AndroidBroadcastTalk.activeLocally();
+                ticket = replacement.claimLaunch(replacementAttempt,
+                        NavigationActivity.uniqueCurrentNavigation(), clean);
+            } catch (RuntimeException error) {
+                replacementFailed();
+                return;
             }
-            manager.flush();
-            AndroidBroadcastOwnerGate.PROCESS.activate(audioAttempt, bootstrapToken);
-            startupStage("open-navigation");
-            startActivity(forwardedIntent());
-            finish();
+            if (ticket.isEmpty() || !AndroidBroadcastOwnerGate.PROCESS.pending(audioAttempt)) {
+                replacementFailed();
+                return;
+            }
+            try {
+                CookieManager manager = CookieManager.getInstance();
+                manager.setAcceptCookie(true);
+                for (String cookie : cookies) {
+                    if (cookie != null && !cookie.trim().isEmpty()) manager.setCookie(LOCAL_URL, cookie);
+                }
+                manager.flush();
+                if (!AndroidBroadcastOwnerGate.PROCESS.activate(audioAttempt, bootstrapToken)) {
+                    clearPreviousWebSession();
+                    replacementFailed();
+                    return;
+                }
+                startupStage("open-navigation");
+                Intent target = forwardedIntent();
+                // Non-secret process correlation only; overwrite external extras.
+                target.putExtra(AndroidLauncherReplacement.INTERNAL_TICKET, ticket);
+                startActivity(target);
+                navigationOpened = true;
+                finish();
+            } catch (RuntimeException error) {
+                AndroidBroadcastOwnerGate.PROCESS.clear();
+                clearPreviousWebSession();
+                replacementFailed();
+            }
         });
     }
 
@@ -514,9 +634,16 @@ public final class BootstrapActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        if (!navigationOpened) {
+            replacement.abort(replacementAttempt);
+            AndroidBroadcastOwnerGate.PROCESS.abandon(bootstrapAttempt);
+        }
+        AndroidActivityRetirements.Barrier retirement =
+                AndroidActivityRetirements.PROCESS.begin(mainHandler::post, executor);
         startupStage("launcher-destroyed");
         executor.shutdownNow();
         super.onDestroy();
+        retirement.destroyed();
     }
 
     private static final class NativeResponse {

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Callable
 
 from app.document_store import DocumentStore
 from app.safe_paths import resolve_file_under, resolve_under
@@ -247,6 +247,10 @@ class DocumentStoreStorageAdapter:
     def import_stream_at(
         self, location: StorageLocation, stream: BinaryIO, *,
         max_bytes: int = 512 * 1024 * 1024,
+        private_staging_directory: Path | None = None,
+        private_staging_id: str = "",
+        expected_sha256: str = "",
+        private_publish_check: Callable[[], None] | None = None,
     ) -> OperationResult[StoredObject]:
         try:
             # Folder imports can be the first document operation in a fresh install.
@@ -256,6 +260,12 @@ class DocumentStoreStorageAdapter:
             self.store.ensure_folder_policy(target.parent, self.actor)
             metadata = self.store.create_document_stream_at(
                 location.relative_path, stream, self.actor, max_bytes=int(max_bytes),
+                **({
+                    "private_staging_directory": private_staging_directory,
+                    "private_staging_id": private_staging_id,
+                    "expected_sha256": expected_sha256,
+                    "private_publish_check": private_publish_check,
+                } if private_staging_directory is not None or private_staging_id or expected_sha256 or private_publish_check is not None else {}),
             )
             stored = self._stored(metadata)
             if stored.size == 0:

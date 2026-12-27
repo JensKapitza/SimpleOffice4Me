@@ -172,7 +172,11 @@ def users():
 @bp.get("/inventory")
 @admin_required
 def inventory():
-    return render_template("admin/inventory.html", inventory=runtime_inventory())
+    from .documents_routes_staged_upload import document_staging_available
+    return render_template(
+        "admin/inventory.html", inventory=runtime_inventory(),
+        ordinary_staging_available=document_staging_available(),
+    )
 
 
 @bp.get("/settings/printers")

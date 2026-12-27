@@ -76,10 +76,20 @@ class UploadStagingBoundariesTests(unittest.TestCase):
     def test_periodic_cleanup_skips_active_lease_and_removes_only_expired_staging(self):
         with self.stage._tx() as connection:
             connection.execute('UPDATE staging SET updated=? WHERE id=?', (self.stage._now() - TTL - 1, self.upload_id))
-        old = self.stage.root / ('d' * 32 + '.part')
-        old.write_bytes(b'old synthetic orphan')
-        os.utime(old, (time.time() - TTL - 1,) * 2)
-        new = self.stage.root / ('e' * 32 + '.part')
+        # Cleanup intentionally skips every file on an occupied stripe, even
+        # an orphan with a different upload ID. Choose stripes deterministically.
+        stripe = int(self.upload_id[:2], 16) % upload_staging.MAX_ACTIVE
+        old_id = f'{(stripe + 1) % upload_staging.MAX_ACTIVE:02x}' + 'd' * 30
+        colliding_id = self.upload_id[:2] + 'f' * 30
+        if colliding_id == self.upload_id:
+            colliding_id = self.upload_id[:2] + 'd' * 30
+        old = self.stage._path(old_id)
+        colliding = self.stage._path(colliding_id)
+        for orphan in (old, colliding):
+            orphan.write_bytes(b'old synthetic orphan')
+            os.utime(orphan, (time.time() - TTL - 1,) * 2)
+        new_id = f'{(stripe + 2) % upload_staging.MAX_ACTIVE:02x}' + 'e' * 30
+        new = self.stage._path(new_id)
         new.write_bytes(b'new synthetic orphan')
         other = self.stage.root / 'not-a-stage-file'
         other.write_bytes(b'ordinary synthetic control file')
@@ -92,11 +102,16 @@ class UploadStagingBoundariesTests(unittest.TestCase):
                     while old.exists() and time.monotonic() < deadline:
                         time.sleep(.02)
                     self.assertFalse(old.exists())
-                    self.assertTrue(self.path.exists())
+                    # Serialize with the orphan sweep before inspecting it.
+                    with self.stage._tx() as connection:
+                        self.assertTrue(self.path.exists())
+                        self.assertTrue(colliding.exists())
+                        self.assertEqual(1, connection.execute('SELECT count(*) FROM staging').fetchone()[0])
                 deadline = time.monotonic() + 4
-                while self.path.exists() and time.monotonic() < deadline:
+                while (self.path.exists() or colliding.exists()) and time.monotonic() < deadline:
                     time.sleep(.02)
                 self.assertFalse(self.path.exists())
+                self.assertFalse(colliding.exists())
                 self.assertTrue(new.exists())
                 self.assertTrue(other.exists())
                 with self.stage._read_tx() as connection:

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="576" viewBox="0 0 1040 576" role="img" aria-labelledby="title description">
+  <title id="title">SimpleOffice4Me: große Einzeldatei fortsetzbar importieren</title>
+  <desc id="description">Skizze mit synthetischen Daten: Standard-Dateiauswahl, bestätigter Teilfortschritt und wiederaufgenommener Import mit geprüftem Dokumentlink.</desc>
+  <rect width="1040" height="576" fill="#eef2f6"/>
+  <g font-family="system-ui, sans-serif" fill="#14253b">
+    <text x="36" y="46" font-size="26" font-weight="700">Vom Dateipicker zum geprüften Original</text>
+    <text x="36" y="76" font-size="15">Skizze · synthetische Beispieldaten · kein Screenshot</text>
+    <g transform="translate(36 104)">
+      <rect width="302" height="395" rx="14" fill="#fff" stroke="#b9c9d7"/>
+      <text x="18" y="37" font-size="18" font-weight="700">1 · Datei auswählen</text>
+      <rect x="18" y="60" width="266" height="303" rx="8" fill="#f3f6fa" stroke="#d2dde8"/>
+      <text x="32" y="90" font-size="14" font-weight="600">Dateien und PDFs erfassen</text>
+      <rect x="32" y="104" width="150" height="34" rx="5" fill="#fff" stroke="#245f87"/>
+      <text x="44" y="126" font-size="13">Dateien auswählen</text>
+      <text x="32" y="161" font-size="13">Beispiel.zip · 513 MiB</text>
+      <rect x="32" y="182" width="16" height="16" fill="#fff" stroke="#687b8c"/>
+      <text x="55" y="195" font-size="12">Ins feste Archiv importieren</text>
+      <rect x="32" y="220" width="204" height="39" rx="6" fill="#175e87"/>
+      <text x="46" y="245" font-size="14" fill="#fff">Vollständig importieren</text>
+      <text x="32" y="284" font-size="12">Einzeldatei &gt; 8 MiB:</text>
+      <text x="32" y="303" font-size="12">automatisch fortsetzbar</text>
+    </g>
+    <g transform="translate(369 104)">
+      <rect width="302" height="395" rx="14" fill="#fff" stroke="#b9c9d7"/>
+      <text x="18" y="37" font-size="18" font-weight="700">2 · Fortschritt &amp; Pause</text>
+      <rect x="18" y="60" width="266" height="303" rx="8" fill="#f3f6fa" stroke="#d2dde8"/>
+      <text x="32" y="91" font-size="14" font-weight="600">Große Einzeldatei</text>
+      <text x="32" y="117" font-size="13">Ausgewählt: Beispiel.zip</text>
+      <rect x="32" y="144" width="238" height="14" rx="7" fill="#dce4ec"/>
+      <rect x="32" y="144" width="119" height="14" rx="7" fill="#217347"/>
+      <text x="32" y="181" font-size="12">Bestätigt: 256 / 513 MiB</text>
+      <rect x="32" y="201" width="112" height="36" rx="5" fill="#fff" stroke="#607990"/>
+      <text x="42" y="224" font-size="13">Pausieren</text>
+      <rect x="151" y="201" width="119" height="36" rx="5" fill="#fff" stroke="#a23333"/>
+      <text x="161" y="224" font-size="13" fill="#8f1b1b">Abbrechen</text>
+      <text x="32" y="267" font-size="12">Noch kein sichtbares Original.</text>
+      <text x="32" y="286" font-size="12">Nur bestätigte Bytes zählen.</text>
+    </g>
+    <g transform="translate(702 104)">
+      <rect width="302" height="395" rx="14" fill="#fff" stroke="#b9c9d7"/>
+      <text x="18" y="37" font-size="18" font-weight="700">3 · Fortsetzen &amp; öffnen</text>
+      <rect x="18" y="60" width="266" height="303" rx="8" fill="#f3f6fa" stroke="#d2dde8"/>
+      <text x="32" y="90" font-size="13">Dieselbe Datei erneut wählen.</text>
+      <rect x="32" y="106" width="181" height="36" rx="5" fill="#175e87"/>
+      <text x="43" y="129" font-size="13" fill="#fff">Import fortsetzen</text>
+      <rect x="32" y="168" width="238" height="14" rx="7" fill="#217347"/>
+      <text x="32" y="205" font-size="13" font-weight="600" fill="#18572e">Original geprüft und gespeichert</text>
+      <rect x="32" y="226" width="238" height="39" rx="5" fill="#fff" stroke="#175e87"/>
+      <text x="42" y="251" font-size="13">Importiertes Dokument öffnen</text>
+      <text x="32" y="291" font-size="12">Gleiche Dokument-ID nach</text>
+      <text x="32" y="310" font-size="12">wiederholtem Abschluss.</text>
+    </g>
+    <path d="M343 273h20l-8-8m8 8-8 8M676 273h20l-8-8m8 8-8 8" stroke="#617c91" stroke-width="2" fill="none"/>
+    <text x="36" y="540" font-size="14">V1 · private Zwischenablage · SHA-256 · Berechtigung vor Veröffentlichung · Ordner/Archiv/Akten separat</text>
+  </g>
+</svg>

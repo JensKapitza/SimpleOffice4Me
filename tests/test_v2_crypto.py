@@ -1,3 +1,4 @@
+import base64
 import dataclasses
 import unittest
 
@@ -16,7 +17,11 @@ class V2CryptoTest(unittest.TestCase):
         self.assertNotEqual(first.ciphertext, second.ciphertext)
         self.assertEqual(b"same plaintext", self.crypto.decrypt(first, self.master))
 
-        tampered = dataclasses.replace(first, ciphertext=first.ciphertext[:-2] + "AA")
+        ciphertext = base64.urlsafe_b64decode(first.ciphertext + "=" * (-len(first.ciphertext) % 4))
+        changed = bytes([ciphertext[0] ^ 1]) + ciphertext[1:]
+        self.assertNotEqual(ciphertext, changed)
+        encoded = base64.urlsafe_b64encode(changed).decode("ascii").rstrip("=")
+        tampered = dataclasses.replace(first, ciphertext=encoded)
         with self.assertRaises(ValueError):
             self.crypto.decrypt(tampered, self.master)
 

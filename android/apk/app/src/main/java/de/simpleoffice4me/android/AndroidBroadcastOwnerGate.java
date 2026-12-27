@@ -2,6 +2,7 @@ package de.simpleoffice4me.android;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -21,7 +22,7 @@ final class AndroidBroadcastOwnerGate {
 
     private Bootstrap attempt;
     private Credential ready;
-    private record Credential(String bootstrap) {}
+    private record Credential(String bootstrap, String screenGeneration) {}
 
     synchronized Bootstrap begin() {
         ready = null;
@@ -31,7 +32,9 @@ final class AndroidBroadcastOwnerGate {
     synchronized boolean activate(Bootstrap expected, String secret) {
         if (expected == null || attempt != expected || secret == null
                 || !NATIVE_SECRET.matcher(secret).matches()) return false;
-        ready = new Credential(secret);
+        // A non-secret correlation ID, never a bootstrap credential.
+        // ScreenCaptureService uses it only to reject stale session callbacks.
+        ready = new Credential(secret, UUID.randomUUID().toString());
         attempt = null;
         return true;
     }
@@ -46,6 +49,16 @@ final class AndroidBroadcastOwnerGate {
     }
 
     synchronized boolean available() { return ready != null; }
+
+    synchronized boolean pending(Bootstrap expected) {
+        return expected != null && attempt == expected;
+    }
+
+    synchronized String screenGeneration() { return ready == null ? "" : ready.screenGeneration(); }
+
+    synchronized boolean currentScreenGeneration(String generation) {
+        return ready != null && generation != null && ready.screenGeneration().equals(generation);
+    }
 
     synchronized BooleanSupplier lifetime() {
         Credential started = ready;

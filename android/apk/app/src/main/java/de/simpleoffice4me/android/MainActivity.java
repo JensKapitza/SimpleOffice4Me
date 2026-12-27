@@ -84,6 +84,8 @@ public class MainActivity extends Activity {
     private volatile String offlineSpeechSettingsNonce = "";
     private final AndroidAudioStreamer audioStreamer = new AndroidAudioStreamer();
     private volatile long broadcastAudioPageEpoch;
+    private volatile boolean replacementRetiring;
+    private boolean runtimeStartBlocked;
     private AndroidBroadcastSetup broadcastAudioSetup;
     private final AndroidIntentRouter intentRouter = new AndroidIntentRouter();
     private AlertDialog smsShareDialog;
@@ -151,6 +153,9 @@ public class MainActivity extends Activity {
     private volatile String queuedFolderImportId = "";
     private volatile boolean queuedFolderImportResumePending;
     private volatile AndroidFolderImportTask folderImportTask;
+    private static final AndroidFolderImportRetirements retiredFolderImports = new AndroidFolderImportRetirements();
+    private final AndroidFolderImportRetirements.Tracker folderImportRetirement =
+            new AndroidFolderImportRetirements.Tracker();
     private final List<Uri> queuedFolderImportUris = new ArrayList<>();
     private final List<Uri> queuedFolderImportOwnedGrants = new ArrayList<>();
     private NfcAdapter nfcAdapter;
@@ -174,11 +179,22 @@ public class MainActivity extends Activity {
     private volatile PendingAudio pendingAudio;
     private android.media.ToneGenerator audioTestTone;
     private static final String AUDIO_STREAM_PAGE = LOCAL_URL + "admin/mini-services/audio/streamer";
-    private boolean screenCapturePermissionPending;
+    private volatile boolean screenCapturePermissionPending;
+    private volatile String screenCapturePermissionGeneration = "";
+    private volatile String screenCaptureGeneration = "";
+    private final Object screenCaptureAttachment = new Object();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (runtimeStartBlocked) {
+            status = new TextView(this);
+            status.setPadding(32, 32, 32, 32);
+            status.setText(R.string.startup_replacement_view_blocked);
+            setContentView(status);
+            AndroidContentInsets.apply(status);
+            return;
+        }
         pendingWebState = savedInstanceState;
         nfcAdapter = NfcAdapter.getDefaultAdapter(this);
         intentRouter.accept(getIntent());
@@ -212,7 +228,9 @@ public class MainActivity extends Activity {
             AndroidFolderImportGrantStore.clearResume(this);
         }
         AndroidFolderImportGrantStore.cleanupAbandoned(this, retainedGrants);
-        ScreenCaptureService.setListener(this::dispatchNativeScreenEvent);
+        screenCaptureGeneration = AndroidBroadcastOwnerGate.PROCESS.screenGeneration();
+        ScreenCaptureService.attachListener(screenCaptureGeneration, screenCaptureAttachment,
+                this::dispatchNativeScreenEvent);
         buildUi();
         executor.execute(this::prepareAndStartBackend);
     }
@@ -220,6 +238,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        if (runtimeStartBlocked || replacementRetiring) return;
         setIntent(intent);
         intentRouter.accept(intent);
         if (webView != null && isLocalUrl(webView.getUrl())) {
@@ -305,7 +324,8 @@ public class MainActivity extends Activity {
                     photoCapture.open(callback);
                     return true;
                 }
-                if (intentRouter.hasPendingSharedFiles() && isDocumentsIndexUrl(view.getUrl())) {
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE
+                        && intentRouter.hasPendingSharedFiles() && isDocumentsIndexUrl(view.getUrl())) {
                     Uri[] shared = intentRouter.consumeSharedFiles();
                     callback.onReceiveValue(shared);
                     showSharedFilesSelected(shared.length);
@@ -395,6 +415,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
+                if (replacementRetiring) return;
                 deviceSourcePageReady = !mainFrameLoadFailed && AndroidDeviceSourcePreview.isPage(url);
                 currentWebViewUrl = url == null ? "" : url;
                 localPageVisible = isLocalUrl(url);
@@ -822,6 +843,7 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (runtimeStartBlocked) return;
         if (requestCode == AndroidBroadcastSetup.NOTIFICATION_PERMISSION) {
             if (broadcastAudioSetup != null) broadcastAudioSetup.onNotificationPermission();
             return;
@@ -899,6 +921,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (runtimeStartBlocked) {
+            super.onActivityResult(requestCode, resultCode, data);
+            return;
+        }
         if (requestCode == AndroidBroadcastSetup.PICK_CERT) {
             if (broadcastAudioSetup != null) broadcastAudioSetup.onCertificateResult(resultCode, data);
             return;
@@ -1031,12 +1057,17 @@ public class MainActivity extends Activity {
             return;
         }
         if (requestCode == SCREEN_CAPTURE_REQUEST) {
+            String generation = screenCapturePermissionGeneration;
+            boolean requested = screenCapturePermissionPending;
             screenCapturePermissionPending = false;
+            screenCapturePermissionGeneration = "";
+            if (replacementRetiring || !requested || !screenCaptureGeneration.equals(generation)
+                    || !ScreenCaptureService.listenerAttached(generation, screenCaptureAttachment)) return;
             if (resultCode != RESULT_OK || data == null) {
                 dispatchNativeScreenEvent("cancelled", 0, 0, "", "Bildschirmfreigabe wurde nicht erlaubt.");
                 return;
             }
-            Intent service = ScreenCaptureService.startIntent(this, resultCode, data);
+            Intent service = ScreenCaptureService.startIntent(this, resultCode, data, generation);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(service);
             else startService(service);
             return;
@@ -1051,7 +1082,7 @@ public class MainActivity extends Activity {
             fileChooserCallback = null;
             if (callback != null) {
                 Uri[] selected = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-                boolean trustedPage = webView != null && isLocalUrl(webView.getUrl());
+                boolean trustedPage = !replacementRetiring && webView != null && isLocalUrl(webView.getUrl());
                 callback.onReceiveValue(trustedPage ? selected : null);
             }
             return;
@@ -1334,20 +1365,34 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String startScreenCapture(String token) {
-            if (!bridgeAllowed(token)) return "blocked";
-            if (screenCapturePermissionPending || ScreenCaptureService.isRunning()) return "busy";
+            String generation = screenCaptureGeneration;
+            if (!bridgeAllowed(token) || !ScreenCaptureService.listenerAttached(
+                    generation, screenCaptureAttachment)) return "blocked";
+            if (screenCapturePermissionPending || !ScreenCaptureService.captureQuiescent()) return "busy";
             MediaProjectionManager manager = getSystemService(MediaProjectionManager.class);
             if (manager == null) return "unavailable";
+            screenCapturePermissionGeneration = generation;
             screenCapturePermissionPending = true;
-            mainHandler.post(() -> startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_CAPTURE_REQUEST));
+            mainHandler.post(() -> {
+                if (!bridgeAllowed(token) || !ScreenCaptureService.listenerAttached(generation, screenCaptureAttachment)
+                        || !generation.equals(screenCapturePermissionGeneration)) {
+                    screenCapturePermissionPending = false;
+                    screenCapturePermissionGeneration = "";
+                    return;
+                }
+                startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_CAPTURE_REQUEST);
+            });
             return "permission";
         }
 
         @JavascriptInterface
         public String stopScreenCapture(String token) {
-            if (!bridgeAllowed(token)) return "blocked";
-            screenCapturePermissionPending = false;
-            mainHandler.post(() -> startService(ScreenCaptureService.stopIntent(MainActivity.this)));
+            String generation = screenCaptureGeneration;
+            if (!bridgeAllowed(token) || !ScreenCaptureService.listenerAttached(
+                    generation, screenCaptureAttachment)) return "blocked";
+            // Ignore a pending consent result; don't open another prompt before it returns.
+            screenCapturePermissionGeneration = "";
+            mainHandler.post(() -> startService(ScreenCaptureService.stopIntent(MainActivity.this, generation)));
             return "ok";
         }
 
@@ -1656,12 +1701,13 @@ public class MainActivity extends Activity {
                     List<Uri> trees = new ArrayList<>(queuedFolderImportUris);
                     List<Uri> ownedGrants = new ArrayList<>(queuedFolderImportOwnedGrants);
                     String importId = queuedFolderImportId;
-                    queuedFolderImportUris.clear();
-                    queuedFolderImportOwnedGrants.clear();
-                    queuedFolderImportCsrf = "";
                     task = new AndroidFolderImportTask(
                             MainActivity.this, trees, ownedGrants, csrf, importId, maxBytes,
                             MainActivity.this::dispatchFolderImportUpdate);
+                    if (!folderImportRetirement.track(task)) return "busy";
+                    queuedFolderImportUris.clear();
+                    queuedFolderImportOwnedGrants.clear();
+                    queuedFolderImportCsrf = "";
                     folderImportTask = task;
                 }
             }
@@ -1928,9 +1974,46 @@ public class MainActivity extends Activity {
         return bridgeAllowed(token) && AUDIO_STREAM_PAGE.equals(currentWebViewUrl);
     }
 
-    private boolean bridgeAllowed(String token) {
-        return nativeBridgeToken.equals(token) && localPageVisible;
+    static AndroidFolderImportRetirements.State retiredFolderImportState() {
+        return retiredFolderImports.state();
     }
+
+    private boolean bridgeAllowed(String token) {
+        return !replacementRetiring && nativeBridgeToken.equals(token) && localPageVisible;
+    }
+
+    /** Called only by the explicit authenticated launcher replacement preflight, on main. */
+    protected final void prepareForSessionReplacement() {
+        if (replacementRetiring) return;
+        replacementRetiring = true;
+        broadcastAudioPageEpoch++;
+        localPageVisible = false;
+        screenCapturePermissionGeneration = "";
+        ScreenCaptureService.detachListener(screenCaptureAttachment);
+        if (webView != null) {
+            webView.setVisibility(View.GONE);
+            webView.onPause();
+            webView.pauseTimers();
+        }
+        if (status != null) {
+            status.setText(R.string.startup_replacement_previous_locked);
+            status.setVisibility(View.VISIBLE);
+        }
+        if (progress != null) progress.setVisibility(View.GONE);
+        retiredFolderImports.record(folderImportRetirement);
+        // Provider stream.close() can block. Seal the old task set now, pause
+        // it off main, and await its exact owner callback before auth reset.
+        folderImportRetirement.retireAsync(mainHandler::post, action -> {
+            Thread worker = new Thread(action, "SimpleOfficeFolderRetirement");
+            worker.start();
+        });
+    }
+
+    protected final ExecutorService replacementExecutor() { return executor; }
+
+    protected final AndroidFolderImportTeardown.OwnerQueue replacementOwnerQueue() { return mainHandler::post; }
+
+    protected final void blockRuntimeStart() { runtimeStartBlocked = true; }
 
     private boolean isDeviceSourcePage() {
         return deviceSourcePageReady && localPageVisible && webView != null
@@ -1944,8 +2027,15 @@ public class MainActivity extends Activity {
     }
 
     private void dispatchNativeScreenEvent(String state, int width, int height, String data, String message) {
+        dispatchNativeScreenEvent(state, width, height, data, message, () -> true);
+    }
+
+    private void dispatchNativeScreenEvent(String state, int width, int height, String data, String message,
+                                           java.util.function.BooleanSupplier stillCurrent) {
         mainHandler.post(() -> {
-            if (webView == null || !isLocalUrl(webView.getUrl())) return;
+            if (!stillCurrent.getAsBoolean() || !ScreenCaptureService.listenerAttached(
+                    screenCaptureGeneration, screenCaptureAttachment)
+                    || webView == null || !isLocalUrl(webView.getUrl())) return;
             webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('simpleoffice:native-screen',{detail:{state:"
                     + JSONObject.quote(state) + ",width:" + width + ",height:" + height + ",data:"
                     + JSONObject.quote(data == null ? "" : data) + ",message:"
@@ -2329,6 +2419,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        if (runtimeStartBlocked) {
+            super.onPause();
+            return;
+        }
         setEmbeddedSftpForeground(false);
         if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         motionResumed = false;
@@ -2360,6 +2454,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (runtimeStartBlocked || replacementRetiring) {
+            localPageVisible = false;
+            if (webView != null) webView.setVisibility(View.GONE);
+            return;
+        }
         setEmbeddedSftpForeground(true);
         motionResumed = true;
         offlineSpeechResumed = true;
@@ -2407,6 +2506,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
+        if (runtimeStartBlocked) {
+            super.onStop();
+            return;
+        }
         setEmbeddedSftpForeground(false);
         if (broadcastAudioSetup != null) broadcastAudioSetup.pauseTransmission();
         AndroidOfflineSpeech.onStop(offlineSpeechOwner);
@@ -2428,7 +2531,16 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (runtimeStartBlocked) {
+            executor.shutdownNow();
+            super.onDestroy();
+            return;
+        }
         broadcastAudioPageEpoch++;
+        // Keep the process barrier even when terminal UI feedback has already
+        // cleared folderImportTask or Android recreates this Activity.
+        retiredFolderImports.record(folderImportRetirement);
+        folderImportRetirement.retire(mainHandler::post);
         if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
         broadcastAudioSetup = null;
         motionResumed = false;
@@ -2453,7 +2565,7 @@ public class MainActivity extends Activity {
             queuedFolderImportResumePending = false;
             clearPendingFolderImportSelection();
         }
-        ScreenCaptureService.setListener(null);
+        ScreenCaptureService.detachListener(screenCaptureAttachment);
         localPageVisible = false;
         stopNfcReader();
         webPermissionFlow.denyPending();

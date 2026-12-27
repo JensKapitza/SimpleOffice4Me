@@ -8,7 +8,21 @@ serial=${2:-}
 motion=${3:-}
 [[ -z "$motion" || "$motion" == "--motion" ]] || { echo 'Unknown emulator acceptance mode.' >&2; exit 2; }
 test -f "$apk"
-if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then
+staged_only="${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER_ONLY:-}"
+if [[ "$staged_only" == true ]]; then
+  [[ "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true && -z "$motion" \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" != true \
+      && -z "${SIMPLEOFFICE_ANDROID_FFMPEG_TEST_APK:-}${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}${SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK:-}${SIMPLEOFFICE_ANDROID_CALENDAR_ROUNDTRIP_TEST_APK:-}" ]] || {
+    echo 'Dedicated staged-file acceptance cannot share other emulator fixtures.' >&2; exit 2;
+  }
+fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then
   [[ -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
     echo "Native Files fixtures require a newly provisioned disposable CI emulator." >&2; exit 2;
   }
@@ -55,7 +69,13 @@ if [[ -z "$serial" ]]; then
   fi
   test -n "${sdk:?Android SDK required}"
   image='system-images;android-35;google_apis;x86_64'
-  serial=emulator-5564
+  port=5564
+  avd='simpleoffice-nfc-fallback'
+  if [[ "$staged_only" == true ]]; then
+    port=5566
+    avd='simpleoffice-staged-file-picker'
+  fi
+  serial="emulator-$port"
   if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
     sudo chown "$(id -u):$(id -g)" /dev/kvm
   fi
@@ -78,12 +98,11 @@ if [[ -z "$serial" ]]; then
   ANDROID_USER_HOME="$(mktemp -d "${RUNNER_TEMP:?}/nfc-android.XXXXXX")"
   export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
   mkdir -p "$ANDROID_AVD_HOME"
-  avd='simpleoffice-nfc-fallback'
   printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd \
     -n "$avd" -k "$image" -p "$ANDROID_AVD_HOME/$avd.avd"
   test -s "$ANDROID_AVD_HOME/$avd.ini"
   "$sdk/emulator/emulator" -list-avds | grep -Fx "$avd"
-  "$sdk/emulator/emulator" -avd "$avd" -port 5564 -no-window -no-audio -no-boot-anim \
+  "$sdk/emulator/emulator" -avd "$avd" -port "$port" -no-window -no-audio -no-boot-anim \
     -no-snapshot -wipe-data -gpu swiftshader_indirect >"$ANDROID_USER_HOME/device.log" 2>&1 &
   emulator_pid=$!
   trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
@@ -183,12 +202,25 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" == true ]]; then extra+=(
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS:-}" == true ]]; then extra+=(--content-insets); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" == true ]]; then extra+=(--device-source-dialogs); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true ]]; then extra+=(--folder-picker); fi
+if [[ "$staged_only" == true ]]; then
+  extra+=(--staged-file-picker-only)
+elif [[ "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then
+  extra+=(--staged-file-picker)
+fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then extra+=(--acoustic-media); fi
 if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
 if [[ -n "$calendar_roundtrip_apk" ]]; then extra+=(--calendar-roundtrip-day "$calendar_day"); fi
 acceptance_timeout=400
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then acceptance_timeout=500; fi
 if [[ -n "$calendar_roundtrip_apk" || -n "$contact_preview_apk" ]]; then acceptance_timeout=680; fi
+if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then
+  acceptance_timeout=900
+  # Only the just-validated disposable AVD can enable failure diagnostics.
+  if [[ "${GITHUB_ACTIONS:-}" == true && -n "${emulator_pid:-}" && "$target" == "$avd" ]]; then
+    export SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_PID="$emulator_pid"
+    export SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_SERIAL="$serial"
+  fi
+fi
 timeout "$acceptance_timeout" python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
 if [[ -n "$calendar_roundtrip_apk" ]]; then
   tadb uninstall de.simpleoffice4me.android.test

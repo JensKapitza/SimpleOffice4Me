@@ -11,7 +11,7 @@ COOKIES = [{"name": "session", "value": "synthetic-session"}]
 
 
 @contextmanager
-def fixture_server(location=f"/datalogger/channels/{ID}"):
+def fixture_server(location=f"/datalogger/channels/{ID}", motion_status=403):
     calls = []
 
     class Receiver(BaseHTTPRequestHandler):
@@ -22,6 +22,10 @@ def fixture_server(location=f"/datalogger/channels/{ID}"):
             calls.append((self.command, self.path, self.headers.get("Cookie"), self.headers.get("Host"),
                           self.headers.get("X-CSRF-Token")))
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            if self.path == "/datalogger/android-motion":
+                self.send_response(motion_status)
+                self.end_headers()
+                return
             self.send_response(302)
             self.send_header("Location", location)
             self.send_header("Set-Cookie", "session=synthetic-rolling-cookie")
@@ -74,6 +78,40 @@ class AndroidMotionFixtureTests(unittest.TestCase):
                 ],
                 calls,
             )
+
+    def test_stale_motion_csrf_requires_exact_rejection(self):
+        from urllib.parse import parse_qs
+
+        lab = MotionFixture(12345)
+        lab._request = Mock(return_value=(403, "", b""))
+        lab.reject_stale_motion_csrf(COOKIES, ID, "synthetic-stale-csrf")
+        args, kwargs = lab._request.call_args
+        self.assertEqual(("POST", "/datalogger/android-motion", COOKIES), args)
+        self.assertEqual("synthetic-stale-csrf", kwargs["csrf"])
+        body = parse_qs(kwargs["body"])
+        self.assertEqual(["synthetic-stale-csrf"], body["_csrf_token"])
+        self.assertEqual([ID], body["channel_id"])
+        self.assertEqual(["acceleration"], body["kind"])
+        self.assertEqual(["9.81"], body["value"])
+        self.assertGreater(int(body["captured_at_ms"][0]), 0)
+        for status in (200, 302, 400, 503):
+            lab._request.return_value = (status, "", b"")
+            with self.subTest(status=status), self.assertRaisesRegex(AssertionError, "not rejected"):
+                lab.reject_stale_motion_csrf(COOKIES, ID, "synthetic-stale-csrf")
+        with self.assertRaises(ValueError):
+            lab.reject_stale_motion_csrf(COOKIES, "../external", "synthetic-stale-csrf")
+
+    def test_stale_motion_csrf_uses_loopback_without_redirect_or_cookie_refresh(self):
+        for status in (403, 302):
+            with self.subTest(status=status), fixture_server(motion_status=status) as (lab, calls):
+                if status == 403:
+                    lab.reject_stale_motion_csrf(COOKIES, ID, "synthetic-stale-csrf")
+                else:
+                    with self.assertRaisesRegex(AssertionError, "not rejected"):
+                        lab.reject_stale_motion_csrf(COOKIES, ID, "synthetic-stale-csrf")
+                self.assertEqual(
+                    [("POST", "/datalogger/android-motion", "session=synthetic-session",
+                      "127.0.0.1:8765", "synthetic-stale-csrf")], calls)
 
     def test_external_or_noncanonical_redirect_is_refused_without_following(self):
         for location in ("http://fixture.invalid/datalogger/channels/" + ID, "/documents/dashboard"):

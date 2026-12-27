@@ -189,3 +189,111 @@ test('success lacking consumed acknowledgement does not discard checkpoint', asy
   assert.equal(result.code, 'invalid_finalize');
   assert.equal(checkpoints.at(-1).upload_id, ID);
 });
+
+test('ordinary document transport resumes a lost final response and requires a real receipt', async () => {
+  const name = 'Beispiel ä.txt';
+  const file = {...fakeFile(Buffer.from('abcdefghij')), name};
+  const calls = [];
+  let offset = 0, committed = false, lost = false;
+  const documentId = 'c'.repeat(32);
+  const api = async (url, opts) => {
+    const path = new URL(url).pathname;
+    calls.push(opts.method);
+    assert.equal(opts.headers['X-CSRF-Token'], 'test-token');
+    if (path === '/documents/upload/staging') {
+      const body = JSON.parse(opts.body);
+      assert.equal(body.filename, name);
+      assert.equal(body.purpose, 'document-file');
+      assert.equal(body.sha256, hash(Buffer.from('abcdefghij')));
+      return response(201, {upload_id: ID, total_bytes: 10, offset: 0, chunk_bytes: 4, state: 'open'});
+    }
+    assert.equal(opts.headers['Upload-Filename'], encodeURIComponent(name));
+    if (opts.method === 'PUT') {
+      assert.equal(Number(opts.headers['Upload-Offset']), offset);
+      offset += opts.body.length;
+      return response(200, {upload_id: ID, total_bytes: 10, offset, chunk_bytes: 4, state: offset === 10 ? 'ready' : 'open'});
+    }
+    if (opts.method === 'GET') {
+      assert.ok(committed);
+      return response(200, {upload_id: ID, total_bytes: 10, offset: 10, state: 'committed'});
+    }
+    assert.equal(offset, 10);
+    committed = true;
+    if (!lost) {lost = true; throw Error('lost final response');}
+    return response(200, {document_id: documentId, replayed: true});
+  };
+  const checkpoints = [];
+  const c = createStagedUpload({origin: ORIGIN, base: '/documents/upload/staging', csrf: 'test-token',
+    purpose: 'document-file', Sha256, fetch: api, checkpoint: r => checkpoints.push(r)});
+  const first = await c.start(file, name);
+  assert.equal(first.state, 'processing_failed');
+  assert.equal(first.record.filename, name);
+  const resumed = await c.start(file, name);
+  assert.deepEqual(resumed, {state: 'complete', documentId, replayed: true});
+  assert.deepEqual(calls, ['POST','PUT','PUT','PUT','POST','GET','POST']);
+  assert.equal(checkpoints.at(-1), null);
+});
+
+test('ordinary document resume refuses different filename, digest or unverified receipt', async () => {
+  const name = 'original.txt';
+  let calls = 0;
+  const f = {...fakeFile(Buffer.from('test')), name};
+  const c = createStagedUpload({origin: ORIGIN, base: '/documents/upload/staging', csrf: 'test-token',
+    purpose: 'document-file', Sha256, fetch: async () => {
+      calls++;
+      return response(200, {upload_id: ID, total_bytes: 4, offset: 4, state: 'committed'});
+    }});
+  const saved = {upload_id: ID,total_bytes: 4,sha256:hash(Buffer.from('test')),filename:'different.txt',chunk_bytes:4};
+  assert.equal((await c.start(f,name,saved)).code,'resume_mismatch');
+  assert.equal(calls,0);
+  const failed = await c.start(f,name,{...saved,filename:name});
+  assert.equal(failed.state,'processing_failed');
+  assert.equal(failed.code,'invalid_finalize');
+  assert.ok(failed.record);
+});
+
+test('ordinary provider access loss preserves verified offset, same reselected file resumes', async () => {
+  const name = 'provider-file.bin', data=Buffer.from('abcdefghijkl');
+  const route='/documents/upload/staging';
+  let offset=0, init=0, puts=0, gets=0, finals=0, collected=[];
+  const file={...fakeFile(data),name};
+  let reads=0;
+  file.slice=(start,end)=>{
+    reads++;
+    return {arrayBuffer:async()=>{
+      if (reads===3) throw new DOMException('provider revoked','NotReadableError');
+      return Uint8Array.from(data.subarray(start,end)).buffer;
+    }};
+  };
+  const status=()=>({upload_id:ID,total_bytes:12,offset,chunk_bytes:4,state:offset===12?'ready':'open'});
+  const api=async(url,opts)=>{
+    const path=new URL(url).pathname;
+    if(path===route){init++;return response(201,status());}
+    assert.equal(opts.headers['Upload-Filename'],encodeURIComponent(name));
+    if(opts.method==='PUT'){
+      puts++;assert.equal(+opts.headers['Upload-Offset'],offset);collected.push(Buffer.from(opts.body));
+      offset+=opts.body.length;return response(200,status());
+    }
+    if(opts.method==='GET'){gets++;return response(200,status());}
+    finals++;return response(200,{document_id:'c'.repeat(32),replayed:false});
+  };
+  const c=createStagedUpload({origin:ORIGIN,base:route,csrf:'test-token',purpose:'document-file',Sha256,fetch:api});
+  const first=await c.start(file,name);
+  assert.equal(first.code,'file_unreadable');
+  assert.equal(first.record.offset,4);
+  assert.equal(finals,0);
+  const second=await c.start({...fakeFile(data),name},name);
+  assert.equal(second.state,'complete');
+  assert.equal(init,1);assert.equal(puts,3);assert.equal(gets,1);assert.equal(finals,1);
+  assert.equal(Buffer.concat(collected).equals(data),true);
+});
+
+test('unreadable ordinary input and unknown size never initialize upload',async()=>{
+  let calls=0;
+  const c=createStagedUpload({origin:ORIGIN,base:'/documents/upload/staging',csrf:'test-token',purpose:'document-file',Sha256,
+    fetch:async()=>{calls++;throw Error('must not fetch');}});
+  const unreadable={name:'provider.bin',size:5,slice(){return {arrayBuffer:async()=>{throw new DOMException('gone','NotReadableError');}};}};
+  assert.equal((await c.start(unreadable,unreadable.name)).code,'file_unreadable');
+  assert.equal((await c.start({...unreadable,size:0},unreadable.name)).code,'invalid_selection');
+  assert.equal(calls,0);
+});
