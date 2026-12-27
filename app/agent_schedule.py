@@ -1,0 +1,181 @@
+"""Inert recurring-agent occurrence planning for the existing V3 queue.
+
+This module does not register a scheduler, job handler or provider. The caller
+must supply current authorization for an owned profile AND saved request, and
+must never enable dispatch until there is durable provider-side attempt control.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, timezone
+import hashlib
+import re
+from typing import Callable
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from .v3_automation import AutomationRule
+from .v3_automation_timing import utc_instant
+from .v3_jobs import Job
+
+JOB_KIND = "agents.recurring_request"
+AUTHORIZATION = Callable[[int, str, str], bool]
+# Initial conservative admission bounds; a provider's actual spend/token
+# policy is separate and must be enforced before ANY external request.
+GRACE_SECONDS = 300
+
+
+def _uuid(value: object, *, rule_id: bool = False) -> str:
+    if not isinstance(value, str):
+        raise ValueError("invalid agent schedule reference")
+    try:
+        identifier = UUID(value)
+    except (ValueError, AttributeError) as exc:
+        raise ValueError("invalid agent schedule reference") from exc
+    if identifier.version != 4 or value != (identifier.hex if rule_id else str(identifier)):
+        raise ValueError("invalid agent schedule reference")
+    return value
+
+
+def _owner(principal: str) -> int:
+    if not isinstance(principal, str) or not re.fullmatch(r"user:[1-9][0-9]{0,18}", principal):
+        raise ValueError("invalid agent schedule owner")
+    uid = int(principal[5:])
+    if uid > (1 << 63) - 1:
+        raise ValueError("invalid agent schedule owner")
+    return uid
+
+
+def _zone(value: object) -> ZoneInfo:
+    if not isinstance(value, str) or len(value) > 80:
+        raise ValueError("invalid schedule timezone")
+    try:
+        return ZoneInfo(value)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise ValueError("invalid schedule timezone") from exc
+
+
+def _latest_slot(trigger: dict, checked: datetime) -> tuple[datetime | None, int]:
+    """Resolve one latest occurrence, never an unbounded catch-up backlog."""
+    common = {"type", "name", "recurrence"}
+    if trigger.get("type") != "schedule" or trigger.get("name") != JOB_KIND:
+        raise ValueError("not an agent recurrence")
+    if trigger.get("recurrence") == "interval":
+        if set(trigger) != common | {"every_minutes", "anchor_at"}:
+            raise ValueError("invalid elapsed recurrence")
+        minutes = trigger["every_minutes"]
+        if type(minutes) is not int or not 1 <= minutes <= 7 * 24 * 60:
+            raise ValueError("invalid elapsed recurrence")
+        anchor = utc_instant(trigger["anchor_at"])
+        if anchor.second or anchor.microsecond:
+            raise ValueError("schedule anchor must be at a minute boundary")
+        step = timedelta(minutes=minutes)
+        return (None if checked < anchor else anchor + ((checked - anchor) // step) * step,
+                min(GRACE_SECONDS, minutes * 60))
+    if trigger.get("recurrence") != "daily" or set(trigger) != common | {"timezone", "local_time"}:
+        raise ValueError("invalid daily recurrence")
+    clock = trigger["local_time"]
+    if not isinstance(clock, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
+        raise ValueError("invalid daily wall time")
+    zone = _zone(trigger["timezone"])
+    day = checked.astimezone(zone).date()
+    # Include yesterday for a grace window crossing local midnight, but no
+    # historical catch-up scan. A nonexistent spring-forward wall time is
+    # skipped; a repeated hour occurs once at the later instant.
+    for offset in (0, 1):
+        naive = datetime.combine(day - timedelta(days=offset), time.fromisoformat(clock))
+        candidates = {candidate.astimezone(timezone.utc)
+                      for candidate in (naive.replace(tzinfo=zone, fold=0), naive.replace(tzinfo=zone, fold=1))
+                      if candidate.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) == naive}
+        if candidates and max(candidates) <= checked:
+            return max(candidates), GRACE_SECONDS
+    return None, GRACE_SECONDS
+
+
+@dataclass(frozen=True)
+class Occurrence:
+    principal: str
+    rule_id: str
+    rule_version: int
+    profile_id: str
+    prompt_ref: str
+    due: datetime
+    expires: datetime
+
+    @property
+    def key(self) -> str:
+        # Exclude mutable rule version: editing or re-enabling a rule cannot
+        # create a second occurrence for the same owner, rule and UTC slot.
+        identity = f"{self.principal}\0{self.rule_id}\0{self.due.isoformat()}"
+        return JOB_KIND + ":" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+
+    def queue_arguments(self) -> dict:
+        """Candidate args for an explicit, future JobStore.enqueue call."""
+        return {"kind": JOB_KIND, "principal": self.principal, "idempotency_key": self.key,
+                "payload": {"rule_id": self.rule_id, "rule_version": self.rule_version,
+                            "profile_id": self.profile_id, "prompt_ref": self.prompt_ref,
+                            "due": self.due.isoformat(), "expires": self.expires.isoformat()},
+                "not_before": int(self.due.timestamp()), "max_attempts": 1,
+                "max_open_per_principal": 1, "max_open_total": 100,
+                "max_created_per_principal_window": 24, "max_created_total_window": 1000,
+                "window_seconds": 86400}
+
+
+def plan_occurrence(rule: AutomationRule, now: datetime, *, authorized: AUTHORIZATION | None = None) -> Occurrence | None:
+    """Plan the current due slot; unavailable authorization is always denied.
+
+    The authenticated owner must be mapped from its stable account ID, never
+    from a request's username. Call under the existing rule lock after reading
+    the latest revision. This foundation does not enqueue or execute anything.
+    """
+    checked = utc_instant(now)
+    if not rule.enabled or rule.scope != {"agent_state": "active"}:
+        return None
+    uid = _owner(rule.owner)
+    rule_id = _uuid(rule.rule_id, rule_id=True)
+    if type(rule.version) is not int or rule.version < 1:
+        raise ValueError("invalid agent schedule revision")
+    if rule.conditions or len(rule.actions) != 1:
+        raise ValueError("agent recurrence requires one private request")
+    action = rule.actions[0]
+    if set(action) != {"type", "payload"} or action["type"] != JOB_KIND:
+        raise ValueError("invalid agent recurrence action")
+    payload = action["payload"]
+    if type(payload) is not dict or set(payload) != {"profile_id", "prompt_ref"}:
+        raise ValueError("invalid private request reference")
+    profile_id, prompt_ref = _uuid(payload["profile_id"]), _uuid(payload["prompt_ref"])
+    due, grace = _latest_slot(rule.trigger, checked)
+    # Even during the grace period, a newly saved/resumed revision cannot
+    # retroactively run a slot that preceded that explicit user action.
+    if due is None or due < utc_instant(rule.updated_at) or not due <= checked < due + timedelta(seconds=grace):
+        return None
+    if authorized is None:
+        return None
+    try:
+        allowed = authorized(uid, profile_id, prompt_ref) is True
+    except Exception:
+        return None
+    if not allowed:
+        return None
+    return Occurrence(rule.owner, rule_id, rule.version, profile_id, prompt_ref, due, due + timedelta(seconds=grace))
+
+
+def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, authorized: AUTHORIZATION | None = None) -> bool:
+    """Preflight only: deny stale/revoked/late/reclaimed jobs before dispatch.
+
+    A passing check is NOT permission to dispatch a paid request. The current
+    generic worker can reclaim a running lease or manually retry a failed job;
+    durable attempt/idempotency control is still needed before provider wiring.
+    """
+    if job.kind != JOB_KIND or job.state != "running" or job.attempt != 1:
+        return False
+    try:
+        plan = plan_occurrence(rule, now, authorized=authorized)
+    except (ValueError, OverflowError):
+        return False
+    if plan is None:
+        return False
+    args = plan.queue_arguments()
+    return (job.principal == plan.principal and job.idempotency_key == plan.key
+            and job.payload == args["payload"] and job.available_at == args["not_before"]
+            and job.max_attempts == 1)

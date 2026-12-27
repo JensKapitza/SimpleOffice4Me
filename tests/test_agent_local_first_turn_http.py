@@ -280,8 +280,146 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
         self.assertEqual({'pending','cancelled'},{r['state'] for r in self.rows()})
         self.assertEqual(2,len(self.requests))
 
+    def native_config(self):
+        endpoint = self.endpoint.removesuffix("/v1")
+        self.write_config(provider="local", ollama_url=endpoint, ollama_model=MODEL, ollama_timeout=15)
+        self.reply = {"model": MODEL, "done": True, "done_reason": "stop",
+                      "message": {"role": "assistant", "content": ANSWER, "thinking": "Not exported"}}
+        return endpoint
+
+    def test_native_ollama_explicit_text_once_no_credentials_or_foreign_history(self):
+        endpoint = self.native_config()
+        self.write_config(openai_api_key_enc="enc:v1:unused-synthetic-marker",
+                          meta_api_key_enc="enc:v1:unused-synthetic-marker")
+        with patch.object(vision_config, "effective_settings", side_effect=AssertionError("private rendering reads global keys")), \
+                patch.object(vision_config, "secret", side_effect=AssertionError("no decryption")):
+            target = self.profile(provider="local")
+            for lang, protocol in (("de", "Nativer Ollama-Textdialog"), ("en", "Native Ollama text chat")):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                form = self.form(target)
+                dom = BeautifulSoup(self.client.get(target).data, "html.parser")
+                self.assertEqual(protocol, dom.select_one("[data-loopback-protocol]").get_text(strip=True))
+                self.assertIn(endpoint + "/api/chat", dom.select_one("[data-loopback-target]").get_text(strip=True))
+                self.assertEqual([], self.requests)
+            self.assertEqual(400, self.client.post(target, data={**form, "consent": "0"}).status_code)
+            self.assertEqual([], self.requests)
+            result = self.client.post(target, data=form)
+            self.assertEqual(303, result.status_code)
+            history = result.headers["Location"]
+            dom = BeautifulSoup(self.client.get(history).data, "html.parser")
+            self.assertEqual("Native Ollama text chat", dom.select_one("[data-agent-turn-protocol]").get_text(strip=True))
+            self.assertEqual(ANSWER, dom.select_one("[data-agent-turn-answer] p").get_text(strip=True))
+            self.assertNotIn("Not exported", dom.get_text())
+            self.assertEqual(history, self.client.post(target, data={**form, "prompt": "Repeated prompt"}).headers["Location"])
+            self.assertEqual([("/api/chat", None, {"model": MODEL, "messages": [{"role": "user", "content": PROMPT}],
+                                                 "stream": False, "options": {"num_predict": 512}})], self.requests)
+            row, = self.rows()
+            self.assertEqual(("completed", 1, endpoint + "/api/chat", MODEL, ANSWER),
+                             (row["state"], row["dispatch_started"], row["target"], row["model"], row["answer"]))
+        # Use the same private history/owner lookup: even another admin cannot read or send.
+        self.write_config(openai_api_key_enc="", meta_api_key_enc="")
+        self._register(self.client, "native-foreign")
+        other = app.test_client()
+        self._login(other, "native-foreign")
+        self.change_db("UPDATE user SET is_admin=1 WHERE username='native-foreign'")
+        self.assertEqual(404, other.get(target).status_code)
+        self.assertEqual(404, other.get(history).status_code)
+        self.assertEqual(404, other.post(target, data={**form, "_csrf_token":
+                         self._csrf_headers(other, "/chat/agents")["X-CSRF-Token"]}).status_code)
+        self.assertEqual(1, len(self.requests))
+
+    def test_native_ollama_invalid_completion_error_redirect_no_retry(self):
+        self.native_config()
+        valid = dict(self.reply)
+        cases = (
+            (200, {**valid, "model": MODEL.lower()}),
+            (200, []),
+            (200, {**valid, "done": False}),
+            (200, {**valid, "done_reason": "length"}),
+            (200, {**valid, "error": "synthetic backend error"}),
+            (200, {**valid, "message": {"role": "assistant", "content": ANSWER, "tool_calls": [{"function": {"name": "fixture"}}]}}),
+            (200, {**valid, "message": {"role": "assistant", "content": "ä" * 8193}}),
+            (302, valid),
+            (500, valid),
+        )
+        for i, (status, reply) in enumerate(cases, 1):
+            with self.subTest(case=i):
+                target = self.profile(name=f"Native failure {i}", provider="local")
+                form = self.form(target)
+                self.response_status, self.reply = status, reply
+                result = self.client.post(target, data=form)
+                self.assertEqual(303, result.status_code)
+                self.assertNotIn(ANSWER.encode(), self.client.get(result.headers["Location"]).data)
+                self.assertEqual(303, self.client.post(target, data=form).status_code)
+                self.assertEqual(i, len(self.requests))
+        self.assertEqual({"failed"}, {r["state"] for r in self.rows()})
+        self.assertEqual({""}, {r["answer"] for r in self.rows()})
+
+    def test_native_ollama_config_drift_gateway_and_current_grant(self):
+        endpoint = self.native_config()
+        target = self.profile(provider="local")
+        form = self.form(target)
+        self.write_config()  # same bytes, new file identity
+        self.assertEqual(409, self.client.post(target, data=form).status_code)
+        for changes in ({"ollama_url": "http://host.docker.internal:11434"},
+                        {"ollama_url": "http://example.invalid:11434"},
+                        {"ollama_url": endpoint, "ollama_model": MODEL.lower()},
+                        {"ollama_model": MODEL, "provider": "compatible"},
+                        {"provider": "local", "enabled": False}):
+            self.write_config(**changes)
+            self.assertIsNone(BeautifulSoup(self.client.get(target).data, "html.parser").select_one("[data-agent-first-turn-form]"))
+            self.assertEqual(409, self.client.post(target, data=form).status_code)
+        self.write_config(enabled=True, provider="local", ollama_url=endpoint, ollama_model=MODEL)
+        with patch.dict(app.config, {"CONTEXTFLOW_OLLAMA_MODEL": "Other-Model"}):
+            self.assertIsNone(BeautifulSoup(self.client.get(target).data, "html.parser").select_one("[data-agent-first-turn-form]"))
+        for model in ("Synthetic-Model:cloud", "Synthetic-Model:128b-cloud"):
+            self.write_config(ollama_model=model)
+            profile_page = self.client.post("/chat/agents", data={
+                "name": model, "role": "qa", "provider": "local", "model": model},
+                headers=self._csrf_headers(self.client, "/chat/agents"))
+            self.assertEqual(303, profile_page.status_code)
+            article = next(row for row in BeautifulSoup(self.client.get("/chat/agents").data, "html.parser")
+                           .select("[data-agent-profile]") if row.select_one("[data-agent-name]").get_text(strip=True) == model)
+            self.assertIsNone(BeautifulSoup(self.client.get(article.select_one("[data-agent-first-turn]")["href"]).data,
+                                            "html.parser").select_one("[data-agent-first-turn-form]"))
+        self.write_config(ollama_model=MODEL)
+        self.assertEqual([], self.rows())
+        self.assertEqual([], self.requests)
+        form = self.form(target)
+        self.on_request = self.write_config
+        result = self.client.post(target, data=form)
+        self.assertEqual(303, result.status_code)
+        self.assertNotIn(ANSWER.encode(), self.client.get(result.headers["Location"]).data)
+        row, = self.rows()
+        self.assertEqual(("cancelled", 1, ""), (row["state"], row["dispatch_started"], row["answer"]))
+        self.assertEqual(303, self.client.post(target, data=form).status_code)
+        self.assertEqual(1, len(self.requests))
+
+    def test_native_transport_operation_rejects_nonloopback_key_and_prefix_before_connect(self):
+        from app.contextflow.provider_transport import request_json
+        from app.contextflow.vision import VisionError
+        with patch("app.contextflow.provider_transport._connect", side_effect=AssertionError("must fail before connect")):
+            for endpoint, key, body in (
+                ("https://example.invalid", "", {}),
+                ("http://host.docker.internal:11434", "", {}),
+                ("http://127.0.0.1:11434/v1", "", {}),
+                ("http://127.0.0.1:11434", "synthetic-key", {}),
+                ("http://127.0.0.1:11434", "", None),
+            ):
+                with self.subTest(endpoint=endpoint), self.assertRaises(VisionError):
+                    request_json(endpoint, key, "/api/chat", body)
+
     @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_AGENT_LOCAL_BROWSER") == "1", "prepared Chromium runner")
     def test_explicit_de_en_first_turn_by_keyboard_390_1280(self):
+        self._keyboard_first_turn(native=False)
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_AGENT_OLLAMA_BROWSER") == "1", "prepared Chromium runner")
+    def test_native_ollama_de_en_first_turn_by_keyboard_390_1280(self):
+        self.native_config()
+        self._keyboard_first_turn(native=True)
+
+    def _keyboard_first_turn(self, *, native):
         from playwright.sync_api import expect, sync_playwright
         from werkzeug.serving import make_server
         def walk(page, control):
@@ -300,7 +438,7 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
                         for width,lang in ((390,"de"),(1280,"en")):
                             with self.subTest(width=width,lang=lang):
                                 with self.client.session_transaction() as state: state['simpleoffice_language']=lang
-                                self.profile(name=f"Keyboard first turn {lang}")
+                                self.profile(name=f"Keyboard first turn {lang}", provider="local" if native else "compatible")
                                 name=app.config.get("SESSION_COOKIE_NAME","session");cookie=self.client.get_cookie(name)
                                 context=browser.new_context(viewport={"width":width,"height":850})
                                 try:
@@ -310,6 +448,10 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
                                     walk(page,row.locator("[data-agent-first-turn]"));page.keyboard.press("Enter")
                                     target=page.locator("[data-loopback-target]");expect(target).to_contain_text(MODEL)
                                     expect(target).to_contain_text("127.0.0.1")
+                                    if native:
+                                        expect(target).to_contain_text("/api/chat")
+                                        expect(page.locator("[data-loopback-protocol]")).to_have_text(
+                                            "Nativer Ollama-Textdialog" if lang == "de" else "Native Ollama text chat")
                                     form=page.locator("[data-agent-first-turn-form]");expect(form).to_be_visible()
                                     before=len(self.requests)
                                     prompt=form.locator("textarea[name=prompt]");walk(page,prompt);prompt.fill(PROMPT)
@@ -320,6 +462,10 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
                                     result=page.locator("[data-agent-turn-answer] p");expect(result).to_have_text(ANSWER)
                                     expect(page.locator("[data-agent-turn-prompt]")).to_have_text(PROMPT)
                                     self.assertEqual(before+1,len(self.requests))
+                                    if native:
+                                        self.assertEqual("/api/chat", self.requests[-1][0])
+                                        expect(page.locator("[data-agent-turn-protocol]")).to_have_text(
+                                            "Nativer Ollama-Textdialog" if lang == "de" else "Native Ollama text chat")
                                     self.assertTrue(page.locator("#main-content").evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
                                 finally:
                                     context.close()

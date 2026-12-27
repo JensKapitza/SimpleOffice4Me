@@ -84,6 +84,8 @@ def ensure_auth_database() -> None:
     ensure_private_agent_transcripts(db)
     from .private_agent_first_turn import ensure_private_agent_first_turn
     ensure_private_agent_first_turn(db)
+    from .agent_schedule_drafts import ensure_agent_schedule_drafts
+    ensure_agent_schedule_drafts(db)
     db.execute(
         """CREATE TABLE IF NOT EXISTS oauth_identity (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

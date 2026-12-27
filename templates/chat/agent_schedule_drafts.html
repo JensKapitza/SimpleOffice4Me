@@ -1,0 +1,121 @@
+{% extends "layout.html" %}
+{% block title %}{{ 'Recurring requests' if g.language == 'en' else 'Wiederkehrende Anfragen' }}{% endblock %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block workspace_export_toolbar %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% set recovery = recovery|default(none) %}
+{% set invalid_field = invalid_field|default(none) %}
+{% set validation_messages = {
+  'profile_id': ('Choose one of your available profiles.' if en else 'Wähle eines deiner verfügbaren Profile.'),
+  'title': ('Invalid title. Enter up to 120 characters.' if en else 'Ungültiger Titel. Gib höchstens 120 Zeichen ein.'),
+  'prompt': ('Invalid request. Enter up to 4096 UTF-8 bytes.' if en else 'Ungültige Anfrage. Gib höchstens 4096 UTF-8-Bytes ein.'),
+  'recurrence': ('Invalid recurrence. Choose daily or interval.' if en else 'Ungültige Wiederholung. Wähle täglich oder Intervall.'),
+  'local_time': ('Invalid local time. Choose a valid time.' if en else 'Ungültige Ortszeit. Wähle eine gültige Uhrzeit.'),
+  'timezone': ('Invalid time zone. Use an IANA zone such as Europe/Berlin.' if en else 'Ungültige Zeitzone. Nutze eine IANA-Zeitzone wie Europe/Berlin.'),
+  'every_minutes': ('Invalid interval. Enter 1 to 10080 minutes.' if en else 'Ungültiges Intervall. Gib 1 bis 10080 Minuten ein.')
+} %}
+{% set labels = {'draft': ('Inactive draft' if en else 'Inaktiver Entwurf'), 'paused': ('Paused draft' if en else 'Pausierter Entwurf'), 'stopped': ('Stopped' if en else 'Gestoppt')} %}
+<main id="main-content" class="container-xl py-3 py-md-4">
+  <a class="btn btn-outline-secondary mb-3" href="{{ url_for('chat.agent_profiles') }}">{{ 'Back to agent profiles' if en else 'Zurück zu Agentenprofilen' }}</a>
+  <h1 class="h3">{{ 'Recurring requests' if en else 'Wiederkehrende Anfragen' }}</h1>
+  <p class="alert alert-info" role="status" aria-live="polite" data-schedule-inactive>{{ 'Save private schedule drafts. Provider authorization and automatic execution are not available in this step. No request is sent, and no job is queued.' if en else 'Speichere private Zeitplanentwürfe. Anbieterfreigabe und automatische Ausführung sind in dieser Stufe noch nicht verfügbar. Es wird keine Anfrage gesendet und kein Auftrag eingeplant.' }}</p>
+  {% for message in get_flashed_messages() %}<p role="status" aria-live="polite" class="alert alert-info">{{ message }}</p>{% endfor %}
+  {% if error %}<p role="alert" class="alert alert-danger" id="schedule-validation-error" data-schedule-invalid-field="{{ invalid_field or '' }}">{{ validation_messages.get(invalid_field) or ('Check profile, title, prompt, schedule and time zone. A stopped or changed draft cannot be overwritten. At most 32 drafts.' if en else 'Prüfe Profil, Titel, Anfrage, Zeitplan und Zeitzone. Ein gestoppter oder geänderter Entwurf kann nicht überschrieben werden. Höchstens 32 Entwürfe.') }}</p>{% endif %}
+  <section class="card card-body mb-4" aria-labelledby="schedule-form-heading">
+    <h2 class="h5" id="schedule-form-heading">{{ ('Repeat request as inactive draft' if en else 'Anfrage als inaktiven Entwurf wiederholen') if repeat else (('Edit draft' if en else 'Entwurf bearbeiten') if editing else ('New draft' if en else 'Neuer Entwurf')) }}</h2>
+    {% if editing and editing.state == 'stopped' %}
+      <p class="fw-semibold" data-schedule-state>{{ labels.stopped }}</p>
+      <p class="text-break" translate="no">{{ editing.title }}</p>
+      <p class="text-break" style="white-space:pre-wrap" translate="no">{{ editing.prompt }}</p>
+      <p>{{ 'This draft cannot be resumed. You can remove it or create a new draft.' if en else 'Dieser Entwurf kann nicht fortgesetzt werden. Du kannst ihn löschen oder einen neuen Entwurf erstellen.' }}</p>
+    {% elif profiles %}
+      {% set trigger = recovery if recovery is not none else (repeat.source.trigger if repeat else (editing.trigger if editing else {})) %}
+      <form method="post" class="row g-3" data-schedule-draft-form action="{{ url_for('chat.agent_schedule_repeat', kind=repeat.kind, source_id=repeat.source_id) if repeat else (url_for('chat.agent_schedule_edit', draft_id=editing.draft_id) if editing else url_for('chat.agent_schedule_drafts')) }}">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {% if editing %}<input type="hidden" name="revision" value="{{ editing.revision }}">{% endif %}
+        {% if repeat %}
+        <input type="hidden" name="binding" value="{{ repeat.binding }}">
+        <div class="col-12 col-md-6"><label class="form-label" for="schedule-repeat-profile">{{ 'Bound agent profile' if en else 'Gebundenes Agentenprofil' }}</label>
+          <input readonly class="form-control" id="schedule-repeat-profile" translate="no" value="{{ repeat.source.profile.name }}">
+        </div>
+        {% else %}
+        <div class="col-12 col-md-6"><label class="form-label" for="schedule-profile">{{ 'Agent profile' if en else 'Agentenprofil' }}</label>
+          {% set selected_profile = recovery.profile_id if recovery is not none else (editing.profile_id if editing else '') %}
+          <select class="form-select" id="schedule-profile" name="profile_id" required{% if invalid_field == 'profile_id' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>
+            <option value="" disabled{% if not selected_profile %} selected{% endif %}>{{ 'Choose a profile' if en else 'Profil auswählen' }}</option>
+            {% for profile in profiles %}<option value="{{ profile.profile_id }}"{% if selected_profile == profile.profile_id %} selected{% endif %} translate="no">{{ profile.name }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        <div class="col-12 col-md-6"><label class="form-label" for="schedule-title">{{ 'Title' if en else 'Titel' }}</label>
+          <input class="form-control" id="schedule-title" name="title" translate="no" maxlength="120" required value="{{ recovery.title if recovery is not none else (repeat.title if repeat else (editing.title if editing else '')) }}"{% if invalid_field == 'title' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>
+        </div>
+        <div class="col-12"><label class="form-label" for="schedule-prompt">{{ 'Request (private draft)' if en else 'Anfrage (privater Entwurf)' }}</label>
+          {% if repeat %}
+          <textarea class="form-control" id="schedule-prompt" data-repeat-prompt translate="no" rows="4" readonly>{{ "\n" if repeat.source.prompt.startswith("\n") else "" }}{{ repeat.source.prompt }}</textarea>
+          <small class="form-text">{{ 'This is the exact saved request. Select the schedule below and save a new inactive draft; the original is unchanged.' if en else 'Dies ist die exakt gespeicherte Anfrage. Wähle unten den Zeitplan und speichere einen neuen inaktiven Entwurf; das Original bleibt unverändert.' }}</small>
+          {% else %}
+          {% set prompt_value = recovery.prompt if recovery is not none else (editing.prompt if editing else '') %}
+          <textarea class="form-control" id="schedule-prompt" name="prompt" translate="no" rows="4" maxlength="4096" required{% if invalid_field == 'prompt' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>{{ "\n" if prompt_value.startswith("\n") else "" }}{{ prompt_value }}</textarea>
+          {% endif %}
+          <small class="form-text">{{ 'Up to 4096 UTF-8 bytes. Do not enter credentials.' if en else 'Bis 4096 UTF-8-Bytes. Keine Zugangsdaten eingeben.' }}</small>
+        </div>
+        <div class="col-12 col-md-4"><label class="form-label" for="schedule-recurrence">{{ 'Recurrence' if en else 'Wiederholung' }}</label>
+          <select class="form-select" id="schedule-recurrence" name="recurrence" required{% if invalid_field == 'recurrence' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>
+            <option value="" disabled{% if recovery is not none and not trigger.get('recurrence') %} selected{% endif %}>{{ 'Choose a recurrence' if en else 'Wiederholung auswählen' }}</option>
+            <option value="daily" {% if trigger.get('recurrence','daily') == 'daily' %}selected{% endif %}>{{ 'Daily at local time' if en else 'Täglich zur Ortszeit' }}</option>
+            <option value="interval" {% if trigger.get('recurrence') == 'interval' %}selected{% endif %}>{{ 'Every N minutes (UTC)' if en else 'Alle N Minuten (UTC)' }}</option>
+          </select>
+        </div>
+        <div class="col-12 col-md-4"><label class="form-label" for="schedule-time">{{ 'Daily local time' if en else 'Tägliche Ortszeit' }}</label>
+          <input class="form-control" type="time" id="schedule-time" name="local_time" value="{{ trigger.get('local_time','08:00') }}"{% if invalid_field == 'local_time' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>
+        </div>
+        <div class="col-12 col-md-4"><label class="form-label" for="schedule-zone">{{ 'Daily IANA time zone' if en else 'IANA-Zeitzone für täglich' }}</label>
+          <input class="form-control" id="schedule-zone" name="timezone" maxlength="80" value="{{ trigger.get('timezone','Europe/Berlin') }}"{% if invalid_field == 'timezone' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>
+        </div>
+        <div class="col-12 col-md-4"><label class="form-label" for="schedule-minutes">{{ 'Interval (minutes)' if en else 'Intervall (Minuten)' }}</label>
+          <input class="form-control" id="schedule-minutes" name="every_minutes" type="number" min="1" max="10080" step="1" value="{{ trigger.get('every_minutes',10) }}"{% if invalid_field == 'every_minutes' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>
+        </div>
+        <p class="form-text col-12">{{ 'Only the chosen recurrence is applied. Daily time zones handle daylight saving; nonexistent spring times are skipped and repeated autumn times occur once. Intervals use UTC elapsed time.' if en else 'Nur die gewählte Wiederholung gilt. Tägliche Zeitzonen berücksichtigen die Zeitumstellung: fehlende Frühjahrszeiten entfallen, doppelte Herbstzeiten gelten einmal. Intervalle nutzen verstrichene UTC-Zeit.' }}</p>
+        <div class="col-12"><button class="btn btn-primary" type="submit">{{ 'Save inactive draft' if en else 'Inaktiven Entwurf speichern' }}</button></div>
+      </form>
+    {% else %}
+      <p>{{ 'Create an agent profile first.' if en else 'Lege zunächst ein Agentenprofil an.' }}</p>
+    {% endif %}
+    {% if repeat %}<a class="mt-3" href="{{ url_for('chat.agent_schedule_drafts') }}">{{ 'Cancel without saving' if en else 'Ohne Speichern abbrechen' }}</a>{% endif %}
+    {% if editing %}<a class="mt-3" href="{{ url_for('chat.agent_schedule_drafts') }}">{{ 'Back to drafts' if en else 'Zurück zu den Entwürfen' }}</a>{% endif %}
+  </section>
+  <section aria-labelledby="schedule-list-heading">
+    <h2 class="h5" id="schedule-list-heading">{{ 'My schedule drafts' if en else 'Meine Zeitplanentwürfe' }}</h2>
+    <div class="list-group">
+      {% for draft in drafts %}
+      <article class="list-group-item" data-schedule-draft="{{ draft.draft_id }}">
+        <h3 class="h6 text-break" translate="no">{{ draft.title }}</h3>
+        <p class="small mb-1"><span translate="no" data-schedule-profile>{{ draft.profile_name or ('Profile removed' if en else 'Profil entfernt') }}</span> · <strong data-schedule-state>{{ labels[draft.state] }}</strong></p>
+        <p class="small mb-1" data-schedule-recurrence>{% if draft.trigger.recurrence == 'daily' %}{{ 'Daily' if en else 'Täglich' }} {{ draft.trigger.local_time }} ({{ draft.trigger.timezone }}){% else %}{{ 'Every' if en else 'Alle' }} {{ draft.trigger.every_minutes }} {{ 'minutes (UTC)' if en else 'Minuten (UTC)' }}{% endif %}</p>
+        <p class="small text-secondary" data-schedule-next>{{ 'Next execution: none. No result yet.' if en else 'Nächste Ausführung: keine. Noch kein Ergebnis.' }}</p>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-sm btn-outline-secondary" data-schedule-edit href="{{ url_for('chat.agent_schedule_edit', draft_id=draft.draft_id) }}">{{ 'View / edit' if en else 'Ansehen / bearbeiten' }}</a>
+          {% if draft.profile_id and draft.profile_name %}<a class="btn btn-sm btn-outline-secondary" data-schedule-copy href="{{ url_for('chat.agent_schedule_repeat', kind='draft', source_id=draft.draft_id) }}" aria-label="{{ ('Copy as new inactive draft: ' if en else 'Als neuen inaktiven Entwurf kopieren: ') ~ draft.title }}">{{ 'Copy as new inactive draft' if en else 'Als neuen inaktiven Entwurf kopieren' }}</a>{% endif %}
+          {% if draft.state != 'stopped' %}
+            {% set actions = [('pause', 'Pause draft' if en else 'Entwurf pausieren')] if draft.state == 'draft' else [('resume', 'Resume inactive draft' if en else 'Inaktiven Entwurf fortsetzen')] %}
+            {% for action, label in actions + [('stop', 'Stop draft' if en else 'Entwurf stoppen')] %}
+            <form method="post" action="{{ url_for('chat.agent_schedule_action', draft_id=draft.draft_id, action=action) }}">
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ draft.revision }}">
+              <button class="btn btn-sm btn-outline-secondary" type="submit" data-schedule-action="{{ action }}">{{ label }}</button>
+            </form>
+            {% endfor %}
+          {% endif %}
+        </div>
+        <form class="mt-2" method="post" action="{{ url_for('chat.agent_schedule_action', draft_id=draft.draft_id, action='delete') }}">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ draft.revision }}">
+          <label class="form-check-label" for="schedule-delete-{{ draft.draft_id }}"><input class="form-check-input" id="schedule-delete-{{ draft.draft_id }}" name="confirm_delete" value="1" type="checkbox" required> {{ 'Remove this draft' if en else 'Diesen Entwurf löschen' }}</label>
+          <button class="btn btn-sm btn-outline-danger" type="submit" data-schedule-action="delete">{{ 'Delete draft' if en else 'Entwurf löschen' }}</button>
+        </form>
+      </article>
+      {% else %}<p class="text-secondary">{{ 'No recurring request drafts.' if en else 'Noch keine Zeitplanentwürfe.' }}</p>{% endfor %}
+    </div>
+  </section>
+</main>
+{% endblock %}

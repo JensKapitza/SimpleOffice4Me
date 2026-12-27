@@ -548,3 +548,6 @@ _register_private_agent_transcript_routes(bp)
 
 from .chat_agent_first_turn import register_agent_local_first_turn as _register_agent_local_first_turn
 _register_agent_local_first_turn(bp)
+
+from .chat_agent_schedules import register_agent_schedule_routes as _register_agent_schedule_routes
+_register_agent_schedule_routes(bp)

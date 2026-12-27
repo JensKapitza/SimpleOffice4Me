@@ -482,6 +482,42 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
               raise SystemExit('Required manual loopback consent browser acceptance did not pass')
           PYTEST
+      - name: Verify native Ollama private agent consent in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AGENT_OLLAMA_BROWSER: '1'
+        run: |
+          python - <<'PYTEST'
+          import unittest
+          name = 'tests.test_agent_local_first_turn_http.AgentLocalFirstTurnTests.test_native_ollama_de_en_first_turn_by_keyboard_390_1280'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required native Ollama consent browser acceptance did not pass')
+          PYTEST
+      - name: Verify private inactive agent schedule form in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AGENT_SCHEDULE_BROWSER: '1'
+        run: |
+          python - <<'PYTEST'
+          import unittest
+          name = 'tests.test_agent_schedule_drafts_http.AgentScheduleDraftHttpTests.test_de_en_schedule_form_keyboard_390_1280_inactive_lifecycle'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required inactive agent schedule browser acceptance did not pass')
+          PYTEST
+      - name: Verify private repeat-request draft in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AGENT_LOCAL_BROWSER: '1'
+        run: |
+          python - <<'PYTEST'
+          import unittest
+          name = 'tests.test_agent_schedule_repeat_http.AgentScheduleRepeatHttpTests.test_repeat_history_keyboard_390_1280'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required private repeat-request browser acceptance did not pass')
+          PYTEST
       - name: Verify original bank and receipt text in Chromium
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'

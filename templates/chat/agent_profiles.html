@@ -9,6 +9,7 @@
 <main id="main-content" class="container-xl py-3 py-md-4">
   <a href="{{ url_for('chat.index') }}" class="btn btn-outline-secondary mb-3">{{ 'Back to Chat' if en else 'Zurück zum Chat' }}</a>
   <h1 class="h3">{{ 'Agent profiles – setup' if en else 'Agentenprofile – Einrichtung' }}</h1>
+  <a class="btn btn-outline-primary mb-3" data-agent-schedules-link href="{{ url_for('chat.agent_schedule_drafts') }}">{{ 'Recurring request drafts' if en else 'Wiederkehrende Anfragen als Entwürfe' }}</a>
   <p>{{ 'Prepare your private agent roles here. No agent connection or conversation is active yet.' if en else 'Hier bereitest du deine privaten Agentenrollen vor. Noch keine Agentenverbindung und kein Gespräch aktiv.' }}</p>
   <div class="alert alert-info" role="status" aria-live="polite">
     <strong>{{ 'Connection setup' if en else 'Verbindung einrichten' }}</strong>

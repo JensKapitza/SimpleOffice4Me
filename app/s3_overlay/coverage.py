@@ -75,6 +75,7 @@ PERSISTENCE_COVERAGE = {
     "kids_reaction_pico_workflow_arm": "excluded:short-lived one-use device workflow authorization is bound to the local sign-in and browser; never expose or migrate it through S3",
     "db": "excluded:account hashes, session state and authorization records",
     "agent_profile_drafts": "excluded:local account-owned private agent profile drafts require owner-scoped authorization and are not an S3 projection",
+    "agent_schedule_drafts": "excluded:local auth-database owner/profile-bound private request and timing drafts are not S3 objects or transferable execution state",
     "private_agent_transcripts": "excluded:private owner-bound agent dialogue content belongs to the local auth database and must not enter generic S3 projections or document import",
     "private_agent_first_turn": "excluded:installation-local private first-turn authorization, configuration-bound intent and dispatch receipts are not S3 objects or transferable control state",
     "repository_workspace_store": "excluded:encrypted GitHub tokens, device grants and visitor authentication state must never be projected through generic S3",
