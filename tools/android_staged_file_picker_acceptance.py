@@ -290,10 +290,37 @@ def _verify_original(page, origin, href, expected):
     assert actual == {"total": SIZE, "sha256": expected}, "Original stream differs from the native fixture"
 
 
+def _phase(timeline, name):
+    if timeline is not None:
+        try:
+            timeline.phase(name)
+        except Exception:
+            pass
+
+
 def verify_staged_single_import(page, device, origin, serial):
+    timeline = None
     try:
-        _verify_staged_single_import(page, device, origin, serial)
+        from tools.android_staged_picker_diagnostics import start_timeline
+        timeline = start_timeline(serial, page)
     except Exception:
+        pass
+    try:
+        _verify_staged_single_import(page, device, origin, serial, timeline=timeline)
+    except Exception:
+        if timeline is not None:
+            try:
+                # The actual failure has already happened. Record the observed
+                # timeline; do not reconnect or resume this failed acceptance.
+                try:
+                    timeline.close()
+                except Exception:
+                    pass
+                timeline.emit(lambda line: print(line, flush=True))
+            except Exception:
+                print("simpleoffice_android_staged_timeline unavailable", flush=True)
+            finally:
+                timeline = None
         try:
             from tools.android_staged_picker_diagnostics import emit
             emit(serial, page=page)
@@ -301,13 +328,20 @@ def verify_staged_single_import(page, device, origin, serial):
             # Diagnostics must never replace or turn the original failure green.
             print("simpleoffice_android_staged_diagnostic unavailable", flush=True)
         raise
+    finally:
+        if timeline is not None:
+            try:
+                timeline.close()
+            except Exception:
+                pass
 
 
-def _verify_staged_single_import(page, device, origin, serial):
+def _verify_staged_single_import(page, device, origin, serial, timeline=None):
     from playwright.sync_api import expect
 
     page.add_init_script(script=_STAGE_RESPONSE_OBSERVER)
     expected = _seed(device, serial)
+    _phase(timeline, "fixture_seeded")
     model = device.adb("shell", "getprop", "ro.product.model").strip()
     page.goto(origin + "/documents/", wait_until="domcontentloaded")
     form = page.locator("form[data-document-stage-url]")
@@ -322,6 +356,7 @@ def _verify_staged_single_import(page, device, origin, serial):
     raw_base = form.get_attribute("data-document-stage-url")
     base = urlsplit(same_origin_document_url(origin, raw_base)).path
     assert base == "/documents/upload/staging"
+    _phase(timeline, "form_ready")
     item_pattern = re.compile(re.escape(base) + r"/[0-9a-f]{32}")
 
     def item_response(response, method):
@@ -333,14 +368,29 @@ def _verify_staged_single_import(page, device, origin, serial):
     cancel_single_file_picker(page, device)
     assert field.evaluate("el=>el.files.length") == 0
     assert _checkpoint(form) is None and imported_documents(page) == before
+    _phase(timeline, "cancel_unmodified")
     _pick(page, device, model, field)
+    _phase(timeline, "file_selected")
+    if timeline is not None:
+        def is_first_put(request):
+            url = urlsplit(request.url)
+            return (url.scheme + "://" + url.netloc == origin and request.method == "PUT"
+                    and item_pattern.fullmatch(url.path) is not None)
+
+        try:
+            timeline.watch_first_put(page, is_first_put)
+        except Exception:
+            pass
     with page.expect_response(lambda r: item_response(r, "PUT"), timeout=240000) as first:
         submit.click()
+        _phase(timeline, "first_submit_returned")
     assert first.value.status == 200, f"Native staged PUT HTTP {first.value.status}"
+    _phase(timeline, "first_put_200")
     first_ack = _stage_response_json(page, first.value)
     assert first_ack["upload_id"] == urlsplit(first.value.url).path.rsplit("/", 1)[-1]
     assert first_ack["total_bytes"] == SIZE and 0 < first_ack["offset"] <= 8*MIB
     page.wait_for_function("""offset => {const el=document.querySelector('form[data-document-stage-url]'); const r=JSON.parse(sessionStorage.getItem('simpleoffice.document-stage.v1:'+el.dataset.documentStageOwner)||'null'); return r&&r.offset>=offset;}""", arg=first_ack["offset"], timeout=30000)
+    _phase(timeline, "first_ack_verified")
     expect(pause).to_be_visible()
     pause.click()
     expect(submit).to_be_enabled(timeout=30000)
@@ -349,10 +399,12 @@ def _verify_staged_single_import(page, device, origin, serial):
     assert saved["total_bytes"] == SIZE and saved["sha256"] == expected and saved["filename"] == NAME
     assert first_ack["offset"] <= saved["offset"] < SIZE
     assert imported_documents(page) == before
+    _phase(timeline, "paused_checkpoint_verified")
     page.reload(wait_until="domcontentloaded")
     expect(submit).to_be_enabled()
     assert field.evaluate("el=>el.files.length") == 0 and _checkpoint(form) == saved
     _pick(page, device, model, field)
+    _phase(timeline, "reload_reselected")
     item_url = base + "/" + saved["upload_id"]
 
     def exact_response(response, method, path):
@@ -362,11 +414,14 @@ def _verify_staged_single_import(page, device, origin, serial):
     with page.expect_response(lambda r: exact_response(r, "POST", item_url+"/finalize"), timeout=300000) as completed:
         with page.expect_response(lambda r: exact_response(r, "GET", item_url), timeout=240000) as resumed:
             submit.click()
+            _phase(timeline, "resume_submit_returned")
         assert resumed.value.status == 200, f"Native staged resume GET HTTP {resumed.value.status}"
+        _phase(timeline, "resume_get_200")
         authoritative = _stage_response_json(page, resumed.value)
         assert authoritative["upload_id"] == saved["upload_id"]
         assert authoritative["total_bytes"] == SIZE and saved["offset"] <= authoritative["offset"] <= SIZE
         assert 0 < authoritative["chunk_bytes"] <= 8*MIB
+        _phase(timeline, "resume_ack_verified")
     receipt = _stage_finalize_receipt(page, completed.value,
         diagnostics=lambda: _diagnose_ambiguous_finalize(page, device, origin, serial, item_url))
     assert re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", receipt["document_id"])
@@ -374,7 +429,9 @@ def _verify_staged_single_import(page, device, origin, serial):
     expect(form.locator("[data-stage-open]")).to_be_visible(timeout=30000)
     assert urlsplit(form.locator("[data-stage-open]").get_attribute("href")).path.endswith("/"+receipt["document_id"])
     assert _checkpoint(form) is None
+    _phase(timeline, "finalize_receipt_verified")
     page.reload(wait_until="domcontentloaded")
     href = staged_original_href(before, imported_documents(page), receipt["document_id"])
     _verify_original(page, origin, href, expected)
+    _phase(timeline, "original_verified")
     print("simpleoffice_android_staged_single_file=pass bytes=269484049 native-picker pause reload reselect verified-receipt original-sha256", flush=True)

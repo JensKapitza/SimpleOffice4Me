@@ -69,7 +69,8 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         self.assertNotIn("MainActivity.java", selector)
         self.assertIn("echo 'staged-file-picker=true'", workflow)
         self.assertIn('|| -n "$staged_file_picker"', workflow)
-        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER: ${{ steps.nfc-fallback.outputs.staged-file-picker }}", workflow)
+        self.assertIn("staged-required: ${{ steps.nfc-fallback.outputs.staged-file-picker }}", workflow)
+        self.assertIn("!cancelled() && needs.apk.outputs.staged-required == 'true'", workflow)
         runner = (ROOT / "tools/run_android_nfc_fallback_acceptance.sh").read_text(encoding="utf-8")
         self.assertIn('|| "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then', runner)
         self.assertIn('extra+=(--staged-file-picker)', runner)
@@ -175,23 +176,143 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         self.assertEqual([], _ambiguous_log_markers("document_staging_ambiguous stage=hardlink detail=unknown"))
 
     def test_dedicated_stage_keeps_combined_gate_and_runs_on_fresh_emulator(self):
+        import yaml
+
         workflow = (ROOT / ".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
-        combined = workflow.split("      - name: Android NFC, motion, media and device-source dialog acceptance", 1)[1]
-        combined, dedicated = combined.split("      - name: Verify staged ordinary file picker on an isolated fresh emulator", 1)
-        dedicated = dedicated.split("      - name: Verify native calendar return", 1)[0]
-        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER", combined)
-        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS", combined)
-        self.assertNotIn("SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:", combined)
-        self.assertIn("!cancelled() && steps.nfc-fallback.outputs.staged-file-picker == 'true'", dedicated)
-        self.assertIn("timeout-minutes: 22", dedicated)
-        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER_ONLY: 'true'", dedicated)
-        self.assertNotIn("continue-on-error", dedicated)
-        self.assertIn("tests.test_android_staged_file_picker_acceptance", dedicated)
+        jobs = yaml.safe_load(workflow)["jobs"]
+        producer, dedicated, aggregate = (jobs[name] for name in ("apk", "staged_picker", "apk_gate"))
+        combined = next(step for step in producer["steps"] if step.get("name") ==
+                        "Android NFC, motion, media and device-source dialog acceptance")
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER", combined["env"])
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS", combined["env"])
+        self.assertNotIn("SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER", combined["env"])
+        self.assertEqual(["apk"], dedicated["needs"])
+        self.assertEqual("ubuntu-24.04", dedicated["runs-on"])
+        self.assertEqual("${{ !cancelled() && needs.apk.outputs.staged-required == 'true' }}", dedicated["if"])
+        acceptance = next(step for step in dedicated["steps"] if step.get("name") ==
+                          "Verify staged ordinary file picker on an isolated fresh emulator")
+        self.assertEqual(22, acceptance["timeout-minutes"])
+        self.assertEqual("true", acceptance["env"]["SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER_ONLY"])
+        self.assertEqual("true", acceptance["env"]["SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER"])
+        self.assertIn("tests.test_android_staged_file_picker_acceptance", acceptance["run"])
+        self.assertIn('bash tools/run_android_nfc_fallback_acceptance.sh "$SIMPLEOFFICE_ORDINARY_TEST_APK"',
+                      acceptance["run"])
+        self.assertEqual("APK ARM64", aggregate["name"])
+        self.assertEqual(["apk", "staged_picker"], aggregate["needs"])
+        self.assertEqual("${{ always() }}", aggregate["if"])
+        for job in (producer, dedicated, aggregate):
+            self.assertNotIn("continue-on-error", job)
+            for step in job["steps"]:
+                self.assertNotIn("continue-on-error", step)
+        existing = next(step for step in producer["steps"] if step.get("id") == "upload-installable-apk")
+        self.assertEqual("${{ matrix.artifact }}", existing["with"]["name"])
+        self.assertEqual("artifacts/android/*", existing["with"]["path"])
+        downloader = next(step for step in dedicated["steps"] if "download-artifact@" in step.get("uses", ""))
+        self.assertEqual({"name": "simpleoffice4me-android-installable",
+                          "path": "${{ runner.temp }}/simpleoffice-ordinary-apk"}, downloader["with"])
+        self.assertNotIn("run-id", downloader["with"])
+        for job in (dedicated, aggregate):
+            self.assertFalse(any("upload-artifact@" in step.get("uses", "") for step in job["steps"]))
+        checkout = dedicated["steps"][0]
+        self.assertEqual("${{ github.sha }}", checkout["with"]["ref"])
+        self.assertFalse(checkout["with"]["persist-credentials"])
+        binding = next(step for step in dedicated["steps"] if step.get("name") ==
+                       "Bind the ordinary debug APK to the same test merge")
+        self.assertEqual("${{ needs.apk.outputs.ordinary-apk-sha256 }}", binding["env"]["APK_SHA256"])
+        self.assertIn('$(git rev-parse HEAD)', binding["run"])
+        self.assertIn('$(cat -- "$apk.sha256")', binding["run"])
+        self.assertIn('$(sha256sum "$apk"', binding["run"])
         runner = (ROOT / "tools/run_android_nfc_fallback_acceptance.sh").read_text(encoding="utf-8")
         self.assertIn("port=5566", runner)
         self.assertIn("avd='simpleoffice-staged-file-picker'", runner)
         self.assertIn("extra+=(--staged-file-picker-only)", runner)
         self.assertIn("acceptance_timeout=900", runner)
+
+    def test_aggregate_gate_fails_closed_for_each_required_job_result(self):
+        import yaml
+
+        workflow = yaml.safe_load((ROOT / ".github/workflows/android-apk-build.yml").read_text(encoding="utf-8"))
+        gate = workflow["jobs"]["apk_gate"]["steps"][0]["run"]
+        # Real Bash truth table for the exact aggregate step; no device/CI API.
+        cases = (
+            ("pull_request", "success", "success", "true", "success", True),
+            ("pull_request", "success", "skipped", "", "success", True),
+            ("push", "success", "skipped", "", "skipped", True),
+            ("workflow_dispatch", "success", "skipped", "", "skipped", True),
+            ("pull_request", "failure", "success", "true", "success", False),
+            ("pull_request", "success", "failure", "true", "success", False),
+            ("pull_request", "success", "skipped", "true", "success", False),
+            ("pull_request", "success", "cancelled", "true", "success", False),
+            ("pull_request", "success", "skipped", "", "skipped", False),
+            ("pull_request", "success", "success", "", "success", False),
+            ("pull_request", "success", "skipped", "unknown", "success", False),
+            ("pull_request", "cancelled", "skipped", "", "skipped", False),
+            ("push", "success", "success", "true", "success", False),
+            ("push", "failure", "skipped", "", "skipped", False),
+        )
+        for event, build, staged, required, selector, expected in cases:
+            with self.subTest(event=event, build=build, staged=staged, required=required, selector=selector):
+                result = subprocess.run(["bash", "-c", gate], capture_output=True, check=False, timeout=5,
+                                        env={**os.environ, "GITHUB_EVENT_NAME": event,
+                                             "BUILD_RESULT": build, "STAGED_RESULT": staged,
+                                             "STAGED_REQUIRED": required, "SELECTOR_RESULT": selector})
+                self.assertEqual(expected, result.returncode == 0)
+
+    def test_fresh_runner_binds_existing_debug_artifact_and_rejects_substitution(self):
+        import yaml
+
+        workflow = yaml.safe_load((ROOT / ".github/workflows/android-apk-build.yml").read_text(encoding="utf-8"))
+        step = next(item for item in workflow["jobs"]["staged_picker"]["steps"]
+                    if item.get("name") == "Bind the ordinary debug APK to the same test merge")
+        # Only git rev-parse is a synthetic fixed commit; artifact bytes, SHA,
+        # manifest, path validation and output are the real shell operations.
+        script = 'git() { printf "%s\\n" "$FIXTURE_COMMIT"; }\n' + step["run"]
+        commit = "a" * 40
+        name = "SimpleOffice4Me-Android-arm64-20261227-42.apk"
+        original = b"synthetic ordinary debug APK"
+        sha = hashlib.sha256(original).hexdigest()
+        cases = ("valid", "tampered", "bad_manifest", "extra_apk", "symlink",
+                 "wrong_commit", "wrong_checkout", "bad_filename", "not_uploaded")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                files = root / "simpleoffice-ordinary-apk"
+                files.mkdir()
+                apk = files / name
+                apk.write_bytes(original)
+                (files / (name + ".sha256")).write_text(
+                    f"{sha}  artifacts/android/{name}\n", encoding="utf-8")
+                env = {**os.environ, "GITHUB_SHA": commit, "BUILD_COMMIT": commit,
+                       "FIXTURE_COMMIT": commit, "APK_NAME": name, "APK_SHA256": sha,
+                       "UPLOAD_OUTCOME": "success", "RUNNER_TEMP": str(root),
+                       "GITHUB_ENV": str(root / "output")}
+                if case == "tampered":
+                    apk.write_bytes(b"other synthetic APK")
+                elif case == "bad_manifest":
+                    (files / (name + ".sha256")).write_text(f"{sha}  unrelated.apk\n", encoding="utf-8")
+                elif case == "extra_apk":
+                    (files / "other.apk").write_bytes(original)
+                elif case == "symlink":
+                    apk.unlink()
+                    other = root / "other"
+                    other.write_bytes(original)
+                    apk.symlink_to(other)
+                elif case == "wrong_commit":
+                    env["BUILD_COMMIT"] = "b" * 40
+                elif case == "wrong_checkout":
+                    env["FIXTURE_COMMIT"] = "b" * 40
+                elif case == "bad_filename":
+                    env["APK_NAME"] = "../ordinary.apk"
+                elif case == "not_uploaded":
+                    env["UPLOAD_OUTCOME"] = "failure"
+                result = subprocess.run(["bash", "-c", script], cwd=root, env=env,
+                                        capture_output=True, check=False, timeout=5)
+                self.assertEqual(case == "valid", result.returncode == 0)
+                if case == "valid":
+                    self.assertEqual(f"SIMPLEOFFICE_ORDINARY_TEST_APK={files / name}\n",
+                                     (root / "output").read_text(encoding="utf-8"))
+                else:
+                    self.assertFalse((root / "output").exists())
 
     def test_dedicated_mode_calls_exact_same_staged_helper_once(self):
         from tools import android_nfc_fallback_acceptance as cli
@@ -289,6 +410,117 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         real.assert_called_once()
         diagnostic.assert_called_once_with("emulator-5566", page=page)
 
+
+    def test_timeline_filters_exact_serial_and_bounds_ring_without_raw_output(self):
+        from tools.android_staged_picker_diagnostics import StagedTimeline, _track_state
+
+        self.assertIsNone(_track_state("emulator-5566", "private-serial device"))
+        self.assertEqual("adb_offline", _track_state("emulator-5566", "emulator-5566 offline"))
+        self.assertEqual("adb_unknown", _track_state("emulator-5566", "emulator-5566 private-state"))
+        timeline = StagedTimeline("emulator-5566", clock=lambda: 1.0)
+        timeline.phase("fixture_seeded")
+        timeline.phase("private-phase")
+        # A long rejected line must not make its continuation look like a record.
+        lines = ("x" * 512 + "emulator-5566 unauthorized\n" +
+                 "private-serial device\n" + "emulator-5566 device\n" * 2 +
+                 "emulator-5566 offline\n")
+        timeline.track(io.StringIO(lines))
+        self.assertEqual(["adb_device", "adb_offline", "tracker_eof"],
+                         [label for _, _, label in timeline.transport])
+        timeline.event("target_closed")
+        timeline.event("cdp_disconnected")
+        for _ in range(50):
+            timeline.event("adb_device")
+        self.assertEqual(32, len(timeline.transport))
+        rendered = []
+        timeline.emit(rendered.append)
+        self.assertEqual(33, len(rendered))
+        self.assertTrue(any("state=fixture_seeded" in line for line in rendered))
+        self.assertNotIn("private-", "\n".join(rendered))
+        self.assertNotIn("emulator-5566", "\n".join(rendered))
+
+    def test_timeline_never_starts_unauthorized_tracker_and_stops_only_own_process(self):
+        from tools.android_staged_picker_diagnostics import StagedTimeline, start_timeline
+
+        popen = Mock()
+        self.assertIsNone(start_timeline("private-device", Mock(), environ={}, popen=popen))
+        self.assertIsNone(start_timeline("emulator-5566", Mock(), environ={}, popen=popen))
+        popen.assert_not_called()
+        timeline = StagedTimeline("emulator-5566", clock=lambda: 2.0)
+        page = Mock()
+        process = popen.return_value
+        process.stdout = io.StringIO("emulator-5566 device\n")
+        process.poll.return_value = None
+        timeline.start(page, popen=popen)
+        # Actual callbacks use fixed event names even if supplied arbitrary args.
+        page.on.call_args.args[1]("private-page")
+        page.context.browser.on.call_args.args[1]("private-browser")
+        timeline.close()
+        popen.assert_called_once_with(["adb", "track-devices"], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        process.terminate.assert_called_once()
+        process.wait.assert_called_once_with(timeout=1)
+        process.kill.assert_not_called()
+        rendered = []
+        timeline.emit(rendered.append)
+        self.assertIn("state=target_closed", "\n".join(rendered))
+        self.assertIn("state=cdp_disconnected", "\n".join(rendered))
+        self.assertNotIn("private-", "\n".join(rendered))
+
+    def test_timeline_first_browser_put_is_one_fixed_observation(self):
+        from tools.android_staged_picker_diagnostics import StagedTimeline
+
+        page = Mock()
+        timeline = StagedTimeline("emulator-5566", clock=lambda: 1.0)
+        timeline.watch_first_put(page, lambda request: request.method == "PUT" and request.same_origin)
+        callback = page.on.call_args.args[1]
+        callback(Mock(method="GET", same_origin=True))
+        callback(Mock(method="PUT", same_origin=False))
+        callback(Mock(method="PUT", same_origin=True, url="private-fixture"))
+        callback(Mock(method="PUT", same_origin=True, url="private-fixture"))
+        timeline.phase("first_submit_returned")
+        timeline.close()
+        rendered = []
+        timeline.emit(rendered.append)
+        self.assertEqual(["simpleoffice_android_staged_timeline elapsed_ms=0 state=first_put_request_seen",
+                          "simpleoffice_android_staged_timeline elapsed_ms=0 state=first_submit_returned"], rendered)
+        page.remove_listener.assert_called_once_with("request", callback)
+
+    def test_timeline_tracker_timeout_stops_only_its_host_child(self):
+        from tools.android_staged_picker_diagnostics import StagedTimeline
+
+        timeline = StagedTimeline("emulator-5566", clock=lambda: 3.0)
+        popen = Mock()
+        process = popen.return_value
+        process.stdout = io.StringIO("")
+        process.poll.return_value = None
+        process.wait.side_effect = [subprocess.TimeoutExpired("adb track-devices", 1), 0]
+        timeline.start(None, popen=popen)
+        timeline.close()
+        process.terminate.assert_called_once()
+        process.kill.assert_called_once()
+        self.assertEqual(2, process.wait.call_count)
+        popen.assert_called_once()
+
+    def test_timeline_failure_does_not_replace_primary_or_repeat_acceptance(self):
+        from tools import android_staged_file_picker_acceptance as staged
+
+        page = Mock()
+        timeline = Mock()
+        timeline.close.side_effect = RuntimeError("private diagnostic close")
+        timeline.emit.side_effect = RuntimeError("private diagnostic emit")
+        primary = RuntimeError("original transport failure")
+        with patch.object(staged, "_verify_staged_single_import", side_effect=primary) as real, \
+                patch("tools.android_staged_picker_diagnostics.start_timeline", return_value=timeline), \
+                patch("tools.android_staged_picker_diagnostics.emit") as diagnostic, \
+                redirect_stdout(io.StringIO()) as output, self.assertRaises(RuntimeError) as failed:
+            staged.verify_staged_single_import(page, object(), "http://127.0.0.1:8765", "emulator-5566")
+        self.assertIs(primary, failed.exception)
+        real.assert_called_once()
+        timeline.close.assert_called_once()
+        timeline.emit.assert_called_once()
+        diagnostic.assert_called_once_with("emulator-5566", page=page)
+        self.assertNotIn("private", output.getvalue())
 
     def test_cdp_cleanup_failure_preserves_primary_error_but_not_success(self):
         from tools import android_nfc_fallback_acceptance as cli
