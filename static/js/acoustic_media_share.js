@@ -701,37 +701,39 @@
       op.silent.gain.value = 0;
       op.processor.onaudioprocess = event => {
         if (active !== op) return;
-        const samples = event.inputBuffer.getChannelData(0);
-        const length = Math.min(samples.length, capture.length - captured);
-        capture.set(samples.subarray(0, length), captured);
-        captured += length;
-        if (captured === capture.length) measureProbe();
+        try {
+          const samples = event.inputBuffer.getChannelData(0);
+          const length = Math.min(samples.length, capture.length - captured);
+          capture.set(samples.subarray(0, length), captured);
+          captured += length;
+          if (captured === capture.length) measureProbe();
+        } catch { invalidProbe(); }
       };
       op.input.connect(op.processor);
       op.processor.connect(op.silent);
       op.silent.connect(op.ctx.destination);
       status.textContent = msg('Hört auf das Prüfsignal (bis zu 6 Sekunden) …', 'Listening for the probe signal (up to 6 seconds) …');
+      function invalidProbe() {
+        if (active !== op) return;
+        if (modeSelect) modeSelect.value = 'qpsk';
+        finish(op, msg('Prüfsignal ungültig oder zu kurz. QPSK empfohlen (sicherer Modus).', 'Probe signal invalid or too short. QPSK recommended (safer mode).'));
+      }
       function measureProbe() {
         if (active !== op) return;
-        const recording = capture.subarray(0, captured);
-        const lag = findProbeLag(recording, template);
-        if (lag < 0) {
-          finish(op, msg('Kein Prüfsignal gehört. QPSK empfohlen (sicherer Modus).', 'No probe signal heard. QPSK recommended (safer mode).'));
-          if (modeSelect) modeSelect.value = 'qpsk';
-          update();
-          return;
-        }
         try {
+          const recording = capture.subarray(0, captured);
+          const lag = findProbeLag(recording, template);
+          if (lag < 0) {
+            if (modeSelect) modeSelect.value = 'qpsk';
+            finish(op, msg('Kein Prüfsignal gehört. QPSK empfohlen (sicherer Modus).', 'No probe signal heard. QPSK recommended (safer mode).'));
+            return;
+          }
           const aligned = recording.subarray(lag, Math.min(recording.length, lag + 16 * profile.symbol));
           const measured = fast.measureSnr(aligned, profile);
           if (modeSelect) modeSelect.value = measured.recommended;
           finish(op, msg(`Gemessen: ${measured.snrDb.toFixed(1)} dB SNR · ${measured.recommended === 'qam16' ? 'QAM-16' : 'QPSK'} empfohlen.`,
             `Measured: ${measured.snrDb.toFixed(1)} dB SNR · ${measured.recommended === 'qam16' ? 'QAM-16' : 'QPSK'} recommended.`));
-        } catch {
-          finish(op, msg('Prüfsignal ungültig oder zu kurz. QPSK empfohlen (sicherer Modus).', 'Probe signal invalid or too short. QPSK recommended (safer mode).'));
-          if (modeSelect) modeSelect.value = 'qpsk';
-        }
-        update();
+        } catch { invalidProbe(); }
       }
       op.deadline = setTimeout(measureProbe, 6000);
     } catch (error) { failure(op, error); }

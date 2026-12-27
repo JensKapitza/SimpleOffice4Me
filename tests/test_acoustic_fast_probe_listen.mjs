@@ -13,7 +13,7 @@ assert.ok(helperStart >= 0 && helperEnd > helperStart);
 const audioContextHelper = source.slice(helperStart, helperEnd);
 const code = audioContextHelper + '\n' + source.slice(start, end);
 
-function harness({resume, ended = false, noTracks = false} = {}) {
+function harness({resume, ended = false, noTracks = false, lagError = false} = {}) {
   let click, timerId = 0, onEnded, measuredRecording;
   const timers = new Map(), calls = {inputs: 0, stops: 0, closes: 0};
   const status = {textContent: ''}, modeSelect = {value: 'qam16'};
@@ -35,7 +35,10 @@ function harness({resume, ended = false, noTracks = false} = {}) {
     probeListen: {disabled: false, addEventListener(_name, fn) { click = fn; }},
     navigator: {mediaDevices: {async getUserMedia() { return stream; }}},
     fast: {profile: rate => ({rate, symbol: 2}), probeSamples: () => new Float32Array(2)},
-    isFast: () => true, supported: () => true, msg: (_de, en) => en, findProbeLag: recording => { measuredRecording = recording; return -1; },
+    isFast: () => true, supported: () => true, msg: (_de, en) => en, findProbeLag: recording => {
+      if (lagError) throw Error('correlation failed');
+      measuredRecording = recording; return -1;
+    },
     setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
     begin() { const op = {}; context.active = op; return op; },
     failure(op) { finish(op, 'Failed.'); }, finish, update() {}};
@@ -144,4 +147,43 @@ test('probe timer measures only captured samples, without padding or aliased inp
   [...h.timers.values()][0]();
   assert.deepEqual(Array.from(h.recording()), [1, 2, 3]);
   assert.equal(h.calls.stops, 1);
+});
+
+function assertInvalidProbe(h) {
+  assert.equal(h.busy(), false);
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.calls.stops, 1);
+  assert.equal(h.calls.closes, 1);
+  assert.equal(h.hasListener(), false);
+  assert.equal(h.modeSelect.value, 'qpsk');
+  assert.match(h.status.textContent, /Probe signal invalid/);
+}
+
+test('probe sample access failure immediately releases audio and selects QPSK', async () => {
+  const h = harness();
+  await h.click();
+  const callback = h.audioCallback(), lateTimer = [...h.timers.values()][0];
+  callback({inputBuffer: {getChannelData() { throw Error('channel unavailable'); }}});
+  assertInvalidProbe(h);
+  lateTimer();
+  callback({inputBuffer: {getChannelData() { throw Error('late read'); }}});
+  assertInvalidProbe(h);
+});
+
+test('probe correlation failure on the timer releases audio and selects QPSK', async () => {
+  const h = harness({lagError: true});
+  await h.click();
+  [...h.timers.values()][0]();
+  assertInvalidProbe(h);
+});
+
+test('probe correlation failure at the capture limit releases audio exactly once', async () => {
+  const h = harness({lagError: true});
+  await h.click();
+  const callback = h.audioCallback(), lateTimer = [...h.timers.values()][0];
+  const samples = new Float32Array(2048);
+  for (let i = 0; i < 141; i++) callback({inputBuffer: {getChannelData: () => samples}});
+  assertInvalidProbe(h);
+  lateTimer();
+  assertInvalidProbe(h);
 });
