@@ -41,7 +41,7 @@ public class AndroidFolderImportRetirementsTest {
         check(registry.state()==AndroidFolderImportRetirements.State.CLEAN&&done.get()==0&&owner.size()==1, "all proved; observer queued");
         owner.remove().run();
         check(done.get()==1&&!tracker.observe(owner::offer,done::incrementAndGet), "one delivery");
-    
+
         var idle = new AndroidFolderImportRetirements.Tracker();
         var terminal = new TestTask(); terminal.status=AndroidFolderImportRetirements.State.CLEAN;
         check(idle.track(terminal), "terminal task tracked");
@@ -52,17 +52,17 @@ public class AndroidFolderImportRetirementsTest {
         check(done.get()==11&&registry.state()==AndroidFolderImportRetirements.State.PENDING, "terminal UI feedback before barrier");
         owner.remove().run();
         check(registry.state()==AndroidFolderImportRetirements.State.CLEAN, "empty owner drain complete");
-    
+
         var pending = new AndroidFolderImportRetirements.Tracker();
         var pendingTask = new TestTask();
         pending.track(pendingTask); registry.record(pending); pending.retire(owner::offer);
-        owner.remove().run(); 
+        owner.remove().run();
         var later = new AndroidFolderImportRetirements.Tracker();
         registry.record(later); later.retire(owner::offer); owner.remove().run();
         check(registry.state()==AndroidFolderImportRetirements.State.PENDING, "recreated Activity cannot hide earlier barrier");
         pendingTask.complete();
         check(registry.state()==AndroidFolderImportRetirements.State.CLEAN, "earlier completion releases registry");
-    
+
         var blocked = new AndroidFolderImportRetirements.Tracker();
         var rejected = new TestTask(); rejected.reject=true;
         blocked.track(rejected); registry.record(blocked); blocked.retire(owner::offer); owner.remove().run();
@@ -70,11 +70,11 @@ public class AndroidFolderImportRetirementsTest {
         var after = new AndroidFolderImportRetirements.Tracker();
         registry.record(after); after.retire(owner::offer); owner.remove().run();
         check(registry.state()==AndroidFolderImportRetirements.State.FAILED, "cold false clear rejected");
-    
+
         var queueFailure = new AndroidFolderImportRetirements.Tracker();
         queueFailure.retire(callback->false);
         check(queueFailure.state()==AndroidFolderImportRetirements.State.FAILED, "owner drain rejected");
-    
+
         var limit = new AndroidFolderImportRetirements.Tracker();
         for(int i=0;i<32;i++)check(limit.track(new TestTask()),"bounded tracking");
         check(!limit.track(new TestTask()),"33rd unresolved task denied");

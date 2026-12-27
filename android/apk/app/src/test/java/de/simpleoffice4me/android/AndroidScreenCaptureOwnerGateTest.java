@@ -12,7 +12,7 @@ public class AndroidScreenCaptureOwnerGateTest {
         var auth = new AndroidBroadcastOwnerGate();
         var gate = new AndroidScreenCaptureOwnerGate<String>(auth::currentScreenGeneration);
         var oldView = new Object(); var replacementView=new Object();
-        String secret = "12345678-1234-1234-1234-123456789abc".repeat(2);
+        String secret = java.util.UUID.randomUUID().toString().repeat(2);
         check(auth.screenGeneration().isEmpty() && !gate.attach("",oldView,"old"), "no bootstrap");
         var attempt=auth.begin();
         check(auth.activate(attempt,secret),"authorized bootstrap");

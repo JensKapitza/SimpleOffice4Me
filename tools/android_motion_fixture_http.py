@@ -3,6 +3,7 @@
 from http.client import HTTPConnection
 import json
 import re
+import time
 from urllib.parse import urlencode, urlsplit
 
 ORIGIN = "http://127.0.0.1:8765"
@@ -78,6 +79,18 @@ class MotionFixture:
             "Channel setup did not return a canonical local channel"
         )
         return match[1]
+
+    def reject_stale_motion_csrf(self, cookies, channel, stale_csrf):
+        # Same fresh authenticated synthetic session, previous page's CSRF;
+        # use a valid-shaped sample and require rejection before any write.
+        if not CHANNEL.fullmatch("/datalogger/channels/" + channel) or not COOKIE_VALUE.fullmatch(stale_csrf):
+            raise ValueError("Invalid synthetic motion scope")
+        body = urlencode({"_csrf_token": stale_csrf, "channel_id": channel,
+                          "kind": "acceleration", "value": "9.81",
+                          "captured_at_ms": str(int(time.time() * 1000))})
+        status, _, _ = self._request("POST", "/datalogger/android-motion", cookies, body=body, csrf=stale_csrf)
+        if status != 403:
+            raise AssertionError("Previous native page CSRF was not rejected by the fresh session")
 
     def samples(self, cookies, channel):
         path = "/datalogger/channels/" + channel

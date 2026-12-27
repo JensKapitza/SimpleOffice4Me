@@ -27,7 +27,7 @@ public class AndroidFolderImportTeardownTest {
         var owner = new Thread(queue.take(), "test-owner");
         owner.start(); owner.join(1000);
         check(!owner.isAlive() && observed.get()==1 && actualThread.get()==owner, "owner dispatch");
-    
+
         var idle = new AndroidFolderImportTeardown();
         idle.requestPause();
         check(idle.register(queue::offer, observed::incrementAndGet), "idle observer");
@@ -36,21 +36,21 @@ public class AndroidFolderImportTeardownTest {
         check(queue.size()==1, "idle after cleanup");
         queue.take().run();
         check(observed.get()==2 && !idle.enter(), "idle one delivery and queued work denied");
-    
+
         var late = new AndroidFolderImportTeardown();
         late.requestPause(); late.markQuiescent();
         check(late.register(queue::offer, observed::incrementAndGet), "late observer");
         check(queue.size()==1, "late observer one enqueue");
         queue.take().run();
         check(observed.get()==3, "late exactly once");
-    
+
         var retry = new AndroidFolderImportTeardown();
         check(retry.enter(), "normal run");
         retry.leave(true);
         check(retry.enter(), "retry allowed before pause");
         retry.leave(true); retry.requestPause(); retry.markQuiescent();
         check(!retry.enter(), "paused retry denied");
-    
+
         var failure = new AndroidFolderImportTeardown();
         check(failure.enter(), "faulted worker");
         failure.requestPause(); failure.register(queue::offer, observed::incrementAndGet);
@@ -61,17 +61,17 @@ public class AndroidFolderImportTeardownTest {
         check(lateFailure.register(queue::offer, observed::incrementAndGet), "late failure observer held closed");
         lateFailure.markQuiescent();
         check(queue.isEmpty() && !lateFailure.quiescent(), "late failure no enqueue");
-    
+
         var idleFailure = new AndroidFolderImportTeardown();
         idleFailure.requestPause(); idleFailure.register(queue::offer, observed::incrementAndGet);
         idleFailure.fail(); idleFailure.markQuiescent();
         check(queue.isEmpty() && !idleFailure.quiescent(), "idle cleanup failure");
-    
+
         var refused = new AndroidFolderImportTeardown();
         refused.requestPause(); refused.register(callback -> false, observed::incrementAndGet);
         refused.markQuiescent(); refused.markQuiescent();
         check(!refused.quiescent() && !refused.register(queue::offer, observed::incrementAndGet), "queue refusal no retry");
-    
+
         var throwing = new AndroidFolderImportTeardown();
         throwing.requestPause(); throwing.register(callback -> { throw new IllegalStateException(); }, observed::incrementAndGet);
         throwing.markQuiescent();

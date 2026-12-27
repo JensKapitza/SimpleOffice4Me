@@ -33,7 +33,7 @@ public class AndroidActivityRetirementsTest {
         check(registry.poll(owner::offer)==AndroidActivityRetirements.State.PENDING,"before drain");
         owner.remove().run();
         check(registry.poll(owner::offer)==AndroidActivityRetirements.State.CLEAN,"all retired");
-    
+
         var first=java.util.concurrent.Executors.newSingleThreadExecutor();
         var second=java.util.concurrent.Executors.newSingleThreadExecutor();
         var a=registry.begin(owner::offer,first);var b=registry.begin(owner::offer,second);
