@@ -141,6 +141,7 @@ def _cached_inventory(process_id: int, five_minute_bucket: int, document_root: s
             "database": database_path,
             "upload_limit_mib": 0 if app.config.get("UPLOAD_LIMIT_MIB") == 0 else int(app.config["MAX_CONTENT_LENGTH"]) // (1024 * 1024),
             "upload_resource_streaming_enabled": bool(app.config.get("UPLOAD_RESOURCE_STREAMING_ENABLED")),
+            "upload_staging_available": bool(app.config.get("UPLOAD_STAGING_AVAILABLE")),
             "upload_legacy_limit_mib": int(app.config["MAX_CONTENT_LENGTH"]) // (1024 * 1024),
             "mcp_enabled": bool(app.config.get("MCP_ENABLED")),
             "webdav_clamav": bool(app.config.get("WEBDAV_UPLOAD_SCAN")),

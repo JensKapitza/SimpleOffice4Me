@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .document_store import CONTROL_DIR, DocumentStore
-from .safe_paths import resolve_under
+from .safe_paths import is_private_upload_staging_path, resolve_under
 
 
 SCHEMA = "sofp-content-blocks/v1"
@@ -177,6 +177,8 @@ class FederationBlockStore:
 
     def _relative(self, path: Path) -> str:
         resolved = Path(path).resolve()
+        if is_private_upload_staging_path(resolved):
+            raise ValueError("private upload staging is not a block source")
         try:
             return resolved.relative_to(self.root).as_posix()
         except ValueError as exc:

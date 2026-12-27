@@ -185,11 +185,62 @@ def _pdf_text(payload: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def amazon_purchase_preview():
-    from flask import abort, g, make_response, render_template, request
+def show_amazon_preview(profile, *, error="", orders=None, documents=(), archive=None, status=200):
+    from flask import current_app, make_response, render_template, url_for
+
+    response = make_response(render_template(
+        "finance/amazon_preview.html", error=error, orders=orders, documents=documents,
+        profile=profile, archive=archive,
+        amazon_staging_url=url_for(".amazon_zip_staging_initialize") if profile and current_app.config.get("UPLOAD_STAGING_AVAILABLE", False) else "",
+    ), status)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+def check_zip_access(profile):
+    from flask import g, make_response
     from .db import get_db
     from .finance_source_profiles import lookup_source_profile
     from .finance_web_response import finance_access_denied_response, finance_session_is_current, private_finance_response
+
+    if not finance_session_is_current():
+        return finance_access_denied_response()
+    current = lookup_source_profile(get_db(), g.user["id"], profile["id"], "amazon")
+    if current is None or dict(current) != dict(profile):
+        message = ("Source changed. Choose it again." if g.language == "en"
+                   else "Die Quelle wurde geändert. Bitte erneut auswählen.")
+        return private_finance_response(make_response(message, 409))
+    return None
+
+
+def preview_zip_response(stream, profile):
+    """One ZIP parser/render path; caller must own the preview semaphore."""
+    from .finance_amazon_zip import preview_amazon_zip
+
+    denied = check_zip_access(profile)
+    if denied is not None:
+        return denied
+    try:
+        preview, documents, archive = preview_amazon_zip(stream, _pdf_text)
+    except AmazonPreviewError as exc:
+        denied = check_zip_access(profile)
+        if denied is not None:
+            return denied
+        response = show_amazon_preview(profile, error=str(exc), status=400)
+    else:
+        denied = check_zip_access(profile)
+        if denied is not None:
+            return denied
+        response = show_amazon_preview(profile, orders=preview, documents=documents, archive=archive)
+    denied = check_zip_access(profile)
+    return denied if denied is not None else response
+
+
+def amazon_purchase_preview():
+    from flask import abort, g, request
+    from .db import get_db
+    from .finance_source_profiles import lookup_source_profile
 
     selection = request.args.getlist("source")
     if len(selection) > 1:
@@ -198,13 +249,8 @@ def amazon_purchase_preview():
     if selection and profile is None:
         abort(404)
 
-    def show(*, error="", orders=None, documents=(), archive=None, status=200):
-        response = make_response(render_template(
-            "finance/amazon_preview.html", error=error, orders=orders, documents=documents, profile=profile, archive=archive,
-        ), status)
-        response.headers["Cache-Control"] = "private, no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
-        return response
+    def show(**kwargs):
+        return show_amazon_preview(profile, **kwargs)
 
     if request.method == "GET":
         return show()
@@ -221,35 +267,7 @@ def amazon_purchase_preview():
         return show(error="busy", status=503)
     try:
         if is_zip:
-            from .finance_amazon_zip import preview_amazon_zip
-
-            def check_zip_access():
-                if not finance_session_is_current():
-                    return finance_access_denied_response()
-                current = lookup_source_profile(get_db(), g.user["id"], profile["id"], "amazon")
-                if current is None or dict(current) != dict(profile):
-                    message = ("Source changed. Choose it again." if g.language == "en"
-                               else "Die Quelle wurde geändert. Bitte erneut auswählen.")
-                    return private_finance_response(make_response(message, 409))
-                return None
-
-            denied = check_zip_access()
-            if denied is not None:
-                return denied
-            try:
-                preview, documents, archive = preview_amazon_zip(orders[0].stream, _pdf_text)
-            except AmazonPreviewError as exc:
-                denied = check_zip_access()
-                if denied is not None:
-                    return denied
-                response = show(error=str(exc), status=400)
-            else:
-                denied = check_zip_access()
-                if denied is not None:
-                    return denied
-                response = show(orders=preview, documents=documents, archive=archive)
-            denied = check_zip_access()
-            return denied if denied is not None else response
+            return preview_zip_response(orders[0].stream, profile)
         try:
             data = orders[0].stream.read(CSV_LIMIT + 1)
             parser = parse_physical_orders if orders[0].filename.lower().endswith(".json") else parse_orders

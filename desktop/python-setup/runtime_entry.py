@@ -83,8 +83,9 @@ def main() -> None:
     if proxy_status["state"] == "error":
         print(f"Desktop LAN proxy could not start: {proxy_status['message']}", flush=True)
     from app.google_calendar_worker import google_calendar_background
+    from app.upload_staging_runtime import upload_staging_runtime
     try:
-        with google_calendar_background(app):
+        with upload_staging_runtime(app), google_calendar_background(app):
             serve(
                 app,
                 host="127.0.0.1",

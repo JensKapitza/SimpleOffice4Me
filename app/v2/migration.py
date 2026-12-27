@@ -11,7 +11,7 @@ import os
 import shutil
 import sqlite3
 from ..sqlite_utils import connect as sqlite_connect
-from ..safe_paths import is_v2_control_path
+from ..safe_paths import is_private_upload_staging_path, is_v2_control_path
 import uuid
 from collections import Counter
 from dataclasses import asdict, dataclass
@@ -104,7 +104,16 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _reject_private_upload_staging(root: Path) -> None:
+    if is_private_upload_staging_path(root.resolve(strict=False)):
+        raise ValueError("private upload staging is not migration data")
+    for _current, directories, filenames in os.walk(root, followlinks=False):
+        if any(is_private_upload_staging_path(name) for name in (*directories, *filenames)):
+            raise ValueError("private upload staging overlaps the migration tree; separate the document root first")
+
+
 def _tree_sha256(root: Path, *, exclude: set[str] | None = None) -> str:
+    _reject_private_upload_staging(root)
     digest = hashlib.sha256()
     excluded = {str(value).replace("\\", "/") for value in (exclude or set())}
     entries = sorted(root.rglob("*"), key=lambda path: path.relative_to(root).as_posix())
@@ -645,6 +654,7 @@ def verify_migration_transfer(root: str | Path) -> dict[str, Any]:
     }
 
 def _source_inventory(root: Path) -> dict[str, int]:
+    _reject_private_upload_staging(root)
     files = 0
     directories = 0
     symlinks = 0
@@ -722,6 +732,7 @@ def create_migration_backup(root: str | Path, destination: str | Path) -> dict[s
 def restore_migration_backup(backup: str | Path, destination: str | Path) -> dict[str, Any]:
     """Restore a migration backup atomically into a new, empty destination."""
     source = Path(backup).expanduser().resolve(strict=True)
+    _reject_private_upload_staging(source)
     target = Path(destination).expanduser().resolve()
     if target.exists():
         raise FileExistsError("migration restore destination already exists")

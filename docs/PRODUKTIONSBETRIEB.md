@@ -58,13 +58,17 @@ Die maximale von Waitress angenommene HTTP-Anfrage wird automatisch an
 das gespeicherte Uploadlimit beziehungsweise Flasks `MAX_CONTENT_LENGTH`
 angeglichen (`SIMPLEOFFICE_MAX_UPLOAD_MIB` ist entfernt). Damit widersprechen
 sich Proxy-, WSGI- und Anwendungsgrenze nicht innerhalb von SimpleOffice4Me.
-Bei der expliziten Einstellung 0 bleiben Waitress, LAN-Proxy und nicht dafür
-ausgelegte Pfade auf 512 MiB beziehungsweise strengere Dienstbudgets begrenzt.
-Nur im lokalen Android-App-WebView darf die authentifizierte Amazon-Uploadanfrage
-mit bekanntem Content-Length und gültigem CSRF-Header die feste Grenze überschreiten.
-Eine gleichzeitige Anfrage ist zulässig; als dynamisches Budget dient die Hälfte
-des aktuell freien temporären Speichers nach Abzug einer 256-MiB-Reserve.
-Archiv-/Entpack-, Formularmetadaten- und Berechtigungsprüfungen bleiben wirksam.
+Bei Einstellung 0 bleiben Waitress, LAN-Proxy und nicht dafür ausgelegte Pfade
+auf 512 MiB beziehungsweise strengere Dienstbudgets je Anfrage begrenzt. Der
+fortsetzbare Amazon-ZIP-Import umgeht keine Transportgrenze, sondern teilt die
+authentifizierte Übertragung in bestätigte maximal 8-MiB-Anfragen. Nur die
+Gesamtdatei hat bei 0 keine feste MiB-Grenze. Der Server reserviert verfügbaren
+Speicher für alle aktiven Zwischenübertragungen mit 256 MiB Reserve und hält die
+private Zwischenablage außerhalb der Dokumentwurzel; aktive Uploads/Teil-Hashes
+sind nicht als Dokumente indexiert oder im Dokument-Backup enthalten. Nach 24
+Stunden ohne bestätigte Übertragungsaktivität wird aufgeräumt. Bei fehlender gültiger
+Zwischenablage gilt der direkte Upload als Fallback. Archiv-/Entpack-,
+Formularmetadaten- und Berechtigungsprüfungen bleiben wirksam.
 
 ## Voraussetzungen
 
@@ -173,3 +177,18 @@ ONNX Runtime liefert kein passendes macOS-Intel-Wheel. Andere Pakete
 bleiben unverändert. `cryptography` wird für Intel ohne Versionsrückschritt
 mit statischem OpenSSL gebaut. Der Workflow prüft beide Binärarchitekturen
 und startet die App aus der eingebundenen DMG mit einem Wegwerfprofil.
+
+### Apple-Silicon-CI bei Runner-Ausfällen
+
+Der Standard-Runner für das ARM64-DMG ist `macos-26`. Bei einem
+nachgewiesenen Ausfall der Runner-Zuteilung können Repository-Verwalter die
+Actions-Variable `SIMPLEOFFICE_MACOS_ARM64_RUNNER` auf `macos-15` setzen.
+Andere Werte wählen weiterhin `macos-26`; es werden keine beliebigen
+oder selbst gehosteten Runner ausgewählt. Die Intel-Variante bleibt separat
+auf `macos-15-intel`. Architekturprüfung, tatsächlicher DMG-Start,
+Prüfsummen und Software-Stücklisten bleiben Pflicht. Der Build setzt für
+ARM64 die Quellcode-Kompilierungszielversion auf macOS 13; ein Start auf
+macOS 26 ist dennoch kein Startnachweis auf macOS 13, 14 oder 15.
+Wiederholte Abbrüche vor dem ersten Jobschritt ohne Runner-Protokoll
+sind getrennt von tatsächlichen Anwendungs- oder Paketierungsfehlern zu
+behandeln. Keine CI-Freigabe anhand eines abgesagten Jobs.

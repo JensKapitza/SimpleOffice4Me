@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from .document_store_core import *  # noqa: F401,F403
 from .file_lock import exclusive_file_lock
-from .safe_paths import SAFE_DOCUMENT_ID, resolve_file_under, resolve_under
+from .safe_paths import SAFE_DOCUMENT_ID, is_private_upload_staging_path, resolve_file_under, resolve_under
 from .v3_activity import emit_activity_best_effort
 
 
@@ -203,6 +203,8 @@ class _DocumentStorePart1:
     def import_file(self, source: str | Path, actor: str = "system") -> Path:
         self.initialize()
         source_path = Path(source).expanduser().resolve()
+        if is_private_upload_staging_path(source_path):
+            raise ValueError("private upload staging cannot be imported")
         if not source_path.is_file() or source_path.is_symlink():
             raise ValueError("source must be a regular file")
         inbox = self.root / "inbox"
@@ -222,6 +224,8 @@ class _DocumentStorePart1:
         self._require_actor(actor)
         self.initialize()
         source_root = Path(source).expanduser().resolve()
+        if is_private_upload_staging_path(source_root):
+            raise ValueError("private upload staging cannot be imported")
         if not source_root.is_dir() or source_root.is_symlink():
             raise ValueError("source directory must be a regular directory")
         source_in_staging = self.control == source_root or self.control in source_root.parents
@@ -232,7 +236,9 @@ class _DocumentStorePart1:
         copied = unchanged = skipped = errors = 0
         for source_path in sorted(source_root.rglob("*"), key=lambda item: str(item).casefold()):
             try:
-                if not source_path.is_file() or source_path.is_symlink():
+                if (is_private_upload_staging_path(source_path)
+                        or is_private_upload_staging_path(source_path.resolve(strict=False))
+                        or not source_path.is_file() or source_path.is_symlink()):
                     skipped += 1
                     continue
                 relative = source_path.relative_to(source_root)

@@ -110,7 +110,7 @@ def audit_mutation_response(response):
 
     # Record rejected migration/setup envelopes without re-parsing them
     # after their route-specific request limits have already refused them.
-    inspect_fields = endpoint not in {
+    inspect_fields = not endpoint.startswith("contact_audit.euer.finance.amazon_zip_staging_") and endpoint not in {
         "documents.create_case_file", "documents.modify_case_documents", "documents.download_case_archive",
         "reader.open_book", "wireguard_profiles_admin.preview", "wireguard_profiles_admin.export_profile",
     }
