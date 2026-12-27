@@ -127,7 +127,7 @@ for (const fault of ['create', 'start']) {
     control('file').files = [{size: 3, type: 'image/png', arrayBuffer: async () => new ArrayBuffer(3)}];
     control('band').value = 'audible';
     control('repeat').value = '1';
-    const panel = {querySelector: selector => control(selector.slice(12, -1))};
+    const panel = {querySelector: selector => control(selector.slice(12, -1)), querySelectorAll: () => []};
     const document = {
       querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
       documentElement: {lang: 'en'},
@@ -193,7 +193,7 @@ function microphoneFixture(source, initialState = 'live', failAt = 0) {
   control('file').files = [];
   control('band').value = 'audible';
   control('repeat').value = '1';
-  const panel = {querySelector: selector => control(selector.slice(12, -1))};
+  const panel = {querySelector: selector => control(selector.slice(12, -1)), querySelectorAll: () => []};
   const document = {
     querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
     documentElement: {lang: 'en'},
@@ -331,7 +331,7 @@ for (const outcome of ['success', 'failure']) {
     control('band').value = 'audible';
     control('repeat').value = '1';
     control('target').value = 'quality';
-    const panel = {querySelector: selector => control(selector.slice(12, -1))};
+    const panel = {querySelector: selector => control(selector.slice(12, -1)), querySelectorAll: () => []};
     const candidate = {size: 3, type: 'image/webp', arrayBuffer: async () => new ArrayBuffer(3)};
     const document = {
       querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
@@ -395,7 +395,7 @@ for (const action of ['selection', 'pagehide']) {
     control('preview').src = control('outgoing').src = placeholder;
     control('file').files = [];
     control('repeat').value = '1';
-    const panel = {querySelector: selector => control(selector.slice(12, -1))};
+    const panel = {querySelector: selector => control(selector.slice(12, -1)), querySelectorAll: () => []};
     const document = {
       querySelector: selector => selector === '[data-acoustic-media]' ? panel : null,
       documentElement: {lang: 'en'},
