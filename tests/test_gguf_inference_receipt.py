@@ -123,6 +123,30 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_apk(self.stage, self.apk)
 
+    def test_workflow_resolves_runner_stage_inside_job_steps(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-gguf-acceptance.yml").read_text()
+        job_header, steps = workflow.split("    steps:\n", 1)
+        self.assertNotIn("runner.temp", job_header)
+        self.assertNotIn("SIMPLEOFFICE_ANDROID_GGUF_STAGE", job_header)
+        initializer = (
+            '      - name: Set isolated runner staging path\n'
+            "        run: printf 'SIMPLEOFFICE_ANDROID_GGUF_STAGE=%s/simpleoffice-gguf-acceptance\\n' "
+            '"$RUNNER_TEMP" >> "$GITHUB_ENV"\n'
+        )
+        self.assertTrue(steps.startswith(initializer))
+        self.assertEqual(1, steps.count("SIMPLEOFFICE_ANDROID_GGUF_STAGE="))
+        host = steps.index('bash tools/build_gguf_native_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"')
+        gradle = steps.index("gradle -p tests/android-gguf-smoke --no-daemon assembleDebug")
+        android = steps.index('bash tools/run_gguf_android_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"')
+        receipt = steps.index("path: ${{ runner.temp }}/simpleoffice-gguf-acceptance/receipt/")
+        self.assertLess(len(initializer), host)
+        self.assertLess(host, gradle)
+        self.assertLess(gradle, android)
+        self.assertLess(android, receipt)
+        self.assertIn("System.getenv('SIMPLEOFFICE_ANDROID_GGUF_STAGE')",
+                      (root / "tests/android-gguf-smoke/build.gradle").read_text())
+
     def test_workflow_native_smoke_is_separate_and_offline(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/android-gguf-acceptance.yml").read_text()

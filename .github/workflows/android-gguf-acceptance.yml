@@ -22,9 +22,9 @@ jobs:
   host-and-translated-arm64-offline:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      SIMPLEOFFICE_ANDROID_GGUF_STAGE: ${{ runner.temp }}/simpleoffice-gguf-acceptance
     steps:
+      - name: Set isolated runner staging path
+        run: printf 'SIMPLEOFFICE_ANDROID_GGUF_STAGE=%s/simpleoffice-gguf-acceptance\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
