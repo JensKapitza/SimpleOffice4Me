@@ -84,7 +84,13 @@ class InstallableArtifactWorkflowTests(unittest.TestCase):
 
     def test_apple_silicon_dmg_is_checked_and_launched_natively(self):
         workflow = (ROOT / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
-        self.assertIn("os: macos-15\n            artifact: macos-arm64", workflow)
+        self.assertIn("vars.SIMPLEOFFICE_MACOS_ARM64_RUNNER == 'macos-15' && 'macos-15' || 'macos-26'", workflow)
+        self.assertIn("artifact: macos-arm64", workflow)
+        runner = workflow.split("      - name: Verify native Apple Silicon runner", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: matrix.artifact == 'macos-arm64'", runner)
+        self.assertIn('test "$(uname -m)" = arm64', runner)
+        self.assertIn('test "$(node -p \'process.arch\')" = arm64', runner)
+        self.assertIn("MACOSX_DEPLOYMENT_TARGET=13.0", runner)
         self.assertIn("os: macos-15-intel\n            artifact: macos-x64", workflow)
         smoke = workflow.split("      - name: Verify the Apple Silicon DMG", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: matrix.artifact == 'macos-arm64'", smoke)

@@ -177,3 +177,18 @@ ONNX Runtime liefert kein passendes macOS-Intel-Wheel. Andere Pakete
 bleiben unverändert. `cryptography` wird für Intel ohne Versionsrückschritt
 mit statischem OpenSSL gebaut. Der Workflow prüft beide Binärarchitekturen
 und startet die App aus der eingebundenen DMG mit einem Wegwerfprofil.
+
+### Apple-Silicon-CI bei Runner-Ausfällen
+
+Der Standard-Runner für das ARM64-DMG ist `macos-26`. Bei einem
+nachgewiesenen Ausfall der Runner-Zuteilung können Repository-Verwalter die
+Actions-Variable `SIMPLEOFFICE_MACOS_ARM64_RUNNER` auf `macos-15` setzen.
+Andere Werte wählen weiterhin `macos-26`; es werden keine beliebigen
+oder selbst gehosteten Runner ausgewählt. Die Intel-Variante bleibt separat
+auf `macos-15-intel`. Architekturprüfung, tatsächlicher DMG-Start,
+Prüfsummen und Software-Stücklisten bleiben Pflicht. Der Build setzt für
+ARM64 die Quellcode-Kompilierungszielversion auf macOS 13; ein Start auf
+macOS 26 ist dennoch kein Startnachweis auf macOS 13, 14 oder 15.
+Wiederholte Abbrüche vor dem ersten Jobschritt ohne Runner-Protokoll
+sind getrennt von tatsächlichen Anwendungs- oder Paketierungsfehlern zu
+behandeln. Keine CI-Freigabe anhand eines abgesagten Jobs.

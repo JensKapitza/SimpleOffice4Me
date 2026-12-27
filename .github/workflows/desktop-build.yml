@@ -52,7 +52,10 @@ jobs:
             artifact: linux
           - os: windows-latest
             artifact: windows
-          - os: macos-15
+          # Both hosted labels are native ARM64. Default to the currently
+          # reachable macOS 26 image; maintainers can select macOS 15 during
+          # a runner-image incident without changing any required build test.
+          - os: ${{ vars.SIMPLEOFFICE_MACOS_ARM64_RUNNER == 'macos-15' && 'macos-15' || 'macos-26' }}
             artifact: macos-arm64
           - os: macos-15-intel
             artifact: macos-x64
@@ -66,6 +69,18 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Verify native Apple Silicon runner and deployment target
+        if: matrix.artifact == 'macos-arm64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(node -p 'process.arch')" = arm64
+          sw_vers
+          # Do not let the newer build-host OS silently set the source
+          # compilation deployment target. Wheel/runtime compatibility still
+          # requires real tests on the corresponding older systems.
+          printf 'MACOSX_DEPLOYMENT_TARGET=13.0\n' >> "$GITHUB_ENV"
       - name: Verify Node 24+
         shell: bash
         run: node -e "const major=Number(process.versions.node.split('.')[0]); if (major < 24) process.exit(1); console.log(process.version)"
