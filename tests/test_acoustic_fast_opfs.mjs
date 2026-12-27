@@ -12,7 +12,7 @@ assert.ok(start >= 0 && end > start);
 const opfs = source.slice(start, source.indexOf('\n    try {', end) < 0 ? source.lastIndexOf('\n  }') : source.indexOf('\n    try {', end)) + '\n  }';
 const digest = bytes => createHash('sha256').update(bytes).digest();
 
-function harness({size = 3, failClose = false, failOpen = false} = {}) {
+function harness({size = 3, failClose = false, failOpen = false, readDelta = 0} = {}) {
   const bytes = Uint8Array.of(1, 2, 3), files = new Map(), events = [];
   let sequence = 0, releaseWrite = null;
   const dir = {
@@ -33,7 +33,17 @@ function harness({size = 3, failClose = false, failOpen = false} = {}) {
             async abort() { events.push('abort'); },
           };
         },
-        async getFile() { events.push('read'); return new Blob([entry.bytes]); },
+        async getFile() {
+          events.push('read');
+          const file = new Blob([entry.bytes]);
+          if (readDelta) file.slice = (start, end) => {
+            const data = entry.bytes.subarray(start, end);
+            const malformed = new Uint8Array(data.length + readDelta);
+            malformed.set(data.subarray(0, malformed.length));
+            return new Blob([malformed]);
+          };
+          return file;
+        },
       };
     },
     async removeEntry(name) { events.push('remove'); assert.ok(files.delete(name)); },
@@ -158,3 +168,16 @@ test('OPFS snapshots a queued subarray while an earlier write is pending', async
     await sink.close();
   } finally { release(); }
 });
+
+for (const [label, delta, observed] of [
+  ['short', -1, Uint8Array.of(1, 2)], ['long', 1, Uint8Array.of(1, 2, 3, 0)],
+]) {
+  test('OPFS rejects a ' + label + ' verification read even with its matching digest', async () => {
+    const h = harness({readDelta: delta}), sink = await h.open();
+    try {
+      assert.equal(await sink.verify(digest(observed)), false);
+      await assert.rejects(sink.toBlob('application/octet-stream'), /digest/);
+    } finally { await sink.close(); }
+    assert.equal(h.files.size, 0);
+  });
+}
