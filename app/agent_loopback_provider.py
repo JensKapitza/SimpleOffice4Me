@@ -1,4 +1,4 @@
-"""One anonymous compatible-loopback response; no keys, tools or fallback."""
+"""One anonymous native Ollama or compatible-loopback response; no keys, tools or fallback."""
 from dataclasses import dataclass
 import hashlib
 import json
@@ -7,7 +7,7 @@ import os
 from . import vision_config
 from .contextflow.openai_provider import require_openai_model
 from .contextflow.provider_transport import is_local_endpoint, request_json, validate_endpoint
-from .contextflow.vision import VisionError
+from .contextflow.vision import VisionError, require_meta_ollama_model
 
 MAX_PROMPT_BYTES = 4096
 MAX_ANSWER_BYTES = 16384
@@ -19,15 +19,59 @@ class LoopbackChoice:
     target: str
     model: str
     revision: str
+    protocol: str
+    timeout: int
 
 
 def _signature(stat):
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
+def _matching_overrides(settings, app_config, pairs):
+    return all(app_config.get(key) is None or app_config[key] == settings[field] for key, field in pairs)
+
+
+def _choice(settings, profile, app_config, revision):
+    provider = profile["provider"]
+    if settings["provider"] != provider or not settings["enabled"]:
+        return None
+    if not _matching_overrides(settings, app_config, (
+        ("CONTEXTFLOW_VISION_PROVIDER", "provider"), ("CONTEXTFLOW_ML_ENABLED", "enabled"),
+    )):
+        return None
+    if provider == "local":
+        if not _matching_overrides(settings, app_config, (
+            ("CONTEXTFLOW_OLLAMA_URL", "ollama_url"), ("CONTEXTFLOW_OLLAMA_MODEL", "ollama_model"),
+            ("CONTEXTFLOW_OLLAMA_TIMEOUT", "ollama_timeout"),
+        )):
+            return None
+        model = require_meta_ollama_model(settings["ollama_model"])
+        endpoint = validate_endpoint(settings["ollama_url"])
+        tag = model.rsplit("/", 1)[-1].rpartition(":")[2].casefold()
+        # Ollama itself can forward its cloud models via a loopback API.
+        # Recognizable cloud tags are disallowed; custom aliases remain
+        # unverifiable, so explicit local-service consent is still required.
+        if (model != settings["ollama_model"] or model != profile["model"] or not is_local_endpoint(endpoint)
+                or tag == "cloud" or tag.endswith("-cloud")):
+            return None
+        return LoopbackChoice(endpoint, endpoint + "/api/chat", model, revision, "ollama",
+                              min(settings["ollama_timeout"], 30))
+    if settings["openai_api_key_enc"] or settings["openai_model"] != profile["model"]:
+        return None
+    if not _matching_overrides(settings, app_config, (
+        ("CONTEXTFLOW_OPENAI_ENDPOINT", "openai_endpoint"), ("CONTEXTFLOW_OPENAI_MODEL", "openai_model"),
+    )):
+        return None
+    endpoint = validate_endpoint(settings["openai_endpoint"])
+    if not is_local_endpoint(endpoint):
+        return None
+    return LoopbackChoice(endpoint, endpoint + "/chat/completions", require_openai_model(settings["openai_model"]),
+                          revision, "compatible", 30)
+
+
 def configured_loopback(profile, app_config):
-    """Use the in-app config, never decrypt keys or probe a provider."""
-    if profile["provider"] != "compatible" or not profile["model"]:
+    """Use the in-app config, never decrypt keys, resolve model aliases or probe a provider."""
+    if profile["provider"] not in {"local", "compatible"} or not profile["model"]:
         return None
     try:
         path = vision_config.settings_path()
@@ -39,19 +83,7 @@ def configured_loopback(profile, app_config):
         if signature != _signature(path.stat()):
             return None
         settings = vision_config.validate(json.loads(raw.decode("utf-8")))
-        if (settings["provider"] != "compatible" or not settings["enabled"]
-                or settings["openai_api_key_enc"] or settings["openai_model"] != profile["model"]):
-            return None
-        for config_key, key in (("CONTEXTFLOW_VISION_PROVIDER", "provider"), ("CONTEXTFLOW_ML_ENABLED", "enabled"),
-                                ("CONTEXTFLOW_OPENAI_ENDPOINT", "openai_endpoint"), ("CONTEXTFLOW_OPENAI_MODEL", "openai_model")):
-            if app_config.get(config_key) is not None and app_config[config_key] != settings[key]:
-                return None
-        endpoint = validate_endpoint(settings["openai_endpoint"])
-        if not is_local_endpoint(endpoint):
-            return None
-        # Exact validated operation URL, including any configured path prefix.
-        return LoopbackChoice(endpoint, endpoint + "/chat/completions", require_openai_model(settings["openai_model"]),
-                              hashlib.sha256(raw + repr(signature).encode("ascii")).hexdigest())
+        return _choice(settings, profile, app_config, hashlib.sha256(raw + repr(signature).encode("ascii")).hexdigest())
     except (OSError, ValueError, TypeError, RecursionError, VisionError):
         return None
 
@@ -66,8 +98,15 @@ def valid_text(value, maximum):
 def manual_reply(choice, prompt):
     if not valid_text(prompt, MAX_PROMPT_BYTES) or not is_local_endpoint(choice.endpoint):
         raise ValueError("unsupported local turn")
+    if choice.protocol == "ollama":
+        result = request_json(choice.endpoint, "", "/api/chat", {"model": choice.model,
+            "messages": [{"role": "user", "content": prompt}], "stream": False,
+            "options": {"num_predict": 512}}, timeout=choice.timeout)
+        return _ollama_text(result, choice.model)
+    if choice.protocol != "compatible":
+        raise ValueError("unsupported local protocol")
     result = request_json(choice.endpoint, "", "/chat/completions", {"model": choice.model,
-        "messages": [{"role": "user", "content": prompt}], "stream": False, "max_tokens": 512}, timeout=30)
+        "messages": [{"role": "user", "content": prompt}], "stream": False, "max_tokens": 512}, timeout=choice.timeout)
     choices = result.get("choices")
     if result.get("error") is not None or result.get("model") != choice.model or not isinstance(choices, list) or len(choices) != 1:
         raise ValueError("invalid local reply")
@@ -78,4 +117,15 @@ def manual_reply(choice, prompt):
     if (not isinstance(message, dict) or message.get("role") != "assistant"
             or message.get("tool_calls") or message.get("function_call") or not valid_text(message.get("content"), MAX_ANSWER_BYTES)):
         raise ValueError("invalid local reply")
+    return message["content"]
+
+
+def _ollama_text(result, model):
+    if (result.get("error") is not None or result.get("model") != model or result.get("done") is not True
+            or result.get("done_reason") != "stop"):
+        raise ValueError("invalid or incomplete Ollama reply")
+    message = result.get("message")
+    if (not isinstance(message, dict) or message.get("role") != "assistant" or message.get("tool_calls")
+            or message.get("function_call") or message.get("images") or not valid_text(message.get("content"), MAX_ANSWER_BYTES)):
+        raise ValueError("invalid Ollama reply")
     return message["content"]

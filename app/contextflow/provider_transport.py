@@ -42,7 +42,12 @@ def is_local_endpoint(endpoint: str) -> bool:
 def request_json(endpoint: str, key: str, path: str, body: dict | None, timeout: float = 60) -> dict:
     """Bounded request with pinned DNS, verified TLS, no redirects or POST retries."""
     parsed = urlsplit(validate_endpoint(endpoint))
-    if path not in {"/models", "/chat/completions"}:
+    if path == "/api/chat":
+        # Native Ollama uses the same pinned transport, but may never be
+        # addressed remotely, via a path prefix, or with an API credential.
+        if parsed.scheme != "http" or parsed.hostname not in LOCAL_ENDPOINTS or parsed.path or key != "" or body is None:
+            raise VisionError("Ollama-Chat benötigt anonymes HTTP auf Loopback ohne Pfad.")
+    elif path not in {"/models", "/chat/completions"}:
         raise VisionError("Unbekannte Anbieter-Operation.")
     if not isinstance(key, str) or len(key) > 4096 or any(ord(c) < 32 or ord(c) > 126 for c in key):
         raise VisionError("Anbieter-Key ist ungültig.")

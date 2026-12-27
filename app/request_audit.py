@@ -12,6 +12,15 @@ from .system_identity import system_info
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 STATE_CHANGING_GET_ENDPOINTS: set[str] = set()
 FORM_MIMETYPES = {"application/x-www-form-urlencoded", "multipart/form-data"}
+# Private agent routes already use bounded form envelopes. Even rejected path
+# arguments can contain caller-supplied private text, so retain the rule only.
+_PRIVATE_AGENT_MUTATION_ENDPOINTS = {
+    "chat.agent_local_first_turn", "chat.agent_profiles",
+    "chat.agent_profile_edit", "chat.agent_profile_remove",
+    "chat.agent_schedule_drafts", "chat.agent_schedule_edit", "chat.agent_schedule_action",
+    "chat.agent_schedule_repeat",
+}
+
 SENSITIVE_NAMES = {
     "password", "passwd", "secret", "token", "authorization", "cookie",
     "api_key", "apikey", "private_key", "access_token", "refresh_token",
@@ -113,17 +122,14 @@ def audit_mutation_response(response):
     inspect_fields = not endpoint.startswith(("contact_audit.euer.finance.amazon_zip_staging_", "documents.document_staging_")) and endpoint not in {
         "documents.create_case_file", "documents.modify_case_documents", "documents.download_case_archive",
         "reader.open_book", "wireguard_profiles_admin.preview", "wireguard_profiles_admin.export_profile",
-        # These private forms have explicit pre-CSRF ingress limits.
-        "chat.agent_local_first_turn", "chat.agent_profiles",
-        "chat.agent_profile_edit", "chat.agent_profile_remove",
-    }
+    } and endpoint not in _PRIVATE_AGENT_MUTATION_ENDPOINTS
     if inspect_fields and endpoint not in {"fakturama_admin.preview", "reader_runtime.check", "library.book_scan", "library.book_scan_publications", "contact_audit.euer.finance.statement_scan_sample", "contact_audit.euer.finance.statement_scan_profile", "contact_audit.euer.finance.statement_scan_archived", "contact_audit.euer.finance.statement_scan_batch", "contact_audit.euer.finance.amazon_purchase_preview", "contact_audit.euer.finance.source_profiles_view"} and request.mimetype in FORM_MIMETYPES:
         form_fields = sorted({str(key)[:80] for key in request.form.keys() if _safe_name(key)})[:100]
         file_fields = sorted({str(key)[:80] for key in request.files.keys() if _safe_name(key)})[:50]
     else:
         form_fields = []
         file_fields = []
-    route_values = _safe_route_values(request.view_args)
+    route_values = {} if endpoint in _PRIVATE_AGENT_MUTATION_ENDPOINTS else _safe_route_values(request.view_args)
     identity = system_info(include_request=True)
     detail = {
         "method": method,

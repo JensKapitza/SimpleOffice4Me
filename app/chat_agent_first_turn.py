@@ -15,7 +15,9 @@ from .private_agent_first_turn import before_dispatch, claim_first_turn, current
 
 _SLOT = BoundedSemaphore(1)
 _FORM_LIMITS = {"chat.agent_local_first_turn": 16 * 1024, "chat.agent_profiles": 4096,
-                "chat.agent_profile_edit": 4096, "chat.agent_profile_remove": 4096}
+                "chat.agent_profile_edit": 4096, "chat.agent_profile_remove": 4096,
+                "chat.agent_schedule_drafts": 16 * 1024, "chat.agent_schedule_edit": 16 * 1024,
+                "chat.agent_schedule_action": 4096, "chat.agent_schedule_repeat": 4096}
 
 
 def _private(response):
@@ -69,7 +71,7 @@ def _history(thread_id):
 
 
 def _token(owner, version, profile, choice):
-    content = json.dumps([owner, version, dict(profile), choice.endpoint, choice.model, choice.revision], sort_keys=True).encode("utf-8")
+    content = json.dumps([owner, version, dict(profile), choice.endpoint, choice.target, choice.model, choice.protocol, choice.timeout, choice.revision], sort_keys=True).encode("utf-8")
     return hmac.new(str(current_app.config["SECRET_KEY"]).encode("utf-8"), b"agent-loopback-first-turn-v1\0" + content, hashlib.sha256).hexdigest()
 
 

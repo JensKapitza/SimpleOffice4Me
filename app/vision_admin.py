@@ -5,7 +5,7 @@ ever reports whether a key is present, never the key itself.
 """
 from __future__ import annotations
 
-from flask import Blueprint, current_app, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, g, has_request_context, redirect, render_template, request, url_for
 
 from .access_control import audit
 from .contextflow.vision import ml_status
@@ -85,6 +85,15 @@ def _status() -> dict:
 @bp.app_context_processor
 def provider_consent_context():
     """Identify the actual configured destination in every shared consent form."""
+    if has_request_context() and request.endpoint in {
+        "chat.agent_profiles", "chat.agent_profile_edit", "chat.agent_profile_remove",
+        "chat.private_agent_history", "chat.private_agent_history_list", "chat.agent_local_first_turn",
+        "chat.agent_schedule_drafts", "chat.agent_schedule_edit", "chat.agent_schedule_action",
+        "chat.agent_schedule_repeat",
+    }:
+        # Private agent pages have their own bounded, explicit consent UI.
+        # Rendering them must not read/decrypt unrelated Vision keys.
+        return {}
     from urllib.parse import urlsplit
     from .contextflow.provider_transport import is_local_endpoint, validate_endpoint
     from .contextflow.vision import META_MODEL_API_MODEL

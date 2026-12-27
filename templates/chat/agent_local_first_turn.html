@@ -11,6 +11,8 @@
   {% if choice %}
   <div class="alert alert-warning" role="status">
     <strong>{{ 'Loopback transport; model locality unverified.' if en else 'Loopback-Transport; Modell-Lokalität nicht verifiziert.' }}</strong>
+    <p class="mb-1" data-loopback-protocol>{% if choice.protocol == 'ollama' %}{{ 'Native Ollama text chat' if en else 'Nativer Ollama-Textdialog' }}{% else %}{{ 'OpenAI-compatible text chat' if en else 'OpenAI-kompatibler Textdialog' }}{% endif %}</p>
+    {% if choice.protocol == 'ollama' %}<p class="mb-1">{{ 'Check that Ollama cloud features are disabled and the exact installed model is local before sending.' if en else 'Prüfe vor dem Versand, dass Ollama-Cloud-Funktionen deaktiviert sind und das exakt installierte Modell lokal ist.' }}</p>{% endif %}
     <p class="mb-1" data-loopback-target>{{ 'Configured target:' if en else 'Konfiguriertes Ziel:' }} <span translate="no">{{ choice.target }}</span> · {{ 'Model:' if en else 'Modell:' }} <span translate="no">{{ choice.model }}</span></p>
     <p class="mb-0">{{ 'Your loopback service could forward text. Only the text you enter below is sent. No key, attachments, prior drafts, documents, tools or fallback; no automatic retry.' if en else 'Dein Loopback-Dienst könnte Text weiterleiten. Nur der unten eingegebene Text wird gesendet. Kein Schlüssel, keine Anhänge, früheren Entwürfe, Dokumente, Werkzeuge oder Ausweichanbieter; keine automatische Wiederholung.' }}</p>
   </div>
@@ -23,7 +25,7 @@
     <p class="small mt-3 mb-0">{{ 'A failed or unknown attempt is not automatically repeated. No scheduled tasks are enabled.' if en else 'Ein fehlgeschlagener oder unklarer Versuch wird nicht automatisch wiederholt. Keine geplanten Aufgaben aktiviert.' }}</p>
   </form>
   {% else %}
-  <p class="alert alert-info" role="status" aria-live="polite">{{ 'Not configured for this test. Only existing anonymous OpenAI-compatible loopback settings with the exact requested model are supported at this stage (not cloud services or native Ollama mode). No request has been sent.' if en else 'Für diesen Test nicht eingerichtet. In dieser Stufe wird nur die vorhandene anonyme OpenAI-kompatible Loopback-Einrichtung mit genau dem gewünschten Modell unterstützt (keine Cloud-Dienste oder nativer Ollama-Modus). Es wurde keine Anfrage gesendet.' }}</p>
+  <p class="alert alert-info" role="status" aria-live="polite">{{ 'Not configured for this test. Use existing native Ollama or anonymous OpenAI-compatible loopback settings with the exact requested model. No cloud services or Docker host-gateway are supported for this private test. No request has been sent.' if en else 'Für diesen Test nicht eingerichtet. Nutze vorhandene native Ollama- oder anonyme OpenAI-kompatible Loopback-Einrichtung mit genau dem gewünschten Modell. Keine Cloud-Dienste oder Docker-Host-Gateways für diesen privaten Test. Es wurde keine Anfrage gesendet.' }}</p>
   <a class="btn btn-outline-primary" href="{{ url_for('vision_admin.index') }}">{{ 'Existing model provider settings' if en else 'Vorhandene Modellanbieter-Einstellungen' }}</a>
   {% endif %}
 </main>

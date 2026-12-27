@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="610" viewBox="0 0 1040 610">
+<title>Repeat request as inactive draft – design sketch, not screenshot</title>
+<rect width="1040" height="610" fill="#ecf1f5"/>
+<g fill="#203044" font-family="system-ui,sans-serif">
+<text x="26" y="34" font-size="21" font-weight="bold">Entwurf / sketch · private repeat request · not a screenshot</text>
+<rect x="25" y="55" rx="14" width="390" height="530" fill="white" stroke="#8595a3"/>
+<rect x="41" y="72" width="358" height="42" rx="6" fill="#1e5c95"/>
+<text x="56" y="98" font-size="15" fill="white">SimpleOffice4Me · Privater Agentenverlauf</text>
+<text x="42" y="145" font-size="19" font-weight="bold">Manueller erster Dialog</text>
+<rect x="42" y="162" width="356" height="102" rx="6" fill="#f3f6fa" stroke="#cad4de"/>
+<text x="55" y="185" font-size="15" font-weight="bold">Deine eingereichte Anfrage</text>
+<text x="55" y="210" font-size="14">Bitte prüfe die offenen Testaufgaben.</text>
+<rect x="55" y="224" width="245" height="29" rx="5" fill="#fff" stroke="#145e93" stroke-width="2"/>
+<text x="69" y="243" font-size="13">Diese Anfrage wiederholen</text>
+<path d="M170 264 V293 H325" fill="none" stroke="#145e93" stroke-width="2"/>
+<text x="42" y="322" font-size="18" font-weight="bold">Anfrage als Entwurf wiederholen</text>
+<text x="42" y="352" font-size="14">Gebundenes Agentenprofil: QA (privat)</text>
+<rect x="42" y="369" width="356" height="50" rx="5" fill="#f3f6fa" stroke="#cad4de"/>
+<text x="55" y="393" font-size="13">Bitte prüfe die offenen Testaufgaben.</text>
+<text x="42" y="444" font-size="14">Täglich 08:00 · Europe/Berlin</text>
+<rect x="42" y="460" width="232" height="36" rx="5" fill="#145e93"/>
+<text x="54" y="483" font-size="14" fill="white">Inaktiven Entwurf speichern</text>
+<text x="42" y="530" font-size="13">Keine Anfrage wird gesendet.</text>
+<text x="42" y="551" font-size="13">Keine Ausführung wird aktiviert.</text>
+<rect x="442" y="55" rx="12" width="573" height="530" fill="white" stroke="#8595a3"/>
+<rect x="459" y="72" width="539" height="42" rx="6" fill="#1e5c95"/>
+<text x="474" y="98" font-size="15" fill="white">SimpleOffice4Me · Recurring requests</text>
+<text x="459" y="143" font-size="19" font-weight="bold">Repeat request as inactive draft</text>
+<text x="459" y="171" font-size="14">Bound agent profile</text><text x="734" y="171" font-size="14">Title</text>
+<rect x="459" y="180" width="256" height="34" rx="5" fill="#f3f6fa" stroke="#cad4de"/>
+<text x="470" y="202" font-size="14">QA (private)</text>
+<rect x="734" y="180" width="264" height="34" rx="5" fill="white" stroke="#cad4de"/>
+<text x="745" y="202" font-size="14">Repeat request</text>
+<text x="459" y="240" font-size="14">Request (read-only exact original)</text>
+<rect x="459" y="249" width="539" height="64" rx="5" fill="#f3f6fa" stroke="#cad4de"/>
+<text x="470" y="275" font-size="14">Please review the open synthetic test tasks.</text>
+<text x="459" y="341" font-size="14">Daily at local time       08:00       Europe/Berlin</text>
+<rect x="459" y="357" width="171" height="36" rx="5" fill="#145e93"/>
+<text x="470" y="380" font-size="14" fill="white">Save inactive draft</text>
+<text x="644" y="380" font-size="14">Cancel without saving</text>
+<rect x="459" y="410" width="539" height="125" rx="6" fill="#f3f6fa" stroke="#cad4de"/>
+<text x="470" y="437" font-weight="bold" font-size="15">My schedule drafts · Inactive draft</text>
+<text x="470" y="459" font-size="13">No next execution; no result yet.</text>
+<rect x="470" y="474" width="225" height="30" rx="5" fill="white" stroke="#145e93"/>
+<text x="482" y="494" font-size="13">Copy as new inactive draft</text>
+<text x="470" y="556" font-size="13">Exact original prompt retained; no implicit dispatch.</text>
+</g></svg>
