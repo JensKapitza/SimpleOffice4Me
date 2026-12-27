@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from tools.android_staged_file_picker_acceptance import (
-    MIB, NAME, SIZE, _seed, _stage_response_json, fixture_parts, staged_original_href,
+    MIB, NAME, SIZE, _seed, _stage_finalize_receipt, _stage_response_json, fixture_parts, staged_original_href,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +87,33 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 _stage_response_json(page, response)
 
+    def test_finalize_failure_always_reports_status_and_only_known_safe_error(self):
+        page, response = Mock(), Mock()
+        path = "/documents/upload/staging/" + "a" * 32 + "/finalize"
+        response.url, response.request.method = "http://127.0.0.1:8765" + path, "POST"
+        response.json.side_effect = AssertionError("CDP response cache must not be used")
+        response.status = 200
+        receipt = {"document_id": "b" * 32, "replayed": False}
+        page.evaluate.return_value = {"status": 200, "body": receipt}
+        self.assertEqual(receipt, _stage_finalize_receipt(page, response))
+        for status, observed, safe in (
+            (409, {"status": 409, "body": {"error": "ambiguous", "secret": "DO-NOT-LOG"}}, "ambiguous"),
+            (507, {"status": 507, "body": {"error": "space"}}, "space"),
+            (503, {"status": 503, "body": {"error": "DO-NOT-LOG"}}, "unknown"),
+            (403, {"status": 403, "unavailable": True}, "unknown"),
+            (500, None, "unknown"),
+        ):
+            with self.subTest(status=status):
+                response.status = status
+                page.evaluate.return_value = observed
+                with self.assertRaises(AssertionError) as failure:
+                    _stage_finalize_receipt(page, response)
+                self.assertEqual(f"Native staged finalize HTTP {status}; error={safe}", str(failure.exception))
+        page.wait_for_function.side_effect = TimeoutError("DO-NOT-LOG")
+        with self.assertRaisesRegex(AssertionError, r"^Native staged finalize HTTP 500; error=unknown$"):
+            _stage_finalize_receipt(page, response)
+        response.json.assert_not_called()
+
     def test_large_picker_uses_real_native_selection_and_streamed_original(self):
         source = (ROOT / "tools/android_staged_file_picker_acceptance.py").read_text(encoding="utf-8")
         self.assertIn("field.click()", source)
@@ -100,6 +127,8 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         self.assertIn("page.add_init_script(script=_STAGE_RESPONSE_OBSERVER)", source)
         self.assertIn("_stage_response_json(page, first.value)", source)
         self.assertIn("_stage_response_json(page, resumed.value)", source)
-        self.assertIn("_stage_response_json(page, completed.value)", source)
+        self.assertIn("_stage_finalize_receipt(page, completed.value)", source)
+        self.assertIn("response.ok && item.test(url.pathname)", source)
+        self.assertIn("(finalize.test(url.pathname) && method === 'POST')", source)
         self.assertNotIn(".value.json()", source)
         self.assertIn("size > 16384", source)

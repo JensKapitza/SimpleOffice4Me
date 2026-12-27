@@ -67,7 +67,7 @@ def _pick(page, device, model, field):
 
 # CI-only page observer: avoid WebView inspector response-body cache eviction.
 # The real fetch/route/response is unmodified; only a bounded clone of the
-# first small successful stage JSON per method/path is recorded in page memory.
+# first small successful item JSON or finalize JSON per method/path is recorded in page memory.
 _STAGE_RESPONSE_OBSERVER = r"""(() => {
   if (window !== window.top || location.origin !== 'http://127.0.0.1:8765') return;
   const evidence = Object.create(null);
@@ -95,11 +95,11 @@ _STAGE_RESPONSE_OBSERVER = r"""(() => {
       const url = new URL(typeof input === 'string' ? input : input?.url || input?.href || String(input), location.href);
       const method = String(init?.method || input?.method || 'GET').toUpperCase();
       const key = method + ' ' + url.pathname;
-      if (url.origin === location.origin && response.ok &&
-          ((item.test(url.pathname) && (method === 'PUT' || method === 'GET')) ||
+      if (url.origin === location.origin &&
+          ((response.ok && item.test(url.pathname) && (method === 'PUT' || method === 'GET')) ||
            (finalize.test(url.pathname) && method === 'POST')) &&
           !(key in evidence) && Object.keys(evidence).length < 12) {
-        // Only the first small successful JSON per method/path is retained.
+        // Only the first small matching JSON per method/path is retained.
         // Clone before returning the real response to the application.
         try {
           evidence[key] = {status: response.status, body: await boundedJson(response)};
@@ -123,6 +123,28 @@ def _stage_response_json(page, response):
             or not isinstance(observed.get("body"), dict)):
         raise AssertionError("Bounded same-page stage response evidence is unavailable")
     return observed["body"]
+
+
+_FINALIZE_ERROR_CODES = frozenset({
+    "not_found", "invalid", "length", "hash", "offset", "incomplete",
+    "conflict", "committing", "ambiguous", "limit", "busy", "space",
+    "integrity", "storage", "storage_mode", "target_staging", "scan_policy", "scan",
+})
+
+
+def _stage_finalize_receipt(page, response):
+    if response.status == 200:
+        return _stage_response_json(page, response)
+    # Evidence only. Never log response body, token, filename or path; a
+    # non-200 remains a hard failure, even if diagnostics are unavailable.
+    code = "unknown"
+    try:
+        candidate = _stage_response_json(page, response).get("error")
+        if isinstance(candidate, str) and candidate in _FINALIZE_ERROR_CODES:
+            code = candidate
+    except Exception:
+        pass
+    raise AssertionError(f"Native staged finalize HTTP {response.status}; error={code}")
 
 
 def _checkpoint(form):
@@ -193,7 +215,7 @@ def verify_staged_single_import(page, device, origin, serial):
     _pick(page, device, model, field)
     with page.expect_response(lambda r: item_response(r, "PUT"), timeout=240000) as first:
         submit.click()
-    assert first.value.status == 200
+    assert first.value.status == 200, f"Native staged PUT HTTP {first.value.status}"
     first_ack = _stage_response_json(page, first.value)
     assert first_ack["upload_id"] == urlsplit(first.value.url).path.rsplit("/", 1)[-1]
     assert first_ack["total_bytes"] == SIZE and 0 < first_ack["offset"] <= 8*MIB
@@ -219,13 +241,12 @@ def verify_staged_single_import(page, device, origin, serial):
     with page.expect_response(lambda r: exact_response(r, "POST", item_url+"/finalize"), timeout=300000) as completed:
         with page.expect_response(lambda r: exact_response(r, "GET", item_url), timeout=240000) as resumed:
             submit.click()
-        assert resumed.value.status == 200
+        assert resumed.value.status == 200, f"Native staged resume GET HTTP {resumed.value.status}"
         authoritative = _stage_response_json(page, resumed.value)
         assert authoritative["upload_id"] == saved["upload_id"]
         assert authoritative["total_bytes"] == SIZE and saved["offset"] <= authoritative["offset"] <= SIZE
         assert 0 < authoritative["chunk_bytes"] <= 8*MIB
-    assert completed.value.status == 200
-    receipt = _stage_response_json(page, completed.value)
+    receipt = _stage_finalize_receipt(page, completed.value)
     assert re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", receipt["document_id"])
     assert receipt["replayed"] is False
     expect(form.locator("[data-stage-open]")).to_be_visible(timeout=30000)
