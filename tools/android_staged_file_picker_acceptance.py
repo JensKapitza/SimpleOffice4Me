@@ -65,6 +65,66 @@ def _pick(page, device, model, field):
     assert observed == {"name": NAME, "size": SIZE, "correct": True}, "Native selected file metadata or bounded slice mismatch"
 
 
+# CI-only page observer: avoid WebView inspector response-body cache eviction.
+# The real fetch/route/response is unmodified; only a bounded clone of the
+# first small successful stage JSON per method/path is recorded in page memory.
+_STAGE_RESPONSE_OBSERVER = r"""(() => {
+  if (window !== window.top || location.origin !== 'http://127.0.0.1:8765') return;
+  const evidence = Object.create(null);
+  window.__simpleofficeStagedResponseEvidence = evidence;
+  const original = window.fetch.bind(window);
+  const item = /^\/documents\/upload\/staging\/[0-9a-f]{32}$/;
+  const finalize = /^\/documents\/upload\/staging\/[0-9a-f]{32}\/finalize$/;
+  async function boundedJson(response) {
+    const reader = response.clone().body.getReader(), decoder = new TextDecoder('utf-8', {fatal:true});
+    let size = 0, text = '';
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > 16384) throw new Error('stage response too large');
+        text += decoder.decode(value, {stream:true});
+      }
+      return JSON.parse(text + decoder.decode());
+    } finally { void reader.cancel().catch(() => {}); }
+  }
+  window.fetch = async (input, init) => {
+    const response = await original(input, init);
+    try {
+      const url = new URL(typeof input === 'string' ? input : input?.url || input?.href || String(input), location.href);
+      const method = String(init?.method || input?.method || 'GET').toUpperCase();
+      const key = method + ' ' + url.pathname;
+      if (url.origin === location.origin && response.ok &&
+          ((item.test(url.pathname) && (method === 'PUT' || method === 'GET')) ||
+           (finalize.test(url.pathname) && method === 'POST')) &&
+          !(key in evidence) && Object.keys(evidence).length < 12) {
+        // Only the first small successful JSON per method/path is retained.
+        // Clone before returning the real response to the application.
+        try {
+          evidence[key] = {status: response.status, body: await boundedJson(response)};
+        } catch (_) {
+          evidence[key] = {status: response.status, unavailable: true};
+        }
+      }
+    } catch (_) { /* unrelated fetches keep their original response */ }
+    return response;
+  };
+})();"""
+
+
+def _stage_response_json(page, response):
+    path = urlsplit(response.url).path
+    key = response.request.method + " " + path
+    page.wait_for_function("""key => Object.prototype.hasOwnProperty.call(
+        window.__simpleofficeStagedResponseEvidence || {}, key)""", arg=key, timeout=30000)
+    observed = page.evaluate("""key => window.__simpleofficeStagedResponseEvidence[key]""", key)
+    if (not isinstance(observed, dict) or observed.get("status") != response.status
+            or not isinstance(observed.get("body"), dict)):
+        raise AssertionError("Bounded same-page stage response evidence is unavailable")
+    return observed["body"]
+
+
 def _checkpoint(form):
     return form.evaluate("""el => JSON.parse(sessionStorage.getItem('simpleoffice.document-stage.v1:'+el.dataset.documentStageOwner)||'null')""")
 
@@ -103,6 +163,7 @@ def _verify_original(page, origin, href, expected):
 def verify_staged_single_import(page, device, origin, serial):
     from playwright.sync_api import expect
 
+    page.add_init_script(script=_STAGE_RESPONSE_OBSERVER)
     expected = _seed(device, serial)
     model = device.adb("shell", "getprop", "ro.product.model").strip()
     page.goto(origin + "/documents/", wait_until="domcontentloaded")
@@ -133,7 +194,8 @@ def verify_staged_single_import(page, device, origin, serial):
     with page.expect_response(lambda r: item_response(r, "PUT"), timeout=240000) as first:
         submit.click()
     assert first.value.status == 200
-    first_ack = first.value.json()
+    first_ack = _stage_response_json(page, first.value)
+    assert first_ack["upload_id"] == urlsplit(first.value.url).path.rsplit("/", 1)[-1]
     assert first_ack["total_bytes"] == SIZE and 0 < first_ack["offset"] <= 8*MIB
     page.wait_for_function("""offset => {const el=document.querySelector('form[data-document-stage-url]'); const r=JSON.parse(sessionStorage.getItem('simpleoffice.document-stage.v1:'+el.dataset.documentStageOwner)||'null'); return r&&r.offset>=offset;}""", arg=first_ack["offset"], timeout=30000)
     expect(pause).to_be_visible()
@@ -158,11 +220,12 @@ def verify_staged_single_import(page, device, origin, serial):
         with page.expect_response(lambda r: exact_response(r, "GET", item_url), timeout=240000) as resumed:
             submit.click()
         assert resumed.value.status == 200
-        authoritative = resumed.value.json()
+        authoritative = _stage_response_json(page, resumed.value)
+        assert authoritative["upload_id"] == saved["upload_id"]
         assert authoritative["total_bytes"] == SIZE and saved["offset"] <= authoritative["offset"] <= SIZE
         assert 0 < authoritative["chunk_bytes"] <= 8*MIB
     assert completed.value.status == 200
-    receipt = completed.value.json()
+    receipt = _stage_response_json(page, completed.value)
     assert re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", receipt["document_id"])
     assert receipt["replayed"] is False
     expect(form.locator("[data-stage-open]")).to_be_visible(timeout=30000)

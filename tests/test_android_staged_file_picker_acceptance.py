@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from tools.android_staged_file_picker_acceptance import (
-    MIB, NAME, SIZE, _seed, fixture_parts, staged_original_href,
+    MIB, NAME, SIZE, _seed, _stage_response_json, fixture_parts, staged_original_href,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,6 +72,21 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         self.assertIn('if args.staged_file_picker and not args.folder_picker:', cli)
         self.assertEqual(2, cli.count('verify_staged_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)'))
 
+    def test_stage_response_body_is_read_in_page_not_evicted_inspector_cache(self):
+        page, response = Mock(), Mock()
+        path = "/documents/upload/staging/" + "a" * 32
+        response.url, response.request.method, response.status = "http://127.0.0.1:8765" + path, "PUT", 200
+        response.json.side_effect = AssertionError("CDP response cache must not be used")
+        ack = {"upload_id": "a" * 32, "total_bytes": SIZE, "offset": 8 * MIB}
+        page.evaluate.return_value = {"status": 200, "body": ack}
+        self.assertEqual(ack, _stage_response_json(page, response))
+        self.assertEqual("PUT " + path, page.wait_for_function.call_args.kwargs["arg"])
+        response.json.assert_not_called()
+        for invalid in (None, {"status": 200, "unavailable": True}, {"status": 201, "body": ack}):
+            page.evaluate.return_value = invalid
+            with self.assertRaises(AssertionError):
+                _stage_response_json(page, response)
+
     def test_large_picker_uses_real_native_selection_and_streamed_original(self):
         source = (ROOT / "tools/android_staged_file_picker_acceptance.py").read_text(encoding="utf-8")
         self.assertIn("field.click()", source)
@@ -82,3 +97,9 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         self.assertIn('exact_response(r, "GET", item_url)', source)
         self.assertIn("response.body.getReader()", source)
         self.assertNotIn("response.arrayBuffer()", source)
+        self.assertIn("page.add_init_script(script=_STAGE_RESPONSE_OBSERVER)", source)
+        self.assertIn("_stage_response_json(page, first.value)", source)
+        self.assertIn("_stage_response_json(page, resumed.value)", source)
+        self.assertIn("_stage_response_json(page, completed.value)", source)
+        self.assertNotIn(".value.json()", source)
+        self.assertIn("size > 16384", source)
