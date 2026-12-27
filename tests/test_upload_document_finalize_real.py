@@ -172,6 +172,7 @@ class RealOrdinaryDocumentFinalizerTest(unittest.TestCase):
         upload_id = self.upload()
         first = self.complete(upload_id)
         metadata = self.store.get_document(first["document_id"])
+        self.assertEqual(source_key(self.account, upload_id), metadata["attributes"]["chunk_upload_origin"]["source_key"])
         self.store.update_metadata(first["document_id"], attributes={"chunk_upload_origin": {"synthetic": "DO-NOT-LOG"}}, author=self.actor)
         with self.assertLogs("app.upload_document_finalize", level="ERROR") as logs, self.assertRaises(StagingError) as error:
             self.complete(upload_id)
