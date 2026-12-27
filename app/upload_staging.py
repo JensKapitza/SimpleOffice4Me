@@ -30,7 +30,7 @@ _LOG = logging.getLogger(__name__)
 # Protocol representation limit, not a practical file or quota cap.
 MAX_SAFE_INTEGER = (1 << 53) - 1
 # Resource reservation is on the private staging volume, shared by this instance.
-PURPOSE_COPIES = {"amazon-zip": 0}
+PURPOSE_COPIES = {"amazon-zip": 0, "document-file": 0}
 _READ_SLOTS = BoundedSemaphore(4)
 _HEX = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[0-9a-f]{32}")
@@ -243,6 +243,16 @@ class ChunkStaging:
             raise StagingError("storage")
         path.unlink(missing_ok=True)
 
+    def _publish_path(self, upload_id):
+        self._path(upload_id)
+        return self.root / (".publish-" + upload_id + ".tmp")
+
+    def _unlink_publish(self, upload_id):
+        path = self._publish_path(upload_id)
+        if path.is_symlink() or (path.exists() and not path.is_file()):
+            raise StagingError("storage")
+        path.unlink(missing_ok=True)
+
     def _free_space(self):
         return shutil.disk_usage(self.root).free
 
@@ -262,15 +272,27 @@ class ChunkStaging:
             self._row(db, upload_id, account, owner, purpose, binding)
 
     @staticmethod
+    def _require_upload_open(db, row):
+        if row["purpose"] == "document-file" and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_finalize'"
+        ).fetchone() is not None and db.execute(
+            "SELECT 1 FROM document_finalize WHERE id=?", (row["id"],)
+        ).fetchone() is not None:
+            raise StagingError("committing")
+
+    @staticmethod
     def _public(row):
         return {"upload_id": row["id"], "offset": row["offset"], "total_bytes": row["total"],
                 "chunk_bytes": row["chunk"], "state": "ready" if row["offset"] == row["total"] else "open"}
 
-    def _check_space(self, db, additional=0):
+    def _check_space(self, db, additional=0, *, free_override=None):
         # Python integer arithmetic avoids SQLite INTEGER SUM overflow.
         reserved = sum((1 + row["copies"]) * row["total"] - row["offset"]
                        for row in db.execute("SELECT copies,total,offset FROM staging"))
-        if reserved + additional > max(0, self._free_space() - RESERVE):
+        available = self._free_space()
+        if free_override is not None:
+            available = min(available, free_override)
+        if reserved + additional > max(0, available - RESERVE):
             raise StagingError("space")
 
     def start(self, account, owner, purpose, binding, total, sha256, *, chunk_bytes=MAX_CHUNK):
@@ -318,10 +340,12 @@ class ChunkStaging:
             with self._stripe(upload_id):
                 with self._tx() as db:
                     row = self._row(db, upload_id, account, owner, purpose, binding)
+                    self._require_upload_open(db, row)
                     _check_range(row, offset, length)
                 payload = _read_chunk(source, length, sha256)
                 with self._tx() as db:
                     row = self._row(db, upload_id, account, owner, purpose, binding)
+                    self._require_upload_open(db, row)
                     duplicate = _check_range(row, offset, length)
                     if not duplicate:
                         self._check_space(db)
@@ -355,6 +379,9 @@ class ChunkStaging:
             self._remove(db, upload_id)
 
     def _remove(self, db, upload_id):
+        # Caller holds the upload stripe; active private publication cannot
+        # be cleaned up while the V1 adapter writes its verified copy.
+        self._unlink_publish(upload_id)
         self._unlink_file(upload_id)
         db.execute("DELETE FROM staging WHERE id=?", (upload_id,))
 
@@ -375,6 +402,28 @@ class ChunkStaging:
         # A crash during initialization can leave an orphan before DB commit.
         # Transaction serializes this sweep with any new file creation.
         self._cleanup_orphans(cutoff)
+        self._expire_document_receipts()
+
+    def _expire_document_receipts(self):
+        # Receipts outlive staged bytes; never touch a managed user document.
+        cutoff = self._now() - 7 * TTL
+        with self._tx() as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_finalize'").fetchone() is None:
+                return
+            expired = [row["id"] for row in db.execute(
+                "SELECT id FROM document_finalize WHERE updated<=? ORDER BY updated LIMIT ?", (cutoff, MAX_ACTIVE))]
+        for upload_id in expired:
+            try:
+                with self._stripe(upload_id), self._tx() as db:
+                    row = db.execute("SELECT updated FROM document_finalize WHERE id=?", (upload_id,)).fetchone()
+                    if row is not None and row["updated"] <= cutoff:
+                        # Never leave an old staged payload reusable after the
+                        # deduplication tombstone expires.
+                        self._remove(db, upload_id)
+                        db.execute("DELETE FROM document_finalize WHERE id=?", (upload_id,))
+            except StagingError as exc:
+                if exc.code != "busy":
+                    raise
 
     def _cleanup_orphans(self, cutoff):
         with self._tx() as db, os.scandir(self.root) as entries:
@@ -382,12 +431,25 @@ class ChunkStaging:
                 if index >= ORPHAN_SWEEP_LIMIT:
                     break
                 path = Path(entry.path)
-                if (not path.name.endswith(".part") or not _ID.fullmatch(path.stem)
+                publish = re.fullmatch(r"\.publish-([0-9a-f]{32})\.tmp", path.name)
+                upload_id = publish.group(1) if publish else path.stem
+                if ((not publish and not path.name.endswith(".part")) or not _ID.fullmatch(upload_id)
                         or entry.is_symlink() or not entry.is_file(follow_symlinks=False)):
                     continue
-                if (entry.stat(follow_symlinks=False).st_mtime <= cutoff
-                        and db.execute("SELECT 1 FROM staging WHERE id=?", (path.stem,)).fetchone() is None):
-                    path.unlink()
+                if (entry.stat(follow_symlinks=False).st_mtime > cutoff
+                        or db.execute("SELECT 1 FROM staging WHERE id=?", (upload_id,)).fetchone() is not None):
+                    continue
+                try:
+                    # Even an orphan publish temp is protected by the same
+                    # nonblocking stripe; never remove a live finalizer copy.
+                    with self._stripe(upload_id):
+                        if publish:
+                            self._unlink_publish(upload_id)
+                        else:
+                            self._unlink_file(upload_id)
+                except StagingError as exc:
+                    if exc.code != "busy":
+                        raise
 
 
 def start_staging_maintenance(document_root, private_root):

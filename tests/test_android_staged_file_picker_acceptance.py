@@ -1,0 +1,84 @@
+from __future__ import annotations
+
+import hashlib
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from tools.android_staged_file_picker_acceptance import (
+    MIB, NAME, SIZE, _seed, fixture_parts, staged_original_href,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
+    def test_native_fixture_crosses_old_256_mib_limit_with_bounded_parts(self):
+        digest = hashlib.sha256()
+        total = 0
+        for part in fixture_parts():
+            self.assertLessEqual(len(part), MIB)
+            digest.update(part)
+            total += len(part)
+        self.assertEqual(269_484_049, total)
+        self.assertEqual(SIZE, total)
+        self.assertEqual("68c1087bdb73eb705ab345327a7fc154f7d823893253e92726498e50fd462dbb", digest.hexdigest())
+
+    def test_real_device_is_rejected_before_fixture_operations(self):
+        device = Mock()
+        device.adb.return_value = "not-an-emulator"
+        with self.assertRaises(AssertionError):
+            _seed(device, "emulator-5554")
+        device.adb.assert_called_once_with("shell", "getprop", "ro.hardware")
+
+    def test_new_original_requires_deterministic_prefix_and_receipt_identity(self):
+        document = "a" * 32
+        before = [("inbox/original.txt", "/documents/" + "b" * 32 + "/image-preview")]
+        href = "/documents/" + document + "/image-preview"
+        after = before + [("inbox/" + "c" * 20 + "-" + NAME, href)]
+        self.assertEqual(href, staged_original_href(before, after, document))
+        for invalid in (
+            before,
+            before + [("inbox/" + NAME, href)],
+            before + [("inbox/" + "c" * 20 + "-" + NAME, "/documents/" + "d" * 32 + "/image-preview")],
+            after + [("inbox/extra.txt", "/documents/" + "e" * 32 + "/image-preview")],
+        ):
+            with self.subTest(count=len(invalid)), self.assertRaises(AssertionError):
+                staged_original_href(before, invalid, document)
+
+    def test_stage_acceptance_is_path_scoped_and_uses_existing_disposable_emulator(self):
+        workflow = (ROOT / ".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        trigger = workflow.split("  pull_request:", 1)[1].split("  push:", 1)[0]
+        selector = workflow.split('staged_file_picker="$(git diff --name-only HEAD^1 HEAD --', 1)[1].split('          acoustic_media=', 1)[0]
+        paths = (
+            "tools/android_staged_file_picker_acceptance.py", "tests/test_android_staged_file_picker_acceptance.py",
+            "app/documents_routes_staged_upload.py", "app/upload_document_finalize.py", "app/upload_document_publish.py",
+            "app/upload_staging.py", "app/upload_staging_runtime.py", "static/js/document_staged_upload_ui.js",
+            "static/js/staged_upload_client.js", "static/js/stream_sha256.js", "templates/documents/staged_upload.html",
+        )
+        for path in paths:
+            self.assertIn(path, trigger)
+            self.assertIn(path, selector)
+        self.assertNotIn("MainActivity.java", selector)
+        self.assertIn("echo 'staged-file-picker=true'", workflow)
+        self.assertIn('|| -n "$staged_file_picker"', workflow)
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER: ${{ steps.nfc-fallback.outputs.staged-file-picker }}", workflow)
+        runner = (ROOT / "tools/run_android_nfc_fallback_acceptance.sh").read_text(encoding="utf-8")
+        self.assertIn('|| "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then', runner)
+        self.assertIn('extra+=(--staged-file-picker)', runner)
+        self.assertIn('acceptance_timeout=900', runner)
+        cli = (ROOT / "tools/android_nfc_fallback_acceptance.py").read_text(encoding="utf-8")
+        self.assertIn('cli.add_argument("--staged-file-picker", action="store_true")', cli)
+        self.assertIn('if args.staged_file_picker and not args.folder_picker:', cli)
+        self.assertEqual(2, cli.count('verify_staged_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)'))
+
+    def test_large_picker_uses_real_native_selection_and_streamed_original(self):
+        source = (ROOT / "tools/android_staged_file_picker_acceptance.py").read_text(encoding="utf-8")
+        self.assertIn("field.click()", source)
+        self.assertIn("enter_fixture_folder(device, model, selected_name=NAME)", source)
+        self.assertNotIn("set_input_files", source)
+        self.assertIn("pause.click()", source)
+        self.assertIn("page.reload(", source)
+        self.assertIn('exact_response(r, "GET", item_url)', source)
+        self.assertIn("response.body.getReader()", source)
+        self.assertNotIn("response.arrayBuffer()", source)

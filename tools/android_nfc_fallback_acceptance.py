@@ -330,6 +330,7 @@ def main():
     cli.add_argument("--content-insets", action="store_true", help="Verify actual WebView bounds exclude system bars")
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--folder-picker", action="store_true")
+    cli.add_argument("--staged-file-picker", action="store_true")
     cli.add_argument("--acoustic-media", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
     cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
@@ -386,6 +387,10 @@ def main():
 
         if args.acoustic_media and not args.folder_picker:
             verify_media(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+        if args.staged_file_picker and not args.folder_picker:
+            from tools.android_staged_file_picker_acceptance import verify_staged_single_import
+
+            verify_staged_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
 
     if args.folder_picker:
         from tools.android_folder_picker_acceptance import verify_restored_import, verify_single_import
@@ -394,6 +399,10 @@ def main():
         with apk_webview(serial) as page:
             verify_restored_import(page, ORIGIN)
             verify_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
+            if args.staged_file_picker:
+                from tools.android_staged_file_picker_acceptance import verify_staged_single_import
+
+                verify_staged_single_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
             # Reuse the same authenticated WebView and its verified Documents view.
             if args.pdf_reader:
                 verify_pdf_reader(page, NativeSourceDevice("adb", serial), ORIGIN)

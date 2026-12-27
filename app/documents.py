@@ -25,6 +25,7 @@ from . import documents_routes_calendar_followups  # noqa: F401  -- registers ca
 from . import documents_routes_personal_project_clock  # noqa: F401  -- registers setup choice and private timer
 from . import documents_routes_ssh  # noqa: F401  -- registers SSH source routes
 from . import documents_routes_cases  # noqa: F401  -- private document cases and tag views
+from . import documents_routes_staged_upload  # noqa: F401 -- resumable V1 single-document imports
 
 _route_modules = (
     _routes_1, _routes_2, _routes_3, _routes_4, _routes_5, _routes_6,

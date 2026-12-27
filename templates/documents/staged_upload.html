@@ -1,0 +1,23 @@
+<section class="card mb-4">
+  <div class="card-body">
+    <h2 class="h5">{{ 'Large single file (resumable)' if g.language == 'en' else 'Große Einzeldatei (fortsetzbar)' }}</h2>
+    <p class="small text-secondary">{{ 'Transfer in small parts; resume after an interruption. Only a verified file becomes a document. Folder and fixed archive imports use the separate form above.' if g.language == 'en' else 'In kleinen Teilen übertragen und nach einer Unterbrechung fortsetzen. Erst die geprüfte Datei wird als Dokument übernommen. Ordner- und feste Archivimporte bleiben im Formular darüber.' }}</p>
+    <form data-document-stage-url="{{ url_for('documents.document_staging_initialize') }}"
+          data-document-detail-url="{{ url_for('documents.detail', document_id='__id__') }}"
+          data-document-stage-owner="{{ g.user.id }}"
+          data-language="{{ g.language }}" method="post">
+      <label class="form-label" for="staged-document-file">{{ 'File' if g.language == 'en' else 'Datei' }}</label>
+      <input class="form-control" id="staged-document-file" type="file" required>
+      <p class="small text-secondary mt-1 mb-0" data-stage-selected hidden></p>
+      <div class="mt-2 d-flex flex-wrap gap-2">
+        <button class="btn btn-primary" type="submit" disabled>{{ 'Start import' if g.language == 'en' else 'Import starten' }}</button>
+        <button class="btn btn-outline-secondary" type="button" data-stage-pause hidden>{{ 'Pause' if g.language == 'en' else 'Pausieren' }}</button>
+        <button class="btn btn-outline-danger" type="button" data-stage-cancel hidden>{{ 'Cancel upload' if g.language == 'en' else 'Upload abbrechen' }}</button>
+        <a class="btn btn-outline-primary" data-stage-open hidden>{{ 'Open imported document' if g.language == 'en' else 'Importiertes Dokument öffnen' }}</a>
+        <button class="btn btn-outline-secondary" type="button" data-stage-new hidden>{{ 'Import another file' if g.language == 'en' else 'Weitere Datei importieren' }}</button>
+      </div>
+      <progress class="w-100 mt-2" data-stage-progress aria-label="{{ 'Verified progress' if g.language == 'en' else 'Geprüfter Fortschritt' }}" hidden></progress>
+      <p class="small mb-0 mt-2" data-stage-status role="status" aria-live="polite">{{ 'Preparing resumable import…' if g.language == 'en' else 'Fortsetzbaren Import vorbereiten …' }}</p>
+    </form>
+  </div>
+</section>

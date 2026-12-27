@@ -305,7 +305,8 @@ public class MainActivity extends Activity {
                     photoCapture.open(callback);
                     return true;
                 }
-                if (intentRouter.hasPendingSharedFiles() && isDocumentsIndexUrl(view.getUrl())) {
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE
+                        && intentRouter.hasPendingSharedFiles() && isDocumentsIndexUrl(view.getUrl())) {
                     Uri[] shared = intentRouter.consumeSharedFiles();
                     callback.onReceiveValue(shared);
                     showSharedFilesSelected(shared.length);

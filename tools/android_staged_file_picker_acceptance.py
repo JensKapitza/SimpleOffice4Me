@@ -1,0 +1,174 @@
+"""Large ordinary file through the real Android WebView picker (disposable CI only)."""
+from __future__ import annotations
+
+import hashlib
+import re
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from tools.android_folder_picker_acceptance import (
+    TEST_DIRECTORY, cancel_single_file_picker, enter_fixture_folder, exact_text,
+    find_new_original_href, imported_documents, picker_step, safe_emulator,
+    same_origin_document_url,
+)
+
+MIB = 1024 * 1024
+SIZE = 257 * MIB + 17
+NAME = "simpleoffice-staged-257mib.bin"
+
+
+def fixture_parts():
+    block = bytes(range(256)) * (MIB // 256)
+    remaining = SIZE
+    while remaining:
+        part = block[:min(remaining, len(block))]
+        yield part
+        remaining -= len(part)
+
+
+def _seed(device, serial):
+    if not safe_emulator(serial, device.adb("shell", "getprop", "ro.hardware").strip()):
+        raise AssertionError("Only the disposable emulator may receive the large fixture")
+    parent = f"/sdcard/Documents/{TEST_DIRECTORY}"
+    target = f"{parent}/{NAME}"
+    device.adb("shell", "mkdir", "-p", parent)
+    device.adb("shell", "test", "!", "-e", target)
+    digest = hashlib.sha256()
+    with tempfile.TemporaryDirectory(prefix="simpleoffice-staged-fixture-") as directory:
+        local = Path(directory) / NAME
+        with local.open("wb") as stream:
+            for part in fixture_parts():
+                stream.write(part)
+                digest.update(part)
+        assert local.stat().st_size == SIZE
+        device.adb("push", str(local), target, timeout=180)
+    return digest.hexdigest()
+
+
+def _pick(page, device, model, field):
+    field.click()
+    node = enter_fixture_folder(device, model, selected_name=NAME)
+    if node is None:
+        node = picker_step(device, lambda item: exact_text(item, {NAME.casefold()}),
+                           "synthetic staged single file in Android Files")
+    device.click(node)
+    page.wait_for_function("""name => {const f=document.querySelector('#staged-document-file')?.files?.[0]; return f?.name===name;}""", arg=NAME, timeout=30000)
+    observed = field.evaluate("""async input => {
+      const f=input.files[0], n=1024*1024;
+      if(input.files.length!==1||!f||f.size<n)return null;
+      const first=new Uint8Array(await f.slice(0,n).arrayBuffer());
+      const tail=new Uint8Array(await f.slice(f.size-17,f.size).arrayBuffer());
+      return {name:f.name,size:f.size,correct:first.length===n&&tail.length===17&&
+        first.every((v,i)=>v===(i&255))&&tail.every((v,i)=>v===i)};
+    }""")
+    assert observed == {"name": NAME, "size": SIZE, "correct": True}, "Native selected file metadata or bounded slice mismatch"
+
+
+def _checkpoint(form):
+    return form.evaluate("""el => JSON.parse(sessionStorage.getItem('simpleoffice.document-stage.v1:'+el.dataset.documentStageOwner)||'null')""")
+
+
+def staged_original_href(before, after, document_id):
+    previous = {href for _, href in before}
+    added = [(path, href) for path, href in after if href not in previous]
+    if len(added) != 1:
+        raise AssertionError("Expected exactly one new staged original")
+    path, href = added[0]
+    filename = path.rsplit("/", 1)[-1]
+    if not re.fullmatch(r"[0-9a-f]{20}-" + re.escape(NAME), filename):
+        raise AssertionError("Expected the deterministic staged filename prefix")
+    if document_id not in urlsplit(href).path.split("/"):
+        raise AssertionError("Staged original does not match the confirmed receipt")
+    return find_new_original_href(before, after, filename)
+
+
+def _verify_original(page, origin, href, expected):
+    actual = page.evaluate("""async ({url, size}) => {
+      const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),180000);
+      let reader;
+      try {
+        const response=await fetch(url,{credentials:'same-origin',mode:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal});
+        if(!response.ok||!response.body)return null;
+        reader=response.body.getReader();const digest=new window.SimpleOfficeStreamHash.Sha256();let total=0;
+        while(true){const {value,done}=await reader.read();if(done)break;
+          total+=value.byteLength;if(total>size)return null;
+          for(let offset=0;offset<value.byteLength;offset+=1048576)digest.update(value.subarray(offset,offset+1048576));}
+        return {total,sha256:Array.from(digest.digest(),b=>b.toString(16).padStart(2,'0')).join('')};
+      } finally {clearTimeout(timer);if(reader)await reader.cancel();}
+    }""", {"url": same_origin_document_url(origin, href), "size": SIZE})
+    assert actual == {"total": SIZE, "sha256": expected}, "Original stream differs from the native fixture"
+
+
+def verify_staged_single_import(page, device, origin, serial):
+    from playwright.sync_api import expect
+
+    expected = _seed(device, serial)
+    model = device.adb("shell", "getprop", "ro.product.model").strip()
+    page.goto(origin + "/documents/", wait_until="domcontentloaded")
+    form = page.locator("form[data-document-stage-url]")
+    field = form.locator("#staged-document-file")
+    submit = form.locator('button[type="submit"]')
+    pause = form.locator("[data-stage-pause]")
+    status = form.locator("[data-stage-status]")
+    expect(form).to_be_visible(timeout=30000)
+    expect(submit).to_be_enabled()
+    assert _checkpoint(form) is None
+    before = imported_documents(page)
+    raw_base = form.get_attribute("data-document-stage-url")
+    base = urlsplit(same_origin_document_url(origin, raw_base)).path
+    assert base == "/documents/upload/staging"
+    item_pattern = re.compile(re.escape(base) + r"/[0-9a-f]{32}")
+
+    def item_response(response, method):
+        url = urlsplit(response.url)
+        return (url.scheme + "://" + url.netloc == origin and response.request.method == method
+                and item_pattern.fullmatch(url.path) is not None)
+
+    field.click()
+    cancel_single_file_picker(page, device)
+    assert field.evaluate("el=>el.files.length") == 0
+    assert _checkpoint(form) is None and imported_documents(page) == before
+    _pick(page, device, model, field)
+    with page.expect_response(lambda r: item_response(r, "PUT"), timeout=240000) as first:
+        submit.click()
+    assert first.value.status == 200
+    first_ack = first.value.json()
+    assert first_ack["total_bytes"] == SIZE and 0 < first_ack["offset"] <= 8*MIB
+    page.wait_for_function("""offset => {const el=document.querySelector('form[data-document-stage-url]'); const r=JSON.parse(sessionStorage.getItem('simpleoffice.document-stage.v1:'+el.dataset.documentStageOwner)||'null'); return r&&r.offset>=offset;}""", arg=first_ack["offset"], timeout=30000)
+    expect(pause).to_be_visible()
+    pause.click()
+    expect(submit).to_be_enabled(timeout=30000)
+    expect(status).to_contain_text(re.compile("unterbrochen|interrupted", re.I))
+    saved = _checkpoint(form)
+    assert saved["total_bytes"] == SIZE and saved["sha256"] == expected and saved["filename"] == NAME
+    assert first_ack["offset"] <= saved["offset"] < SIZE
+    assert imported_documents(page) == before
+    page.reload(wait_until="domcontentloaded")
+    expect(submit).to_be_enabled()
+    assert field.evaluate("el=>el.files.length") == 0 and _checkpoint(form) == saved
+    _pick(page, device, model, field)
+    item_url = base + "/" + saved["upload_id"]
+
+    def exact_response(response, method, path):
+        url = urlsplit(response.url)
+        return url.scheme + "://" + url.netloc == origin and url.path == path and response.request.method == method
+
+    with page.expect_response(lambda r: exact_response(r, "POST", item_url+"/finalize"), timeout=300000) as completed:
+        with page.expect_response(lambda r: exact_response(r, "GET", item_url), timeout=240000) as resumed:
+            submit.click()
+        assert resumed.value.status == 200
+        authoritative = resumed.value.json()
+        assert authoritative["total_bytes"] == SIZE and saved["offset"] <= authoritative["offset"] <= SIZE
+        assert 0 < authoritative["chunk_bytes"] <= 8*MIB
+    assert completed.value.status == 200
+    receipt = completed.value.json()
+    assert re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", receipt["document_id"])
+    assert receipt["replayed"] is False
+    expect(form.locator("[data-stage-open]")).to_be_visible(timeout=30000)
+    assert urlsplit(form.locator("[data-stage-open]").get_attribute("href")).path.endswith("/"+receipt["document_id"])
+    assert _checkpoint(form) is None
+    page.reload(wait_until="domcontentloaded")
+    href = staged_original_href(before, imported_documents(page), receipt["document_id"])
+    _verify_original(page, origin, href, expected)
+    print("simpleoffice_android_staged_single_file=pass bytes=269484049 native-picker pause reload reselect verified-receipt original-sha256", flush=True)
