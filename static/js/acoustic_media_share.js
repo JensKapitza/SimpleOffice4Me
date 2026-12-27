@@ -117,21 +117,25 @@
     active = null;
     clearTimeout(op.deadline); clearInterval(op.clock);
     if (op.processor) op.processor.onaudioprocess = null;
-    for (const node of [op.processor, op.input, op.silent]) node?.disconnect();
+    // A failed teardown step must not leave the remaining resources active.
+    const cleanup = action => {
+      try { action(); } catch { console.warn('Acoustic media cleanup failed.'); }
+    };
+    for (const node of [op.processor, op.input, op.silent]) cleanup(() => node?.disconnect());
     for (const source of op.sources) {
       source.onended = null;
       try { source.stop(); } catch { /* Already stopped. */ }
-      source.disconnect();
+      cleanup(() => source.disconnect());
     }
     op.sources.clear();
-    op.stream?.getTracks().forEach(track => {
-      if (op.trackEnded) track.removeEventListener('ended', op.trackEnded);
-      track.stop();
-    });
-    if (op.sink) op.sink.close().catch(() => {
+    cleanup(() => op.stream?.getTracks().forEach(track => {
+      if (op.trackEnded) cleanup(() => track.removeEventListener('ended', op.trackEnded));
+      cleanup(() => track.stop());
+    }));
+    if (op.sink) cleanup(() => op.sink.close().catch(() => {
       console.warn('Acoustic media temporary storage could not be removed.');
-    });
-    if (op.ctx && op.ctx.state !== 'closed') op.ctx.close().catch(() => {});
+    }));
+    if (op.ctx && op.ctx.state !== 'closed') cleanup(() => op.ctx.close().catch(() => {}));
     status.textContent = result;
     if (keepPartial) storePartial(op.assembly);
     update();
