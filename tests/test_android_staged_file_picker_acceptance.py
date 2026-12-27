@@ -2,10 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import io
-from contextlib import redirect_stdout
+import os
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager, redirect_stdout
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock, patch
 
 from tools.android_staged_file_picker_acceptance import (
     MIB, NAME, SIZE, _ambiguous_log_markers, _diagnose_ambiguous_finalize, _seed, _stage_finalize_receipt, _stage_response_json, fixture_parts, staged_original_href,
@@ -166,6 +170,150 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
             _stage_finalize_receipt(page, response, diagnostics)
         diagnostics.assert_called_once_with()
         self.assertEqual([], _ambiguous_log_markers("document_staging_ambiguous stage=hardlink detail=unknown"))
+
+    def test_dedicated_stage_keeps_combined_gate_and_runs_on_fresh_emulator(self):
+        workflow = (ROOT / ".github/workflows/android-apk-build.yml").read_text(encoding="utf-8")
+        combined = workflow.split("      - name: Android NFC, motion, media and device-source dialog acceptance", 1)[1]
+        combined, dedicated = combined.split("      - name: Verify staged ordinary file picker on an isolated fresh emulator", 1)
+        dedicated = dedicated.split("      - name: Verify native calendar return", 1)[0]
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER", combined)
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS", combined)
+        self.assertNotIn("SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:", combined)
+        self.assertIn("!cancelled() && steps.nfc-fallback.outputs.staged-file-picker == 'true'", dedicated)
+        self.assertIn("timeout-minutes: 22", dedicated)
+        self.assertIn("SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER_ONLY: 'true'", dedicated)
+        self.assertNotIn("continue-on-error", dedicated)
+        self.assertIn("tests.test_android_staged_file_picker_acceptance", dedicated)
+        runner = (ROOT / "tools/run_android_nfc_fallback_acceptance.sh").read_text(encoding="utf-8")
+        self.assertIn("port=5566", runner)
+        self.assertIn("avd='simpleoffice-staged-file-picker'", runner)
+        self.assertIn("extra+=(--staged-file-picker-only)", runner)
+        self.assertIn("acceptance_timeout=900", runner)
+
+    def test_dedicated_mode_calls_exact_same_staged_helper_once(self):
+        from tools import android_nfc_fallback_acceptance as cli
+
+        page = object()
+        device = object()
+        @contextmanager
+        def webview(serial):
+            self.assertEqual(serial, "emulator-5566")
+            yield page
+
+        env = {"GITHUB_ACTIONS": "true", "SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_SERIAL": "emulator-5566"}
+        argv = ["acceptance", "--serial", "emulator-5566", "--staged-file-picker-only"]
+        with patch.dict(os.environ, env), patch.object(sys, "argv", argv), \
+                patch.object(cli, "_adb", return_value="ranchu") as adb, \
+                patch.object(cli, "apk_webview", side_effect=webview), \
+                patch.object(cli, "NativeSourceDevice", return_value=device), \
+                patch.object(cli, "verify") as nfc, \
+                patch("tools.android_staged_file_picker_acceptance.verify_staged_single_import") as stage:
+            cli.main()
+            adb.assert_called_once_with("shell", "getprop", "ro.hardware", serial="emulator-5566")
+            stage.assert_called_once_with(page=page, device=device, origin=cli.ORIGIN, serial="emulator-5566")
+            nfc.assert_not_called()
+        for bad in (argv + ["--folder-picker"], ["acceptance", "--serial", "emulator-5564", "--staged-file-picker-only"]):
+            with patch.dict(os.environ, env), patch.object(sys, "argv", bad), \
+                    patch.object(cli, "_adb", return_value="ranchu"), patch.object(cli, "apk_webview") as browser:
+                with self.assertRaises(SystemExit):
+                    cli.main()
+                browser.assert_not_called()
+
+
+    def test_dedicated_shell_refuses_mixed_or_explicit_serial_before_device_access(self):
+        runner = ROOT / "tools/run_android_nfc_fallback_acceptance.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "fixture.apk"
+            apk.touch()
+            common = {"SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER": "true",
+                      "SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER_ONLY": "true"}
+            for argv, extras in (
+                ([str(apk)], {"GITHUB_ACTIONS": "false"}),
+                ([str(apk), "emulator-5566"], {"GITHUB_ACTIONS": "true"}),
+                ([str(apk)], {"GITHUB_ACTIONS": "true", "SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER": "true"}),
+            ):
+                with self.subTest(argv=argv, extras=extras):
+                    result = subprocess.run(["bash", str(runner), *argv], env={
+                        "PATH": os.environ["PATH"], **common, **extras,
+                    }, capture_output=True, text=True, timeout=5, check=False)
+                    self.assertEqual(2, result.returncode)
+                    self.assertRegex(result.stderr, "newly provisioned disposable CI emulator|cannot share other emulator fixtures")
+
+    def test_failure_diagnostics_are_bounded_and_do_not_mask_primary_error(self):
+        from tools.android_staged_picker_diagnostics import emit
+        from tools import android_staged_file_picker_acceptance as staged
+
+        page = Mock()
+        page.is_closed.return_value = True
+        page.context.browser.is_connected.return_value = False
+        run = Mock(side_effect=[
+            subprocess.CompletedProcess([], 0, stdout="List of devices attached\nemulator-5566 offline\nprivate-device device"),
+            subprocess.CompletedProcess([], 0, stdout="offline"),
+            subprocess.CompletedProcess([], 1, stdout="private-pid"),
+            subprocess.CompletedProcess([], 0, stdout="FATAL EXCEPTION private-path\nlowmemorykiller private-device"),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "nfc-android.fixture"
+            home.mkdir()
+            env = {"GITHUB_ACTIONS": "true", "SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_SERIAL": "emulator-5566",
+                   "SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_PID": "123", "ANDROID_USER_HOME": str(home), "RUNNER_TEMP": tmp}
+            output = []
+            emit("emulator-5566", page=page, environ=env, run=run,
+                 process_state=lambda pid: "missing", read_tail=lambda path: "device offline private-token", output=output.append)
+            rendered = "\n".join(output)
+            self.assertIn("webview_target=closed cdp_connection=disconnected", rendered)
+            self.assertIn("emulator_pid_state=missing", rendered)
+            self.assertIn("adb_listing=offline", rendered)
+            self.assertIn("adb_state=offline", rendered)
+            self.assertIn("app_pid=not_observed", rendered)
+            self.assertIn("fatal_exception=1", rendered)
+            self.assertIn("memory_pressure=1", rendered)
+            self.assertIn("adb_disconnect=1", rendered)
+            self.assertNotIn("private-", rendered)
+            self.assertEqual(4, run.call_count)
+            self.assertTrue(all(call.kwargs["timeout"] == 6 for call in run.call_args_list))
+            run.reset_mock()
+            output.clear()
+            emit("emulator-5564", page=page, environ=env, run=run, output=output.append)
+            self.assertEqual([], output)
+            run.assert_not_called()
+        primary = RuntimeError("original target closed")
+        with patch.object(staged, "_verify_staged_single_import", side_effect=primary) as real, \
+                patch("tools.android_staged_picker_diagnostics.emit", side_effect=RuntimeError("private diag")) as diagnostic, \
+                redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError) as failed:
+            staged.verify_staged_single_import(page, object(), "http://127.0.0.1:8765", "emulator-5566")
+        self.assertIs(primary, failed.exception)
+        real.assert_called_once()
+        diagnostic.assert_called_once_with("emulator-5566", page=page)
+
+
+    def test_cdp_cleanup_failure_preserves_primary_error_but_not_success(self):
+        from tools import android_nfc_fallback_acceptance as cli
+
+        page = Mock()
+        runtime = Mock()
+        runtime.chromium.connect_over_cdp.return_value.contexts = [Mock(pages=[page])]
+        manager = MagicMock()
+        manager.__enter__.return_value = runtime
+        manager.__exit__.return_value = False
+        cleanup = subprocess.CalledProcessError(1, ["adb", "forward", "--remove"])
+        primary = RuntimeError("original staged failure")
+        with patch("playwright.sync_api.sync_playwright", return_value=manager), \
+                patch.object(cli, "webview_port", return_value=12345), \
+                patch.object(cli, "_adb", side_effect=["Status: ok", cleanup]), \
+                redirect_stdout(io.StringIO()) as output, self.assertRaises(RuntimeError) as failed:
+            with cli.apk_webview("emulator-5566") as actual:
+                self.assertIs(page, actual)
+                raise primary
+        self.assertIs(primary, failed.exception)
+        self.assertIn("failed_after_primary_failure", output.getvalue())
+        with patch("playwright.sync_api.sync_playwright", return_value=manager), \
+                patch.object(cli, "webview_port", return_value=12345), \
+                patch.object(cli, "_adb", side_effect=["Status: ok", cleanup]), \
+                self.assertRaises(subprocess.CalledProcessError) as failed_cleanup:
+            with cli.apk_webview("emulator-5566") as actual:
+                self.assertIs(page, actual)
+        self.assertIs(cleanup, failed_cleanup.exception)
 
     def test_large_picker_uses_real_native_selection_and_streamed_original(self):
         source = (ROOT / "tools/android_staged_file_picker_acceptance.py").read_text(encoding="utf-8")

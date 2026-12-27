@@ -291,6 +291,19 @@ def _verify_original(page, origin, href, expected):
 
 
 def verify_staged_single_import(page, device, origin, serial):
+    try:
+        _verify_staged_single_import(page, device, origin, serial)
+    except Exception:
+        try:
+            from tools.android_staged_picker_diagnostics import emit
+            emit(serial, page=page)
+        except Exception:
+            # Diagnostics must never replace or turn the original failure green.
+            print("simpleoffice_android_staged_diagnostic unavailable", flush=True)
+        raise
+
+
+def _verify_staged_single_import(page, device, origin, serial):
     from playwright.sync_api import expect
 
     page.add_init_script(script=_STAGE_RESPONSE_OBSERVER)

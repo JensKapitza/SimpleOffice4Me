@@ -46,6 +46,7 @@ on:
       - 'templates/documents/index.html'
       - 'app/documents_routes_upload.py'
       - 'tools/android_staged_file_picker_acceptance.py'
+      - 'tools/android_staged_picker_diagnostics.py'
       - 'tests/test_android_staged_file_picker_acceptance.py'
       - 'app/documents_routes_staged_upload.py'
       - 'app/upload_document_finalize.py'
@@ -808,6 +809,8 @@ jobs:
             'templates/documents/index.html' 'app/documents_routes_upload.py')"
           staged_file_picker="$(git diff --name-only HEAD^1 HEAD -- \
             'tools/android_staged_file_picker_acceptance.py' \
+            'tools/android_staged_picker_diagnostics.py' \
+            'tools/android_nfc_fallback_acceptance.py' 'tools/run_android_nfc_fallback_acceptance.sh' \
             'tests/test_android_staged_file_picker_acceptance.py' \
             'app/documents_routes_staged_upload.py' \
             'app/upload_document_finalize.py' \
@@ -891,7 +894,6 @@ jobs:
           CONTACT_PREVIEW_ACCEPTANCE: ${{ steps.nfc-fallback.outputs.contact-preview }}
           SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS: ${{ steps.nfc-fallback.outputs.device-source-dialogs }}
           SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER: ${{ steps.nfc-fallback.outputs.folder-picker }}
-          SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER: ${{ steps.nfc-fallback.outputs.staged-file-picker }}
           SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA: ${{ steps.nfc-fallback.outputs.acoustic-media }}
         run: |
           set -euo pipefail
@@ -913,6 +915,19 @@ jobs:
           if [[ "$MOTION_ACCEPTANCE" == true ]]; then args=("" --motion); fi
           bash tools/run_android_nfc_fallback_acceptance.sh \
             android/apk/app/build/outputs/apk/debug/app-debug.apk "${args[@]}"
+
+      - name: Verify staged ordinary file picker on an isolated fresh emulator
+        if: ${{ !cancelled() && steps.nfc-fallback.outputs.staged-file-picker == 'true' }}
+        timeout-minutes: 22
+        shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER: ${{ steps.nfc-fallback.outputs.staged-file-picker }}
+          SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER_ONLY: 'true'
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          python -m unittest -v tests.test_android_staged_file_picker_acceptance
+          bash tools/run_android_nfc_fallback_acceptance.sh android/apk/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Verify native calendar return on an isolated fresh emulator
         if: steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
