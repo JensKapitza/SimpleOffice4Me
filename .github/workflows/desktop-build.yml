@@ -52,10 +52,10 @@ jobs:
             artifact: linux
           - os: windows-latest
             artifact: windows
-          # Both hosted labels are native ARM64. Default to the currently
-          # reachable macOS 26 image; maintainers can select macOS 15 during
-          # a runner-image incident without changing any required build test.
-          - os: ${{ vars.SIMPLEOFFICE_MACOS_ARM64_RUNNER == 'macos-15' && 'macos-15' || 'macos-26' }}
+          # Both hosted labels are native ARM64. Default to macOS 15;
+          # maintainers can explicitly select macOS 26 without changing
+          # any required build test or the Apple Silicon artifact.
+          - os: ${{ vars.SIMPLEOFFICE_MACOS_ARM64_RUNNER == 'macos-26' && 'macos-26' || 'macos-15' }}
             artifact: macos-arm64
           - os: macos-15-intel
             artifact: macos-x64
