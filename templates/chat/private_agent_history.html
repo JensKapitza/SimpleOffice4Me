@@ -23,7 +23,7 @@
     {% else %}<p role="status" data-agent-turn-state>{{ 'Provider failure or invalid reply. The request may have been sent; no retry.' if english else 'Anbieterfehler oder ungültige Antwort. Die Anfrage kann gesendet worden sein; keine Wiederholung.' }}</p>{% endif %}
   </section>
   {% else %}
-  <p class="alert alert-info" role="status">{{ 'These are local, unsent drafts. No provider is connected here; there is no agent reply or automatic task.' if english else 'Dies sind lokale, ungesendete Entwürfe. Hier ist kein Anbieter verbunden; es gibt keine Agentenantwort oder automatische Aufgabe.' }}</p>
+  <p class="alert alert-info" role="status" aria-live="polite">{{ 'These are local, unsent drafts. No provider is connected here; there is no agent reply or automatic task.' if english else 'Dies sind lokale, ungesendete Entwürfe. Hier ist kein Anbieter verbunden; es gibt keine Agentenantwort oder automatische Aufgabe.' }}</p>
   {% endif %}
   <ol class="list-group list-group-numbered">
   {% for entry in thread.entries %}

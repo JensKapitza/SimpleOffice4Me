@@ -10,14 +10,14 @@
   <a href="{{ url_for('chat.index') }}" class="btn btn-outline-secondary mb-3">{{ 'Back to Chat' if en else 'Zurück zum Chat' }}</a>
   <h1 class="h3">{{ 'Agent profiles – setup' if en else 'Agentenprofile – Einrichtung' }}</h1>
   <p>{{ 'Prepare your private agent roles here. No agent connection or conversation is active yet.' if en else 'Hier bereitest du deine privaten Agentenrollen vor. Noch keine Agentenverbindung und kein Gespräch aktiv.' }}</p>
-  <div class="alert alert-info">
+  <div class="alert alert-info" role="status" aria-live="polite">
     <strong>{{ 'Connection setup' if en else 'Verbindung einrichten' }}</strong>
     <p class="mb-1">{{ 'Existing server-wide model settings do not automatically connect or authorize an agent profile. The requested model is not a tested connection. No automatic requests are run.' if en else 'Bestehende serverweite Modelleinstellungen verbinden oder berechtigen ein Agentenprofil nicht automatisch. Das gewünschte Modell ist keine geprüfte Verbindung. Keine automatisch ausgeführten Anfragen.' }}</p>
     <p class="mb-2">{{ 'OpenAI API access is separate from your personal ChatGPT account. Meta Contributor remains restricted to verified synthetic demo data. No personal conversations are imported.' if en else 'Der OpenAI-API-Zugang ist vom persönlichen ChatGPT-Konto getrennt. Meta Contributor bleibt auf verifizierte synthetische Demodaten beschränkt. Persönliche Gespräche werden nicht importiert.' }}</p>
     {% if setup_allowed %}<a data-agent-setup-link class="btn btn-outline-primary" href="{{ url_for('vision_admin.index') }}">{{ 'Existing model provider settings' if en else 'Vorhandene Modellanbieter-Einstellungen' }}</a>
     {% else %}<p class="mb-0">{{ 'Only an administrator can configure the server model provider.' if en else 'Nur ein Administrator kann den Modellanbieter des Servers einrichten.' }}</p>{% endif %}
   </div>
-  {% for message in get_flashed_messages() %}<p role="status" class="alert alert-info">{{ message }}</p>{% endfor %}
+  {% for message in get_flashed_messages() %}<p role="status" aria-live="polite" class="alert alert-info">{{ message }}</p>{% endfor %}
   {% if error %}<p role="alert" class="alert alert-danger">{{ 'Check the profile fields, choose a unique name and keep at most 32 drafts.' if en else 'Prüfe die Profilfelder, wähle einen eindeutigen Namen und speichere höchstens 32 Entwürfe.' }}</p>{% endif %}
   <section class="card mb-4" aria-labelledby="agent-draft-heading">
     <div class="card-header"><h2 id="agent-draft-heading" class="h5 mb-0">{{ ('Edit draft' if en else 'Entwurf bearbeiten') if editing else ('New draft' if en else 'Neuer Entwurf') }}</h2></div>
