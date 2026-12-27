@@ -72,6 +72,9 @@ def unprotect_value(value: str, purpose: str) -> str:
 
 def protect_browser_mutation() -> None:
     """Reject forged state-changing requests to browser endpoints."""
+    from .chat_agent_first_turn import limit_request as limit_agent_request
+
+    limit_agent_request()  # prior to any CSRF form parsing, even in test mode
     if request.method not in UNSAFE_METHODS:
         return
     if current_app.testing and not current_app.config.get("TEST_CSRF_PROTECTION", False):
