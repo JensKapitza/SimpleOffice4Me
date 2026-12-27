@@ -54,7 +54,7 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
             "tools/android_staged_file_picker_acceptance.py", "tests/test_android_staged_file_picker_acceptance.py",
             "app/documents_routes_staged_upload.py", "app/upload_document_finalize.py", "app/upload_document_publish.py",
             "app/upload_staging.py", "app/upload_staging_runtime.py", "static/js/document_staged_upload_ui.js",
-            "static/js/staged_upload_client.js", "static/js/stream_sha256.js", "templates/documents/staged_upload.html",
+            "static/js/staged_upload_client.js", "static/js/stream_sha256.js", "templates/documents/_staged_upload.html",
         )
         for path in paths:
             self.assertIn(path, trigger)

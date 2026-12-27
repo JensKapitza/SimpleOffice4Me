@@ -55,7 +55,7 @@ on:
       - 'static/js/document_staged_upload_ui.js'
       - 'static/js/staged_upload_client.js'
       - 'static/js/stream_sha256.js'
-      - 'templates/documents/staged_upload.html'
+      - 'templates/documents/_staged_upload.html'
       - 'tools/android_device_source_dialog_acceptance.py'
       - 'tests/test_android_device_source_dialog_acceptance.py'
       - 'tools/android_contact_preview_acceptance.py'
@@ -817,7 +817,7 @@ jobs:
             'static/js/document_staged_upload_ui.js' \
             'static/js/staged_upload_client.js' \
             'static/js/stream_sha256.js' \
-            'templates/documents/staged_upload.html')"
+            'templates/documents/_staged_upload.html')"
           acoustic_media="$(git diff --name-only HEAD^1 HEAD -- \
             'static/js/acoustic_media*.js' 'templates/quick_share/_acoustic_media.html' \
             'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidDownloadHandler.java' \
