@@ -45,6 +45,7 @@ PERSISTENCE_COVERAGE = {
     "inventory_collections": "pending-provider:virtual collections have no principal-aware read API",
     "inventory_import": "excluded:short-lived single-use CSV staging with TTL is not a user-facing read model",
     "folder_import_batch_paths": "excluded:local per-import path reservations are private control state, not an S3 read model",
+    "upload_staging": "excluded:private account/session-bound temporary transfer bytes and receipts are not S3 objects or an authorized application read model",
     "contact_extensions": "pending-provider:CRM extensions use contact-scoped permissions",
     # Federation payload/state is withheld until each resource has an explicit
     # trust and directional visibility policy. Secrets are never exportable.
