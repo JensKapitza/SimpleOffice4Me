@@ -118,10 +118,12 @@ Web-Uploads sind standardmäßig auf insgesamt 512 MiB pro HTTP-Anfrage
 begrenzt. Mehrere gleichzeitig ausgewählte Dateien teilen sich dieses Limit.
 Für größere Scanstapel kann es unter **Einstellungen → Dokumente & Medien**
 zwischen 1 und 4096 MiB angepasst werden (Neustart erforderlich). Der Wert 0
-aktiviert ressourcenbasierten Upload für den lokalen angemeldeten Android-Amazon-Import
-mit gültigem Sicherheitstoken und bekannter Dateigröße; sonst bleiben 512 MiB
-oder engere Dienstgrenzen wirksam. Android übernimmt positive Werte ohne zusätzliche
-256-MiB-Grenze. Die
+aktiviert ressourcenbasierte Gesamtdateigrößen für den fortsetzbaren Amazon-ZIP-Import
+auf unterstützten Server-, Desktop- und Android-Laufzeiten. Die Anwendung überträgt
+begrenzte Dateiteile, prüft sie auf dem Server und speichert nur einen privaten
+Zwischenstand bis zum ausdrücklichen Abschluss/Abbruch oder spätestens nach 24 Stunden
+ohne bestätigte Übertragungsaktivität. Andere Uploadpfade behalten 512 MiB oder engere
+Dienstgrenzen. Android übernimmt positive Werte ohne zusätzliche 256-MiB-Grenze. Die
 Umgebungsvariable `SIMPLEOFFICE_MAX_UPLOAD_MIB` ist entfernt und wird nicht
 mehr gelesen. Ein vorgeschalteter Reverse Proxy muss mindestens dasselbe
 Limit erlauben. Bricht ein Import mit einem Fehler ab oder überschreitet er die

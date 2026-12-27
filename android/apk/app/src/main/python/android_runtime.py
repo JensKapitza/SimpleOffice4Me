@@ -264,9 +264,12 @@ def _android_sms_lease_active(lease: str) -> bool:
         raise RuntimeError("Native SMS consent check failed: " + type(exc).__name__) from None
 
 
-def _serve() -> None:
+def _serve(app) -> None:
+    from app.upload_staging_runtime import upload_staging_runtime
+
     assert _SERVER is not None
-    _SERVER.serve_forever(poll_interval=0.25)
+    with upload_staging_runtime(app):
+        _SERVER.serve_forever(poll_interval=0.25)
 
 
 def set_lan_addresses(lan_addresses: str = "") -> bool:
@@ -418,6 +421,7 @@ def start(
 
     _THREAD = threading.Thread(
         target=_serve,
+        args=(app,),
         name="simpleoffice-flask",
         daemon=True,
     )

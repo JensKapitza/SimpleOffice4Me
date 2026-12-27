@@ -35,10 +35,29 @@
   <p id="amazon-preview-source">{{ 'File preview without an assigned source.' if en else 'Dateivorschau ohne zugeordnete Quelle.' }}</p>
   {% endif %}
   <p><a href="{{ url_for('.source_profiles_view') }}">{{ 'Choose a specific source' if en else 'Konkrete Quelle wählen' }}</a></p>
+  {% if amazon_staging_url|default('') and profile %}<p class="small">{{ 'ZIP uploads use bounded chunks and can be resumed for up to 24 hours. Reselect the same file if the tab reloads. Only the temporary upload and source identifiers, size, confirmed offset and checksum are kept as a checkpoint in this tab, not order data.' if en else 'ZIP-Dateien werden in begrenzten Abschnitten übertragen und können bis zu 24 Stunden fortgesetzt werden. Wähle dieselbe Datei erneut, wenn der Tab neu geladen wurde. Im Tab bleiben nur Zwischenstand- und Quellenkennung, Größe, bestätigte Position und Prüfsumme gespeichert, keine Bestelldaten.' }}</p>{% endif %}
   {% if error %}<p role="alert" class="alert alert-danger">{{ labels[error][0 if en else 1] }}</p>{% endif %}
   <form method="post" enctype="multipart/form-data" action="{{ url_for('.amazon_purchase_preview', source=profile.id) if profile else url_for('.amazon_purchase_preview') }}" aria-describedby="amazon-preview-source" class="vstack gap-3 mb-4" data-amazon-zip-preview
     data-zip-busy="{{ 'Uploading and checking ZIP…' if en else 'ZIP wird hochgeladen und geprüft…' }}"
-    data-zip-error="{{ 'The ZIP could not be uploaded or inspected. Please try again.' if en else 'Die ZIP konnte nicht hochgeladen oder geprüft werden. Bitte erneut versuchen.' }}">
+    data-zip-error="{{ 'The ZIP could not be uploaded or inspected. Please try again.' if en else 'Die ZIP konnte nicht hochgeladen oder geprüft werden. Bitte erneut versuchen.' }}"
+    {% if amazon_staging_url|default('') and profile %}
+    data-amazon-staging-url="{{ amazon_staging_url }}" data-amazon-source="{{ profile.id }}"
+    data-stage-hashing="{{ 'Checking selected file…' if en else 'Datei wird geprüft…' }}"
+    data-stage-verified="{{ 'Server confirmed:' if en else 'Vom Server bestätigt:' }}"
+    data-stage-processing="{{ 'Upload complete. Server is inspecting the ZIP…' if en else 'Übertragung abgeschlossen. Server prüft die ZIP…' }}"
+    data-stage-paused="{{ 'Upload paused. Continue to check the server status and resume.' if en else 'Übertragung pausiert. Fortsetzen prüft den Serverstand und überträgt weiter.' }}"
+    data-stage-mismatch="{{ 'Select the original ZIP again, or cancel the previous upload.' if en else 'Wähle die ursprüngliche ZIP erneut oder brich die vorherige Übertragung ab.' }}"
+    data-stage-expired="{{ 'The staged upload is unavailable or expired. Cancel the checkpoint and start again.' if en else 'Die Zwischenübertragung ist nicht verfügbar oder abgelaufen. Brich den Zwischenstand ab und beginne erneut.' }}"
+    data-stage-disk="{{ 'Not enough free storage. Free disk space and try again.' if en else 'Nicht genug freier Speicher. Gib Speicherplatz frei und versuche es erneut.' }}"
+    data-stage-limit="{{ 'The configured upload limit was exceeded.' if en else 'Das konfigurierte Upload-Limit wurde überschritten.' }}"
+    data-stage-processing-error="{{ 'Server result not confirmed. Continue explicitly to check the stage; no bookings were made.' if en else 'Serverergebnis nicht bestätigt. Prüfe den Zwischenstand über Fortsetzen; es wurde nichts gebucht.' }}"
+    data-stage-cancel-pending="{{ 'Cancellation not confirmed. Retry cancellation.' if en else 'Abbruch nicht bestätigt. Wiederhole den Abbruch.' }}"
+    data-stage-cancelled="{{ 'Upload cancelled; unconfirmed temporary uploads expire automatically.' if en else 'Übertragung abgebrochen; unbestätigte Zwischenübertragungen laufen automatisch ab.' }}"
+    data-stage-resume="{{ 'Continue' if en else 'Fortsetzen' }}" data-stage-submit="{{ 'Compare files' if en else 'Dateien abgleichen' }}"
+    data-stage-reselect="{{ 'Select the same ZIP again to resume the previous upload.' if en else 'Wähle dieselbe ZIP erneut, um die vorherige Übertragung fortzusetzen.' }}"
+    data-stage-separate="{{ 'Do not select separate PDF files with a ZIP.' if en else 'Wähle beim ZIP-Import keine zusätzlichen PDF-Dateien.' }}"
+    data-stage-error="{{ 'The staged preview could not be displayed.' if en else 'Die Vorschau der Zwischenübertragung konnte nicht angezeigt werden.' }}"
+    {% endif %}>
     <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <div><label class="form-label" for="amazon-order-csv">{{ 'Amazon export ZIP / Order file, CSV or JSON' if en else 'Amazon-Export-ZIP / Bestelldatei, CSV oder JSON' }}</label>
       <input id="amazon-order-csv" class="form-control" type="file" name="orders" accept=".zip,.csv,.json,application/zip,application/x-zip-compressed,text/csv,application/json" required>
@@ -46,6 +65,14 @@
     <div><label class="form-label" for="amazon-invoices">{{ 'Invoice PDFs (optional, up to 6, 3 MiB each)' if en else 'Rechnungs-PDFs (optional, bis zu 6, je 3 MiB)' }}</label>
       <input id="amazon-invoices" class="form-control" type="file" name="pdfs" accept=".pdf,application/pdf" multiple></div>
     <button class="btn btn-primary align-self-start" type="submit">{{ 'Compare files' if en else 'Dateien abgleichen' }}</button>
+    {% if amazon_staging_url|default('') and profile %}
+    <progress data-stage-progress max="1" value="0" hidden class="w-100" aria-label="{{ 'File check / verified upload progress' if en else 'Dateiprüfung / bestätigter Übertragungsfortschritt' }}"></progress>
+    <div class="d-flex flex-wrap gap-2">
+      <button type="button" class="btn btn-outline-secondary" data-stage-pause hidden>{{ 'Pause' if en else 'Pausieren' }}</button>
+      <button type="button" class="btn btn-outline-danger" data-stage-cancel hidden>{{ 'Cancel upload' if en else 'Übertragung abbrechen' }}</button>
+    </div>
+    <p class="form-text" data-stage-resume-note hidden>{{ 'This browser cannot save the resume checkpoint. Keep this page open to continue.' if en else 'Dieser Browser kann den Zwischenstand nicht sichern. Lasse diese Seite zum Fortsetzen geöffnet.' }}</p>
+    {% endif %}
     <p role="status" data-amazon-zip-status></p>
   </form>
   {% if archive %}
@@ -72,5 +99,10 @@
   {% endif %}
   {% endif %}
 </main>
+{% if amazon_staging_url|default('') and profile %}
+<script defer src="{{ url_for('static', filename='js/stream_sha256.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/staged_upload_client.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/amazon_zip_staged_ui.js') }}"></script>
+{% endif %}
 <script defer src="{{ url_for('static', filename='js/amazon_zip_preview.js') }}"></script>
 {% endblock %}

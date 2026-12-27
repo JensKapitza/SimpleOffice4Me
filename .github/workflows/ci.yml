@@ -202,7 +202,8 @@ jobs:
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
-          python -m unittest -v tests.test_finance_amazon_preview
+          python -m unittest -v tests.test_finance_amazon_preview tests.test_finance_amazon_staging_http tests.test_upload_staging_runtime tests.test_upload_staging_boundaries
+          node --test tests/test_staged_upload_client.cjs
       - name: Verify live audio receiver diagnostics and explicit output selection
         run: |
           python -m unittest -v tests.test_audio_lifecycle tests.test_audio_windows tests.test_audio_streamer tests.test_component_runtime
@@ -432,6 +433,18 @@ jobs:
         env:
           SIMPLEOFFICE_AMAZON_PREVIEW_BROWSER: '1'
         run: python -m unittest -v tests.test_finance_amazon_preview.AmazonPreviewHttpTests.test_mobile_finance_navigation_compares_orders_and_real_invoice
+      - name: Verify resumable Amazon ZIP preview in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AMAZON_PREVIEW_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_finance_amazon_staging_http.AmazonStagingHttpTests.test_browser_staged_zip_resume_de_en_keyboard']
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
+              raise SystemExit('Required resumable Amazon ZIP browser acceptance did not pass')
+          PYTHON
       - name: Verify original bank and receipt text in Chromium
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'

@@ -8,6 +8,7 @@ from typing import BinaryIO, Iterable
 
 from .resource_provider import ProviderCapabilities, ProviderError, ResourceEntry
 from .safe_paths import (
+    PRIVATE_STAGE_SEGMENT,
     normalize_path,
     resolve_directory_under,
     resolve_file_under,
@@ -27,7 +28,7 @@ class LocalResourceProvider:
     )
     INTERNAL_PATH_SEGMENTS = frozenset({
         ".simpleoffice-meta", ".simpleoffice-history", ".simpleoffice-v2",
-        ".simpleoffice-control", ".webcache",
+        ".simpleoffice-control", ".webcache", PRIVATE_STAGE_SEGMENT,
     })
 
     def __init__(self, root: str | Path):

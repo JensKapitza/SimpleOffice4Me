@@ -400,8 +400,9 @@ def start(configure_only: bool = False) -> None:
         if proxy_status["state"] == "error":
             print(f"LAN-Proxy konnte nicht starten: {proxy_status['message']}.", file=sys.stderr, flush=True)
         from app.google_calendar_worker import google_calendar_background
+        from app.upload_staging_runtime import upload_staging_runtime
         try:
-            with google_calendar_background(app):
+            with upload_staging_runtime(app), google_calendar_background(app):
                 serve(app, **options)
         except OSError as exc:
             if exc.errno != errno.EADDRINUSE:

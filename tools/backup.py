@@ -19,6 +19,14 @@ from typing import Any, BinaryIO
 MANIFEST_NAME = "_simpleoffice_backup_manifest.json"
 ARCHIVE_PREFIX = "SimpleOffice4Me"
 MAX_MANIFEST_SIZE = 64 * 1024 * 1024
+# Keep the standalone CLI free of application initialization. This reserved
+# transient directory name also appears in app.safe_paths.PRIVATE_STAGE_SEGMENT.
+PRIVATE_UPLOAD_STAGE = ".simpleoffice-upload-staging-v1"
+
+
+def _private_upload_stage(value: str | Path) -> bool:
+    return PRIVATE_UPLOAD_STAGE in {part.casefold().rstrip(" .")
+                                  for part in str(value).replace(chr(92), "/").split("/")}
 
 
 def _open_private_file(path: Path) -> BinaryIO:
@@ -56,7 +64,8 @@ def _safe_relative_path(value: object, label: str) -> str:
     if not isinstance(value, str) or not value or "\\" in value:
         raise ValueError(f"{label} contains an unsafe path")
     parts = value.split("/")
-    if value.startswith("/") or any(part in ("", ".", "..") for part in parts):
+    if (value.startswith("/") or any(part in ("", ".", "..") for part in parts)
+            or _private_upload_stage(value)):
         raise ValueError(f"{label} contains an unsafe path")
     return value
 
@@ -90,6 +99,8 @@ def create_backup(root: Path, destination: Path, allow_other_filesystems: bool =
     destination = destination.expanduser().resolve()
     if not root.is_dir():
         raise ValueError("document root is not an existing directory")
+    if _private_upload_stage(root):
+        raise ValueError("private upload staging is not a backup root")
     if _inside(destination, root):
         raise ValueError("backup destination must be outside the document root")
     if destination.exists():
@@ -103,6 +114,7 @@ def create_backup(root: Path, destination: Path, allow_other_filesystems: bool =
     files: list[dict[str, Any]] = []
     skipped_symlinks: list[str] = []
     skipped_filesystems: list[str] = []
+    skipped_private_staging = 0
     created_temporary = False
     try:
         with ExitStack() as resources:
@@ -122,6 +134,9 @@ def create_backup(root: Path, destination: Path, allow_other_filesystems: bool =
                 for name in sorted(directories):
                     candidate = current_path / name
                     relative = candidate.relative_to(root).as_posix()
+                    if _private_upload_stage(relative):
+                        skipped_private_staging += 1
+                        continue
                     _safe_relative_path(relative, "document tree")
                     if candidate.is_symlink():
                         skipped_symlinks.append(relative)
@@ -141,6 +156,9 @@ def create_backup(root: Path, destination: Path, allow_other_filesystems: bool =
                 for name in sorted(filenames):
                     path = current_path / name
                     relative = path.relative_to(root).as_posix()
+                    if _private_upload_stage(relative):
+                        skipped_private_staging += 1
+                        continue
                     _safe_relative_path(relative, "document tree")
                     if path.is_symlink():
                         skipped_symlinks.append(relative)
@@ -168,6 +186,7 @@ def create_backup(root: Path, destination: Path, allow_other_filesystems: bool =
                 "files": files,
                 "skipped_symlinks": skipped_symlinks,
                 "skipped_filesystems": skipped_filesystems,
+                "skipped_private_upload_staging": skipped_private_staging,
             }
             data = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
             info = tarfile.TarInfo(f"{ARCHIVE_PREFIX}/{MANIFEST_NAME}")

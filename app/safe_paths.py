@@ -12,6 +12,16 @@ from werkzeug.security import safe_join
 from werkzeug.utils import secure_filename
 
 
+PRIVATE_STAGE_SEGMENT = ".simpleoffice-upload-staging-v1"
+
+
+def is_private_upload_staging_path(value: str | Path) -> bool:
+    """Identify transient upload staging, including resolved external aliases."""
+    return PRIVATE_STAGE_SEGMENT in {
+        part.casefold().rstrip(" .") for part in str(value or "").replace(chr(92), "/").split("/")
+    }
+
+
 def is_v2_control_path(value: str | Path) -> bool:
     """Identify the reserved top-level V2 namespace in a managed relative path."""
     normalized = Path(str(value or "").replace(chr(92), "/"))
@@ -65,6 +75,8 @@ def resolve_under(root: str | Path, value: str | Path = ".", *, strict: bool = F
     """
     root_path = normalize_path(root, strict=True)
     requested = _portable_relative(value)
+    if is_private_upload_staging_path(root_path) or is_private_upload_staging_path(requested):
+        raise ValueError("private upload staging is not managed storage")
     joined = safe_join(os.fspath(root_path), requested.as_posix())
     if joined is None:
         raise ValueError("path must remain inside the configured root")
@@ -80,6 +92,8 @@ def resolve_under(root: str | Path, value: str | Path = ".", *, strict: bool = F
             candidate.relative_to(root_path)
         except ValueError as exc:
             raise ValueError("path must remain inside the configured root") from exc
+    if is_private_upload_staging_path(candidate):
+        raise ValueError("private upload staging is not managed storage")
     return candidate
 
 

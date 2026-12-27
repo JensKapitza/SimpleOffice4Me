@@ -613,6 +613,9 @@ PRIVATE_READ_ALOUD_ENDPOINTS = frozenset({
 
 @app.before_request
 def verify_browser_request():
+    from .finance_amazon_staging_web import limit_staged_request
+
+    limit_staged_request()
     wireguard_profiles_admin.limit_request()
     if request.method == "POST" and request.endpoint == "reader.open_book":
         if request.mimetype != "application/x-www-form-urlencoded":

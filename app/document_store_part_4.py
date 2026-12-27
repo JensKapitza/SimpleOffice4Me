@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 
 from .document_store_core import *  # noqa: F401,F403
-from .safe_paths import is_v2_control_path
+from .safe_paths import is_private_upload_staging_path, is_v2_control_path
 from .file_lock import exclusive_file_lock
 
 
@@ -543,8 +543,12 @@ class _DocumentStorePart4:
         visited_directories: set[tuple[int, int]] = set()
         while pending:
             current_path = pending.pop()
+            if is_private_upload_staging_path(current_path):
+                continue
             self._write_scan_checkpoint([*pending, current_path], verify_hashes)
             try:
+                if is_private_upload_staging_path(current_path.resolve(strict=False)):
+                    continue
                 current_stat = current_path.stat(); key = (current_stat.st_dev, current_stat.st_ino)
                 if key in visited_directories:
                     self._event("directory_cycle_skipped", {"path": self.relative(current_path)}); continue
@@ -553,10 +557,13 @@ class _DocumentStorePart4:
                 errors += 1; self._event("folder_policy_invalid", {"path": self.relative(current_path), "error": str(exc)}); continue
             for path in entries:
                 if path.name in (POLICY_FILE, CONTROL_DIR, HISTORY_DIR, PREVIEW_CACHE_DIR): continue
+                if is_private_upload_staging_path(path): continue
                 if current_path == self.root and is_v2_control_path(path.name): continue
                 try:
                     if path.is_symlink():
-                        symlinks += 1; target = path.resolve(strict=True); self._event("symlink_seen", {"path": self.relative(path), "target": str(target)})
+                        symlinks += 1; target = path.resolve(strict=True)
+                        if is_private_upload_staging_path(target): continue
+                        self._event("symlink_seen", {"path": self.relative(path), "target": str(target)})
                         if not options["follow_symlinks"]: continue
                         if target.is_relative_to(self.root) and is_v2_control_path(target.relative_to(self.root)):
                             continue
@@ -596,6 +603,8 @@ class _DocumentStorePart4:
             if not isinstance(value, str):
                 continue
             path = (self.root / value).resolve()
+            if is_private_upload_staging_path(path):
+                continue
             try:
                 path.relative_to(self.root)
             except ValueError:
@@ -624,6 +633,7 @@ class _DocumentStorePart4:
         for value in {Path(item) for item in paths}:
             try:
                 path = value.resolve(strict=False)
+                if is_private_upload_staging_path(path): continue
                 try: relative = str(path.relative_to(self.root))
                 except ValueError: continue
                 if (not relative or is_v2_control_path(relative)
@@ -678,6 +688,8 @@ class _DocumentStorePart4:
         track_location_change: bool = True,
         run_image_ocr: bool = True,
     ) -> tuple[bool, bool, bool]:
+        if is_private_upload_staging_path(path.resolve(strict=False)):
+            raise ValueError("private upload staging is not a managed document")
         if path.is_relative_to(self.root) and is_v2_control_path(path.relative_to(self.root)):
             raise ValueError("V2 control metadata is not a managed document")
         forced_id = ""
