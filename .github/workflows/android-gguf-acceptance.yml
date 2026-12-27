@@ -1,0 +1,60 @@
+name: Android native GGUF draft acceptance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-gguf-acceptance.yml'
+      - 'android/apk/app/src/main/cpp/gguf/**'
+      - 'tests/android-gguf-smoke/**'
+      - 'tools/*gguf*acceptance*'
+      - 'tools/gguf_inference_receipt.py'
+      - 'tests/test_gguf_inference_receipt.py'
+      - 'docs/ANDROID_GGUF_NATIVE.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-gguf-acceptance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-and-translated-arm64-offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SIMPLEOFFICE_ANDROID_GGUF_STAGE: ${{ runner.temp }}/simpleoffice-gguf-acceptance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Verify local receipt parser and pinned native toolchain
+        run: |
+          python3 -m unittest -v tests.test_gguf_inference_receipt
+          timeout 480 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
+      - name: Verify exact upstream source and tiny fixture then build and infer offline
+        run: bash tools/build_gguf_native_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"
+      - name: Build isolated debug ARM64 acceptance fixture APK, never the product APK
+        run: gradle -p tests/android-gguf-smoke --no-daemon assembleDebug
+      - name: Verify actual ARM64 JNI inference on disposable translated emulator
+        run: |
+          mapfile -t apks < <(find tests/android-gguf-smoke/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' | sort)
+          [[ ${#apks[@]} == 1 ]]
+          "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 -v 4 "${apks[0]}"
+          bash tools/run_gguf_android_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE" "${apks[0]}"
+      - name: Retain verified metadata and generated-token receipt only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simpleoffice-gguf-native-acceptance-receipt
+          path: ${{ runner.temp }}/simpleoffice-gguf-acceptance/receipt/
+          if-no-files-found: error
+          retention-days: 7

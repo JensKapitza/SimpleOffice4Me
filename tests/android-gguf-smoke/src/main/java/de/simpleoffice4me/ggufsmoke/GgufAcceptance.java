@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package de.simpleoffice4me.ggufsmoke;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Process;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.util.Locale;
+
+public final class GgufAcceptance extends Instrumentation {
+    private static final long FIXTURE_MAX = 16L * 1024 * 1024;
+    private String expected;
+    private static native String nativeInfer(String fixture);
+
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        expected = arguments == null ? null : arguments.getString("fixture_sha256");
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle report = new Bundle();
+        File fixture = null;
+        try {
+            Context context = getTargetContext();
+            if (Build.VERSION.SDK_INT < 28 || !Process.is64Bit() || expected == null || !expected.matches("[0-9a-f]{64}") ||
+                    context.getPackageManager().checkPermission(android.Manifest.permission.INTERNET, context.getPackageName())
+                            != PackageManager.PERMISSION_DENIED) {
+                throw new IllegalStateException("Fixture acceptance requirements not met");
+            }
+            fixture = File.createTempFile("gguf-test-", ".gguf", context.getNoBackupFilesDir());
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            long count = 0;
+            try (InputStream source = context.getAssets().open("fixture.gguf");
+                 FileOutputStream destination = new FileOutputStream(fixture)) {
+                byte[] buffer = new byte[65536];
+                int chunk;
+                while ((chunk = source.read(buffer)) != -1) {
+                    count += chunk;
+                    if (count > FIXTURE_MAX) throw new IllegalStateException("Fixture too large");
+                    digest.update(buffer, 0, chunk);
+                    destination.write(buffer, 0, chunk);
+                }
+                destination.getFD().sync();
+            }
+            StringBuilder hash = new StringBuilder();
+            for (byte value : digest.digest()) hash.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+            if (count == 0 || !expected.equals(hash.toString())) throw new IllegalStateException("Fixture hash mismatch");
+            System.loadLibrary("gguf_smoke");
+            String actual = nativeInfer(fixture.getAbsolutePath());
+            if (actual == null || !actual.matches("tokens=[0-9]+(?:,[0-9]+){0,7};hex=(?:[0-9a-f]{2}){1,1024}")) {
+                throw new IllegalStateException("No generated tokens");
+            }
+            report.putString("gguf_tokens", actual);
+            report.putString("gguf_model_sha256", hash.toString());
+            report.putString("stream", "GGUF_NATIVE_OFFLINE_ACCEPTANCE_OK");
+            finish(Activity.RESULT_OK, report);
+        } catch (Exception | LinkageError failure) {
+            report.putString("stream", "GGUF native acceptance failed");
+            finish(Activity.RESULT_CANCELED, report);
+        } finally {
+            if (fixture != null) fixture.delete();
+        }
+    }
+}
