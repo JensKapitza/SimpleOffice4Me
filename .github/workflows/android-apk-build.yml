@@ -111,6 +111,8 @@ on:
       - 'requirements-ci-tools.txt'
       - 'requirements-ci-android-apk.in'
       - 'requirements-ci-android-apk.txt'
+      - 'requirements-ci-android-staged-picker.in'
+      - 'requirements-ci-android-staged-picker.txt'
       - 'requirements-ci-android-wheels.in'
       - 'requirements-ci-android-wheels.txt'
       - 'tools/android_apk_python_sbom.py'
@@ -824,6 +826,7 @@ jobs:
             'tools/android_staged_picker_diagnostics.py' \
             'tools/android_nfc_fallback_acceptance.py' 'tools/run_android_nfc_fallback_acceptance.sh' \
             'tests/test_android_staged_file_picker_acceptance.py' \
+            'requirements-ci-android-staged-picker.in' 'requirements-ci-android-staged-picker.txt' \
             'app/documents_routes_staged_upload.py' \
             'app/upload_document_finalize.py' \
             'app/upload_document_publish.py' \
@@ -1290,6 +1293,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci-android-staged-picker.txt
           python -m unittest -v tests.test_android_staged_file_picker_acceptance
           bash tools/run_android_nfc_fallback_acceptance.sh "$SIMPLEOFFICE_ORDINARY_TEST_APK"
 
