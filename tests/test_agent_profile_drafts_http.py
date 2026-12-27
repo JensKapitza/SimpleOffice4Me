@@ -88,6 +88,40 @@ class AgentProfileDraftTests(PublicHttpTestCase):
         self.assertIsNone(self.page().select_one("[data-agent-profile]"))
         self.assertEqual(404, self.client.get(edit).status_code)
 
+    def test_required_profile_selects_have_localized_placeholder_and_keep_edit_value(self):
+        for lang, role_hint, provider_hint in (
+            ("de", "Rolle auswählen", "Anbieter auswählen"),
+            ("en", "Choose a role", "Choose a provider"),
+        ):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                for field, hint in (("role", role_hint), ("provider", provider_hint)):
+                    select = self.page().select_one(f"select[name={field}]")
+                    self.assertTrue(select.has_attr("required"))
+                    first = select.find("option", recursive=False)
+                    self.assertEqual("", first["value"])
+                    self.assertEqual(hint, first.get_text(strip=True))
+                    self.assertTrue(first.has_attr("disabled"))
+                    self.assertTrue(first.has_attr("selected"))
+                    response = self.client.post(PATH, data={**PROFILE, field: ""}, headers=self.csrf())
+                    self.assertEqual(400, response.status_code)
+                self.assertIsNone(self.page().select_one("[data-agent-profile]"))
+        edit = self.create()
+        for lang in ("de", "en"):
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = lang
+            for field in ("role", "provider"):
+                select = self.page(path=edit).select_one(f"select[name={field}]")
+                first = select.find("option", recursive=False)
+                self.assertEqual("", first["value"])
+                self.assertTrue(first.has_attr("disabled"))
+                self.assertFalse(first.has_attr("selected"))
+                self.assertEqual([PROFILE[field]], [option["value"] for option in select.select("option[selected]")])
+                self.assertEqual(400, self.client.post(edit, data={**PROFILE, field: ""},
+                                                       headers=self.csrf()).status_code)
+        self.assertEqual(1, len(self.page().select("[data-agent-profile]")))
+
     def test_foreign_admin_and_ordinary_user_denied_and_identity_survives_rename(self):
         own = self.create()
         other = app.test_client()
@@ -232,10 +266,18 @@ class AgentProfileDraftTests(PublicHttpTestCase):
                                             if control.evaluate("el => el === document.activeElement"):
                                                 break
                                         expect(control).to_be_focused()
-                                    tab_to(form.locator("select[name=role]"))
+                                    role = form.locator("select[name=role]")
+                                    provider = form.locator("select[name=provider]")
+                                    tab_to(role)
+                                    expect(role).to_have_value("")
                                     page.keyboard.press("ArrowDown")
-                                    tab_to(form.locator("select[name=provider]"))
                                     page.keyboard.press("ArrowDown")
+                                    expect(role).to_have_value("development")
+                                    tab_to(provider)
+                                    expect(provider).to_have_value("")
+                                    page.keyboard.press("ArrowDown")
+                                    page.keyboard.press("ArrowDown")
+                                    expect(provider).to_have_value("openai")
                                     tab_to(form.locator("input[name=model]"))
                                     page.keyboard.type("Test-Model")
                                     tab_to(form.get_by_role("button", name=("Entwurf speichern" if lang == "de" else "Save draft")))

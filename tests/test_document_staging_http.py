@@ -86,6 +86,60 @@ class DocumentStagingHttpTests(unittest.TestCase):
         self.assertEqual(204, self.client.delete(target, headers=self.headers).status_code)
         self.assertEqual(404, self.client.get(target, headers=self.headers).status_code)
 
+    def test_denied_staging_envelopes_are_audited_without_form_parsing(self):
+        from io import BytesIO
+        from app.db import get_db
+        from flask import request
+
+        request_class = self.app.request_class
+        original_load = request_class._load_form_data
+        parsed = []
+
+        def observe_form_load(value):
+            if (request.endpoint or "").startswith("documents.document_staging_"):
+                parsed.append(request.endpoint)
+            return original_load(value)
+
+        def audit_detail(endpoint, status):
+            with self.app.app_context():
+                row = get_db().execute(
+                    "SELECT detail FROM security_event WHERE json_extract(detail,'$.endpoint')=? "
+                    "ORDER BY id DESC LIMIT 1", (endpoint,),
+                ).fetchone()
+            self.assertIsNotNone(row)
+            detail = json.loads(row["detail"])
+            self.assertEqual(status, detail["status"])
+            self.assertEqual([], detail["form_fields"])
+            self.assertEqual([], detail["file_fields"])
+
+        unused = self.base + "/" + "0" * 32
+        with patch.object(request_class, "_load_form_data", observe_form_load):
+            cases = (
+                ("POST", self.base, {"fixture": "x"}, "application/x-www-form-urlencoded",
+                 "documents.document_staging_initialize", 415),
+                ("PUT", unused, {"file": (BytesIO(b"x"), "fixture.txt")}, "multipart/form-data",
+                 "documents.document_staging_item", 415),
+                ("POST", unused + "/finalize", {"fixture": "x"}, "application/x-www-form-urlencoded",
+                 "documents.document_staging_finalize", 400),
+            )
+            for method, path, body, mime, endpoint, expected in cases:
+                with self.subTest(method=method, endpoint=endpoint):
+                    parsed.clear()
+                    reply = self.client.open(path, method=method, data=body, content_type=mime,
+                                             headers=self.headers)
+                    self.assertEqual(expected, reply.status_code)
+                    self.assertEqual([], parsed)
+                    audit_detail(endpoint, expected)
+        self.assertFalse(self.stage_dir.exists())
+
+        # Valid staged requests still function and retain metadata-only audit.
+        target, _ = self.new()
+        audit_detail("documents.document_staging_initialize", 201)
+        self.assertEqual(200, self.put(target, self.payload).status_code)
+        audit_detail("documents.document_staging_item", 200)
+        self.assertEqual(204, self.client.delete(target, headers=self.headers).status_code)
+        audit_detail("documents.document_staging_item", 204)
+
     def test_feature_revoke_and_lowered_limit(self):
         from app.db import get_db
         data = b"x" * (1024**2 + 1)

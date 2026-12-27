@@ -144,6 +144,45 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
         self.assertEqual(1,len(self.requests));self.assertEqual(boundary,self.requests[0][2]['messages'][0]['content'])
         self.assertEqual(self.endpoint+'/chat/completions',self.rows()[0]['target'])
 
+    def test_rejected_private_agent_forms_never_reparse_body_during_audit(self):
+        target = self.profile()
+        profile = target.removesuffix("/local-turn")
+        cases = (("/chat/agents", 4096), (profile, 4096), (profile + "/remove", 4096), (target, 16 * 1024))
+        for path, limit in cases:
+            with self.subTest(path=path):
+                # The pre-CSRF guard has already rejected these envelopes.
+                # Neither CSRF nor the post-response audit may parse them.
+                with patch.object(app.request_class, "_load_form_data",
+                                  side_effect=AssertionError("rejected body must not be parsed")):
+                    for data, content_type, suffix, status in (
+                        (b"private-marker=" + b"x" * limit, "application/x-www-form-urlencoded", "", 413),
+                        (b"fixture", "multipart/form-data; boundary=fixture", "", 415),
+                        (b"{}", "application/json", "", 415),
+                        (b"private-marker=x", "application/x-www-form-urlencoded", "?ignored=1", 400),
+                    ):
+                        response = self.client.post(path + suffix, data=data, content_type=content_type)
+                        self.assertEqual(status, response.status_code)
+                        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertEqual([], self.requests)
+        self.assertEqual([], self.rows())
+        names = {"chat.agent_profiles", "chat.agent_profile_edit", "chat.agent_profile_remove",
+                 "chat.agent_local_first_turn"}
+        with app.app_context():
+            rows = db.get_db().execute("SELECT actor_name,outcome,detail FROM security_event ORDER BY id DESC")
+            rejected = [(row, json.loads(row["detail"])) for row in rows]
+            rejected = [(row, detail) for row, detail in rejected
+                        if detail.get("endpoint") in names and detail.get("status", 0) >= 400]
+            self.assertEqual(names, {detail["endpoint"] for _, detail in rejected})
+            self.assertEqual(16, len(rejected))
+            for row, detail in rejected:
+                self.assertEqual("owner", row["actor_name"])
+                self.assertEqual("failed", row["outcome"])
+                self.assertIn(detail["status"], {400, 413, 415})
+                self.assertTrue(detail["route"].startswith("/chat/agents"))
+                self.assertEqual([], detail["form_fields"])
+                self.assertEqual([], detail["file_fields"])
+                self.assertNotIn("private-marker", json.dumps(detail))
+
     def test_unconfigured_key_cloud_and_stale_token_not_sent(self):
         target=self.profile(); form=self.form(target)
         self.write_config()
