@@ -13,6 +13,7 @@
 !.github/workflows/android-ffmpeg-native.yml
 !.github/workflows/android-apk-release.yml
 !.github/workflows/android-native-wheels.yml
+!.github/workflows/android-gguf-acceptance.yml
 !.github/workflows/desktop-build.yml
 !.github/workflows/tauri-desktop-crossplatform.yml
 !.github/workflows/tauri-build.yml
