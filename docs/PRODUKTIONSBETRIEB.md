@@ -186,15 +186,25 @@ und startet die App aus der eingebundenen DMG mit einem Wegwerfprofil.
 
 ### Apple-Silicon-CI bei Runner-Ausfällen
 
-Der Standard-Runner für das ARM64-DMG ist `macos-26`. Bei einem
-nachgewiesenen Ausfall der Runner-Zuteilung können Repository-Verwalter die
-Actions-Variable `SIMPLEOFFICE_MACOS_ARM64_RUNNER` auf `macos-15` setzen.
-Andere Werte wählen weiterhin `macos-26`; es werden keine beliebigen
-oder selbst gehosteten Runner ausgewählt. Die Intel-Variante bleibt separat
-auf `macos-15-intel`. Architekturprüfung, tatsächlicher DMG-Start,
-Prüfsummen und Software-Stücklisten bleiben Pflicht. Der Build setzt für
-ARM64 die Quellcode-Kompilierungszielversion auf macOS 13; ein Start auf
-macOS 26 ist dennoch kein Startnachweis auf macOS 13, 14 oder 15.
+Der Standard-Runner für das ARM64-DMG ist `macos-15`. Repository-Verwalter
+können die Actions-Variable `SIMPLEOFFICE_MACOS_ARM64_RUNNER` ausdrücklich
+auf `macos-26` setzen. Ein vorhandener Wert `macos-15`, eine leere Variable
+oder andere Werte wählen `macos-15`; es werden keine beliebigen oder
+selbst gehosteten Runner ausgewählt. Beide ARM64-Labels sind Standard-Runner
+von GitHub, die Auswahl garantiert keine schnellere Zuteilung.
+Die Intel-Variante bleibt separat auf `macos-15-intel`.
+
+```text
+ARM64: Standard / macos-15  ──→ macos-15 ──┐
+       explizit macos-26    ──→ macos-26 ──┴─→ ARM64-DMG + gleiche Prüfungen
+Intel:                       macos-15-intel → separates x64-DMG
+```
+
+Architekturprüfung, tatsächlicher DMG-Start, Prüfsummen und
+Software-Stücklisten bleiben Pflicht. Der Build setzt für ARM64 die
+Quellcode-Kompilierungszielversion auf macOS 13; ein erfolgreicher Start
+auf macOS 15 ist kein Startnachweis auf macOS 13, 14 oder 26.
+Siehe [GitHubs Runner-Referenz](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 Wiederholte Abbrüche vor dem ersten Jobschritt ohne Runner-Protokoll
 sind getrennt von tatsächlichen Anwendungs- oder Paketierungsfehlern zu
 behandeln. Keine CI-Freigabe anhand eines abgesagten Jobs.
