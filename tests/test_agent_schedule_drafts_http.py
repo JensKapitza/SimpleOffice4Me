@@ -95,6 +95,8 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
                 page = self.page()
                 select = page.select_one("select[name=profile_id]")
                 self.assertTrue(select.has_attr("required"))
+                self.assertEqual("Agent profile" if lang == "en" else "Agentenprofil",
+                                 page.select_one("label[for=schedule-profile]").get_text(strip=True))
                 first = select.find("option", recursive=False)
                 self.assertEqual("", first["value"])
                 self.assertEqual(hint, first.get_text(strip=True))
@@ -381,8 +383,31 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
                                         expect(banner).to_contain_text("No request is sent" if en else "keine Anfrage gesendet")
                                         form = page.locator("[data-schedule-draft-form]")
                                         expect(form).to_be_visible()
-                                        expect(form.locator("label[for=schedule-profile]")).to_have_text("Agent profile" if en else "Agentenprofil")
-                                        walk(page, form.locator("select[name=profile_id]"))
+                                        profile = form.locator("select[name=profile_id]")
+                                        label = form.locator("label[for=schedule-profile]")
+                                        help_marker = label.locator(".so-field-help")
+                                        required_marker = label.locator(".so-required-marker")
+                                        # Shared UI helpers append visible, independently meaningful ? and *.
+                                        # Wait for both, then check the exact translated label text without their text.
+                                        expect(label).to_be_visible()
+                                        expect(help_marker).to_be_visible()
+                                        expect(help_marker).to_have_text("?")
+                                        expect(help_marker).to_have_attribute("role", "button")
+                                        expect(help_marker).to_have_attribute("tabindex", "0")
+                                        expect(help_marker).to_have_attribute(
+                                            "aria-label", "Help: Agent profile: choose the desired option."
+                                            if en else "Hilfe: Agentenprofil: gewünschte Option auswählen.")
+                                        expect(required_marker).to_be_visible()
+                                        expect(required_marker).to_have_text("*")
+                                        expect(required_marker).to_have_attribute("aria-hidden", "true")
+                                        self.assertEqual("Agent profile" if en else "Agentenprofil", label.evaluate(
+                                            """el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
+                                                .map(n => n.textContent).join("").trim()"""))
+                                        self.assertTrue(profile.evaluate(
+                                            "el => el.required && el.labels.length === 1 && el.labels[0].control === el"))
+                                        self.assertIn(help_marker.get_attribute("id"),
+                                                      profile.get_attribute("aria-describedby").split())
+                                        walk(page, profile)
                                         expect(form.locator("select[name=profile_id]")).to_have_value("")
                                         page.keyboard.press("ArrowDown")
                                         expect(form.locator("select[name=profile_id]")).to_have_value(self.profile)
