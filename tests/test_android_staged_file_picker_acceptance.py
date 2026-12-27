@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
+from contextlib import redirect_stdout
 import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
 from tools.android_staged_file_picker_acceptance import (
-    MIB, NAME, SIZE, _seed, _stage_finalize_receipt, _stage_response_json, fixture_parts, staged_original_href,
+    MIB, NAME, SIZE, _ambiguous_log_markers, _diagnose_ambiguous_finalize, _seed, _stage_finalize_receipt, _stage_response_json, fixture_parts, staged_original_href,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,6 +116,57 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
             _stage_finalize_receipt(page, response)
         response.json.assert_not_called()
 
+    def test_ambiguous_diagnostics_are_read_only_and_emit_only_fixed_categories(self):
+        page, device = Mock(), Mock()
+        item = "/documents/upload/staging/" + "a" * 32
+        page.evaluate.return_value = "confirmation_required"
+        device.adb.side_effect = [
+            "ranchu", "1", "10123",
+            "private path or token DO-NOT-LOG\ndocument_staging_ambiguous stage=hardlink detail=permission\n"
+            "document_staging_ambiguous stage=import_stream detail=forbidden\n"
+            "document_staging_ambiguous stage=untrusted detail=none\n"
+            "document_staging_ambiguous stage=import_stream detail=private\n"
+            "document_staging_ambiguous stage=hardlink detail=permission",
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            _diagnose_ambiguous_finalize(page, device, "http://127.0.0.1:8765", "emulator-5564", item)
+        self.assertEqual([
+            "Native staged ambiguous state=confirmation_required fixture_originals=1",
+            "Native staged ambiguous stage=hardlink detail=permission",
+            "Native staged ambiguous stage=import_stream detail=forbidden",
+        ], output.getvalue().splitlines())
+        self.assertIn("method:'GET'", page.evaluate.call_args.args[0])
+        self.assertIn("X-CSRF-Token", page.evaluate.call_args.args[0])
+        self.assertIn("Upload-Filename", page.evaluate.call_args.args[0])
+        self.assertEqual({"filename": NAME, "total": SIZE, "url": "http://127.0.0.1:8765" + item},
+                         page.evaluate.call_args.args[1])
+        self.assertTrue(any("--uid=10123" in c.args for c in device.adb.call_args_list))
+        self.assertNotIn(item, output.getvalue())
+        self.assertNotIn("DO-NOT-LOG", output.getvalue())
+
+    def test_ambiguous_diagnostic_refuses_real_device_and_never_masks_failure(self):
+        page, device, diagnostics, response = Mock(), Mock(), Mock(), Mock()
+        device.adb.return_value = "physical"
+        _diagnose_ambiguous_finalize(page, device, "http://127.0.0.1:8765", "physical", "/documents/upload/staging/" + "a" * 32)
+        page.evaluate.assert_not_called()
+        device.adb.assert_called_once_with("shell", "getprop", "ro.hardware", timeout=5)
+        response.url = "http://127.0.0.1:8765/documents/upload/staging/" + "a" * 32 + "/finalize"
+        response.request.method = "POST"
+        response.status = 409
+        page.evaluate.return_value = {"status": 409, "body": {"error": "ambiguous"}}
+        diagnostics.side_effect = RuntimeError("DO-NOT-LOG")
+        printed = io.StringIO()
+        with redirect_stdout(printed), self.assertRaisesRegex(AssertionError, r"^Native staged finalize HTTP 409; error=ambiguous$"):
+            _stage_finalize_receipt(page, response, diagnostics)
+        diagnostics.assert_called_once_with()
+        self.assertEqual("Native staged ambiguous diagnostics unavailable", printed.getvalue().strip())
+        page.evaluate.return_value = {"status": 409, "body": {"error": "conflict"}}
+        with self.assertRaises(AssertionError):
+            _stage_finalize_receipt(page, response, diagnostics)
+        diagnostics.assert_called_once_with()
+        self.assertEqual([], _ambiguous_log_markers("document_staging_ambiguous stage=hardlink detail=unknown"))
+
     def test_large_picker_uses_real_native_selection_and_streamed_original(self):
         source = (ROOT / "tools/android_staged_file_picker_acceptance.py").read_text(encoding="utf-8")
         self.assertIn("field.click()", source)
@@ -127,7 +180,8 @@ class AndroidStagedFilePickerAcceptanceTests(unittest.TestCase):
         self.assertIn("page.add_init_script(script=_STAGE_RESPONSE_OBSERVER)", source)
         self.assertIn("_stage_response_json(page, first.value)", source)
         self.assertIn("_stage_response_json(page, resumed.value)", source)
-        self.assertIn("_stage_finalize_receipt(page, completed.value)", source)
+        self.assertIn("_stage_finalize_receipt(page, completed.value,", source)
+        self.assertIn("diagnostics=lambda: _diagnose_ambiguous_finalize(page, device, origin, serial, item_url)", source)
         self.assertIn("response.ok && item.test(url.pathname)", source)
         self.assertIn("(finalize.test(url.pathname) && method === 'POST')", source)
         self.assertNotIn(".value.json()", source)

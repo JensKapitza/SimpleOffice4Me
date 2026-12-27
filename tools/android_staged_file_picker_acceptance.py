@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+import shlex
 import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from tools.android_folder_picker_acceptance import (
-    TEST_DIRECTORY, cancel_single_file_picker, enter_fixture_folder, exact_text,
+    APP_PACKAGE, TEST_DIRECTORY, cancel_single_file_picker, enter_fixture_folder, exact_text,
     find_new_original_href, imported_documents, picker_step, safe_emulator,
     same_origin_document_url,
 )
@@ -132,7 +133,109 @@ _FINALIZE_ERROR_CODES = frozenset({
 })
 
 
-def _stage_finalize_receipt(page, response):
+_AMBIGUOUS_PHASES = frozenset({
+    "readback_metadata", "readback_identity", "readback_copy", "readback_result",
+    "readback_current", "readback_changed", "readback_size", "origin_existing",
+    "origin_history", "origin_defaults", "origin_confirmation", "replay_origin",
+    "import_stream", "import_result", "inbox_existing", "inbox_confirmation",
+})
+_ADAPTER_DETAILS = frozenset({
+    "none", "invalid_input", "not_found", "conflict", "forbidden", "integrity_error",
+    "storage_unavailable", "retryable", "internal_error",
+})
+_LINK_DETAILS = frozenset({"unsupported", "permission", "cross_device", "exists",
+                           "space", "read_only", "invalid", "other"})
+_STAGE_STATES = frozenset({"open", "ready", "confirmation_required", "committed"})
+
+
+def _ambiguous_log_markers(text):
+    """Return only exact fixed diagnostic categories from bounded disposable logs."""
+    markers = []
+    for line in text.splitlines():
+        match = re.search(r"document_staging_ambiguous stage=([a-z_]+) detail=([a-z_]+)$", line)
+        if not match:
+            continue
+        phase, detail = match.groups()
+        if ((phase in _AMBIGUOUS_PHASES and detail in _ADAPTER_DETAILS)
+                or (phase == "hardlink" and detail in _LINK_DETAILS)):
+            marker = (phase, detail)
+            if marker not in markers:
+                markers.append(marker)
+    return markers[-8:]
+
+
+def _diagnose_ambiguous_finalize(page, device, origin, serial, item_url):
+    """CI-only read-only failure evidence; never retry the finalize request."""
+    if not safe_emulator(serial, device.adb("shell", "getprop", "ro.hardware", timeout=5).strip()):
+        return
+    state, count, markers = "unknown", "unknown", []
+    try:
+        # Validate the exact previously observed endpoint, not a public URL.
+        url = same_origin_document_url(origin, item_url)
+        if not re.fullmatch(r"/documents/upload/staging/[0-9a-f]{32}", urlsplit(url).path):
+            raise AssertionError("Unexpected stage status endpoint")
+        observed = page.evaluate("""async ({url, filename, total}) => {
+          const endpoint = new URL(url, location.href);
+          if(endpoint.origin!==location.origin)return null;
+          const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+          if(!csrf)return null;
+          const controller = new AbortController();
+          const timer = setTimeout(()=>controller.abort(), 5000);
+          let reader;
+          try {
+            const response = await fetch(endpoint, {method:'GET', credentials:'same-origin',
+              redirect:'error', cache:'no-store', signal:controller.signal,
+              headers:{'Accept':'application/json','X-CSRF-Token':csrf,'Upload-Filename':encodeURIComponent(filename)}});
+            if(!response.ok)return null;
+            reader=response.body.getReader();
+            const decoder=new TextDecoder('utf-8',{fatal:true});
+            let n=0,text='';
+            while(true){const {value,done}=await reader.read();if(done)break;
+              n+=value.byteLength;if(n>4096)return null;text+=decoder.decode(value,{stream:true});}
+            const value=JSON.parse(text+decoder.decode());
+            return value.upload_id===endpoint.pathname.split('/').pop()&&value.total_bytes===total&&
+              Number.isSafeInteger(value.offset)&&value.offset>=0&&value.offset<=total?value.state:null;
+          } finally {clearTimeout(timer);if(reader)void reader.cancel().catch(()=>{});}
+        }""", {"url": url, "filename": NAME, "total": SIZE})
+        if isinstance(observed, str) and observed in _STAGE_STATES:
+            state = observed
+    except Exception:
+        pass
+    try:
+        # Only the known synthetic filename suffix in the app's own inbox.
+        script = ('base=files/simpleoffice-runtime/database/documents/inbox; '
+                  'test -d "$base" || exit 1; count=0; '
+                  'for file in "$base"/*-simpleoffice-staged-257mib.bin; do '
+                  'test -f "$file" && test ! -L "$file" || continue; '
+                  'count=$((count+1)); test "$count" -lt 2 || break; done; '
+                  'printf "%s\n" "$count"')
+        result = device.adb("shell", f"run-as {APP_PACKAGE} sh -c {shlex.quote(script)}", timeout=6)
+        if result in {"0", "1", "2"}:
+            count = "2+" if result == "2" else result
+    except Exception:
+        pass
+    try:
+        uid = device.adb("shell", "run-as", APP_PACKAGE, "id", "-u", timeout=5)
+        if re.fullmatch(r"[0-9]{5,8}", uid) and int(uid) >= 10000:
+            log = device.adb("logcat", "-d", "--uid=" + uid, "-t", "300", "-v", "raw",
+                             "python.stderr:V", "python.stdout:V", "*:S", timeout=8)
+            markers = _ambiguous_log_markers(log)
+    except Exception:
+        pass
+    if not markers:
+        try:
+            # Same app UID; fixed bounded log file, no raw content printed.
+            log = device.adb("shell", "run-as", APP_PACKAGE, "tail", "-c", "8192",
+                             "files/simpleoffice-runtime/logconfig.log", timeout=5)
+            markers = _ambiguous_log_markers(log)
+        except Exception:
+            pass
+    print(f"Native staged ambiguous state={state} fixture_originals={count}", flush=True)
+    for phase, detail in markers:
+        print(f"Native staged ambiguous stage={phase} detail={detail}", flush=True)
+
+
+def _stage_finalize_receipt(page, response, diagnostics=None):
     if response.status == 200:
         return _stage_response_json(page, response)
     # Evidence only. Never log response body, token, filename or path; a
@@ -144,6 +247,11 @@ def _stage_finalize_receipt(page, response):
             code = candidate
     except Exception:
         pass
+    if response.status == 409 and code == "ambiguous" and diagnostics is not None:
+        try:
+            diagnostics()
+        except Exception:
+            print("Native staged ambiguous diagnostics unavailable", flush=True)
     raise AssertionError(f"Native staged finalize HTTP {response.status}; error={code}")
 
 
@@ -246,7 +354,8 @@ def verify_staged_single_import(page, device, origin, serial):
         assert authoritative["upload_id"] == saved["upload_id"]
         assert authoritative["total_bytes"] == SIZE and saved["offset"] <= authoritative["offset"] <= SIZE
         assert 0 < authoritative["chunk_bytes"] <= 8*MIB
-    receipt = _stage_finalize_receipt(page, completed.value)
+    receipt = _stage_finalize_receipt(page, completed.value,
+        diagnostics=lambda: _diagnose_ambiguous_finalize(page, device, origin, serial, item_url))
     assert re.fullmatch(r"[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", receipt["document_id"])
     assert receipt["replayed"] is False
     expect(form.locator("[data-stage-open]")).to_be_visible(timeout=30000)

@@ -1,8 +1,10 @@
 """Verified private-file publication for the legacy document storage adapter."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import hmac
+import logging
 import os
 import re
 import stat
@@ -11,6 +13,7 @@ from pathlib import Path
 from .safe_paths import PRIVATE_STAGE_SEGMENT
 
 _BLOCK = 1024 * 1024
+_LOG = logging.getLogger(__name__)
 
 
 def _private_directory(root: Path, directory: Path, parent: Path):
@@ -73,7 +76,21 @@ def publish_verified_stream(root, destination, source, total, directory, upload_
             raise ValueError("publication directory or private file changed")
         # Hard linking is atomic and refuses an existing file or symlink.
         # No fallback to replace/copy on filesystems without hard-link support.
-        os.link(temporary, destination, follow_symlinks=False)
+        try:
+            os.link(temporary, destination, follow_symlinks=False)
+        except (OSError, NotImplementedError) as exc:
+            # Do not expose paths, raw exceptions, or replace with a weaker rename.
+            number = getattr(exc, "errno", None)
+            if isinstance(exc, NotImplementedError) or number in {errno.ENOSYS, errno.EOPNOTSUPP}:
+                detail = "unsupported"
+            else:
+                detail = {
+                    errno.EACCES: "permission", errno.EPERM: "permission",
+                    errno.EXDEV: "cross_device", errno.EEXIST: "exists",
+                    errno.ENOSPC: "space", errno.EROFS: "read_only", errno.EINVAL: "invalid",
+                }.get(number, "other")
+            _LOG.error("document_staging_ambiguous stage=hardlink detail=%s", detail)
+            raise
         return written
     finally:
         try:

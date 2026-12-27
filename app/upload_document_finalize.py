@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import mimetypes
 import shutil
 from pathlib import Path
@@ -12,11 +13,21 @@ from types import SimpleNamespace
 from .file_lock import exclusive_file_lock
 from .folder_import_validation import valid_stored_source_path, _windows_reserved_segment
 from .upload_staging import MIB, RESERVE, StagingError, _verify_full
-from .v2.contracts import LogicalObjectId, StorageLocation
+from .v2.contracts import ErrorCode, LogicalObjectId, StorageLocation
 
 RECEIPT_TTL = 7 * 24 * 60 * 60
 MAX_RECEIPTS = 4096
 PURPOSE = "document-file"
+
+_LOG = logging.getLogger(__name__)
+
+
+def _ambiguous(phase, result=None):
+    """Report only fixed internal phase and typed adapter code, never payloads."""
+    code = getattr(getattr(result, "error", None), "code", None)
+    detail = code.value if isinstance(code, ErrorCode) else "none"
+    _LOG.error("document_staging_ambiguous stage=%s detail=%s", phase, detail)
+    return StagingError("ambiguous")
 
 
 def document_target(account, upload_id, filename):
@@ -182,27 +193,29 @@ def verify_document(store, storage, reference, target, sha256, total, authorize)
     try:
         metadata = store.get_document(reference)
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
-        raise StagingError("ambiguous") from exc
+        raise _ambiguous("readback_metadata") from exc
     if (metadata.get("last_path") != target or metadata.get("sha256") != sha256
             or metadata.get("deleted_at") or metadata.get("system_state") == "webdav_deleted"):
-        raise StagingError("ambiguous")
+        raise _ambiguous("readback_identity")
     document_id = metadata.get("document_id")
     sink = DigestSink(total)
     copied = storage.copy_verified_to(LogicalObjectId(document_id), sink)
-    if (not copied.ok or copied.value.object_id.value != document_id
+    if not copied.ok:
+        raise _ambiguous("readback_copy", copied)
+    if (copied.value.object_id.value != document_id
             or copied.value.location.relative_path != target or copied.value.version != sha256
             or type(copied.value.size) is not int or copied.value.size != total
             or sink.size != total or not hmac.compare_digest(sink.sha.hexdigest(), sha256)):
-        raise StagingError("ambiguous")
+        raise _ambiguous("readback_result")
     authorize("read", target)
     try:
         current = store.get_document(document_id)
     except (OSError, RuntimeError, ValueError, KeyError) as exc:
-        raise StagingError("ambiguous") from exc
+        raise _ambiguous("readback_current") from exc
     if any(current.get(key) != metadata.get(key) for key in ("document_id", "last_path", "sha256", "deleted_at", "system_state")):
-        raise StagingError("ambiguous")
+        raise _ambiguous("readback_changed")
     if "size" in current and (type(current["size"]) is not int or current["size"] != total):
-        raise StagingError("ambiguous")
+        raise _ambiguous("readback_size")
     return current
 
 
@@ -213,14 +226,14 @@ def confirm_origin(store, metadata, *, actor, upload_source, filename, sha256, t
     if origin is not None:
         if (not isinstance(origin, dict)
                 or json.dumps(origin, sort_keys=True, allow_nan=False) != json.dumps(expected, sort_keys=True, allow_nan=False)):
-            raise StagingError("ambiguous")
+            raise _ambiguous("origin_existing")
         return
     history = metadata.get("content_history", [])
     if (not isinstance(history, list) or not history or not isinstance(history[0], dict)
             or history[0].get("actor") != actor or history[0].get("sha256") != sha256
             or type(history[0].get("size")) is not int or history[0]["size"] != total
             or type(metadata.get("content_revision")) is not int or metadata["content_revision"] != 1):
-        raise StagingError("ambiguous")
+        raise _ambiguous("origin_history")
     tags, state = defaults["tags"], defaults["state"]
     authorize("write", metadata["last_path"])
     if fresh:
@@ -231,7 +244,7 @@ def confirm_origin(store, metadata, *, actor, upload_source, filename, sha256, t
         # Never replay a possibly already modified user's default metadata.
         if (metadata.get("state") != state
                 or not set(tags).issubset(metadata.get("tags", []))):
-            raise StagingError("ambiguous")
+            raise _ambiguous("origin_defaults")
         tags = None
     store.update_metadata(metadata["document_id"], attributes={"chunk_upload_origin": expected},
                           tags=tags, author=actor)
@@ -239,7 +252,7 @@ def confirm_origin(store, metadata, *, actor, upload_source, filename, sha256, t
     if (current.get("sha256") != sha256 or current.get("last_path") != metadata["last_path"]
             or json.dumps(current.get("attributes", {}).get("chunk_upload_origin"), sort_keys=True, allow_nan=False)
             != json.dumps(expected, sort_keys=True, allow_nan=False)):
-        raise StagingError("ambiguous")
+        raise _ambiguous("origin_confirmation")
 
 
 def finalize_document(stage, *, upload_id, account, owner, binding, filename, actor, config, defaults, authorize):
@@ -286,7 +299,7 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                             "sha256": receipt["sha"], "size": receipt["total"]}
                 origin = metadata.get("attributes", {}).get("chunk_upload_origin")
                 if json.dumps(origin, sort_keys=True, allow_nan=False) != json.dumps(expected, sort_keys=True, allow_nan=False):
-                    raise StagingError("ambiguous")
+                    raise _ambiguous("replay_origin")
                 return {"document_id": metadata["document_id"], "replayed": True}
             inbox_enabled = enabled("v3.inbox", root=root)
             scan_enabled = bool(config.get("WEBDAV_UPLOAD_SCAN", False))
@@ -359,10 +372,12 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                             private_staging_id=upload_id, expected_sha256=sha256,
                             private_publish_check=publication_guard,
                         )
-                        if (not result.ok or not source.verified or result.value.version != sha256
+                        if not result.ok:
+                            raise _ambiguous("import_stream", result)
+                        if (not source.verified or result.value.version != sha256
                                 or result.value.location.relative_path != target
                                 or type(result.value.size) is not int or result.value.size != total):
-                            raise StagingError("ambiguous")
+                            raise _ambiguous("import_result")
                         document_id = result.value.object_id.value
                 else:
                     # An intent is an ambiguous outcome: only verified read-back, never import.
@@ -383,7 +398,7 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                     if item.status == "accepted":
                         if (item.document_id != metadata["document_id"] or item.sha256 != sha256
                                 or item.size != total or item.malware_status != malware_status):
-                            raise StagingError("ambiguous")
+                            raise _ambiguous("inbox_existing")
                     else:
                         complete_web_inbox_upload(str(root), {"malware_status": malware_status},
                             source_key=key, original_name=filename, actor=actor,
@@ -393,7 +408,7 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                         if (item.status != "accepted" or item.document_id != metadata["document_id"]
                                 or item.sha256 != sha256 or item.size != total
                                 or item.malware_status != malware_status):
-                            raise StagingError("ambiguous")
+                            raise _ambiguous("inbox_confirmation")
                 authorize("read", target)
                 # Receipt commit precedes staged byte cleanup. A cleanup failure
                 # cannot erase the known document result or invite re-import.

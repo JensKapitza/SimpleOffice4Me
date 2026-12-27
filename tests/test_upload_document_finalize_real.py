@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import io
 import tempfile
@@ -13,6 +14,8 @@ from app.upload_document_finalize import (
 )
 from app.upload_staging import ChunkStaging, MIB
 from app.v3_inbox import InboxStore
+from app.v2.adapters.document_store import DocumentStoreStorageAdapter
+from app.v2.contracts import ErrorCode, OperationResult
 
 
 class RealOrdinaryDocumentFinalizerTest(unittest.TestCase):
@@ -132,6 +135,60 @@ class RealOrdinaryDocumentFinalizerTest(unittest.TestCase):
         self.assertFalse(partial.exists())
         self.assertEqual("confirmation_required", document_stage_status(self.stage, upload_id, self.account,
                                                                        self.owner, self.binding)["state"])
+
+    def test_hardlink_failure_reports_only_fixed_categories_and_keeps_intent(self):
+        upload_id = self.upload()
+        target = document_target(self.account, upload_id, self.filename)
+        private = "DO-NOT-LOG synthetic path or token"
+        with patch("app.upload_document_publish.os.link", side_effect=PermissionError(errno.EACCES, private)):
+            with self.assertLogs("app", level="ERROR") as logs, self.assertRaises(StagingError) as error:
+                self.complete(upload_id)
+        self.assertEqual("ambiguous", error.exception.code)
+        self.assertEqual([
+            "ERROR:app.upload_document_publish:document_staging_ambiguous stage=hardlink detail=permission",
+            "ERROR:app.upload_document_finalize:document_staging_ambiguous stage=import_stream detail=forbidden",
+        ], logs.output)
+        self.assertNotIn(private, str(logs.output))
+        self.assertNotIn(upload_id, str(logs.output))
+        self.assertFalse((self.root / target).exists())
+        self.assertTrue(self.stage._path(upload_id).is_file())
+        self.assertEqual("confirmation_required", document_stage_status(
+            self.stage, upload_id, self.account, self.owner, self.binding)["state"])
+
+    def test_readback_failure_reports_storage_enum_without_duplicate(self):
+        upload_id = self.upload()
+        target = document_target(self.account, upload_id, self.filename)
+        result = OperationResult.failure(ErrorCode.INTEGRITY_ERROR, "DO-NOT-LOG payload or path")
+        with patch.object(DocumentStoreStorageAdapter, "copy_verified_to", return_value=result):
+            with self.assertLogs("app.upload_document_finalize", level="ERROR") as logs, self.assertRaises(StagingError) as error:
+                self.complete(upload_id)
+        self.assertEqual("ambiguous", error.exception.code)
+        self.assertEqual(["ERROR:app.upload_document_finalize:document_staging_ambiguous stage=readback_copy detail=integrity_error"], logs.output)
+        self.assertEqual(self.payload, (self.root / target).read_bytes())
+        self.assertEqual("confirmation_required", document_stage_status(
+            self.stage, upload_id, self.account, self.owner, self.binding)["state"])
+
+    def test_origin_and_inbox_ambiguities_have_distinct_fixed_categories(self):
+        upload_id = self.upload()
+        first = self.complete(upload_id)
+        metadata = self.store.get_document(first["document_id"])
+        self.store.update_metadata(first["document_id"], attributes={"chunk_upload_origin": {"synthetic": "DO-NOT-LOG"}}, author=self.actor)
+        with self.assertLogs("app.upload_document_finalize", level="ERROR") as logs, self.assertRaises(StagingError) as error:
+            self.complete(upload_id)
+        self.assertEqual("ambiguous", error.exception.code)
+        self.assertEqual(["ERROR:app.upload_document_finalize:document_staging_ambiguous stage=replay_origin detail=none"], logs.output)
+        settings = SettingsStore(self.root)
+        data = settings.settings()
+        data["v3"]["v3.inbox"] = True
+        settings.save(data, self.actor)
+        second = self.upload()
+        with patch("app.v3_inbox_web.complete_web_inbox_upload", return_value=None):
+            with self.assertLogs("app.upload_document_finalize", level="ERROR") as logs, self.assertRaises(StagingError) as error:
+                self.complete(second)
+        self.assertEqual("ambiguous", error.exception.code)
+        self.assertEqual(["ERROR:app.upload_document_finalize:document_staging_ambiguous stage=inbox_confirmation detail=none"], logs.output)
+        self.assertEqual("confirmation_required", document_stage_status(
+            self.stage, second, self.account, self.owner, self.binding)["state"])
 
     def test_replay_revocation_denied(self):
         upload_id = self.upload()
