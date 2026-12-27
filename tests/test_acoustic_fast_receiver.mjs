@@ -257,3 +257,54 @@ test('foreign, malformed and already written blocks cannot exhaust a known sessi
   assert.deepEqual(h.calls.writes.map(x => x.index), [0, 1, 2]);
   assert.equal(h.calls.results, 1);
 });
+
+test('frames before valid metadata cannot fill the storage backlog', async () => {
+  const h = harness();
+  for (let i = 0; i < 80; i++) {
+    h.frame(1);
+    h.frame(0, {key: new Uint8Array(8)});
+    h.frame(0, {mode: 1});
+  }
+  await flush();
+  assert.equal(h.calls.errors.length, 0);
+  assert.equal(h.calls.opens, 0);
+  h.frame(0);
+  h.frame(1);
+  await flush();
+  assert.equal(h.calls.results, 1);
+});
+
+test('duplicates and foreign frames while storage opens cannot exhaust the backlog', async () => {
+  const opening = deferred();
+  const h = harness({opening, size: 4000});
+  h.frame(0);
+  await flush();
+  assert.equal(h.calls.opens, 1);
+  for (let i = 0; i < 80; i++) {
+    h.frame(0);
+    h.frame(1);
+    h.frame(2, {key: new Uint8Array(8)});
+    h.frame(2, {payload: new Uint8Array(1)});
+  }
+  h.frame(2);
+  opening.resolve();
+  await flush();
+  assert.equal(h.calls.errors.length, 0);
+  assert.equal(h.calls.opens, 1);
+  assert.deepEqual(h.calls.writes.map(x => x.index), [0, 1, 2]);
+  assert.equal(h.calls.results, 1);
+});
+
+test('one decoder burst reserves the first and subsequent blocks before asynchronous writes', async () => {
+  const h = harness({mode: 'qam16'});
+  for (let i = 0; i < 80; i++) {
+    h.frame(0);
+    h.frame(1);
+  }
+  await flush();
+  assert.equal(h.calls.errors.length, 0);
+  assert.equal(h.calls.opens, 1);
+  assert.deepEqual(h.calls.writes.map(x => x.index), [0, 1]);
+  assert.equal(h.calls.verifies, 1);
+  assert.equal(h.calls.results, 1);
+});

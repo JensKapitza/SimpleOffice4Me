@@ -460,36 +460,37 @@
     // The microphone cannot pause for storage I/O. Bound outstanding frames
     // (including the current write); never silently drop a file block.
     const maxPendingFrames = 64;
-    let pendingFrames = 0, writingSeq = null;
+    let pendingFrames = 0;
     const queuedSeqs = new Set();
     const decoder = new fast.Decoder(profile, frame => {
       if (active !== op || op.finishing) return;
-      // Only a validated session can identify duplicates safely. Before
-      // metadata is accepted, keep the original bounded admission path.
-      const tracked = meta !== null;
-      if (tracked && (!fast.matchesSession(frame, meta) || received.has(frame.seq) ||
-          writingSeq === frame.seq || queuedSeqs.has(frame.seq))) return;
+      // Bind the session before queuing any I/O, including opening storage.
+      // A late join without block zero cannot resume a fast transfer.
+      if (!meta) {
+        if (frame.seq !== 0 || frame.mode !== expectedMode) return;
+        let candidate;
+        try { candidate = fast.parseMeta(frame.payload); } catch { return; }
+        if (candidate.mode !== profile.mode || !fast.matchesSession(frame, candidate)) return;
+        meta = candidate;
+      }
+      if (!fast.matchesSession(frame, meta) || received.has(frame.seq) || queuedSeqs.has(frame.seq)) return;
       if (pendingFrames >= maxPendingFrames) {
         failure(op, Error('storage-backpressure'));
         return;
       }
       pendingFrames++;
-      if (tracked) queuedSeqs.add(frame.seq);
+      queuedSeqs.add(frame.seq);
       writeChain = writeChain.then(() => onFastFrame(frame)).catch(error => failure(op, error))
         .finally(() => {
           pendingFrames--;
-          if (tracked) queuedSeqs.delete(frame.seq);
+          queuedSeqs.delete(frame.seq);
         });
     });
     async function onFastFrame(frame) {
       if (active !== op || op.finishing || frame.mode !== expectedMode) return;
-      if (frame.seq === 0 && !meta) {
-        let candidate;
-        try { candidate = fast.parseMeta(frame.payload); } catch { return; }
-        if (candidate.mode !== profile.mode || !fast.matchesSession(frame, candidate)) return;
-        const opened = await openSink(candidate);
+      if (!sink) {
+        const opened = await openSink(meta);
         if (active !== op) { await opened.close(); return; }
-        meta = candidate;
         sink = opened;
         op.sink = sink;
         firstBytes = frame.payload.slice(fast.META_FAST, fast.META_FAST + 16);
@@ -506,9 +507,7 @@
       const fileOffset = frame.seq === 0 ? 0 : frame.seq * fast.CHUNK - fast.META_FAST;
       const bytes = frame.seq === 0 ? frame.payload.subarray(fast.META_FAST) : frame.payload;
       const len = Math.min(bytes.length, meta.size - fileOffset);
-      writingSeq = frame.seq;
-      try { await sink.write(frame.seq, bytes.subarray(0, len), fileOffset); }
-      finally { writingSeq = null; }
+      await sink.write(frame.seq, bytes.subarray(0, len), fileOffset);
       if (active !== op) return;
       received.add(frame.seq);
       receivedBytes += len;
