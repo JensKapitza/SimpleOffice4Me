@@ -458,6 +458,30 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
               raise SystemExit('Required resumable ordinary document browser acceptance did not pass')
           PYTHON
+      - name: Verify private agent profile drafts in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AGENT_PROFILE_BROWSER: '1'
+        run: |
+          python - <<'PYTEST'
+          import unittest
+          name = 'tests.test_agent_profile_drafts_http.AgentProfileDraftTests.test_de_en_chat_entry_and_profile_keyboard_at_390_1280'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required private agent draft browser acceptance did not pass')
+          PYTEST
+      - name: Verify manual private agent loopback consent in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AGENT_LOCAL_BROWSER: '1'
+        run: |
+          python - <<'PYTEST'
+          import unittest
+          name = 'tests.test_agent_local_first_turn_http.AgentLocalFirstTurnTests.test_explicit_de_en_first_turn_by_keyboard_390_1280'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required manual loopback consent browser acceptance did not pass')
+          PYTEST
       - name: Verify original bank and receipt text in Chromium
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'

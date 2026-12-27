@@ -1,0 +1,30 @@
+{% extends "layout.html" %}
+{% set en = g.language == 'en' %}
+{% block title %}{{ 'Manual agent test' if en else 'Manueller Agententest' }} · SimpleOffice4Me{% endblock %}
+{% block workspace_export_toolbar %}{% endblock %}
+{% block workspace_navigation %}{% endblock %}
+{% block body %}
+<main class="container py-4" id="main-content">
+  <a class="btn btn-outline-secondary mb-3" href="{{ url_for('chat.agent_profiles') }}">{{ 'Back to agent drafts' if en else 'Zurück zu Agentenentwürfen' }}</a>
+  <h1 class="h3">{{ 'Manual first turn' if en else 'Manueller erster Dialog' }}</h1>
+  <p>{{ 'Private profile:' if en else 'Privates Profil:' }} <strong translate="no">{{ profile.name }}</strong></p>
+  {% if choice %}
+  <div class="alert alert-warning" role="status">
+    <strong>{{ 'Loopback transport; model locality unverified.' if en else 'Loopback-Transport; Modell-Lokalität nicht verifiziert.' }}</strong>
+    <p class="mb-1" data-loopback-target>{{ 'Configured target:' if en else 'Konfiguriertes Ziel:' }} <span translate="no">{{ choice.target }}</span> · {{ 'Model:' if en else 'Modell:' }} <span translate="no">{{ choice.model }}</span></p>
+    <p class="mb-0">{{ 'Your loopback service could forward text. Only the text you enter below is sent. No key, attachments, prior drafts, documents, tools or fallback; no automatic retry.' if en else 'Dein Loopback-Dienst könnte Text weiterleiten. Nur der unten eingegebene Text wird gesendet. Kein Schlüssel, keine Anhänge, früheren Entwürfe, Dokumente, Werkzeuge oder Ausweichanbieter; keine automatische Wiederholung.' }}</p>
+  </div>
+  <form method="post" data-agent-first-turn-form class="card card-body" action="{{ url_for('chat.agent_local_first_turn', profile_id=profile.profile_id) }}">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="binding" value="{{ token }}">
+    <label class="form-label" for="agent-first-prompt">{{ 'One prompt (max. 4096 UTF-8 bytes)' if en else 'Eine Anfrage (max. 4096 UTF-8-Bytes)' }}</label>
+    <textarea class="form-control mb-3" id="agent-first-prompt" name="prompt" maxlength="4096" rows="5" required></textarea>
+    <div class="form-check mb-3"><input type="checkbox" class="form-check-input" id="agent-first-consent" name="consent" value="1" required><label class="form-check-label" for="agent-first-consent">{{ 'I control this service, have checked that it does not forward prompts externally, and explicitly approve sending this text once. SimpleOffice cannot verify that assertion.' if en else 'Ich kontrolliere diesen Dienst, habe geprüft, dass er keine Anfragen extern weiterleitet, und erlaube ausdrücklich den einmaligen Versand dieses Textes. SimpleOffice kann diese Angabe nicht überprüfen.' }}</label></div>
+    <div><button class="btn btn-primary" type="submit">{{ 'Send one test request' if en else 'Eine Testanfrage senden' }}</button></div>
+    <p class="small mt-3 mb-0">{{ 'A failed or unknown attempt is not automatically repeated. No scheduled tasks are enabled.' if en else 'Ein fehlgeschlagener oder unklarer Versuch wird nicht automatisch wiederholt. Keine geplanten Aufgaben aktiviert.' }}</p>
+  </form>
+  {% else %}
+  <p class="alert alert-info" role="status">{{ 'Not configured for this test. Only existing anonymous OpenAI-compatible loopback settings with the exact requested model are supported at this stage (not cloud services or native Ollama mode). No request has been sent.' if en else 'Für diesen Test nicht eingerichtet. In dieser Stufe wird nur die vorhandene anonyme OpenAI-kompatible Loopback-Einrichtung mit genau dem gewünschten Modell unterstützt (keine Cloud-Dienste oder nativer Ollama-Modus). Es wurde keine Anfrage gesendet.' }}</p>
+  <a class="btn btn-outline-primary" href="{{ url_for('vision_admin.index') }}">{{ 'Existing model provider settings' if en else 'Vorhandene Modellanbieter-Einstellungen' }}</a>
+  {% endif %}
+</main>
+{% endblock %}

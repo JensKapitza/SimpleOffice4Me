@@ -538,3 +538,13 @@ def attachment_preview(attachment_id: str):
 def room_state(room_id: str):
     room_data=_require_room(room_id); messages=_display_messages(room_id); _mark_room_read(room_id,messages)
     return jsonify({"room_id":room_data["room_id"],"message_count":len(messages),"last_message_id":messages[-1]["message_id"] if messages else ""})
+
+
+from .chat_agent_profiles import register_agent_profile_routes as _register_agent_profile_routes
+_register_agent_profile_routes(bp)
+
+from .chat_private_agent import register_private_agent_transcript_routes as _register_private_agent_transcript_routes
+_register_private_agent_transcript_routes(bp)
+
+from .chat_agent_first_turn import register_agent_local_first_turn as _register_agent_local_first_turn
+_register_agent_local_first_turn(bp)

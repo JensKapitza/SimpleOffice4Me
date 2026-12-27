@@ -78,6 +78,12 @@ def ensure_auth_database() -> None:
     )
     from .finance_source_profiles import ensure_source_profiles
     ensure_source_profiles(db)
+    from .agent_profile_drafts import ensure_agent_profile_drafts
+    ensure_agent_profile_drafts(db)
+    from .private_agent_transcripts import ensure_private_agent_transcripts
+    ensure_private_agent_transcripts(db)
+    from .private_agent_first_turn import ensure_private_agent_first_turn
+    ensure_private_agent_first_turn(db)
     db.execute(
         """CREATE TABLE IF NOT EXISTS oauth_identity (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

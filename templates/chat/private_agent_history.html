@@ -1,0 +1,39 @@
+{% extends "layout.html" %}
+{% set english = g.language == 'en' %}
+{% block title %}{{ 'Private agent drafts' if english else 'Private Agentenentwürfe' }} · SimpleOffice4Me{% endblock %}
+{% block workspace_export_toolbar %}{% endblock %}
+{% block workspace_navigation %}{% endblock %}
+{% block body %}
+<main class="container py-4" id="main-content">
+  <h1 class="h3">{{ 'Private agent drafts' if english else 'Private Agentenentwürfe' }}</h1>
+  <a class="btn btn-outline-secondary" href="{{ url_for('chat.index') }}">{{ 'Back to chat' if english else 'Zurück zum Chat' }}</a>
+  {% if thread.profile_present %}
+  <p class="mt-3">{{ 'Profile draft:' if english else 'Profilentwurf:' }} <strong translate="no">{{ thread.profile_name }}</strong></p>
+  {% else %}
+  <p class="mt-3 alert alert-secondary" role="status">{{ 'Profile removed. Your history is retained read-only.' if english else 'Profil entfernt. Dein Verlauf bleibt schreibgeschützt erhalten.' }}</p>
+  {% endif %}
+  {% if thread.turn %}
+  <section class="card card-body mt-3" aria-labelledby="manual-turn-heading">
+    <h2 class="h5" id="manual-turn-heading">{{ 'Manual first turn' if english else 'Manueller erster Dialog' }}</h2>
+    <p>{{ 'Loopback transport; model locality unverified.' if english else 'Loopback-Transport; Modell-Lokalität nicht verifiziert.' }} <span translate="no">{{ thread.turn.target }} · {{ thread.turn.model }}</span></p>
+    <div class="mb-2"><strong>{{ 'Your submitted prompt' if english else 'Deine eingereichte Anfrage' }}</strong><p data-agent-turn-prompt class="text-break" style="white-space:pre-wrap" translate="no">{{ thread.turn.prompt }}</p></div>
+    {% if thread.turn.state == 'completed' %}<div data-agent-turn-answer><strong>{{ 'Provider reply' if english else 'Anbieterantwort' }}</strong><p class="text-break" style="white-space:pre-wrap" translate="no">{{ thread.turn.answer }}</p></div>
+    {% elif thread.turn.state == 'pending' %}<p role="status" data-agent-turn-state>{{ 'Attempt reserved; outcome not confirmed. No automatic retry.' if english else 'Versuch reserviert; Ergebnis nicht bestätigt. Keine automatische Wiederholung.' }}</p>
+    {% elif thread.turn.state == 'cancelled' %}<p role="status" data-agent-turn-state>{{ 'Binding or configuration changed; no answer released. No retry.' if english else 'Bindung oder Einrichtung geändert; keine Antwort freigegeben. Keine Wiederholung.' }}</p>
+    {% else %}<p role="status" data-agent-turn-state>{{ 'Provider failure or invalid reply. The request may have been sent; no retry.' if english else 'Anbieterfehler oder ungültige Antwort. Die Anfrage kann gesendet worden sein; keine Wiederholung.' }}</p>{% endif %}
+  </section>
+  {% else %}
+  <p class="alert alert-info" role="status">{{ 'These are local, unsent drafts. No provider is connected here; there is no agent reply or automatic task.' if english else 'Dies sind lokale, ungesendete Entwürfe. Hier ist kein Anbieter verbunden; es gibt keine Agentenantwort oder automatische Aufgabe.' }}</p>
+  {% endif %}
+  <ol class="list-group list-group-numbered">
+  {% for entry in thread.entries %}
+    <li class="list-group-item" data-private-agent-draft>
+      <span class="fw-semibold">{{ 'Your draft' if english else 'Dein Entwurf' }}</span>
+      <p class="mb-0 text-break" style="white-space:pre-wrap" translate="no">{{ entry.body }}</p>
+    </li>
+  {% else %}
+    <li class="list-group-item">{{ 'No saved drafts.' if english else 'Keine gespeicherten Entwürfe.' }}</li>
+  {% endfor %}
+  </ol>
+</main>
+{% endblock %}
