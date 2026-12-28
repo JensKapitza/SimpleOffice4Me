@@ -61,6 +61,8 @@ class VerifiedSource:
     def read(self, size):
         if type(size) is not int or not 1 <= size <= MIB:
             raise OSError("unbounded staged source read")
+        if self.authorize is not None:
+            self.authorize()
         block = self.source.read(size)
         if not isinstance(block, bytes) or len(block) > size:
             raise OSError("invalid staged source read")
@@ -255,7 +257,36 @@ def confirm_origin(store, metadata, *, actor, upload_source, filename, sha256, t
         raise _ambiguous("origin_confirmation")
 
 
-def finalize_document(stage, *, upload_id, account, owner, binding, filename, actor, config, defaults, authorize):
+def adopt_folder_replay(stage, row, folder, store, storage, ledger, defaults, inbox_enabled, scan_enabled, authorize):
+    """A different staged transport may find an already imported folder file.
+
+    Confirm existing origin and exact current bytes, never repair unknown origin
+    or overwrite existing metadata even when the new bytes are identical.
+    """
+    from .v3_inbox import read_existing_inbox_item
+    upload_id, sha256, total = row['id'], row['sha'], row['total']
+    with stage._file(upload_id) as handle:
+        _verify_full(handle,row)
+    metadata = folder.check_receipt(store,storage,sha256,total,authorize)
+    malware_status = 'not_configured'
+    if inbox_enabled:
+        item = read_existing_inbox_item(store.root, 'web', folder.source_key, folder.actor)
+        if (item is None or item.status != 'accepted' or item.document_id != metadata['document_id']
+                or item.sha256 != sha256 or item.size != total
+                or (scan_enabled and item.malware_status != 'clean')):
+            raise StagingError('scan_policy' if scan_enabled else 'ambiguous')
+        malware_status = item.malware_status
+    authorize('read',folder.target)
+    defaults = {**defaults,'inbox_enabled':inbox_enabled,'scan_enabled':scan_enabled}
+    with stage._tx() as db:
+        ledger.intent(db,row,folder.target,defaults,malware_status)
+        ledger.finish(db,upload_id,metadata['document_id'])
+    with stage._tx() as db:
+        stage._remove(db,upload_id)
+    return {'document_id':metadata['document_id'],'replayed':True}
+
+
+def finalize_document(stage, *, upload_id, account, owner, binding, filename, actor, config, defaults, authorize, folder=None):
     """Authorize callback rechecks current account/session/feature/VFS ACL every time.
 
     Returns the same verified document ID on a lost ACK; ambiguous commit never
@@ -270,7 +301,10 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
     from .v3_inbox_web import begin_web_inbox_upload, complete_web_inbox_upload
 
     root = Path(config["DOCUMENT_ROOT"]).resolve(strict=True)
-    target = document_target(account, upload_id, filename)
+    if folder is not None and (folder.actor != actor or folder.filename != filename):
+        raise StagingError("invalid")
+    purpose = PURPOSE if folder is None else "folder-file"
+    target = document_target(account, upload_id, filename) if folder is None else folder.target
     authorize("read", target)
     if load_cutover_state(root).mode != "v1":
         raise StagingError("storage_mode")
@@ -291,8 +325,13 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                 receipt = ledger.get(db, upload_id, account, owner, binding)
             if receipt is not None and receipt["target_key"] != target_key(target):
                 raise StagingError("not_found")
-            key = source_key(account, upload_id)
+            key = source_key(account, upload_id) if folder is None else folder.source_key
             if receipt is not None and receipt["phase"] == "done":
+                if folder is not None:
+                    metadata = folder.check_receipt(store, storage, receipt["sha"], receipt["total"], authorize)
+                    if metadata["document_id"] != receipt["document_id"]:
+                        raise StagingError("ambiguous")
+                    return {"document_id": metadata["document_id"], "replayed": True}
                 metadata = verify_document(store, storage, receipt["document_id"], target,
                                            receipt["sha"], receipt["total"], authorize)
                 expected = {"source": "web-chunk", "source_key": key, "original_name": filename,
@@ -310,19 +349,18 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                 if fresh:
                     authorize("write", target)
                     with stage._read_tx() as db:
-                        row = stage._row(db, upload_id, account, owner, PURPOSE, binding)
+                        row = stage._row(db, upload_id, account, owner, purpose, binding)
                     if row["offset"] != row["total"]:
                         raise StagingError("incomplete")
                     sha256, total = row["sha"], row["total"]
                     enforce_current_cap(config, total)
                     destination = root / target
                     require_private_destination(stage.root, destination.parent)
-                    if destination.exists() or destination.is_symlink():
-                        raise StagingError("conflict")
-                    # Deny any registered path collision without returning
-                    # metadata of a potentially non-visible document.
-                    if store._db_id_for_key(target) is not None:
-                        raise StagingError("conflict")
+                    if destination.exists() or destination.is_symlink() or store._db_id_for_key(target) is not None:
+                        if folder is None or destination.is_symlink():
+                            raise StagingError("conflict")
+                        return adopt_folder_replay(stage, row, folder, store, storage, ledger, defaults,
+                                                  inbox_enabled, scan_enabled, authorize)
                     store._safe_managed_relative_path(target, require_name=True)
                     quarantine = root / ".simpleoffice-meta" / "webdav-upload-quarantine" if scan_enabled else None
                     if quarantine is not None and (quarantine.is_symlink() or quarantine.parent.is_symlink()):
@@ -351,7 +389,7 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                         copies, shared_free = volume_plan(stage.root, root, destination.parent, None, total)
                         defaults = {**defaults, "inbox_enabled": inbox_enabled, "scan_enabled": scan_enabled}
                         with stage._tx() as db:
-                            row = stage._row(db, upload_id, account, owner, PURPOSE, binding)
+                            row = stage._row(db, upload_id, account, owner, purpose, binding)
                             db.execute("UPDATE staging SET copies=0 WHERE id=?", (upload_id,))
                             stage._check_space(db, copies * total, free_override=shared_free)
                             db.execute("UPDATE staging SET copies=? WHERE id=?", (copies, upload_id))
@@ -390,8 +428,17 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                         raise StagingError("scan_policy")
                     document_id = target
                 metadata = verify_document(store, storage, document_id, target, sha256, total, authorize)
-                confirm_origin(store, metadata, actor=actor, upload_source=key, filename=filename,
-                               sha256=sha256, total=total, defaults=defaults, fresh=fresh, authorize=authorize)
+                if folder is None:
+                    confirm_origin(store, metadata, actor=actor, upload_source=key, filename=filename,
+                                   sha256=sha256, total=total, defaults=defaults, fresh=fresh, authorize=authorize)
+                else:
+                    import logging
+                    folder.confirm_origin(store, metadata, actor=actor, sha256=sha256, total=total,
+                                          defaults=defaults, fresh=fresh, authorize=authorize,
+                                          logger=logging.getLogger(__name__))
+                    verified = folder.check_receipt(store,storage,sha256,total,authorize)
+                    if verified['document_id'] != metadata['document_id']:
+                        raise StagingError("ambiguous")
                 metadata = verify_document(store, storage, metadata["document_id"], target, sha256, total, authorize)
                 if inbox_enabled:
                     item = InboxStore(root).begin("web", key, filename, actor)
@@ -423,18 +470,18 @@ def finalize_document(stage, *, upload_id, account, owner, binding, filename, ac
                     db.execute("UPDATE staging SET copies=0 WHERE id=?", (upload_id,))
 
 
-def cancel_document_stage(stage, upload_id, account, owner, binding):
+def cancel_document_stage(stage, upload_id, account, owner, binding, *, purpose=PURPOSE):
     """Only abort before commit intent; never delete a managed document."""
     ledger = DocumentReceipt(stage)
     stage._path(upload_id)
     with stage._stripe(upload_id), stage._tx() as db:
         if ledger.get(db, upload_id, account, owner, binding) is not None:
             raise StagingError("committing")
-        stage._row(db, upload_id, account, owner, PURPOSE, binding)
+        stage._row(db, upload_id, account, owner, purpose, binding)
         stage._remove(db, upload_id)
 
 
-def document_stage_status(stage, upload_id, account, owner, binding):
+def document_stage_status(stage, upload_id, account, owner, binding, *, purpose=PURPOSE):
     """Read-only receipt status; final POST rechecks the actual document."""
     stage._path(upload_id)
     ledger = DocumentReceipt(stage)
@@ -443,4 +490,4 @@ def document_stage_status(stage, upload_id, account, owner, binding):
         if receipt is not None:
             return {"upload_id": upload_id, "total_bytes": receipt["total"],
                     "offset": receipt["total"], "state": "committed" if receipt["phase"] == "done" else "confirmation_required"}
-    return stage.status(upload_id, account, owner, PURPOSE, binding)
+    return stage.status(upload_id, account, owner, purpose, binding)

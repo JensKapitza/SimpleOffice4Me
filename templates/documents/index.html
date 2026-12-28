@@ -23,7 +23,7 @@
   <div class="d-flex flex-wrap align-items-end justify-content-between gap-3 mb-2"><div><h1 class="h2 mb-1">{{ 'Inbox' if inbox_only else ('Documents' if g.language == 'en' else 'Dokumente') }}</h1><p class="text-secondary mb-0">{% if inbox_only %}{{ 'New files without processing. Moving or organizationally editing removes them from the inbox view.' if g.language == 'en' else 'Neue Dateien ohne Bearbeitung. Verschieben oder organisatorisch bearbeiten entfernt sie aus der Inbox-Ansicht.' }}{% else %}{{ 'Folder view with gradually expandable details. The document ID is preserved across moves.' if g.language == 'en' else 'Ordneransicht mit schrittweise aufklappbaren Details. Die Dokument-ID bleibt bei Verschiebungen erhalten.' }}{% endif %}</p></div>{% if documents %}<div class="btn-group"><button class="btn btn-outline-secondary" type="button" data-tree-action="open">{{ 'Expand all' if g.language == 'en' else 'Alle aufklappen' }}</button><button class="btn btn-outline-secondary" type="button" data-tree-action="close">{{ 'Collapse all' if g.language == 'en' else 'Alle schließen' }}</button></div>{% endif %}</div>
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
   <section class="card mb-4"><div class="card-body"><div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2"><div><h2 class="h5 mb-1">{{ 'Quick find' if g.language == 'en' else 'Schnell finden' }}</h2><p class="text-secondary small mb-0">{{ 'Search filename or tag in the existing index.' if g.language == 'en' else 'Dateiname oder Tag im bestehenden Index suchen.' }}</p></div><a href="{{ url_for('documents.document_search') }}">{{ 'Advanced search' if g.language == 'en' else 'Erweiterte Suche' }}</a></div><form method="get" class="input-group"><input class="form-control" name="quick" value="{{ quick_query }}" placeholder="{{ 'Filename or tag' if g.language == 'en' else 'Dateiname oder Tag' }}" aria-label="{{ 'Filename or tag' if g.language == 'en' else 'Dateiname oder Tag' }}"><button type="submit" class="btn btn-primary">{{ 'Find' if g.language == 'en' else 'Finden' }}</button></form>{% if quick_error %}<div class="alert alert-danger mt-3 mb-0">{{ quick_error }}</div>{% endif %}{% if quick_query and not quick_error %}<div class="list-group mt-3">{% for result in quick_results %}<a class="list-group-item list-group-item-action" href="{{ url_for('documents.detail', document_id=result.document_id) }}"><strong>{{ result.path }}</strong></a>{% else %}<div class="alert alert-secondary mb-0">{{ 'No matches for filename or tag.' if g.language == 'en' else 'Keine Treffer nach Dateiname oder Tag.' }}</div>{% endfor %}</div>{% endif %}</div></section>
-   <section class="card mb-4" id="capture-first"><div class="card-body"><h2 class="h5">{{ 'Capture files and PDFs' if g.language == 'en' else 'Dateien und PDFs erfassen' }}</h2><p class="small text-secondary">{{ 'Files can be captured first and assigned later. The folder import function remains available.' if g.language == 'en' else 'Dateien können zuerst erfasst und später fachlich zugeordnet werden. Die Ordnerimport-Funktion bleibt erhalten.' }}</p><form id="document-upload-form" method="post" action="{{ url_for('documents.upload') }}" enctype="multipart/form-data" data-max-upload-bytes="{{ max_upload_bytes }}" data-preview-url="{{ url_for('documents.upload_preview') }}" data-document-list-url="{{ url_for('documents.index') }}"><div class="d-flex flex-wrap gap-2 mb-2"><button class="btn btn-outline-primary" type="button" id="pick-document-files">{{ 'Select files' if g.language == 'en' else 'Dateien auswählen' }}</button><button class="btn btn-outline-primary" type="button" id="pick-document-folder">{{ 'Import folder' if g.language == 'en' else 'Ordner importieren' }}</button></div><input class="visually-hidden" id="document-files" type="file" name="files" multiple required><input class="visually-hidden" id="document-folder" type="file" multiple aria-label="{{ 'Select folder' if g.language == 'en' else 'Ordner auswählen' }}"><input type="hidden" name="folder_import" id="document-folder-import" value="0"><input type="hidden" name="relative_paths" id="document-folder-path-manifest" disabled><input type="hidden" name="source_ids" id="document-folder-source-identity-manifest" disabled><div id="document-folder-source-profile-group" class="mt-2" hidden><label class="form-label" for="document-folder-source-profile">{{ 'Recognize source across multiple imports (optional)' if g.language == 'en' else 'Quelle über mehrere Importe wiedererkennen (optional)' }}</label><input id="document-folder-source-profile" class="form-control" type="text" maxlength="80" autocomplete="off" list="document-folder-source-profiles" data-source-owner="{{ g.user.username }}" placeholder="{{ 'For example: Telegram private' if g.language == 'en' else 'Zum Beispiel: Telegram privat' }}"><datalist id="document-folder-source-profiles"></datalist><p class="form-text mb-0">{{ 'The name is stored only in this browser profile and is not uploaded. Leaving it empty creates a one-off import source. Use the same name for the same origin; different sources with the same folder name need different names. Android uses a hashed SAF folder identifier instead. Deleting stored profiles does not change existing documents, but new imports will no longer be linked to those profiles.' if g.language == 'en' else 'Der Name bleibt nur in diesem Browserprofil gespeichert und wird nicht hochgeladen. Leerlassen erzeugt eine einmalige Importquelle. Für denselben Ursprung denselben Namen verwenden; unterschiedliche Quellen mit gleichem Ordnernamen brauchen verschiedene Namen. Android verwendet stattdessen eine gehashte SAF-Ordnerkennung. Gespeicherte Profile zu löschen ändert keine vorhandenen Dokumente, aber neue Importe werden dann nicht mehr mit diesen Profilen verknüpft.' }}</p><button id="clear-document-folder-source-profiles" class="btn btn-sm btn-link px-0" type="button">{{ 'Delete stored source profiles' if g.language == 'en' else 'Gespeicherte Quellenprofile löschen' }}</button></div><div id="document-selection" class="small text-secondary" role="status" aria-live="polite">{{ 'No files selected' if g.language == 'en' else 'Keine Dateien ausgewählt' }}</div><button class="btn btn-sm btn-primary mt-2" type="button" id="start-folder-import" aria-describedby="native-folder-precheck-hint" hidden>{{ 'Import queued folders' if g.language == 'en' else 'Vorgemerkte Ordner importieren' }}</button><div id="document-import-progress" class="mt-2" hidden>
+   <section class="card mb-4" id="capture-first"><div class="card-body"><h2 class="h5">{{ 'Capture files and PDFs' if g.language == 'en' else 'Dateien und PDFs erfassen' }}</h2><p class="small text-secondary">{{ 'Files can be captured first and assigned later. The folder import function remains available.' if g.language == 'en' else 'Dateien können zuerst erfasst und später fachlich zugeordnet werden. Die Ordnerimport-Funktion bleibt erhalten.' }}</p><form id="document-upload-form" method="post" action="{{ url_for('documents.upload') }}" enctype="multipart/form-data" data-max-upload-bytes="{{ max_upload_bytes }}" {% if folder_staging_enabled|default(false) %}data-folder-stage-url="{{ url_for('documents.folder_staging_initialize') }}" data-folder-stage-total-limit="{{ folder_staging_total_limit }}"{% endif %} data-preview-url="{{ url_for('documents.upload_preview') }}" data-document-list-url="{{ url_for('documents.index') }}"><div class="d-flex flex-wrap gap-2 mb-2"><button class="btn btn-outline-primary" type="button" id="pick-document-files">{{ 'Select files' if g.language == 'en' else 'Dateien auswählen' }}</button><button class="btn btn-outline-primary" type="button" id="pick-document-folder">{{ 'Import folder' if g.language == 'en' else 'Ordner importieren' }}</button></div><input class="visually-hidden" id="document-files" type="file" name="files" multiple required><input class="visually-hidden" id="document-folder" type="file" multiple aria-label="{{ 'Select folder' if g.language == 'en' else 'Ordner auswählen' }}"><input type="hidden" name="folder_import" id="document-folder-import" value="0"><input type="hidden" name="relative_paths" id="document-folder-path-manifest" disabled><input type="hidden" name="source_ids" id="document-folder-source-identity-manifest" disabled><div id="document-folder-source-profile-group" class="mt-2" hidden><label class="form-label" for="document-folder-source-profile">{{ 'Recognize source across multiple imports (optional)' if g.language == 'en' else 'Quelle über mehrere Importe wiedererkennen (optional)' }}</label><input id="document-folder-source-profile" class="form-control" type="text" maxlength="80" autocomplete="off" list="document-folder-source-profiles" data-source-owner="{{ g.user.username }}" placeholder="{{ 'For example: Telegram private' if g.language == 'en' else 'Zum Beispiel: Telegram privat' }}"><datalist id="document-folder-source-profiles"></datalist><p class="form-text mb-0">{{ 'The name is stored only in this browser profile and is not uploaded. Leaving it empty creates a one-off import source. Use the same name for the same origin; different sources with the same folder name need different names. Android uses a hashed SAF folder identifier instead. Deleting stored profiles does not change existing documents, but new imports will no longer be linked to those profiles.' if g.language == 'en' else 'Der Name bleibt nur in diesem Browserprofil gespeichert und wird nicht hochgeladen. Leerlassen erzeugt eine einmalige Importquelle. Für denselben Ursprung denselben Namen verwenden; unterschiedliche Quellen mit gleichem Ordnernamen brauchen verschiedene Namen. Android verwendet stattdessen eine gehashte SAF-Ordnerkennung. Gespeicherte Profile zu löschen ändert keine vorhandenen Dokumente, aber neue Importe werden dann nicht mehr mit diesen Profilen verknüpft.' }}</p><button id="clear-document-folder-source-profiles" class="btn btn-sm btn-link px-0" type="button">{{ 'Delete stored source profiles' if g.language == 'en' else 'Gespeicherte Quellenprofile löschen' }}</button></div><div id="document-selection" class="small text-secondary" role="status" aria-live="polite">{{ 'No files selected' if g.language == 'en' else 'Keine Dateien ausgewählt' }}</div><button class="btn btn-sm btn-primary mt-2" type="button" id="start-folder-import" aria-describedby="native-folder-precheck-hint" hidden>{{ 'Import queued folders' if g.language == 'en' else 'Vorgemerkte Ordner importieren' }}</button><div id="document-import-progress" class="mt-2" hidden>
       <label class="small fw-semibold d-block" for="document-import-total">{{ 'Confirmed import progress' if g.language == 'en' else 'Bestätigter Importfortschritt' }}</label>
       <progress class="w-100" id="document-import-total" data-import-total value="0" max="1" aria-describedby="document-import-confirmed"></progress>
       <div id="document-import-confirmed" class="small text-secondary" data-import-confirmed></div>
@@ -41,10 +41,11 @@
   {% endif %}
   {% if documents %}<section class="card"><div class="card-header d-flex justify-content-between"><span>{{ 'Folders and documents' if g.language == 'en' else 'Ordner und Dokumente' }}</span><small class="text-secondary">{{ (page - 1) * page_size + 1 }}–{{ (page - 1) * page_size + documents|length }}{% if total is not none %} {{ 'of' if g.language == 'en' else 'von' }} {{ total }}{% endif %}</small></div><div class="card-body document-tree">{{ render_tree(document_tree) }}</div></section><nav class="d-flex justify-content-between mt-3" aria-label="{{ 'Document pages' if g.language == 'en' else 'Dokumentseiten' }}">{% set page_endpoint = 'documents.inbox' if inbox_only else 'documents.index' %}{% if page > 1 %}<a class="btn btn-outline-secondary" href="{{ url_for(page_endpoint, page=page - 1) }}" rel="prev">← {{ 'Previous files' if g.language == 'en' else 'Vorherige Dateien' }}</a>{% else %}<span></span>{% endif %}{% if has_next %}<a class="btn btn-outline-primary" href="{{ url_for(page_endpoint, page=page + 1) }}" rel="next">{{ 'More files' if g.language == 'en' else 'Weitere Dateien' }} →</a>{% endif %}</nav>{% else %}<div class="alert alert-info" role="status" aria-live="polite">{{ 'No documents indexed yet. Drop files into the document folder and start the scan.' if g.language == 'en' else 'Noch keine Dokumente indexiert. Lege Dateien im Dokumentordner ab und starte den Scan.' }}</div>{% endif %}
 </main>
-{% if document_staging_enabled|default(false) %}
+{% if document_staging_enabled|default(false) or folder_staging_enabled|default(false) %}
 <script defer src="{{ url_for('static', filename='js/stream_sha256.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/staged_upload_client.js') }}"></script>
-<script defer src="{{ url_for('static', filename='js/document_staged_upload_ui.js') }}"></script>
+{% if document_staging_enabled|default(false) %}<script defer src="{{ url_for('static', filename='js/document_staged_upload_ui.js') }}"></script>{% endif %}
+{% if folder_staging_enabled|default(false) %}<script defer src="{{ url_for('static', filename='js/folder_staged_upload.js') }}"></script>{% endif %}
 {% endif %}
 <script src="{{ url_for('static', filename='js/documents_import_progress.js') }}"></script>
 <script>
@@ -58,6 +59,7 @@
     folderRunning: '{{ 'Folder import running …' if g.language == 'en' else 'Ordnerimport läuft …' }}',
     importConfirm: '{{ 'Confirm import' if g.language == 'en' else 'Import bestätigen' }}',
     importResume: '{{ 'Resume import' if g.language == 'en' else 'Import fortsetzen' }}',
+    folderRetry: '{{ 'Import interrupted. Resume only with the unchanged source.' if g.language == 'en' else 'Import unterbrochen. Nur mit unveränderter Quelle fortsetzen.' }}',
     checkQueued: '{{ 'Check queued folders' if g.language == 'en' else 'Vorgemerkte Ordner prüfen' }}',
     folderChecked: '{{ 'Folder checked' if g.language == 'en' else 'Ordner geprüft' }}',
     addFolder: '{{ 'Add another folder' if g.language == 'en' else 'Weiteren Ordner hinzufügen' }}',
@@ -150,6 +152,8 @@
     preparing: '{{ 'Preparing batch' if g.language == 'en' else 'Teilpaket vorbereiten' }}',
     uploading: '{{ 'Uploading batch (HTTP request bytes)' if g.language == 'en' else 'Teilpaket übertragen (HTTP-Anfragebytes)' }}',
     saving: '{{ 'Server processing and storing batch' if g.language == 'en' else 'Server verarbeitet und speichert Teilpaket' }}',
+    hashing: '{{ 'Checking file (SHA-256)' if g.language == 'en' else 'Datei prüfen (SHA-256)' }}',
+    verified: '{{ 'File bytes confirmed by server' if g.language == 'en' else 'Vom Server bestätigte Dateibytes' }}',
   });
   const startFolderImport = document.getElementById('start-folder-import');
   const cancelFolderImport = document.getElementById('cancel-folder-import');
@@ -163,6 +167,7 @@
   let browserFolderImportRunning = false;
   let browserFolderImportCancelRequested = false;
   let browserFolderImportCheckpoint = null;
+  let browserLargeFileUpload = null;
   const androidWebView = /SimpleOffice4Me-Android\//i.test(navigator.userAgent);
   const clearWebkitDirectoryMode = () => {
     folder.removeAttribute('webkitdirectory');
@@ -203,10 +208,16 @@
           status.textContent = queueMessage || STR.folderRunning;
           return;
         }
-        startFolderImport.textContent = prepared
-          ? STR.importConfirm
-          : queueMessage && queueMessage.includes('unterbrochen')
-            ? STR.importResume : STR.checkQueued;
+        if (nativeFolderImport.retryPending?.() === true) {
+          startFolderImport.disabled = false;
+          startFolderImport.textContent = STR.importResume;
+          cancelFolderImport.disabled = false;
+          folderButton.disabled = true;
+          folderButton.textContent = STR.importFolder;
+          status.textContent = queueMessage || STR.folderRetry;
+          return;
+        }
+        startFolderImport.textContent = prepared ? STR.importConfirm : STR.checkQueued;
         folderButton.disabled = prepared || folderButton.disabled;
         folderButton.textContent = prepared ? STR.folderChecked : STR.addFolder;
         status.textContent = prepared
@@ -300,6 +311,7 @@
   cancelFolderImport.addEventListener('click', () => {
     if (browserFolderImportRunning) {
       browserFolderImportCancelRequested = true;
+      browserLargeFileUpload?.pause();
       cancelFolderImport.disabled = true;
       status.textContent = STR.cancelNoted;
       return;
@@ -459,8 +471,10 @@
   };
   const uploadBrowserSelection = async (selected, isFolder, sourceIdentity) => {
     const maxRequestBytes = Number(form.dataset.maxUploadBytes || 0);
+    const canStage = Boolean(form.dataset.folderStageUrl && window.SimpleOfficeFolderStage && window.SimpleOfficeStagedUpload);
+    const needsStage = file => canStage && window.SimpleOfficeFolderStage.stageSelection(file,isFolder,maxRequestBytes,canStage);
     const sizeProblem = window.SimpleOfficeDocumentUpload.uploadSelectionProblem(
-      selected, isFolder, maxRequestBytes);
+      selected, isFolder, maxRequestBytes, canStage, Number(form.dataset.folderStageTotalLimit || 0));
     if (sizeProblem) {
       status.textContent = STR[sizeProblem];
       status.setAttribute('role', 'alert');
@@ -514,12 +528,44 @@
       while (checkpoint.nextIndex < totalFiles) {
         if (browserFolderImportCancelRequested) break;
         progress.report({phase: 'preparing'});
+        const nextFile = selected[checkpoint.nextIndex];
+        if (needsStage(nextFile)) {
+          browserLargeFileUpload = window.SimpleOfficeFolderStage.createFolderFileUpload({
+            file: nextFile, checkpoint, index: checkpoint.nextIndex, base: form.dataset.folderStageUrl,
+            origin: window.location.origin, csrf,
+            report: event => {
+              if (event.phase === 'hashing') progress.report({phase:'hashing',loaded:event.loaded,total:event.total});
+              else if (['uploading','sending_chunk'].includes(event.phase)) progress.report({phase:'verified',loaded:event.loaded,total:event.total});
+              else if (event.phase === 'processing') progress.report({phase:'saving'});
+            },
+          });
+          let result;
+          try { result = await browserLargeFileUpload.start(); }
+          finally { browserLargeFileUpload = null; }
+          if (result.state !== 'complete') {
+            if (browserFolderImportCancelRequested) break;
+            const code = result.code === 'http_413' ? STR.fileTooLarge :
+              result.code === 'resume_mismatch' ? '{{ 'Select the original file again; changed content cannot replace an existing folder import.' if g.language == 'en' else 'Wähle die ursprüngliche Datei erneut; geänderter Inhalt kann einen vorhandenen Ordnerimport nicht ersetzen.' }}' :
+              result.code === 'http_404' ? '{{ 'Staged file unavailable. Resume the same folder to check it again.' if g.language == 'en' else 'Zwischendatei nicht verfügbar. Setze denselben Ordner fort, um sie erneut zu prüfen.' }}' :
+              '{{ 'File not confirmed. Resume the folder import to continue.' if g.language == 'en' else 'Datei noch nicht bestätigt. Setze den Ordnerimport fort.' }}';
+            throw new Error(code);
+          }
+          retainedMetadata ||= result.retainedMetadata === true;
+          checkpoint.nextIndex++;
+          checkpoint.completedBytes += nextFile.size;
+          progress.update(checkpoint.nextIndex,checkpoint.completedBytes);
+          status.textContent = importLabel + STR.preparedMid1 + checkpoint.nextIndex + STR.preparedMid2 + totalFiles +
+            STR.progressMid3 + (checkpoint.completedBytes / 1048576).toFixed(1) + STR.progressMid4 +
+            (totalBytes / 1048576).toFixed(1) + STR.progressSuffix;
+          continue;
+        }
         const batch = [];
         const batchPaths = [];
         let bodyBytes = 2048;
         let end = checkpoint.nextIndex;
         while (end < totalFiles && batch.length < maxFolderBatchFiles) {
           const file = selected[end];
+          if (batch.length && needsStage(file)) break;
           const path = isFolder ? file.webkitRelativePath || file.name : '';
           const candidatePaths = isFolder ? [...batchPaths, path] : [];
           const candidatePathBytes = isFolder
@@ -689,7 +735,9 @@
     const maxRequestBytes = Number(form.dataset.maxUploadBytes || 0);
     const totalBytes = selected.reduce((sum, file) => sum + file.size, 0);
     if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes <= 0 || totalBytes > maxRequestBytes) {
-      status.textContent = totalBytes > maxRequestBytes ? STR.previewTooLarge : STR.uploadLimitInvalid;
+      status.textContent = totalBytes > maxRequestBytes && form.dataset.folderStageUrl
+        ? '{{ 'Preview is too large for one request. You can still import the folder in batches; large files will resume by chunks.' if g.language == 'en' else 'Die Vorschau ist für eine Anfrage zu groß. Der Ordnerimport ist weiterhin in Teilpaketen möglich; große Dateien sind abschnittsweise fortsetzbar.' }}'
+        : totalBytes > maxRequestBytes ? STR.previewTooLarge : STR.uploadLimitInvalid;
       status.setAttribute('role', 'alert');
       return;
     }

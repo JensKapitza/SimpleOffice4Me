@@ -44,6 +44,32 @@ class InboxSourceOwnerConflict(ValueError):
     """An existing source identity belongs to another account."""
 
 
+def read_existing_inbox_item(root: str | Path, source: str, source_key: str, actor: str) -> InboxItem | None:
+    """Existing owner-bound source lookup without initialization or mutation.
+
+    A missing database or source has no Inbox item. Never use begin() for
+    replay adoption: it would create a new received placeholder on refusal.
+    """
+    source, source_key, actor = str(source).strip()[:80], str(source_key).strip()[:500], str(actor).strip()[:200]
+    if not source or not source_key or not actor:
+        return None
+    root = Path(root).resolve(strict=True)
+    directory = root / ".simpleoffice-meta"
+    path = directory / "v3-inbox.sqlite3"
+    if directory.is_symlink() or path.is_symlink():
+        raise OSError("unsafe inbox store")
+    if not path.is_file():
+        return None
+    db = sqlite3.connect(path.resolve(strict=True).as_uri() + "?mode=ro", uri=True, timeout=5)
+    db.row_factory = sqlite3.Row
+    try:
+        row = db.execute("SELECT * FROM v3_inbox_item WHERE source=? AND source_key=? AND actor=?",
+                         (source,source_key,actor)).fetchone()
+        return InboxStore._item(row) if row is not None else None
+    finally:
+        db.close()
+
+
 class InboxStore:
     def __init__(self, root: str | Path):
         self.root=Path(root).expanduser().resolve()

@@ -223,6 +223,8 @@ jobs:
           python -m unittest -v tests.test_finance_amazon_preview tests.test_finance_amazon_staging_http tests.test_upload_staging_runtime tests.test_upload_staging_boundaries
           python -m unittest -v tests.test_document_staging_http tests.test_upload_document_finalize_real tests.test_upload_document_publish
           node --test tests/test_staged_upload_client.cjs tests/test_document_staged_upload_ui.cjs
+          node --test tests/test_folder_staged_client.cjs
+          python -m unittest -v tests.test_folder_staged_finalize tests.test_folder_staged_http tests.test_runtime_inventory.RuntimeInventoryComponentHTTPTest.test_inventory_upload_availability_is_current_not_shared_cached tests.test_documents_media_settings.DocumentsMediaSettingsTests.test_settings_tab_is_admin_only_and_documents_units_and_limits
       - name: Verify live audio receiver diagnostics and explicit output selection
         run: |
           python -m unittest -v tests.test_audio_lifecycle tests.test_audio_windows tests.test_audio_streamer tests.test_component_runtime
@@ -476,6 +478,30 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
               raise SystemExit('Required resumable ordinary document browser acceptance did not pass')
           PYTHON
+      - name: Verify resumable mixed browser folder import in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_FOLDER_STAGED_BROWSER: '1'
+          SIMPLEOFFICE_FOLDER_STAGED_SCREENSHOTS: ${{ runner.temp }}/folder-staged-previews
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_folder_staged_http.FolderStagedHttpTests.test_browser_mixed_folder_lost_chunk_ack_keyboard']
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
+              raise SystemExit('Required resumable mixed browser folder acceptance did not pass')
+          PYTHON
+          for layout in de-390 en-1280; do
+            test -s "$SIMPLEOFFICE_FOLDER_STAGED_SCREENSHOTS/folder-staged-${layout}-paused.png"
+            test -s "$SIMPLEOFFICE_FOLDER_STAGED_SCREENSHOTS/folder-staged-${layout}.png"
+          done
+      - name: Upload mixed browser folder import previews
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: folder-staged-browser-preview
+          path: ${{ runner.temp }}/folder-staged-previews/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify private agent profile drafts in Chromium
         timeout-minutes: 5
         env:

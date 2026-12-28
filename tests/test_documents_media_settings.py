@@ -150,7 +150,10 @@ class DocumentsMediaSettingsTests(unittest.TestCase):
         self.assertIn("Standard 512 MiB; 1–4096 MiB", html)
         self.assertIn("0 hebt die feste Gesamtdateigrenze", html)
         self.assertIn("normale V1-Einzeldatei-Importe", html)
-        self.assertIn("Ordner-, feste Archiv-, Akten-", html)
+        self.assertIn("V1-Browser-Ordnerimport", html)
+        self.assertIn("Native Android-SAF-Ordner sind nur mit der passenden Bridge", html)
+        self.assertIn("Feste Archiv-, Akten- und andere nicht unterstützte Pfade", html)
+        self.assertIn("Kleine Ordnerdateien nutzen weiterhin begrenzte Multipart-Anfragen", html)
         self.assertIn("512 MiB Ressourcengrenze", html)
         self.assertIn('name="archive_ocr_enabled"', html)
         self.assertIn('name="archive_deep_index_enabled"', html)
@@ -185,6 +188,15 @@ class DocumentsMediaSettingsTests(unittest.TestCase):
         self.assertNotIn("/admin/settings/documents-media", user_html)
         self.assertNotIn('name="default_language"', user_html)
         self.assertIn('name="_csrf_token"', user_html)
+        with self.admin.session_transaction() as state:
+            state["simpleoffice_language"] = "en"
+        english = self.admin.get(path)
+        self.assertEqual(200, english.status_code)
+        english_html = english.get_data(as_text=True)
+        self.assertIn("large files within browser folder imports using V1 storage", english_html)
+        self.assertIn("Native Android SAF can use resumable folders only with the installed app", english_html)
+        self.assertIn("Fixed archive, case and other unsupported paths", english_html)
+        self.assertIn("Small folder files still use bounded multipart requests", english_html)
 
     def test_network_settings_tab_is_admin_only_and_describes_quota(self):
         path = "/admin/settings/network"

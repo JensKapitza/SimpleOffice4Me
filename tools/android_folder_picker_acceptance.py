@@ -70,12 +70,13 @@ def picker_step(device, predicate, label):
         raise
 
 
-def enter_fixture_folder(device, storage_label: str, *, selected_name: str | None = None):
+def enter_fixture_folder(device, storage_label: str, *, selected_name: str | None = None,
+                         directory: str = TEST_DIRECTORY):
     """Reach a visible test folder or a named file already on screen."""
     labels = {"internal storage", "interner speicher", storage_label.strip().casefold()} - {""}
 
     def folder(node):
-        return exact_text(node, {TEST_DIRECTORY.casefold()})
+        return exact_text(node, {directory.casefold()})
 
     def documents(node):
         return exact_text(node, {"documents", "dokumente"})
@@ -109,9 +110,9 @@ def enter_fixture_folder(device, storage_label: str, *, selected_name: str | Non
     return None
 
 
-def pick_fixture_folder(device, storage_label: str) -> None:
+def pick_fixture_folder(device, storage_label: str, *, directory: str = TEST_DIRECTORY) -> None:
     """Tap visible Files controls only; never supply an injected URI or result."""
-    enter_fixture_folder(device, storage_label)
+    enter_fixture_folder(device, storage_label, directory=directory)
     device.click(picker_step(device, use_folder, "Use this folder"))
     device.click(picker_step(device, confirm_folder, "Android folder permission confirmation"))
 

@@ -54,6 +54,11 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
     private final List<Uri> ownedGrantUris;
     private final String csrfToken;
     private final long maxRequestBytes;
+    private final long stageLimit;
+    private final String ownerId;
+    private volatile boolean english;
+    private volatile FolderStageCursor.Value stagedCursor;
+    private volatile boolean explicitStageCancel;
     private final Listener listener;
     private volatile HttpURLConnection connection;
     private volatile InputStream activeInput;
@@ -66,7 +71,7 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
     private volatile boolean preservingForActivityDestroy;
     private volatile boolean retryPending;
     private volatile String currentState = "queued";
-    private volatile String currentMessage = "Ordnerimport vorgemerkt.";
+    private volatile String currentMessage;
     private volatile PreparedUpload preparedUpload;
     private String importId;
     private int completedFiles;
@@ -77,28 +82,62 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
 
     AndroidFolderImportTask(Context context, List<Uri> treeUris, List<Uri> ownedGrantUris,
             String csrfToken, String importId, long maxRequestBytes, Listener listener) {
+        this(context, treeUris, ownedGrantUris, csrfToken, importId, maxRequestBytes, FolderStagedTransfer.UNAVAILABLE, "", false, listener);
+    }
+
+    AndroidFolderImportTask(Context context, List<Uri> treeUris, List<Uri> ownedGrantUris,
+            String csrfToken, String importId, long maxRequestBytes, long stageLimit, String ownerId, boolean english, Listener listener) {
         this.context = context.getApplicationContext();
         this.treeUris = Collections.unmodifiableList(new ArrayList<>(treeUris));
         this.ownedGrantUris = Collections.unmodifiableList(new ArrayList<>(ownedGrantUris));
         this.csrfToken = csrfToken == null ? "" : csrfToken;
         this.importId = importId;
         this.maxRequestBytes = maxRequestBytes;
+        if (!FolderStagedTransfer.validLimit(stageLimit)) throw new IllegalArgumentException("Invalid stage limit");
+        this.stageLimit = stageLimit;
+        this.ownerId = ownerId;
+        this.english = english;
+        this.currentMessage = tr("Ordnerimport vorgemerkt.", "Folder import queued.");
         this.listener = listener;
     }
 
     synchronized boolean cancel() {
-        if (requestBodySent) return false;
+        if (teardown.paused() || requestBodySent) return false;
+        explicitStageCancel = false;
         cancelled = true;
         cancelActiveWork();
-        if (preparedUpload != null && !running && !finished) {
+        if (!running && !finished) {
             finished = true;
             try {
                 closePreparedInventory();
                 releaseOwnedGrants();
-                notifyListener("cancelled", 0, 0, "Ordnerimport abgebrochen.");
+                notifyListener("cancelled", 0, 0, tr("Ordnerimport abgebrochen.", "Folder import cancelled."));
             } catch (RuntimeException error) {
                 teardown.fail();
                 throw error;
+            }
+        }
+        return true;
+    }
+
+    /** Explicit current-owner cancel only. Session-change cancellation never deletes on the server. */
+    synchronized boolean cancelWithCleanup(java.util.concurrent.Executor worker) {
+        if (teardown.paused()) return false;
+        if (stageLimit == FolderStagedTransfer.UNAVAILABLE && stagedCursor == null) return cancel();
+        if (requestBodySent) return false;
+        if (explicitStageCancel) return true;
+        explicitStageCancel = true;
+        cancelled = true;
+        cancelActiveWork();
+        if (!running && !finished) {
+            try {
+                worker.execute(this);
+            } catch (RuntimeException error) {
+                cancelled = false;
+                explicitStageCancel = false;
+                retryPending = true;
+                notifyListener("retry", completedFiles, preparedUpload == null ? 0 : preparedUpload.files.size(),
+                        tr("Abbruch nicht bestätigt. Bitte erneut versuchen.", "Cancellation not confirmed. Please try again."));
             }
         }
         return true;
@@ -162,8 +201,9 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
     }
 
     synchronized boolean confirm() {
-        if (preparedUpload == null || running || confirmed || finished || cancelled) return false;
-        confirmed = true;
+        if (running || confirmed || finished || cancelled || (preparedUpload == null && !retryPending)) return false;
+        // A failed rescan is retried first, never immediately confirmed.
+        confirmed = preparedUpload != null;
         return true;
     }
 
@@ -197,8 +237,13 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
 
     String getPreviewMessage() {
         PreparedUpload batch = preparedUpload;
-        return batch == null ? "" : batch.previewMessage;
+        return batch == null ? "" : formatPreview(batch.files.size(), batch.totalBytes);
     }
+
+    void setEnglish(boolean value) { english = value; }
+    private String tr(String de, String en) { return english ? en : de; }
+
+    boolean matchesStageLimit(long limit) { return stageLimit == limit; }
 
     boolean matchesCsrf(String value) {
         return value != null && MessageDigest.isEqual(
@@ -215,17 +260,20 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
         boolean terminal = false;
         try {
             checkCancelled();
+            if (preparedUpload == null && ownerId != null && !ownerId.isEmpty()) {
+                stagedCursor = AndroidFolderImportGrantStore.readCursor(context, importId, ownerId);
+            }
             if (treeUris.isEmpty() || treeUris.size() > MAX_TREES) {
-                throw new ImportFailure("Bitte höchstens 20 Ordner pro Import auswählen.");
+                throw new ImportFailure(tr("Bitte höchstens 20 Ordner pro Import auswählen.", "Select no more than 20 folders per import."));
             }
             for (Uri uri : treeUris) {
                 if (!uri.isHierarchical() || !"content".equalsIgnoreCase(uri.getScheme())
                         || !hasPersistedReadGrant(uri)) {
-                    throw new ImportFailure("Eine Ordnerfreigabe ist ungültig oder wurde widerrufen.");
+                    throw new ImportFailure(tr("Ordnerzugriff fehlt. App neu öffnen und denselben Ordner erneut freigeben.", "Folder access is missing. Reopen the app and grant access to the same folder again."));
                 }
             }
             if (preparedUpload == null) {
-                notifyListener("scanning", 0, 0, "Ordner und Dateigrößen werden geprüft …");
+                notifyListener("scanning", 0, 0, tr("Ordner und Dateigrößen werden geprüft …", "Checking folders and file sizes …"));
                 preparedUpload = prepareUpload();
                 checkCancelled();
                 // Publish the actionable preview only after run() has released its running state.
@@ -234,12 +282,13 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
             if (!confirmed) return;
             PreparedUpload batch = preparedUpload;
             if (!(batch.files instanceof AndroidFolderImportInventory)) {
-                throw new ImportFailure("Die geprüfte Dateiliste ist nicht mehr verfügbar.");
+                throw new ImportFailure(tr("Die geprüfte Dateiliste ist nicht mehr verfügbar.", "The verified file list is no longer available."));
             }
             AndroidFolderImportInventory inventory = (AndroidFolderImportInventory) batch.files;
             int totalFiles = batch.files.size();
+            if (stagedCursor != null) persistCursor(stagedCursor);
             notifyListener("uploading", completedFiles, batch.files.size(),
-                    String.format(Locale.ROOT, "%d von %d Dateien, %.1f von %.1f MiB werden importiert …",
+                    String.format(Locale.ROOT, tr("%d von %d Dateien, %.1f von %.1f MiB werden importiert …", "%d of %d files, %.1f of %.1f MiB importing …"),
                             completedFiles, batch.files.size(), completedBytes / 1048576.0,
                             batch.totalBytes / 1048576.0));
             if (importId == null || importId.isEmpty()) {
@@ -249,7 +298,7 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
                 checkCancelled();
                 List<AndroidFolderImportInventory.Entry> candidates = inventory.readRange(completedSortKey, 100);
                 if (candidates.isEmpty()) {
-                    throw new ImportFailure("Die geprüfte Dateiliste ist unvollständig.");
+                    throw new ImportFailure(tr("Die geprüfte Dateiliste ist unvollständig.", "The verified file list is incomplete."));
                 }
                 List<AndroidFolderImportInventory.Entry> partFiles = new ArrayList<>(candidates.size());
                 long bytes = 0;
@@ -257,46 +306,60 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
                 for (AndroidFolderImportInventory.Entry entry : candidates) {
                     int nextPathBytes = entry.relativePath.getBytes(StandardCharsets.UTF_8).length * 2 + 8;
                     long nextBytes = entry.size + nextPathBytes + 4096;
+                    if (stageEligible(entry, nextBytes) || stagedCursor != null && stagedCursor.active() != null) {
+                        if (!partFiles.isEmpty()) break;
+                        processStaged(entry, totalFiles);
+                        inventory.touch();
+                        break;
+                    }
                     if (!partFiles.isEmpty() && (bytes + nextBytes > maxRequestBytes
                             || pathBytes + nextPathBytes > MAX_MANIFEST_BYTES)) break;
                     if (nextBytes > maxRequestBytes || nextPathBytes > MAX_MANIFEST_BYTES) {
-                        throw new ImportFailure("Eine einzelne Datei überschreitet das Upload-Limit.");
+                        throw new ImportFailure(tr("Eine einzelne Datei überschreitet das Upload-Limit.", "An individual file exceeds the upload limit."));
                     }
                     bytes += nextBytes;
                     pathBytes += nextPathBytes;
                     partFiles.add(entry);
                 }
+                if (partFiles.isEmpty()) continue;
                 int end = completedFiles + partFiles.size();
                 PreparedUpload part = prepareUpload(partFiles, importId);
                 upload(part.boundary, part.files, part.fileHeaders, part.folderField,
                         part.manifestField, part.sourceIdsField, part.modifiedField, part.closing, part.bodyLength);
                 requestBodySent = false;
+                long partBytes = 0;
                 for (AndroidFolderImportInventory.Entry entry : partFiles) {
-                    completedBytes = Math.addExact(completedBytes, entry.size);
+                    partBytes = Math.addExact(partBytes, entry.size);
                 }
+                if (stagedCursor != null) persistCursor(FolderStageCursor.advance(stagedCursor, partFiles.size(), partBytes, false));
+                completedBytes = Math.addExact(completedBytes, partBytes);
                 completedSortKey = partFiles.get(partFiles.size() - 1).sortKey;
                 completedFiles = end;
                 inventory.touch();
                 notifyListener("uploading", completedFiles, batch.files.size(),
-                        String.format(Locale.ROOT, "%d von %d Dateien, %.1f von %.1f MiB verarbeitet.",
+                        String.format(Locale.ROOT, tr("%d von %d Dateien, %.1f von %.1f MiB verarbeitet.", "%d of %d files, %.1f of %.1f MiB processed."),
                                 completedFiles, batch.files.size(), completedBytes / 1048576.0,
                                 batch.totalBytes / 1048576.0));
             }
             finished = true;
             terminal = true;
-            notifyListener("done", batch.files.size(), batch.files.size(), "Ordnerimport abgeschlossen.");
+            notifyListener("done", batch.files.size(), batch.files.size(), tr("Ordnerimport abgeschlossen.", "Folder import completed."));
         } catch (ImportFailure error) {
             if (preserveForActivityRestart()) return;
+            if (explicitStageCancel) { terminal = finishStagedCancellation(); return; }
+            if (!cancelled && stagedCursor != null) {
+                retryStaged(error.getMessage()); return;
+            }
             finished = true;
             terminal = true;
             String message = cancelled && completedFiles > 0
-                    ? completedFiles + " vollständig importierte Datei(en) bleiben im Importordner. "
-                            + "Der laufende Import wurde abgebrochen."
+                    ? completedFiles + tr(" vollständig importierte Datei(en) bleiben im Importordner. Der laufende Import wurde abgebrochen.", " fully imported file(s) remain in the import folder. The active import was cancelled.")
                     : error.getMessage();
             notifyListener(cancelled ? "cancelled" : "error", completedFiles,
                     preparedUpload == null ? 0 : preparedUpload.files.size(), message);
         } catch (RetryableImportFailure error) {
             if (preserveForActivityRestart()) return;
+            if (explicitStageCancel) { terminal = finishStagedCancellation(); return; }
             requestBodySent = false;
             confirmed = false;
             retryPending = true;
@@ -305,14 +368,24 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
             if (preserveForActivityRestart()) return;
             finished = true;
             terminal = true;
-            notifyListener("error", 0, 0, "Der Ordnerstapel überschreitet das zulässige Größenlimit.");
+            notifyListener("error", 0, 0, tr("Der Ordnerstapel überschreitet das zulässige Größenlimit.", "The folder batch exceeds the permitted size limit."));
         } catch (SecurityException error) {
             if (preserveForActivityRestart()) return;
+            if (explicitStageCancel) { terminal = finishStagedCancellation(); return; }
+            if (!cancelled && stagedCursor != null) {
+                retryStaged(tr("Ordnerzugriff widerrufen. Nur unveränderte Quelle erneut freigeben.", "Folder access was revoked. Grant access to the unchanged source again.")); return;
+            }
             finished = true;
             terminal = true;
-            notifyListener("error", 0, 0, "Der Zugriff auf den ausgewählten Ordner wurde widerrufen.");
+            notifyListener("error", 0, 0, tr("Der Zugriff auf den ausgewählten Ordner wurde widerrufen.", "Access to the selected folder was revoked."));
         } catch (IOException error) {
             if (preserveForActivityRestart()) return;
+            if (explicitStageCancel) { terminal = finishStagedCancellation(); return; }
+            if (!cancelled && stagedCursor != null) {
+                retryStaged(error instanceof FolderStagedTransfer.SourceChanged
+                        ? tr("Datei oder Ordnerinhalt geändert. Nur unveränderte Quelle erneut auswählen.", "The file or folder contents changed. Select only the unchanged source again.")
+                        : tr("Import unterbrochen. Nur mit unveränderter Quelle fortsetzen.", "Import interrupted. Resume only with the unchanged source.")); return;
+            }
             requestBodySent = false;
             if (cancelled) {
                 finished = true;
@@ -320,19 +393,18 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
                 notifyListener("cancelled", completedFiles,
                         preparedUpload == null ? 0 : preparedUpload.files.size(),
                         completedFiles > 0
-                                ? completedFiles + " vollständig importierte Datei(en) bleiben im Importordner. "
-                                        + "Der laufende Import wurde abgebrochen."
-                                : "Ordnerimport abgebrochen.");
+                                ? completedFiles + tr(" vollständig importierte Datei(en) bleiben im Importordner. Der laufende Import wurde abgebrochen.", " fully imported file(s) remain in the import folder. The active import was cancelled.")
+                                : tr("Ordnerimport abgebrochen.", "Folder import cancelled."));
             } else if (preparedUpload == null) {
                 finished = true;
                 terminal = true;
                 notifyListener("error", 0, 0,
-                        "Ordner konnte nicht geprüft werden. Zugriff und Speicherplatz prüfen.");
+                        tr("Ordner konnte nicht geprüft werden. Zugriff und Speicherplatz prüfen.", "Could not check the folder. Check access and storage space."));
             } else {
                 confirmed = false;
                 retryPending = true;
                 notifyListener("retry", completedFiles, preparedUpload.files.size(),
-                        "Import unterbrochen. Verbindung prüfen und Import fortsetzen.");
+                        tr("Import unterbrochen. Verbindung prüfen und Import fortsetzen.", "Import interrupted. Check the connection and resume."));
             }
         } catch (SQLiteException error) {
             if (preserveForActivityRestart()) return;
@@ -340,14 +412,18 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
             terminal = true;
             notifyListener("error", completedFiles,
                     preparedUpload == null ? 0 : preparedUpload.files.size(),
-                    "Der temporäre Gerätespeicher reicht für die Dateiliste nicht aus.");
+                    tr("Der temporäre Gerätespeicher reicht für die Dateiliste nicht aus.", "Not enough temporary device storage for the file list."));
         } catch (RuntimeException error) {
             if (preserveForActivityRestart()) return;
+            if (explicitStageCancel) { terminal = finishStagedCancellation(); return; }
+            if (!cancelled && stagedCursor != null) {
+                retryStaged(tr("Import unterbrochen. Nur mit unveränderter Quelle fortsetzen.", "Import interrupted. Resume only with the unchanged source.")); return;
+            }
             finished = true;
             terminal = true;
             Log.e("AndroidFolderImport", "Folder import failed: " + error.getClass().getSimpleName());
             notifyListener(cancelled ? "cancelled" : "error", 0, 0,
-                    cancelled ? "Ordnerimport abgebrochen." : "Ordnerimport fehlgeschlagen. Bitte Ordnerzugriff prüfen.");
+                    cancelled ? tr("Ordnerimport abgebrochen.", "Folder import cancelled.") : tr("Ordnerimport fehlgeschlagen. Bitte Ordnerzugriff prüfen.", "Folder import failed. Check folder access."));
         } finally {
             synchronized (this) {
                 boolean cleanupSucceeded = false;
@@ -361,7 +437,7 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
                     if (terminal || preservingForActivityDestroy) closePreparedInventory();
                     if (!terminal && !retryPending && preparedUpload != null && !confirmed && !cancelled) {
                         notifyListener("preview", preparedUpload.files.size(), preparedUpload.files.size(),
-                                preparedUpload.previewMessage);
+                                getPreviewMessage());
                     }
                     cleanupSucceeded = true;
                 } finally {
@@ -372,18 +448,227 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
         }
     }
 
+    private void prepareStagedCursor(AndroidFolderImportInventory files) throws IOException {
+        if (ownerId == null || ownerId.isEmpty()) return;
+        FolderStageCursor.Value saved = AndroidFolderImportGrantStore.readCursor(context, importId, ownerId);
+        stagedCursor = saved;
+        if (stageLimit == FolderStagedTransfer.UNAVAILABLE) {
+            if (saved != null) throw new ImportFailure(tr("Fortsetzung derzeit nicht freigegeben. Bitte Import erneut prüfen.", "Resuming is currently unavailable. Check the import again."));
+            return;
+        }
+        MessageDigest hash = FolderStagedTransfer.digest();
+        FolderStageCursor.field(hash, "folder-saf-v1");
+        int count = 0;
+        long prefixBytes = 0;
+        String key = "";
+        String prefixKey = "";
+        while (count < files.size()) {
+            checkCancelled();
+            List<AndroidFolderImportInventory.Entry> rows = files.readRange(key, 100);
+            if (rows.isEmpty()) throw new ImportFailure(tr("Die geprüfte Dateiliste ist unvollständig.", "The verified file list is incomplete."));
+            for (AndroidFolderImportInventory.Entry entry : rows) {
+                checkCancelled();
+                FolderStageCursor.field(hash, entry.sortKey);
+                FolderStageCursor.field(hash, entry.relativePath);
+                FolderStageCursor.field(hash, entry.sourceIdentity);
+                FolderStageCursor.field(hash, entry.uri.toString());
+                FolderStageCursor.field(hash, Long.toString(entry.size));
+                FolderStageCursor.field(hash, entry.sourceModifiedMs == null ? "-" : Long.toString(entry.sourceModifiedMs));
+                key = entry.sortKey;
+                count++;
+                if (saved != null && count <= saved.completed()) {
+                    prefixBytes = Math.addExact(prefixBytes, entry.size);
+                    prefixKey = key;
+                }
+                long estimate = Math.addExact(entry.size, entry.relativePath.getBytes(StandardCharsets.UTF_8).length * 2L + 4104);
+                if (estimate > maxRequestBytes && !stageEligible(entry, estimate))
+                    throw new ImportFailure(tr("Eine einzelne Datei überschreitet das freigegebene Upload-Limit.", "An individual file exceeds the permitted upload limit."));
+            }
+        }
+        String snapshot = FolderStagedTransfer.hex(hash.digest());
+        if (saved == null) {
+            stagedCursor = new FolderStageCursor.Value(snapshot, 0, 0, null);
+        } else {
+            if (saved.completed() > count || saved.active() != null && saved.completed() == count)
+                throw new ImportFailure(tr("Ordnerinhalt geändert. Fortsetzung nicht möglich.", "Folder contents changed. Cannot resume."));
+            FolderStageCursor.requireSnapshot(saved, snapshot, saved.completed(), prefixBytes);
+            completedFiles = saved.completed();
+            completedBytes = saved.bytes();
+            completedSortKey = prefixKey;
+        }
+    }
+
+    private boolean stageEligible(AndroidFolderImportInventory.Entry entry, long estimatedBytes) {
+        return FolderStagedTransfer.allowedSize(stageLimit, entry.size)
+                && estimatedBytes > Math.min(maxRequestBytes, FolderStagedTransfer.MAX_CHUNK);
+    }
+
+    private void persistCursor(FolderStageCursor.Value next) throws IOException {
+        AndroidFolderImportGrantStore.saveCursor(context, importId, ownerId, next);
+        stagedCursor = next;
+    }
+
+    private FolderStageHttp stagedHttp(boolean cleanup) {
+        return new FolderStageHttp(new FolderStageHttp.Lifecycle() {
+            @Override public HttpURLConnection open(URL url) throws IOException {
+                return (HttpURLConnection) url.openConnection(java.net.Proxy.NO_PROXY);
+            }
+            @Override public String cookie() { return CookieManager.getInstance().getCookie(LOCAL_URL); }
+            @Override public void active(HttpURLConnection request) throws IOException {
+                connection = request;
+                if (!cleanup) checkCancelled();
+                else if (preservingForActivityDestroy) throw new IOException("Folder import paused");
+            }
+            @Override public void inactive(HttpURLConnection request) {
+                if (connection == request) connection = null;
+            }
+        }, csrfToken);
+    }
+
+    private void verifyStagedSource(AndroidFolderImportInventory.Entry entry) throws IOException {
+        checkCancelled();
+        var signal = new CancellationSignal();
+        activeQuery = signal;
+        if (cancelled) signal.cancel();
+        try (Cursor cursor = queryChildren(context.getContentResolver(), entry.uri, signal)) {
+            if (cursor == null || !cursor.moveToFirst()) throw new ImportFailure(tr("Datei nicht mehr verfügbar.", "The file is no longer available."));
+            int size = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_SIZE);
+            int modified = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+            int name = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+            Long changed = modified >= 0 && cursor.getType(modified) == Cursor.FIELD_TYPE_INTEGER
+                    ? FolderImportModifiedTimes.normalize(cursor.getLong(modified)) : null;
+            if (cursor.getType(size) != Cursor.FIELD_TYPE_INTEGER || cursor.getLong(size) != entry.size
+                    || !entry.fileName().equals(cursor.getString(name))
+                    || !java.util.Objects.equals(changed, entry.sourceModifiedMs) || cursor.moveToNext())
+                throw new ImportFailure(tr("Datei wurde geändert. Nur unveränderte Quelle erneut auswählen.", "The file changed. Select only the unchanged source again."));
+        } finally {
+            activeQuery = null;
+        }
+        checkCancelled();
+    }
+
+    private void processStaged(AndroidFolderImportInventory.Entry entry, int totalFiles) throws IOException {
+        if (stagedCursor == null || !FolderStagedTransfer.allowedSize(stageLimit, entry.size))
+            throw new ImportFailure(tr("Fortsetzbarer Import für diese Datei nicht freigegeben.", "Resumable import is unavailable for this file."));
+        AndroidFolderStageApi api = new AndroidFolderStageApi(stagedHttp(false), importId, entry);
+        FolderStagedTransfer.Source source = new FolderStagedTransfer.Source() {
+            @Override public InputStream open() throws IOException {
+                checkCancelled();
+                InputStream opened = context.getContentResolver().openInputStream(entry.uri);
+                if (opened == null) throw new IOException(tr("Datei nicht lesbar.", "The file cannot be read."));
+                activeInput = opened;
+                if (cancelled) { opened.close(); throw new ImportFailure(tr("Ordnerimport abgebrochen.", "Folder import cancelled.")); }
+                return new java.io.FilterInputStream(opened) {
+                    @Override public void close() throws IOException {
+                        try { super.close(); } finally { if (activeInput == opened) activeInput = null; }
+                    }
+                };
+            }
+            @Override public void verifySnapshot() throws IOException { verifyStagedSource(entry); }
+        };
+        try {
+            FolderStagedTransfer.transfer(source, api, new FolderStagedTransfer.Store() {
+                @Override public FolderStagedTransfer.Checkpoint load() { return stagedCursor.active(); }
+                @Override public void save(FolderStagedTransfer.Checkpoint next) throws IOException {
+                    persistCursor(FolderStageCursor.checkpoint(stagedCursor, next));
+                }
+            }, new FolderStagedTransfer.Observer() {
+                @Override public void check() throws IOException { checkCancelled(); }
+                @Override public void confirmed(long offset,long total) {
+                    notifyListener("uploading", completedFiles, totalFiles, String.format(Locale.ROOT,
+                            tr("Datei %d: %.1f von %.1f MiB bestätigt.", "File %d: %.1f of %.1f MiB confirmed."), completedFiles + 1, offset / 1048576.0, total / 1048576.0));
+                }
+                @Override public void beforeFinalize() throws IOException {
+                    synchronized (AndroidFolderImportTask.this) {
+                        checkCancelled();
+                        requestBodySent = true;
+                    }
+                    notifyListener("finishing", completedFiles, totalFiles, tr("Datei übertragen; Server bestätigt den Import …", "File transferred; waiting for server confirmation …"));
+                }
+            }, entry.size, api.context());
+            persistCursor(FolderStageCursor.advance(stagedCursor, 1, entry.size, true));
+            completedFiles = stagedCursor.completed();
+            completedBytes = stagedCursor.bytes();
+            completedSortKey = entry.sortKey;
+        } finally {
+            requestBodySent = false;
+        }
+    }
+
+    private void retryStaged(String message) {
+        requestBodySent = false;
+        confirmed = false;
+        retryPending = true;
+        notifyListener("retry", completedFiles, preparedUpload == null ? 0 : preparedUpload.files.size(), message);
+    }
+
+    private boolean finishStagedCancellation() {
+        requestBodySent = false;
+        explicitStageCancel = false;
+        if (preservingForActivityDestroy) return false;
+        var active = stagedCursor == null ? null : stagedCursor.active();
+        if (active != null && !(preparedUpload != null && preparedUpload.files instanceof AndroidFolderImportInventory)) {
+            finished = true;
+            notifyListener("cancelled", completedFiles, 0,
+                    tr("Lokale Fortsetzung verworfen. Server-Zwischenstand konnte nicht gelöscht werden und läuft ab.", "Local resume data discarded. The server's temporary upload could not be deleted and will expire."));
+            return true;
+        }
+        if (active != null) {
+            try {
+                var inventory = (AndroidFolderImportInventory) preparedUpload.files;
+                var rows = inventory.readRange(completedSortKey, 1);
+                if (rows.isEmpty()) throw new IOException("Dateiliste unvollständig");
+                var api = new AndroidFolderStageApi(stagedHttp(true), importId, rows.get(0));
+                if (!active.context().equals(api.context())) throw new IOException("Dateiliste geändert");
+                api.delete(active.token());
+            } catch (FolderStageHttp.Rejected error) {
+                synchronized (this) {
+                    // Retirement won while cleanup was in flight. Preserve the
+                    // cursor/grants; a rejected response is not a cancellation receipt.
+                    if (preserveForActivityRestart()) return false;
+                    if (error.status == 401 || error.status == 403 || error.status == 404) {
+                        finished = true;
+                        notifyListener("cancelled", completedFiles, preparedUpload.files.size(),
+                                tr("Lokale Fortsetzung verworfen. Server-Zwischenstand konnte nicht bestätigt werden.", "Local resume data discarded. The server's temporary upload state could not be confirmed."));
+                        return true;
+                    }
+                    cancelled = false;
+                    retryStaged(tr("Abbruch nicht bestätigt. Bitte erneut versuchen oder zur Bestätigung fortsetzen.", "Cancellation not confirmed. Try again or resume to verify the result."));
+                    return false;
+                }
+            } catch (IOException | RuntimeException error) {
+                synchronized (this) {
+                    if (preserveForActivityRestart()) return false;
+                    cancelled = false;
+                    retryStaged(tr("Abbruch nicht bestätigt. Bitte erneut versuchen oder zur Bestätigung fortsetzen.", "Cancellation not confirmed. Try again or resume to verify the result."));
+                    return false;
+                }
+            }
+        }
+        finished = true;
+        notifyListener("cancelled", completedFiles, preparedUpload == null ? 0 : preparedUpload.files.size(),
+                active == null ? tr("Ordnerimport abgebrochen. Unbestätigte Zwischenstände laufen gegebenenfalls ab.", "Folder import cancelled. Unconfirmed temporary uploads may expire.")
+                        : tr("Ordnerimport abgebrochen. Bereits bestätigte Dateien bleiben erhalten.", "Folder import cancelled. Previously confirmed files are kept."));
+        return true;
+    }
+
+    private String formatPreview(int count, long totalBytes) {
+        return String.format(Locale.ROOT, tr("%d Datei(en), %.1f MiB aus %d Ordner(n). Import erfolgt in Teilpaketen. ",
+                "%d file(s), %.1f MiB from %d folder(s). Import runs in batches. "), count, totalBytes / 1048576.0, treeUris.size())
+                + (completedFiles > 0 ? completedFiles + tr(" bereits bestätigt. ", " already confirmed. ") : "")
+                + tr("Bitte bestätigen.", "Please confirm.");
+    }
+
     private PreparedUpload prepareUpload() throws ImportFailure, IOException {
         AndroidFolderImportInventory files = collectFiles();
         try {
             checkCancelled();
             if (files.size() == 0) {
-                throw new ImportFailure("Der ausgewählte Ordner enthält keine Dateien.");
+                throw new ImportFailure(tr("Der ausgewählte Ordner enthält keine Dateien.", "The selected folder contains no files."));
             }
             long totalBytes = files.totalBytes();
-            String preview = files.size() + " Datei(en), "
-                    + String.format(Locale.ROOT, "%.1f", totalBytes / 1048576.0)
-                    + " MiB aus " + treeUris.size()
-                    + " Ordner(n). Import erfolgt in Teilpaketen. Bitte bestätigen.";
+            prepareStagedCursor(files);
+            String preview = formatPreview(files.size(), totalBytes);
             return new PreparedUpload("", files, Collections.emptyList(), new byte[0],
                     new byte[0], new byte[0], new byte[0], new byte[0], 0, totalBytes, preview);
         } catch (IOException | RuntimeException error) {
@@ -395,7 +680,7 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
     private PreparedUpload prepareUpload(
             List<AndroidFolderImportInventory.Entry> files, String importId)
             throws ImportFailure, IOException {
-        if (files.isEmpty()) throw new ImportFailure("Der ausgewählte Ordner enthält keine Dateien.");
+        if (files.isEmpty()) throw new ImportFailure(tr("Der ausgewählte Ordner enthält keine Dateien.", "The selected folder contains no files."));
         String boundary = "----SimpleOfficeFolder" + java.util.UUID.randomUUID().toString().replace("-", "");
         byte[] folderField = formField(boundary, "folder_import", "1");
         if (!importId.isEmpty()) {
@@ -651,7 +936,7 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
                 output.write(headers.get(index));
                 long fileBytes = 0;
                 InputStream opened = context.getContentResolver().openInputStream(entry.uri);
-                if (opened == null) throw new ImportFailure("Eine Datei konnte nicht geöffnet werden.");
+                if (opened == null) throw new ImportFailure(tr("Eine Datei konnte nicht geöffnet werden.", "A file could not be opened."));
                 activeInput = opened;
                 try (InputStream input = new BufferedInputStream(opened)) {
                     checkCancelled();
@@ -660,37 +945,37 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
                         checkCancelled();
                         fileBytes += count;
                         if (fileBytes > entry.size) {
-                            throw new ImportFailure("Eine Datei wurde während des Imports verändert.");
+                            throw new ImportFailure(tr("Eine Datei wurde während des Imports verändert.", "A file changed during import."));
                         }
                         output.write(buffer, 0, count);
                         uploaded += count;
                         if ((uploaded & 0x3ffff) < count) {
                             notifyListener("uploading", index, files.size(),
-                                    "Datei " + (index + 1) + " von " + files.size() + " wird übertragen …");
+                                    String.format(Locale.ROOT, tr("Datei %d von %d wird übertragen …", "Transferring file %d of %d …"), index + 1, files.size()));
                         }
                     }
                 } finally {
                     activeInput = null;
                 }
                 if (fileBytes != entry.size) {
-                    throw new ImportFailure("Eine Datei wurde während des Imports verändert.");
+                    throw new ImportFailure(tr("Eine Datei wurde während des Imports verändert.", "A file changed during import."));
                 }
                 output.write(ascii("\r\n"));
                 notifyListener("uploading", index + 1, files.size(),
-                        (index + 1) + " von " + files.size() + " Dateien übertragen.");
+                        String.format(Locale.ROOT, tr("%d von %d Dateien übertragen.", "%d of %d files transferred."), index + 1, files.size()));
             }
             synchronized (this) {
-                if (cancelled) throw new ImportFailure("Ordnerimport abgebrochen.");
+                if (cancelled) throw new ImportFailure(tr("Ordnerimport abgebrochen.", "Folder import cancelled."));
                 requestBodySent = true;
             }
             output.write(closing);
             output.flush();
         } catch (IOException error) {
-            if (cancelled) throw new ImportFailure("Ordnerimport abgebrochen.");
+            if (cancelled) throw new ImportFailure(tr("Ordnerimport abgebrochen.", "Folder import cancelled."));
             throw error;
         }
         notifyListener("finishing", files.size(), files.size(),
-                "Dateien übertragen; der Server schließt den Import ab …");
+                tr("Dateien übertragen; der Server schließt den Import ab …", "Files transferred; waiting for the server to finish the import …"));
         checkCancelled();
         int responseCode = request.getResponseCode();
         updateCookies(request);
@@ -805,7 +1090,7 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
     }
 
     private void checkCancelled() throws ImportFailure {
-        if (cancelled) throw new ImportFailure("Ordnerimport abgebrochen.");
+        if (cancelled) throw new ImportFailure(tr("Ordnerimport abgebrochen.", "Folder import cancelled."));
     }
 
     private void notifyListener(String state, int completed, int total, String message) {
@@ -821,7 +1106,7 @@ final class AndroidFolderImportTask implements Runnable, AndroidFolderImportReti
         retryPending = true;
         notifyListener("retry", completedFiles,
                 preparedUpload == null ? 0 : preparedUpload.files.size(),
-                "Import nach App-Neustart sicher fortsetzbar.");
+                tr("Import nach App-Neustart sicher fortsetzbar.", "Import can be resumed safely after restarting the app."));
         return true;
     }
 
