@@ -7,9 +7,11 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 from tools.desktop_piper_seed_sbom import build_seed_sbom, verify_seed_sbom_pair
-from tools.generate_sbom import write_xml_sbom
+from tools.generate_sbom import CYCLONEDX_NAMESPACE, write_xml_sbom
 
 
 class DesktopPiperSeedSbomTests(unittest.TestCase):
@@ -76,6 +78,36 @@ class DesktopPiperSeedSbomTests(unittest.TestCase):
                               "--output", str(json_path), "--xml-output", str(xml_path)],
                              capture_output=True, timeout=15)
         self.assertNotEqual(0, run.returncode)
+
+    def test_release_pair_is_independent_of_global_xml_namespace_registration(self):
+        with patch.dict(ET._namespace_map):
+            # Clean legacy output uses the default CycloneDX namespace. UBL
+            # invoice generation and other callers may replace that mapping.
+            ET.register_namespace("", CYCLONEDX_NAMESPACE)
+            json_path, xml_path = self.pair()
+            bom = json.loads(json_path.read_bytes())
+            expected = xml_path.read_bytes()
+            self.assertTrue(expected.startswith(
+                b"<?xml version='1.0' encoding='utf-8'?>\n"
+                b'<bom xmlns="http://cyclonedx.org/schema/bom/1.6" '))
+            ET.register_namespace("", "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2")
+            for prefix in (None, "custom"):
+                with self.subTest(prefix=prefix):
+                    if prefix:
+                        ET.register_namespace(prefix, CYCLONEDX_NAMESPACE)
+                    before = dict(ET._namespace_map)
+                    write_xml_sbom(bom, xml_path)
+                    verify_seed_sbom_pair(self.artifact, json_path, xml_path, "a" * 40)
+                    run = subprocess.run([sys.executable, "-m", "tools.desktop_piper_seed_sbom", "--verify-pair",
+                                          "--artifact", str(self.artifact), "--revision", "a" * 40,
+                                          "--output", str(json_path), "--xml-output", str(xml_path)],
+                                         capture_output=True, timeout=15)
+                    self.assertEqual(0, run.returncode, run.stderr)
+                    self.assertEqual(expected, xml_path.read_bytes())
+                    self.assertEqual(before, ET._namespace_map)
+                    root = ET.parse(xml_path).getroot()
+                    self.assertEqual(f"{{{CYCLONEDX_NAMESPACE}}}bom", root.tag)
+                    self.assertTrue(all(node.tag.startswith(f"{{{CYCLONEDX_NAMESPACE}}}") for node in root.iter()))
 
     def test_release_pair_rejects_wrong_revision_artifact_and_disagreeing_xml(self):
         for case in ("wrong revision", "changed bytes", "different name", "xml revision", "xml hash",
