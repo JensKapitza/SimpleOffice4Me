@@ -131,6 +131,21 @@ def append_owner_draft(db, owner_id: int, auth_version: int, thread_id: str, bod
     return entry_id
 
 
+def list_private_threads(db, owner_id: int, auth_version: int) -> list[dict]:
+    """Bounded, owner-only metadata; never select prompts, answers or drafts."""
+    require_current_owner(db, owner_id, auth_version)
+    rows = db.execute(
+        """SELECT t.thread_id,t.profile_id,p.name AS profile_name
+           FROM private_agent_thread t
+           LEFT JOIN agent_profile_draft p ON p.profile_id=t.profile_id AND p.owner_id=t.owner_id
+           WHERE t.owner_id=? AND (t.profile_id IS NULL OR p.profile_id IS NOT NULL)
+           ORDER BY t.thread_id LIMIT ?""", (owner_id, MAX_THREADS),
+    ).fetchall()
+    require_current_owner(db, owner_id, auth_version)
+    return [{"thread_id": row["thread_id"], "profile_present": row["profile_id"] is not None,
+             "profile_name": row["profile_name"]} for row in rows]
+
+
 def read_private_thread(db, owner_id: int, auth_version: int, thread_id: str) -> dict:
     require_current_owner(db, owner_id, auth_version)
     row = _thread(db, owner_id, thread_id)

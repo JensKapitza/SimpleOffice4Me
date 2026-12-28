@@ -518,6 +518,18 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
               raise SystemExit('Required private repeat-request browser acceptance did not pass')
           PYTEST
+      - name: Verify private agent history navigation in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AGENT_LOCAL_BROWSER: '1'
+        run: |
+          python - <<'PYTEST'
+          import unittest
+          name = 'tests.test_private_agent_history_list_http.PrivateAgentHistoryListTests.test_retired_history_by_keyboard_390_1280'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required private agent history browser acceptance did not pass')
+          PYTEST
       - name: Verify original bank and receipt text in Chromium
         env:
           SIMPLEOFFICE_FINANCE_TEXT_BROWSER: '1'
