@@ -188,3 +188,45 @@ test("Escape keeps ordinary local search focus without claiming native browser b
     }
   }
 });
+
+
+// Run the actual deferred feature-help script, not a copy of the focus rule.
+function featureHelpEntry({hash = "#feature-keyboard-help", search = "?help=keyboard", open = true,
+  active = "body", modalOpen = false, navType = "navigate", summaryFirst = true} = {}) {
+  const calls = [];
+  const body = {}, html = {}, panel = {open}, editor = {}, other = {};
+  const summary = {parentElement: panel, focus: options => {
+    calls.push(["summary", options.preventScroll]); doc.activeElement = summary;
+  }};
+  panel.firstElementChild = summaryFirst ? summary : other;
+  const hint = {append: () => {}};
+  const help = {parentElement: panel, cloneNode: () => ({})};
+  const doc = {
+    body, documentElement: html, activeElement: {body, html, panel, summary, editor, other, none: null}[active],
+    getElementById: id => ({"feature-keyboard-alt-hint": hint, "feature-keyboard-help": summary}[id]),
+    querySelector: selector => selector === "#feature-keyboard-help-panel dl" ? help : (modalOpen ? {} : null),
+    addEventListener: () => {},
+  };
+  const window = {location: {hash, search}, performance: {getEntriesByType: () => [{type: navType}]}, matchMedia: () => ({matches: true}), addEventListener: () => {},
+    setTimeout: () => { throw Error("No delayed focus permitted"); }};
+  vm.runInNewContext(readFileSync(path.join(root, "feature_keyboard_hint.js"), "utf8"),
+    {document: doc, window, URLSearchParams, HTMLElement: class {}});
+  return {calls, doc, summary};
+}
+
+test("explicit open keyboard-help initial entry focuses its native summary once", () => {
+  for (const active of ["body", "html", "none"]) {
+    const result = featureHelpEntry({active});
+    assert.deepEqual(result.calls, [["summary", true]]);
+    assert.equal(result.doc.activeElement, result.summary);
+  }
+});
+
+test("ordinary, closed or differently anchored help and meaningful existing focus are untouched", () => {
+  for (const options of [{hash: ""}, {hash: "#main-content"}, {search: ""}, {search: "?help=other"},
+    {open: false}, {active: "editor"}, {active: "other"}, {active: "summary"}, {active: "panel"},
+    {modalOpen: true}, {summaryFirst: false}, {search: "?help=keyboard&help=other"},
+    {search: "?help=keyboard&help=keyboard"}, {navType: "reload"}, {navType: "back_forward"}]) {
+    assert.deepEqual(featureHelpEntry(options).calls, []);
+  }
+});

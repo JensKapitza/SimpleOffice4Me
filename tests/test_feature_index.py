@@ -186,6 +186,19 @@ class FeatureIndexTest(unittest.TestCase):
                             ) as context:
                                 context.route("**/*", lambda route: route.continue_()
                                               if route.request.url.startswith(origin + "/") else route.abort())
+                                context.add_init_script("""
+                                    (() => {
+                                      const trace = [];
+                                      window.keyboardHelpEntryTrace = trace;
+                                      const label = el => el?.id || el?.tagName || "";
+                                      for (const type of ["focusin", "focusout", "keydown", "hashchange"]) {
+                                        window.addEventListener(type, ev => {
+                                          trace.push([type, label(ev.target), label(document.activeElement)]);
+                                          if (trace.length > 24) trace.shift();
+                                        }, true);
+                                      }
+                                    })();
+                                """)
                                 page = context.new_page()
                                 page.goto(origin + "/auth/login")
                                 lang = page.locator(f'form[action="/auth/language"] button[name="language"][value="{language}"]')
@@ -243,11 +256,17 @@ class FeatureIndexTest(unittest.TestCase):
                                 if width == 390:
                                     summary.tap()
                                 else:
-                                    # Native fragment focus may already be on the summary,
-                                    # otherwise the next natural Tab reaches it from the target.
-                                    if not summary.evaluate("el => el === document.activeElement"):
-                                        page.keyboard.press("Tab")
-                                    expect(summary).to_be_focused()
+                                    try:
+                                        expect(summary).to_be_focused()
+                                    except AssertionError as error:
+                                        state = page.evaluate("""() => ({
+                                            focused: {id: document.activeElement?.id, tag: document.activeElement?.tagName},
+                                            hasFocus: document.hasFocus(), url: location.href, hash: location.hash,
+                                            panelOpen: document.getElementById("feature-keyboard-help-panel")?.open,
+                                            navigationType: performance.getEntriesByType("navigation")[0]?.type,
+                                            trace: window.keyboardHelpEntryTrace
+                                        })""")
+                                        raise AssertionError(f"{width}px, {language}, direct help focus: {state}") from error
                                     page.keyboard.press("Space")
                                 expect(panel.locator("dl")).to_be_hidden()
                                 page.goto(origin + "/funktionen")
