@@ -34,7 +34,7 @@
       {% if case_id %}
       <section class="mb-4" aria-labelledby="case-file-heading">
         <h2 class="h4 text-break" id="case-file-heading" translate="no">{{ case_title }}</h2>
-        <p>{{ 'Visible documents in this case' if en else 'Sichtbare Dokumente in dieser Akte' }}</p>
+        <p>{{ 'Visible documents in this case (sorted by file name)' if en else 'Sichtbare Dokumente in dieser Akte (nach Dateiname sortiert)' }}</p>
         <form method="post" enctype="multipart/form-data" class="mb-3" action="{{ url_for('documents.upload_to_case', case_id=case_id) }}">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <label class="form-label" for="case-new-file"><span id="case-new-file-label">{{ 'File to import' if en else 'Datei zum Importieren' }}</span></label>

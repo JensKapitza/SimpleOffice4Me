@@ -246,16 +246,16 @@ def quick_search():
             if match["kind"] == "document":
                 _store().record_access(match["ref"], str(g.user["username"]), "found")
         if len(matches) == 1 and not explicit_results:
-            return redirect(matches[0]["url"])
+            response = redirect(matches[0]["url"])
+            response.headers["Cache-Control"] = "private, no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            return response
     from .search_narrow_hints import suggest_search_narrowing
     page = render_template("documents/quick_search.html", query=query, matches=matches,
                            explicit_results=explicit_results,
                            narrow_hints=suggest_search_narrowing(matches, query))
-    if explicit_results:
-        # Keep one stable search URL without carrying the search terms in
-        # document links or exposing them in an automatic Referer header.
-        return page, {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
-    return page
+    # Results and private case titles must not be cached or sent as referrers.
+    return page, {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 
 
 @bp.post("/search/index")

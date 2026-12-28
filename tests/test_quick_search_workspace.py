@@ -30,7 +30,7 @@ class QuickSearchWorkspaceTests(PublicHttpTestCase):
 
     def test_all_type_filters_exist_including_new_kinds(self):
         html = self.client.get("/documents/quick-search?q=test").get_data(as_text=True)
-        for kind in ("all", "document", "appointment", "task", "chat", "contact",
+        for kind in ("all", "case", "document", "appointment", "task", "chat", "contact",
                      "project", "object", "invoice", "link"):
             self.assertIn(f'data-quick-filter="{kind}"', html)
 

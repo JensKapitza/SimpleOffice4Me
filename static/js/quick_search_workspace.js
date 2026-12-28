@@ -20,7 +20,7 @@
   const german = (root.dataset.quickLang || 'de') !== 'en';
   const text = (de, en) => (german ? de : en);
   const KIND_LABELS = {
-    all: ['Alle', 'All'], document: ['Dokument', 'Document'], appointment: ['Termin', 'Appointment'],
+    all: ['Alle', 'All'], case: ['Akte', 'Case'], document: ['Dokument', 'Document'], appointment: ['Termin', 'Appointment'],
     task: ['Aufgabe', 'Task'], chat: ['Chat', 'Chat'], contact: ['Kontakt', 'Contact'],
     project: ['Projekt', 'Project'], object: ['Objekt', 'Object'], invoice: ['Rechnung', 'Invoice'],
     link: ['Link', 'Link'],
@@ -63,6 +63,8 @@
     });
   }
   function recordRecent(match) {
+    // Private case titles must not survive an account change in browser storage.
+    if (match.kind === 'case') return;
     const items = store(RECENTS_KEY).filter(item => item.url !== match.url);
     items.unshift({kind: match.kind, label: match.label, url: match.url, at: Date.now()});
     saveStore(RECENTS_KEY, items.slice(0, 8));
@@ -123,7 +125,8 @@
     see.addEventListener('click', event => { event.stopPropagation(); openPreview(match); });
     const open = el('a', {class: 'btn btn-sm btn-outline-primary', 'data-quick-open': '', href: match.url}, text('Öffnen', 'Open'));
     open.addEventListener('click', () => recordRecent(match));
-    actions.append(fav, copyName, copyLink, see, open);
+    if (match.kind !== 'case') actions.append(fav);
+    actions.append(copyName, copyLink, see, open);
     body.append(main, actions);
     article.append(body);
     article.addEventListener('click', event => {
@@ -393,6 +396,9 @@
 
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
+    requestId += 1;
+    if (controller) controller.abort();
+    setActive(null);
     closePreview();
     renderCollections();
     const query = input.value.trim();
@@ -407,7 +413,9 @@
       return;
     }
     snapshotServerRows();
+    list.replaceChildren();
     list.hidden = false;
+    updateCounts();
     timer = window.setTimeout(() => { liveSearch(query); }, 250);
   });
 
@@ -437,11 +445,13 @@
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return;
     const cards = visibleCards();
     if (!cards.length) return;
-    event.preventDefault();
     const active = list.querySelector('[data-quick-match].quick-card-active');
     const position = active ? cards.indexOf(active) : -1;
+    // Without an explicit selection the server decides: unique jump or list.
+    if (event.key === 'Enter' && position < 0) return;
+    event.preventDefault();
     if (event.key === 'Enter') {
-      const target = active || cards[0];
+      const target = active;
       const link = target.querySelector('a[data-quick-open]');
       if (link) link.click();
       return;
