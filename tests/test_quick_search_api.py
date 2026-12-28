@@ -12,6 +12,7 @@ from app import db as database
 from app.calendar_store import CalendarStore
 from app.chat_store import ChatStore
 from app.contact_store import ContactStore
+from app.document_cases import DocumentCases
 from app.document_store import DocumentStore
 from app.object_store import ObjectStore
 from app.project_store import ProjectStore
@@ -91,6 +92,30 @@ class QuickSearchApiTests(unittest.TestCase):
         kinds = {match["kind"] for match in response.get_json()["matches"]}
         for kind in ("document", "object", "project", "contact", "appointment", "task", "chat", "link"):
             self.assertIn(kind, kinds)
+
+    def test_name_query_finds_case_document_and_appointment_but_not_body_or_other_kinds(self):
+        with app.app_context():
+            db = database.get_db()
+            namespace = db.execute("SELECT namespace FROM document_case_identity WHERE id=1").fetchone()["namespace"]
+            actor_id = db.execute("SELECT id FROM user WHERE username='alice'").fetchone()["id"]
+        case_id = DocumentCases(self.root, f"{namespace}:user:{actor_id}").create("Quicksilver")
+        response = self.client.get("/documents/quick-search/api", query_string={"q": "Name:Quicksilver"})
+        self.assertEqual(200, response.status_code)
+        matches = response.get_json()["matches"]
+        self.assertEqual({"case", "document", "appointment"}, {row["kind"] for row in matches})
+        self.assertEqual(case_id, matches[0]["ref"])
+        event = next(row for row in matches if row["kind"] == "appointment")
+        self.assertTrue(event["url"].endswith("#calendar-event-" + self.event["event_id"]))
+        reason_only = self.client.get("/documents/quick-search/api",
+                                      query_string={"q": "Name:Status sync", "type": "appointment"})
+        self.assertEqual([], reason_only.get_json()["matches"])
+        content_only = self.client.get("/documents/quick-search/api",
+                                       query_string={"q": "Name:kickoff", "type": "document"})
+        self.assertEqual([], content_only.get_json()["matches"])
+        page = self.client.get("/documents/quick-search", query_string={"q": "Name:Quicksilver"})
+        self.assertEqual(200, page.status_code)
+        for kind in ("case", "document", "appointment"):
+            self.assertIn(f'data-quick-match="{kind}"', page.get_data(as_text=True))
 
     def test_api_ranks_exact_before_substring(self):
         response = self.client.get("/documents/quick-search/api?q=Quicksilver+device")
