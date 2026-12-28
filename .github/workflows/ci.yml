@@ -218,6 +218,20 @@ jobs:
               raise SystemExit("Required OCR source acceptance did not pass")
           PY
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
+          python - <<'PYTEST'
+          import unittest
+          names = (
+              "tests.test_finance_scan_evidence_links",
+              "tests.test_finance_scan_review_receipts",
+              "tests.test_finance_scan_review_http",
+              "tests.test_finance_scan_confirm_http",
+              "tests.test_finance_scan_evidence_read_http",
+              "tests.test_finance_scan_public_import_order_http",
+          )
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 36 or result.skipped:
+              raise SystemExit("Required private scan/digital evidence acceptance did not pass")
+          PYTEST
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
           python -m unittest -v tests.test_finance_amazon_preview tests.test_finance_amazon_staging_http tests.test_upload_staging_runtime tests.test_upload_staging_boundaries

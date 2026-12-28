@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="510" viewBox="0 0 1000 510" role="img" aria-labelledby="title description">
+  <title id="title">Scan und Digitalimport, beide Reihenfolgen / Scan and digital import, both orders</title>
+  <desc id="description">Entwurf, kein Screenshot. Zwei synthetische gleich hohe Buchungen, Originale bleiben getrennt, Zuordnung ausdrücklich bestätigen; keine zusätzliche Buchung.</desc>
+  <rect width="1000" height="510" rx="14" fill="#eef2f6"/>
+  <g font-family="system-ui, sans-serif" fill="#17283c">
+    <text x="30" y="40" font-size="24" font-weight="700">Kontoauszug vergleichen / Compare statement evidence</text>
+    <text x="30" y="65" font-size="13">ENTWURF / DESIGN SKETCH · kein Screenshot / not a screenshot</text>
+    <rect x="30" y="85" width="450" height="305" rx="10" fill="white" stroke="#9aafc4"/>
+    <text x="50" y="118" font-size="20" font-weight="700">A · Scan zuerst / Scan first</text>
+    <text x="50" y="154" font-size="15">Original-PDF A · Seite 1 · erkannte Zeile</text>
+    <text x="50" y="182" font-size="15">Noch keine digitale Buchung / No booking yet</text>
+    <rect x="50" y="205" width="410" height="52" rx="6" fill="#e1efff"/>
+    <text x="64" y="225" font-size="15">CSV prüfen → bewusst importieren</text>
+    <text x="64" y="245" font-size="14">Preview CSV → explicitly import</text>
+    <text x="50" y="288" font-size="15">Buchung A · −5,00 € · SCAN-FIRST</text>
+    <text x="50" y="316" font-size="15">☐ Quellzeile A bestätigen / Confirm source A</text>
+    <text x="50" y="345" font-size="14">Original A + digitale Quelle A · eine Buchung</text>
+    <rect x="520" y="85" width="450" height="305" rx="10" fill="white" stroke="#9aafc4"/>
+    <text x="540" y="118" font-size="20" font-weight="700">B · Digital zuerst / Digital first</text>
+    <text x="540" y="154" font-size="15">CSV → Buchung B · −5,00 € · DIGITAL-FIRST</text>
+    <text x="540" y="182" font-size="15">Danach Original-PDF B / Then PDF original B</text>
+    <rect x="540" y="205" width="410" height="72" rx="6" fill="#fff3d4"/>
+    <text x="554" y="225" font-size="14">○ A · −5,00 €</text>
+    <text x="554" y="246" font-size="14">○ B · −5,00 €</text>
+    <text x="554" y="267" font-size="13">Keine Vorauswahl / No default selection</text>
+    <text x="540" y="308" font-size="15">☐ Quellzeile B bestätigen / Confirm source B</text>
+    <text x="540" y="345" font-size="14">Original B + digitale Quelle B · eine Buchung</text>
+    <rect x="30" y="412" width="940" height="66" rx="8" fill="#e3f2e7"/>
+    <text x="48" y="438" font-size="16" font-weight="700">2 Buchungen, Summe −10,00 € · 2 bookings, total −10.00 EUR</text>
+    <text x="48" y="463" font-size="14">Keine zusätzliche Buchung; PDF-Originale und Quellen getrennt. / No extra booking; distinct PDF originals and provenance.</text>
+  </g>
+</svg>

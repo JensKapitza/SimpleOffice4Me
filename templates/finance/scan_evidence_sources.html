@@ -1,0 +1,28 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% from 'finance/_scan_amount.html' import scan_decimal %}
+<main id="main-content" class="container py-4">
+  <a href="{{ url_for('.transaction_matches', transaction_id=transaction.transaction_id) }}">← {{ 'Back to booking' if en else 'Zurück zur Buchung' }}</a>
+  <h1 class="h3 mt-3">{{ 'Booking sources' if en else 'Buchungsquellen' }}</h1>
+  <section class="card card-body mb-3" aria-label="{{ 'Existing booking' if en else 'Vorhandene Buchung' }}">
+    <h2 class="h5">{{ transaction.booking_date }} · {{ scan_decimal(transaction.amount_cents, en) }} {{ transaction.currency }}</h2>
+    <p translate="no">{{ transaction.counterparty_name }} · {{ transaction.purpose }}</p>
+    <p>{{ 'Digital origin:' if en else 'Digitaler Ursprung:' }} {% if origin %}<span translate="no">{{ origin[0] }}{% if origin[1] %} · {{ origin[1] }}{% endif %}</span>{% else %}{{ 'Unknown' if en else 'Unbekannt' }}{% endif %}</p>
+  </section>
+  <h2 class="h5">{{ 'Confirmed statement evidence' if en else 'Bestätigte Auszugsbelege' }}</h2>
+  <p>{{ 'These are evidence links for the same booking, not additional bookings or allocated amounts.' if en else 'Dies sind Belegzuordnungen zur selben Buchung, keine weiteren Buchungen oder zugeordneten Beträge.' }}</p>
+  {% for item in evidence %}
+    <article class="card card-body mb-2" data-scan-evidence>
+      <h3 class="h6 text-break" translate="no">{{ item.filename }}</h3>
+      <p>{{ 'Physical PDF page' if en else 'Physische PDF-Seite' }} {{ item.link.source.physical_page }} · {{ 'Lines at confirmation' if en else 'Zeilen bei Bestätigung' }} {{ item.link.row_numbers|join(', ') }}</p>
+      <p class="text-break">SHA-256: <code>{{ item.link.source.revision_sha256 }}</code></p>
+      <a href="{{ url_for('.scan_evidence_original', transaction_id=transaction.transaction_id, evidence_id=item.link.evidence_id) }}">{{ 'Download exact original PDF' if en else 'Exaktes Original-PDF herunterladen' }}</a>
+    </article>
+  {% endfor %}
+  {% if unavailable %}<p role="status" class="alert alert-secondary">{{ 'Evidence unavailable.' if en else 'Beleg nicht verfügbar.' }}</p>{% endif %}
+  {% if more %}<p>{{ 'More evidence links exist; this bounded view shows only the first four.' if en else 'Weitere Belegzuordnungen vorhanden; diese begrenzte Ansicht zeigt nur die ersten vier.' }}</p>{% endif %}
+  {% if not evidence and not unavailable and not more %}<p>{{ 'No confirmed statement evidence.' if en else 'Keine bestätigten Auszugsbelege.' }}</p>{% endif %}
+</main>
+{% endblock %}

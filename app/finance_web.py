@@ -48,6 +48,7 @@ from .finance_web_response import (finance_access_denied_response as _finance_ac
 from .finance_browser_download import capture_santander_statement
 from .finance_match_adapters import confirmed_match_details, proposals_for_transaction
 from .finance_manual_receipts import register_manual_receipts
+from .finance_scan_evidence_read_web import register_scan_evidence_read
 from .finance_amazon_preview import amazon_purchase_preview
 from .finance_amazon_staging_web import register_amazon_zip_staging
 from .finance_source_profiles import source_profiles_view
@@ -56,6 +57,7 @@ from .translations import translate
 
 bp = Blueprint("finance", __name__, url_prefix="/finances")
 register_manual_receipts(bp)
+register_scan_evidence_read(bp)
 register_amazon_zip_staging(bp)
 bp.add_url_rule("/source-profiles", view_func=login_required(source_profiles_view), methods=("GET", "POST"))
 bp.add_url_rule("/amazon-preview", view_func=login_required(amazon_purchase_preview), methods=("GET", "POST"))
