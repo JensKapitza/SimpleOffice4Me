@@ -56,11 +56,239 @@ class FeatureIndexTest(unittest.TestCase):
                     state["simpleoffice_language"] = "en" if english else "de"
                 for enabled in (False, True):
                     with patch("app.v3_search_routes.enabled", return_value=enabled):
-                        help_panel = self.read_index().select_one("#feature-keyboard-help")
+                        index = self.read_index()
+                        anchor = index.select_one("#feature-keyboard-help")
+                        self.assertEqual("summary", anchor.name)
+                        help_panel = index.select_one("#feature-keyboard-help-panel")
+                        self.assertIs(anchor, help_panel.find(recursive=False))
                         self.assertEqual(label, help_panel.select_one("summary").get_text(strip=True))
                         self.assertFalse(help_panel.has_attr("open"))
+                        self.assertFalse(help_panel.has_attr("tabindex"))
+                        self.assertEqual("feature-keyboard-help", help_panel.summary["id"])
+                        self.assertEqual("0", help_panel.summary["tabindex"])
                         self.assertIn("Tab", help_panel.get_text(" ", strip=True))
-                        self.assertEqual(enabled, bool(help_panel.select_one("[data-feature-search-shortcut]")))
+                        space = help_panel.select_one("[data-feature-menu-space]")
+                        escape = help_panel.select_one("[data-feature-menu-escape]")
+                        self.assertIsNotNone(space)
+                        self.assertIsNotNone(escape)
+                        self.assertIn("focused menu button" if english else "fokussierten Menüschalter", space.get_text(" ", strip=True))
+                        self.assertIn("menu button" if english else "Menüschalter", escape.get_text(" ", strip=True))
+                        search = help_panel.select_one("[data-feature-search-shortcut]")
+                        self.assertIsNotNone(search)
+                        self.assertEqual("palette" if enabled else "local", search["data-feature-search-shortcut"])
+                        self.assertIn("command palette" if english and enabled else
+                                      "Befehlspalette" if enabled else
+                                      "visible, enabled search field" if english else "sichtbare, aktive Suchfeld",
+                                      search.get_text(" ", strip=True))
+                        keys = search.find_previous_sibling("dt")
+                        self.assertIn("/", [key.get_text(strip=True) for key in keys.select("kbd")])
+                        self.assertIn("K", keys.get_text(" ", strip=True))
+                        self.assertEqual(["dt", "dd"] * 5, [child.name for child in help_panel.dl.find_all(recursive=False)])
+                        guard = search.select_one("[data-feature-search-context]").get_text(" ", strip=True)
+                        self.assertIn("editable fields" if english else "bearbeitbaren Feldern", guard)
+                        self.assertIn("dialog" if english else "Dialog", guard)
+                        self.assertIn("AltGr", guard)
+                        self.assertIn("composition" if english else "Texteingabe-Komposition", guard)
+                        if not enabled:
+                            self.assertIn("open the navigation" if english else "Navigation öffnen", search.get_text(" ", strip=True))
+
+    def test_global_keyboard_help_is_visible_link_and_opens_only_on_explicit_request(self):
+        target = "/funktionen?help=keyboard#feature-keyboard-help"
+        self.assertEqual("/auth/login", urlsplit(self.client.get("/funktionen?help=keyboard").location).path)
+        for username in ("index-admin", "index-reader"):
+            self.login(username)
+            for language, label in (("de", "Tastenkürzel"), ("en", "Keyboard shortcuts")):
+                with self.subTest(username=username, language=language):
+                    with self.client.session_transaction() as state:
+                        state["simpleoffice_language"] = language
+                    for source in ("/documents/dashboard", "/funktionen"):
+                        response = self.client.get(source)
+                        self.assertEqual(200, response.status_code)
+                        page = BeautifulSoup(response.data, "html.parser")
+                        links = page.select("nav a[data-global-keyboard-help]")
+                        self.assertEqual(1, len(links))
+                        link = links[0]
+                        self.assertEqual(target, link["href"])
+                        self.assertEqual(label, link.get_text(strip=True))
+                        self.assertIsNone(link.find_parent(id="main-navigation"))
+                        self.assertFalse(link.has_attr("accesskey"))
+                        self.assertFalse(link.has_attr("tabindex"))
+                    for query, opened in (("", False), ("?help=keyboard", True), ("?help=other", False)):
+                        response = self.client.get("/funktionen" + query)
+                        self.assertEqual(200, response.status_code)
+                        self.assertIn("no-store", response.headers["Cache-Control"])
+                        panel = BeautifulSoup(response.data, "html.parser").select_one("#feature-keyboard-help-panel")
+                        self.assertEqual(opened, panel.has_attr("open"))
+                        self.assertFalse(panel.has_attr("tabindex"))
+                        self.assertEqual("feature-keyboard-help", panel.summary["id"])
+                        self.assertEqual("0", panel.summary["tabindex"])
+                        self.assertEqual(label, panel.select_one("summary").get_text(strip=True))
+                    child = self.client.get("/kids/lernen/kasse")
+                    self.assertEqual(200, child.status_code)
+                    kids = BeautifulSoup(child.data, "html.parser")
+                    self.assertIn("Play shop" if language == "en" else "Lernkasse", kids.select_one("main h1").get_text())
+                    self.assertIsNone(kids.select_one("[data-global-keyboard-help]"))
+        # General help remains available to authenticated restricted users but
+        # must not turn a denied catalogue entry or direct route into access.
+        self.login("index-reader")
+        with app.app_context():
+            con = database.get_db()
+            con.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                        (self.users["index-reader"], "documents"))
+            con.commit()
+        for language, name, denied in (("de", "Dokumentensuche", "Kein Zugriff"), ("en", "Document search", "No access")):
+            with self.subTest(language=language, denied=True):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.get("/funktionen?help=keyboard")
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertIsNotNone(page.select_one("nav a[data-global-keyboard-help]"))
+                self.assertTrue(page.select_one("#feature-keyboard-help-panel").has_attr("open"))
+                row = next(item for item in page.select("main li") if name in item.get_text())
+                self.assertIn(denied, row.get_text(" ", strip=True))
+                self.assertIsNone(row.find("a"))
+                self.assertEqual(403, self.client.get("/documents/search").status_code)
+
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_FEATURE_INDEX_BROWSER") == "1", "Chromium feature index gate")
+    def test_global_keyboard_help_is_reachable_without_opening_navigation_de_en(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        with app.app_context():
+            db = database.get_db()
+            self.users["index-denied"] = db.execute(
+                "INSERT INTO user(username,password,is_admin,created_at,updated_at) "
+                "VALUES (?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                ("index-denied", generate_password_hash("synthetische-passphrase")),
+            ).lastrowid
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.users["index-denied"], "documents"))
+            db.commit()
+        app.config["TESTING"] = False
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                with sync_playwright() as runtime, runtime.chromium.launch() as browser:
+                    for width in (390, 1280, 1440):
+                        for language, label, username in (
+                            (language, label, username)
+                            for language, label in (("de", "Tastenkürzel"), ("en", "Keyboard shortcuts"))
+                            for username in ("index-admin", "index-reader", "index-denied")
+                        ):
+                            with self.subTest(width=width, language=language, username=username), browser.new_context(
+                                viewport={"width": width, "height": 850},
+                                locale="en-US" if language == "en" else "de-DE",
+                                is_mobile=width == 390, has_touch=width == 390,
+                                service_workers="block",
+                            ) as context:
+                                context.route("**/*", lambda route: route.continue_()
+                                              if route.request.url.startswith(origin + "/") else route.abort())
+                                context.add_init_script("""
+                                    (() => {
+                                      const trace = [];
+                                      window.keyboardHelpEntryTrace = trace;
+                                      const label = el => el?.id || el?.tagName || "";
+                                      for (const type of ["focusin", "focusout", "keydown", "hashchange"]) {
+                                        window.addEventListener(type, ev => {
+                                          trace.push([type, label(ev.target), label(document.activeElement)]);
+                                          if (trace.length > 24) trace.shift();
+                                        }, true);
+                                      }
+                                    })();
+                                """)
+                                page = context.new_page()
+                                page.goto(origin + "/auth/login")
+                                lang = page.locator(f'form[action="/auth/language"] button[name="language"][value="{language}"]')
+                                if lang.is_enabled():
+                                    lang.click()
+                                expect(page.locator("html")).to_have_attribute("lang", language)
+                                page.locator("#username").fill(username)
+                                page.locator("#password").fill("synthetische-passphrase")
+                                page.locator("form").filter(has=page.locator("#password")).locator(
+                                    'button[type="submit"]',
+                                ).click()
+                                source = "/funktionen" if username == "index-denied" else "/documents/dashboard"
+                                response = page.goto(origin + source)
+                                self.assertEqual(200, response.status)
+                                link = page.get_by_role("navigation", name="Main navigation" if language == "en" else "Hauptnavigation").get_by_role(
+                                    "link", name=label, exact=True)
+                                expect(link).to_be_visible()
+                                if width < 1400:
+                                    expect(page.locator("#main-navigation")).to_be_hidden()
+                                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                                expected_url = origin + "/funktionen?help=keyboard#feature-keyboard-help"
+                                if width == 390:
+                                    link.tap()
+                                else:
+                                    for _ in range(3):
+                                        page.keyboard.press("Tab")
+                                    expect(link).to_be_focused()
+                                    page.keyboard.press("Enter")
+                                expect(page).to_have_url(expected_url)
+                                panel = page.locator("#feature-keyboard-help-panel")
+                                summary = panel.locator("summary")
+                                expect(summary).to_have_attribute("id", "feature-keyboard-help")
+                                expect(summary).to_have_attribute("tabindex", "0")
+                                self.assertIsNone(panel.get_attribute("tabindex"))
+                                expect(panel.locator("dl")).to_be_visible()
+                                expect(summary).to_have_text(label)
+                                expect(panel.locator("[data-feature-menu-space]")).to_contain_text(
+                                    "focused menu button" if language == "en" else "fokussierten Menüschalter",
+                                )
+                                expect(panel.locator("[data-feature-menu-escape]")).to_contain_text(
+                                    "menu button" if language == "en" else "Menüschalter",
+                                )
+                                search_hint = panel.locator("[data-feature-search-shortcut]")
+                                expect(search_hint).to_be_visible()
+                                palette_available = page.locator("#v3-command-palette").count() == 1
+                                expect(search_hint).to_have_attribute(
+                                    "data-feature-search-shortcut", "palette" if palette_available else "local",
+                                )
+                                expect(search_hint.locator("xpath=preceding-sibling::dt[1]").locator("kbd")).to_contain_text(
+                                    ["Ctrl" if language == "en" else "Strg", "⌘", "K", "/"],
+                                )
+                                expect(panel.locator("[data-feature-search-context]")).to_contain_text("AltGr")
+                                expect(summary).to_be_in_viewport()
+                                self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"))
+                                if width == 390:
+                                    summary.tap()
+                                else:
+                                    try:
+                                        expect(summary).to_be_focused()
+                                    except AssertionError as error:
+                                        state = page.evaluate("""() => ({
+                                            focused: {id: document.activeElement?.id, tag: document.activeElement?.tagName},
+                                            hasFocus: document.hasFocus(), url: location.href, hash: location.hash,
+                                            panelOpen: document.getElementById("feature-keyboard-help-panel")?.open,
+                                            navigationType: performance.getEntriesByType("navigation")[0]?.type,
+                                            trace: window.keyboardHelpEntryTrace
+                                        })""")
+                                        raise AssertionError(f"{width}px, {language}, direct help focus: {state}") from error
+                                    page.keyboard.press("Space")
+                                expect(panel.locator("dl")).to_be_hidden()
+                                page.goto(origin + "/funktionen")
+                                expect(page.locator("#feature-keyboard-help-panel dl")).to_be_hidden()
+                                if username == "index-denied":
+                                    name = "Document search" if language == "en" else "Dokumentensuche"
+                                    row = page.locator("main li").filter(has_text=name)
+                                    expect(row).to_have_count(1)
+                                    expect(row).to_contain_text("No access" if language == "en" else "Kein Zugriff")
+                                    expect(row.locator("a")).to_have_count(0)
+                                    denied = page.goto(origin + "/documents/search")
+                                    self.assertEqual(403, denied.status)
+                                elif username == "index-admin":
+                                    child = page.goto(origin + "/kids/lernen/kasse")
+                                    self.assertEqual(200, child.status)
+                                    expect(page.get_by_role("main").get_by_role(
+                                        "heading", name="Play shop" if language == "en" else "Lernkasse",
+                                    )).to_be_visible()
+                                    expect(page.locator("[data-global-keyboard-help]")).to_have_count(0)
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
 
     def test_requires_login_and_dashboard_links_to_index(self):
         self.assertEqual("/auth/login", urlsplit(self.client.get("/funktionen").location).path)
@@ -518,7 +746,7 @@ class FeatureIndexTest(unittest.TestCase):
                                         self.assertEqual(
                                             width == 390, keyboard_page.evaluate("navigator.maxTouchPoints > 0"),
                                         )
-                                        help_panel = keyboard_page.locator("#feature-keyboard-help")
+                                        help_panel = keyboard_page.locator("#feature-keyboard-help-panel")
                                         summary = help_panel.locator("summary")
                                         expect(summary).to_have_text("Tastenkürzel")
                                         expect(help_panel.locator("dl")).to_be_hidden()

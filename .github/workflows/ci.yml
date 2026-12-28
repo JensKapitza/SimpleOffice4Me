@@ -608,6 +608,17 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
               raise SystemExit("Required navigation keyboard acceptance did not pass")
           PY
+      - name: Verify local search Escape preserves keyboard focus
+        run: |
+          node --test tests/search_shortcuts.test.cjs
+          python - <<'PYTHON'
+          import unittest
+
+          name = "tests.test_global_ui.GlobalUiQuickWinsTest.test_local_search_escape_keeps_focus_and_native_tab_order"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required local search keyboard acceptance did not pass")
+          PYTHON
       - name: Verify wrapped Android FFmpeg status in Chromium
         env:
           SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER: '1'
@@ -632,7 +643,14 @@ jobs:
       - name: Verify mobile feature index direct navigation and denied access
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
-        run: python -m unittest -v tests.test_feature_index
+        run: |
+          python - <<'PYINDEX'
+          import unittest
+          suite = unittest.defaultTestLoader.loadTestsFromName("tests.test_feature_index")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or not result.testsRun or result.skipped:
+              raise SystemExit("Required feature index and direct keyboard-help acceptance did not pass")
+          PYINDEX
       - name: Verify calendar contact choices by keyboard in Chromium
         env:
           SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER: '1'
@@ -767,6 +785,18 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
           if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
               raise SystemExit("Required bilingual metadata quick search browser acceptance did not pass")
+          PYTHON
+      - name: Verify typed quick-search preview Escape and focus in Chromium
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+          SIMPLEOFFICE_QUICK_ESCAPE_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = "tests.test_quick_search_browser.QuickSearchBrowserTests.test_metadata_preview_escape_keeps_focus_and_next_typing"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required typed quick-search Escape keyboard acceptance did not pass")
           PYTHON
       - name: Verify acoustic media protocol and mobile PNG round trip without uploads
         run: >-

@@ -3,6 +3,9 @@
     <a class="navbar-brand fw-semibold" href="{{ url_for('documents.dashboard') }}">
       SimpleOffice
     </a>
+    {% if g.user and not kids_mode|default(false) %}
+    <a class="btn btn-sm btn-outline-light text-nowrap me-xxl-2" data-global-keyboard-help href="{{ url_for('feature_index.index', help='keyboard', _anchor='feature-keyboard-help') }}">{{ 'Keyboard shortcuts' if g.language == 'en' else 'Tastenkürzel' }}</a>
+    {% endif %}
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-navigation" aria-controls="main-navigation" aria-expanded="false" aria-label="{{ 'Open navigation' if g.language == 'en' else 'Navigation öffnen' }}">
       <span class="navbar-toggler-icon"></span>
     </button>
