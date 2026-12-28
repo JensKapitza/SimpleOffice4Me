@@ -396,6 +396,54 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
         self.assertEqual(303, self.client.post(target, data=form).status_code)
         self.assertEqual(1, len(self.requests))
 
+    def test_both_protocols_reject_malformed_or_nontext_message_fields(self):
+        cases = (
+            {"tool_calls": False}, {"tool_calls": {}}, {"tool_calls": ""},
+            {"function_call": {}}, {"function_call": False},
+            {"images": ["synthetic"]}, {"images": False},
+            {"audio": {}}, {"audio": {"id": "synthetic"}},
+            {"tool_calls": [{"type": "function"}]},
+        )
+        for provider in ("compatible", "local"):
+            if provider == "local":
+                self.native_config()
+            for index, fields in enumerate(cases):
+                with self.subTest(provider=provider, fields=fields):
+                    target = self.profile(name=f"{provider} malformed {index}", provider=provider)
+                    message = {"role": "assistant", "content": ANSWER, **fields}
+                    if provider == "local":
+                        self.reply = {"model": MODEL, "done": True, "done_reason": "stop", "message": message}
+                    else:
+                        self.reply = {"model": MODEL, "choices": [{"finish_reason": "stop", "message": message}]}
+                    form = self.form(target)
+                    before = len(self.requests)
+                    result = self.client.post(target, data=form)
+                    self.assertEqual(303, result.status_code)
+                    self.assertNotIn(ANSWER.encode(), self.client.get(result.headers["Location"]).data)
+                    self.assertEqual(303, self.client.post(target, data=form).status_code)
+                    self.assertEqual(before + 1, len(self.requests))
+        self.assertEqual(20, len(self.rows()))
+        self.assertEqual({"failed"}, {row["state"] for row in self.rows()})
+        self.assertEqual({""}, {row["answer"] for row in self.rows()})
+
+    def test_both_protocols_accept_explicit_empty_optional_message_fields(self):
+        for provider in ("compatible", "local"):
+            if provider == "local":
+                self.native_config()
+            target = self.profile(name=f"{provider} text only", provider=provider)
+            message = {"role": "assistant", "content": ANSWER, "tool_calls": [],
+                       "function_call": None, "images": [], "audio": None}
+            if provider == "local":
+                self.reply = {"model": MODEL, "done": True, "done_reason": "stop", "message": message}
+            else:
+                self.reply = {"model": MODEL, "choices": [{"finish_reason": "stop", "message": message}]}
+            result = self.client.post(target, data=self.form(target))
+            self.assertEqual(303, result.status_code)
+            self.assertIn(ANSWER.encode().replace(b"<", b"&lt;").replace(b">", b"&gt;"),
+                          self.client.get(result.headers["Location"]).data)
+        self.assertEqual({"completed"}, {row["state"] for row in self.rows()})
+        self.assertEqual(2, len(self.requests))
+
     def test_native_transport_operation_rejects_nonloopback_key_and_prefix_before_connect(self):
         from app.contextflow.provider_transport import request_json
         from app.contextflow.vision import VisionError
