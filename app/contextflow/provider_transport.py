@@ -89,6 +89,9 @@ def request_json(endpoint: str, key: str, path: str, body: dict | None, timeout:
             raise VisionError(f"Anbieter-Anfrage fehlgeschlagen (HTTP {response.status}).")
         if len(raw) > MAX_RESPONSE_BYTES:
             raise VisionError("Anbieter-Antwort ist zu groß.")
+        # A bounded HTTPResponse.read() may return early at EOF without IncompleteRead.
+        if response.length is not None and response.length > 0:
+            raise VisionError("Anbieter-Antwort ist unvollständig.")
         result = json.loads(raw.decode("utf-8"))
         if not isinstance(result, dict):
             raise VisionError("Anbieter antwortete nicht mit einem JSON-Objekt.")
