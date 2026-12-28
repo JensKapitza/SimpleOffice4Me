@@ -12,6 +12,8 @@ on:
       - tests/browser/page_crawl.py
       - tests/browser/route_inventory.py
       - tests/test_browser_page_crawl.py
+      - tests/browser/quick_search_collection_smoke.py
+      - tests/test_browser_quick_search_contract.py
       - tests/test_global_quickwins.py
       - static/js/global_quickwins.js
       - templates/kids/_logic_shapes.html

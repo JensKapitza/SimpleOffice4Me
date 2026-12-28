@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="325" viewBox="0 0 1000 325">
+  <title>Designskizze / Design sketch: release-only Piper dependency reuse</title>
+  <rect width="1000" height="325" rx="14" fill="#f3f5f8"/>
+  <g font-family="sans-serif" fill="#17283c">
+    <text x="24" y="33" font-size="21" font-weight="bold">Piper · verified release dependency reuse</text>
+    <text x="24" y="57" font-size="14">Ablaufskizze / Design sketch — no hosted run shown</text>
+    <rect x="24" y="78" width="300" height="140" rx="9" fill="#fff" stroke="#526578"/>
+    <text x="38" y="103" font-size="15" font-weight="bold">No-secret acquisition runner</text>
+    <text x="38" y="127" font-size="13">Exact key: release namespace + pin + recipe</text>
+    <text x="38" y="150" font-size="13">Main cache hit → verify two regular files</text>
+    <text x="38" y="173" font-size="13">Cold miss → pinned Maven, bounded retry</text>
+    <text x="38" y="195" font-size="13">SHA256 + publisher SHA1; main-only save</text>
+    <path d="M330 147H366" stroke="#526578" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="374" y="98" width="250" height="100" rx="9" fill="#e1f3e7" stroke="#31764c"/>
+    <text x="388" y="124" font-size="15" font-weight="bold">Immutable same-run artifact</text>
+    <text x="388" y="148" font-size="13">Exact AAR + publisher checksum</text>
+    <text x="388" y="172" font-size="13">ID + upload digest; no PR/debug cache</text>
+    <path d="M630 147H668" stroke="#526578" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="676" y="78" width="300" height="140" rx="9" fill="#fff" stroke="#526578"/>
+    <text x="690" y="103" font-size="15" font-weight="bold">Signing runner — before key</text>
+    <text x="690" y="127" font-size="13">Download by ID; digest mismatch fails</text>
+    <text x="690" y="150" font-size="13">Revalidate pinned SHA256 + SHA1</text>
+    <text x="690" y="173" font-size="13">Extract only expected native payload</text>
+    <text x="690" y="195" font-size="13">Signing/SBOM/receipts unchanged</text>
+    <rect x="24" y="247" width="952" height="45" rx="7" fill="#fce4e4" stroke="#9f3333"/>
+    <text x="38" y="275" font-size="14">Invalid/partial cache or artifact, or upstream 429 exhaustion → stop before key; no fallback or blind new retry.</text>
+    <defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0L6 3L0 6Z" fill="#526578"/></marker></defs>
+  </g>
+</svg>

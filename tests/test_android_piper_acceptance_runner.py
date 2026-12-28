@@ -222,6 +222,7 @@ esac
         # Reject any URL other than the two expected pinned notices before executing curl.
         with HTTPServer(("127.0.0.1", 0), NoticeHandler) as server:
             tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
             tls.load_cert_chain(cert, key)
             server.socket = tls.wrap_socket(server.socket, server_side=True)
             server_thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -251,6 +252,119 @@ esac
                 server.shutdown()
                 server_thread.join(timeout=3)
         return result, paths, {path.name: path.read_bytes() for path in (assets / "licenses").iterdir()}
+
+    def _release_onnx_fixture(self, root):
+        import re
+        recipe = (_RUNNER.parent / "fetch_android_piper_onnx.sh").read_text(encoding="utf-8")
+        artifact = b"synthetic release AAR"
+        digest = hashlib.sha1(artifact).hexdigest()
+        recipe, pins = re.subn(r"^ort_sha=[0-9a-f]{64}$", "ort_sha=" + hashlib.sha256(artifact).hexdigest(),
+                               recipe, flags=re.MULTILINE)
+        self.assertEqual(1, pins)
+        script = root / "recipe.sh"
+        script.write_text(recipe, encoding="utf-8")
+        trace = root / "trace"
+        trace.touch()
+        stub = root / "curl"
+        stub.write_text(
+            '#!/bin/sh\n'
+            'set -eu\n'
+            'case " $* " in *" --retry 4 --retry-delay 15 --retry-max-time 120 "*) ;; *) exit 52;; esac\n'
+            'for arg do case "$arg" in -o) output_next=1;; https://*) url=$arg;; *) '
+            'if [ "${output_next:-0}" = 1 ]; then output=$arg; output_next=0; fi;; esac; done\n'
+            'printf "%s\n" "$url" >> "$TRACE"\n'
+            'if [ "${FAIL_429:-0}" = 1 ]; then echo "curl: (22) HTTP 429" >&2; exit 22; fi\n'
+            'case "$url" in '
+            'https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar) '
+            'printf "%s" "$PAYLOAD" > "$output";; '
+            'https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/1.30.0/onnxruntime-android-1.30.0.aar.sha1) '
+            'printf "%s" "$PUBLISHER" > "$output";; *) exit 53;; esac\n',
+            encoding="utf-8",
+        )
+        stub.chmod(0o700)
+        env = {**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+               "TRACE": str(trace), "PAYLOAD": artifact.decode(), "PUBLISHER": digest,
+               "SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE": ""}
+
+        def fetch(mode, source, **overrides):
+            output = Path(tempfile.mkdtemp(dir=root))
+            result = subprocess.run(
+                ["bash", str(script), str(output), mode, str(source)], env={**env, **overrides},
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            return result, output
+
+        return trace, fetch, artifact, digest
+
+    def test_release_onnx_cold_acquire_warm_reuse_and_consume_without_network(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            trace, fetch, artifact, digest = self._release_onnx_fixture(root)
+            cache = root / "release-cache"
+            aar = "onnxruntime-android-1.30.0.aar"
+            cold, first = fetch("--release-cache", cache)
+            self.assertEqual(0, cold.returncode, cold.stderr)
+            self.assertEqual({aar, "ort.sha1"}, {p.name for p in cache.iterdir()})
+            self.assertEqual(artifact, (cache / aar).read_bytes())
+            self.assertEqual(digest, (cache / "ort.sha1").read_text())
+            self.assertEqual(2, len(trace.read_text().splitlines()))
+            warm, second = fetch("--release-cache", cache, FAIL_429="1")
+            self.assertEqual(0, warm.returncode, warm.stderr)
+            # Same-run artifact is a verified acquisition output, not the cache directory.
+            consumed, third = fetch("--release-input", second, FAIL_429="1")
+            self.assertEqual(0, consumed.returncode, consumed.stderr)
+            self.assertIn("Verified current-run ONNX Runtime release input", consumed.stdout)
+            self.assertEqual(artifact, (third / aar).read_bytes())
+            self.assertEqual(digest, (third / "ort.sha1").read_text())
+            self.assertEqual(2, len(trace.read_text().splitlines()), "warm input makes no curl call")
+            self.assertEqual(artifact, (first / aar).read_bytes())
+            # A cold upstream 429 goes through one existing bounded curl invocation,
+            # then stops; no mirror, checksum request, retry loop or cache publication.
+            failed_cache = root / "failed-cache"
+            rate_limited, _ = fetch("--release-cache", failed_cache, FAIL_429="1")
+            self.assertNotEqual(0, rate_limited.returncode)
+            self.assertIn("HTTP 429", rate_limited.stderr)
+            self.assertEqual(3, len(trace.read_text().splitlines()))
+            self.assertFalse(failed_cache.exists())
+
+    def test_release_onnx_rejects_tamper_partial_symlink_and_debug_cache_without_fallback(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            trace, fetch, artifact, digest = self._release_onnx_fixture(root)
+            aar = "onnxruntime-android-1.30.0.aar"
+            acquired, source = fetch("--release-cache", root / "valid-cache")
+            self.assertEqual(0, acquired.returncode, acquired.stderr)
+            initial = trace.read_text()
+            self.assertEqual(2, len(initial.splitlines()))
+            for case in ("missing", "partial", "tampered-aar", "tampered-sha1", "extra", "symlink", "debug-cache"):
+                with self.subTest(case=case):
+                    candidate = root / case
+                    if case != "missing":
+                        candidate.mkdir()
+                        (candidate / aar).write_bytes(artifact)
+                        if case != "partial":
+                            (candidate / "ort.sha1").write_text(digest)
+                    if case == "tampered-aar":
+                        (candidate / aar).write_bytes(b"tampered")
+                    if case == "tampered-sha1":
+                        (candidate / "ort.sha1").write_text("0" * 40)
+                    if case == "extra":
+                        (candidate / "unexpected").write_text("untrusted")
+                    if case == "symlink":
+                        (candidate / aar).unlink()
+                        (candidate / aar).symlink_to(source / aar)
+                    overrides = {"SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE": str(source)} if case == "debug-cache" else {}
+                    rejected, _ = fetch("--release-input", candidate, **overrides)
+                    self.assertNotEqual(0, rejected.returncode)
+                    self.assertEqual(initial, trace.read_text(), "invalid release input must not fall back")
+                    if case not in ("missing", "debug-cache"):
+                        cache_rejected, _ = fetch("--release-cache", candidate, FAIL_429="1")
+                        self.assertNotEqual(0, cache_rejected.returncode)
+                        self.assertEqual(initial, trace.read_text(), "invalid cache must not trigger upstream")
+            link = root / "link"
+            link.symlink_to(source, target_is_directory=True)
+            self.assertNotEqual(0, fetch("--release-input", link)[0].returncode)
+            self.assertEqual(initial, trace.read_text())
 
     def test_pinned_onnx_download_retries_both_files_and_rejects_changed_bytes(self):
         recipe = (_RUNNER.parent / "fetch_android_piper_onnx.sh").read_text(encoding="utf-8")

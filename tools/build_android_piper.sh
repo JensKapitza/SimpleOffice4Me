@@ -35,7 +35,12 @@ checkout espeak espeak-ng/espeak-ng 212928b394a96e8fd2096616bfd54e17845c48f6 # u
 ort_version=1.30.0
 ort_name="onnxruntime-android-$ort_version.aar"
 # Accept only validated AAR bytes, regardless of transport.
-bash "$root/tools/fetch_android_piper_onnx.sh" "$work"
+if [[ -n "${SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT:-}" ]]; then
+    bash "$root/tools/fetch_android_piper_onnx.sh" "$work" --release-input \
+        "$SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT"
+else
+    bash "$root/tools/fetch_android_piper_onnx.sh" "$work"
+fi
 mkdir -p "$work/ort"
 unzip -q "$work/$ort_name" "jni/$abi/libonnxruntime.so" 'headers/*.h' -d "$work/ort"
 
