@@ -95,6 +95,15 @@ def valid_text(value, maximum):
         return False
 
 
+def _text_only_message(message):
+    return (isinstance(message, dict) and message.get("role") == "assistant"
+            and message.get("tool_calls") in (None, [])
+            and message.get("function_call") is None
+            and message.get("images") in (None, [])
+            and message.get("audio") is None
+            and valid_text(message.get("content"), MAX_ANSWER_BYTES))
+
+
 def manual_reply(choice, prompt):
     if not valid_text(prompt, MAX_PROMPT_BYTES) or not is_local_endpoint(choice.endpoint):
         raise ValueError("unsupported local turn")
@@ -114,8 +123,7 @@ def manual_reply(choice, prompt):
     if not isinstance(selected, dict) or selected.get("finish_reason") != "stop":
         raise ValueError("incomplete local reply")
     message = selected.get("message")
-    if (not isinstance(message, dict) or message.get("role") != "assistant"
-            or message.get("tool_calls") or message.get("function_call") or not valid_text(message.get("content"), MAX_ANSWER_BYTES)):
+    if not _text_only_message(message):
         raise ValueError("invalid local reply")
     return message["content"]
 
@@ -125,7 +133,6 @@ def _ollama_text(result, model):
             or result.get("done_reason") != "stop"):
         raise ValueError("invalid or incomplete Ollama reply")
     message = result.get("message")
-    if (not isinstance(message, dict) or message.get("role") != "assistant" or message.get("tool_calls")
-            or message.get("function_call") or message.get("images") or not valid_text(message.get("content"), MAX_ANSWER_BYTES)):
+    if not _text_only_message(message):
         raise ValueError("invalid Ollama reply")
     return message["content"]
