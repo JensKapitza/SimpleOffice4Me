@@ -254,7 +254,7 @@ def quick_search():
                            collection_scope=quick_collection_scope(),
                            explicit_results=explicit_results,
                            narrow_hints=suggest_search_narrowing(matches, query))
-    # Search results and collection metadata must not be cached or sent as referrers.
+    # Search results, private case titles and collection metadata must not be cached or sent as referrers.
     return page, {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 
 

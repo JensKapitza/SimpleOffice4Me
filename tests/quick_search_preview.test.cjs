@@ -456,3 +456,34 @@ test('live result open and favorite store only validated references, not private
   assert.equal(unsupported.byAttribute('data-quick-fav'), undefined);
   assert.deepEqual(JSON.parse(p.sessionValues.get(collectionKey)).recents, [aRef]);
 });
+
+
+const initialCase = {kind: 'case', ref: 'case1', label: 'Test', url: '/case-files/case1'};
+
+test('clearing an edited server query does not resurrect its private case rows', () => {
+  const p = page({initialMatches: [initialCase]});
+  p.edit('Name:Other');
+  p.input.fire('keydown', {key: 'Escape'});
+  assert.equal(p.input.value, '');
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
+
+test('a late case result is discarded after clearing the query', async () => {
+  const p = page({initialMatches: [initialCase], deferSearch: true});
+  p.edit('Name:Other');
+  p.startSearch();
+  p.edit('');
+  assert.equal(p.delayedSearches[0].signal.aborted, true);
+  await p.finishSearch([initialCase, examples[1]]);
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
+
+test('a one-character query also clears case results rather than restoring them', () => {
+  const p = page({initialMatches: [initialCase]});
+  p.edit('Name:Other');
+  p.edit('N');
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
