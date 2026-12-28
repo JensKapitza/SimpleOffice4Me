@@ -1,10 +1,13 @@
 """Run the real Piper acceptance result gate against disposable adb output."""
 import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
 import shutil
+import ssl
 import subprocess
 import tempfile
+import threading
 import unittest
 
 
@@ -155,6 +158,99 @@ esac
         self.assertIn("modem unregister not confirmed", result.stderr)
         self.assertNotIn("no modem available", result.stderr)
         self.assertEqual(2, calls.count("shell dumpsys -t 4 connectivity"))
+
+    @unittest.skipUnless(shutil.which("curl") and shutil.which("openssl"), "curl/TLS fixtures required")
+    def test_pinned_onnx_notices_retry_transient_http_and_fail_closed(self):
+        recipe = (_RUNNER.parent / "build_android_piper.sh").read_text(encoding="utf-8")
+        block = recipe[recipe.index("ort_source="):recipe.index("# Preserve deterministic gzip bytes")]
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            cert, key = root / "cert.pem", root / "key.pem"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=raw.githubusercontent.com", "-addext",
+                 "subjectAltName=DNS:raw.githubusercontent.com", "-keyout", str(key), "-out", str(cert)],
+                check=True, capture_output=True, timeout=10,
+            )
+            for fixture, responses, expected, installed in (
+                ("transient", [(503, b"temporary"), (200, b"license"),
+                               (503, b"temporary"), (200, b"notices")], 0,
+                 {"ONNX-LICENSE": b"license", "ONNX-ThirdPartyNotices.txt": b"notices"}),
+                ("permanent", [(404, b"missing")], 1, {}),
+                ("empty", [(200, b"")], 1, {}),
+            ):
+                with self.subTest(fixture=fixture):
+                    result, paths, files = self._run_notice_fixture(root / fixture, cert, key, block, responses)
+                    self.assertEqual(expected == 0, result.returncode == 0, result.stderr)
+                    prefix = "/microsoft/onnxruntime/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/"
+                    leaves = ["LICENSE", "LICENSE", "ThirdPartyNotices.txt", "ThirdPartyNotices.txt"] \
+                        if expected == 0 else ["LICENSE"]
+                    self.assertEqual([prefix + item for item in leaves], paths)
+                    self.assertEqual(installed, files)
+                    if fixture == "permanent":
+                        self.assertIn("notice download failed: LICENSE", result.stderr)
+                    if fixture == "empty":
+                        self.assertIn("notice is empty: LICENSE", result.stderr)
+            # Bound retry budget; do not broaden to permanent errors or allow redirects.
+            for flag in ("--fail", "--proto '=https'", "--retry 4", "--retry-max-time 120",
+                         "--connect-timeout 15", "--max-time 60"):
+                self.assertIn(flag, block)
+            self.assertNotIn("--retry-all-errors", block)
+            self.assertNotIn("--location", block)
+
+    def _run_notice_fixture(self, root, cert, key, block, responses):
+        root.mkdir()
+        (root / "work").mkdir()
+        assets = root / "assets"
+        (assets / "licenses").mkdir(parents=True)
+        paths = []
+        replies = iter(responses)
+
+        class NoticeHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                paths.append(self.path)
+                code, payload = next(replies, (500, b"unexpected extra request"))
+                self.send_response(code)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_):
+                pass
+
+        # Real curl TLS and retry semantics, but every request is forced to loopback.
+        # Reject any URL other than the two expected pinned notices before executing curl.
+        with HTTPServer(("127.0.0.1", 0), NoticeHandler) as server:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.load_cert_chain(cert, key)
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
+            server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+            server_thread.start()
+            try:
+                stub = root / "curl"
+                stub.write_text(
+                    '#!/bin/sh\n'
+                    'set -eu\n'
+                    'for arg do case "$arg" in *://*) case "$arg" in '
+                    'https://raw.githubusercontent.com/microsoft/onnxruntime/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/LICENSE|'
+                    'https://raw.githubusercontent.com/microsoft/onnxruntime/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7/ThirdPartyNotices.txt) ;; '
+                    '*) exit 54;; esac;; esac; done\n'
+                    'exec "$REAL_CURL" --disable --noproxy "*" --cacert "$CERT" '
+                    '--connect-to "raw.githubusercontent.com:443:127.0.0.1:$PORT" "$@"\n',
+                    encoding="utf-8",
+                )
+                stub.chmod(0o700)
+                result = subprocess.run(
+                    ["bash", "-c", 'set -euo pipefail\nwork="$WORK"\npiper_assets="$ASSETS"\nort_version=1.30.0\n' + block],
+                    env={**os.environ, "PATH": str(root) + os.pathsep + os.environ["PATH"],
+                         "REAL_CURL": shutil.which("curl"), "CERT": str(cert), "PORT": str(server.server_port),
+                         "WORK": str(root / "work"), "ASSETS": str(assets)},
+                    capture_output=True, text=True, timeout=15, check=False,
+                )
+            finally:
+                server.shutdown()
+                server_thread.join(timeout=3)
+        return result, paths, {path.name: path.read_bytes() for path in (assets / "licenses").iterdir()}
 
     def test_pinned_onnx_download_retries_both_files_and_rejects_changed_bytes(self):
         recipe = (_RUNNER.parent / "fetch_android_piper_onnx.sh").read_text(encoding="utf-8")
