@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urldefrag, urljoin, urlparse
 
 
-from route_inventory import IPXE_MENU_SCRIPT_ROUTES, NATIVE_ANDROID_PAGES
+from route_inventory import IPXE_MENU_SCRIPT_ROUTES, NATIVE_ANDROID_PAGES, QUICK_SEARCH_COLLECTION_ROUTE
 
 
 CRAWL_SKIP_PREFIXES = (
@@ -35,6 +35,7 @@ CRAWL_SKIP_EXACT = {
     "/admin/activity",
     "/datalogger/android-motion",  # Device loopback only; see the Android emulator gate.
     "/documents/mail/autoconfig",
+    QUICK_SEARCH_COLLECTION_ROUTE,  # Authenticated JSON probe, not a document navigation.
     "/inventory/amazon",
     "/inventory/lookup",
     "/inventory/marketplace/search",

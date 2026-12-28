@@ -24,6 +24,7 @@ from browser_artifacts import make_html_snapshot_writer, slug
 from layout_checks import check_readable_layout
 from mcp_smoke import run_mcp_smoke
 from litellm_smoke import run_litellm_smoke
+from quick_search_collection_smoke import probe_quick_search_collection
 from peer_to_peer_smoke import record_p2p_check, run_peer_to_peer
 from page_crawl import (
     CrawlFrontier,
@@ -521,6 +522,12 @@ def main() -> int:
                 summary["android_motion_remote_status"] = denied.status
                 if denied.status != 403:
                     failures.append(f"Android-Bewegungsseite muss extern HTTP 403 liefern, nicht {denied.status}.")
+
+            # Scoped JSON is not a crawl page. Verify it in the authenticated
+            # browser's request context; no intentional console 404 navigation.
+            summary["quick_search_collection_contract"] = probe_quick_search_collection(
+                page.request, base_url=BASE_URL,
+            )
 
             route_seeds = load_route_inventory(
                 summary,
