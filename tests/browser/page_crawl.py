@@ -35,6 +35,7 @@ CRAWL_SKIP_EXACT = {
     "/admin/activity",
     "/datalogger/android-motion",  # Device loopback only; see the Android emulator gate.
     "/documents/mail/autoconfig",
+    "/documents/quick-search/collection",  # Scoped JSON, not an HTML navigation target.
     "/inventory/amazon",
     "/inventory/lookup",
     "/inventory/marketplace/search",

@@ -150,6 +150,19 @@ class BrowserPageCrawlTests(unittest.TestCase):
         self.assertFalse(browser_page_candidate(base + qr, base))
         self.assertFalse(browser_page_candidate(base + qr + "?code=ABCD2345", base))
 
+    def test_quick_search_page_is_crawled_but_scoped_collection_is_not(self):
+        base = "http://127.0.0.1:8080"
+        page = "/documents/quick-search"
+        collection = page + "/collection"
+        self.assertEqual((True, ""), browser_candidate(page, "documents.quick_search"))
+        self.assertTrue(browser_page_candidate(base + page, base))
+        self.assertEqual(
+            (False, "non-page-get"),
+            browser_candidate(collection, "documents.quick_search_collection"),
+        )
+        self.assertFalse(browser_page_candidate(base + collection, base))
+        self.assertFalse(browser_page_candidate(base + collection + "?entry=document:1", base))
+
     def test_canonical_url_keeps_view_and_drops_volatile_query(self):
         actual = canonical_browser_url(
             "http://127.0.0.1:8080/admin/federation"

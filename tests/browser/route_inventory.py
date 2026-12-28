@@ -47,6 +47,7 @@ NON_PAGE_ENDPOINTS = {
     "library.print_book_labels",
     "library.export_book_labels_pdf",
     "library.resolve_location",
+    "documents.quick_search_collection",  # Scoped JSON, covered by the HTTP and browser contracts.
     "service_worker",
     "admin.activity",
     "audio_output_admin.scan",
