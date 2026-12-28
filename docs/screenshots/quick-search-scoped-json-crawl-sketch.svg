@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="250" viewBox="0 0 740 250">
+ <title>Designskizze / Design sketch – quick-search crawler</title>
+ <rect width="740" height="250" fill="#f3f5f8"/>
+ <g font-family="sans-serif" fill="#22364a">
+  <text x="20" y="28" font-size="16">Testablauf / Test flow (Skizze · kein Browserbild)</text>
+  <rect x="20" y="52" width="310" height="150" rx="8" fill="#fff" stroke="#8594a8"/>
+  <text x="34" y="79" font-size="16">HTML-Navigation / HTML crawl</text>
+  <text x="34" y="112" font-size="13">Schnellsuche / Quick search · HTTP 200</text>
+  <text x="34" y="141" font-size="13">Normale Seiten weiterhin prüfen.</text>
+  <text x="34" y="165" font-size="13">Continue checking ordinary pages.</text>
+  <rect x="350" y="52" width="370" height="150" rx="8" fill="#edf6ff" stroke="#2466a5"/>
+  <text x="364" y="79" font-size="16">Separater JSON-Vertrag / Scoped API</text>
+  <text x="364" y="112" font-size="13">Ohne Sitzungsscope / No scope: HTTP 404</text>
+  <text x="364" y="141" font-size="13">Mit aktuellem Scope / Current scope: HTTP 200</text>
+  <text x="364" y="170" font-size="13">No-store · no-referrer · kein Seitenaufruf</text>
+  <text x="20" y="230" font-size="12">Keine Änderung an Suche oder Zugriffsschutz / No search or access-control change.</text>
+ </g>
+</svg>
