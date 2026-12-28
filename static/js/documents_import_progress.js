@@ -54,7 +54,7 @@
     function report({phase, loaded, total}) {
       active.hidden = false;
       phaseLabel.textContent = labels[phase];
-      const known = phase === 'uploading' && Number.isFinite(total) && total > 0 &&
+      const known = ['uploading', 'verified', 'hashing'].includes(phase) && Number.isFinite(total) && total > 0 &&
         Number.isFinite(loaded) && loaded >= 0 && loaded <= total;
       if (known) {
         current.max = total;
@@ -151,13 +151,14 @@
   }
 
   // Apply the same conservative request estimate before any batch can be sent.
-  function uploadSelectionProblem(selected, isFolder, maxRequestBytes) {
+  function uploadSelectionProblem(selected, isFolder, maxRequestBytes, canStage = false, folderTotalLimit = 0) {
     if (!Number.isSafeInteger(maxRequestBytes) || maxRequestBytes <= 0) return 'uploadLimitInvalid';
     const encoder = new TextEncoder();
     for (const file of selected) {
       if (invalidUploadName(file.name, encoder)) return 'invalidFilename';
       const path = isFolder ? file.webkitRelativePath || file.name : '';
-      if (2048 + uploadEntryBytes(file, path) > maxRequestBytes) return 'fileTooLarge';
+      if (isFolder && canStage && folderTotalLimit > 0 && file.size > folderTotalLimit) return 'fileTooLarge';
+      if (2048 + uploadEntryBytes(file, path) > maxRequestBytes && !(isFolder && canStage && file.size > 0)) return 'fileTooLarge';
     }
     return '';
   }

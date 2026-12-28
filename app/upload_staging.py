@@ -30,7 +30,7 @@ _LOG = logging.getLogger(__name__)
 # Protocol representation limit, not a practical file or quota cap.
 MAX_SAFE_INTEGER = (1 << 53) - 1
 # Resource reservation is on the private staging volume, shared by this instance.
-PURPOSE_COPIES = {"amazon-zip": 0, "document-file": 0}
+PURPOSE_COPIES = {"amazon-zip": 0, "document-file": 0, "folder-file": 0}
 _READ_SLOTS = BoundedSemaphore(4)
 _HEX = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[0-9a-f]{32}")
@@ -273,7 +273,7 @@ class ChunkStaging:
 
     @staticmethod
     def _require_upload_open(db, row):
-        if row["purpose"] == "document-file" and db.execute(
+        if row["purpose"] in {"document-file", "folder-file"} and db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_finalize'"
         ).fetchone() is not None and db.execute(
             "SELECT 1 FROM document_finalize WHERE id=?", (row["id"],)

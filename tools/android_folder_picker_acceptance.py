@@ -70,12 +70,13 @@ def picker_step(device, predicate, label):
         raise
 
 
-def enter_fixture_folder(device, storage_label: str, *, selected_name: str | None = None):
+def enter_fixture_folder(device, storage_label: str, *, selected_name: str | None = None,
+                         directory: str = TEST_DIRECTORY):
     """Reach a visible test folder or a named file already on screen."""
     labels = {"internal storage", "interner speicher", storage_label.strip().casefold()} - {""}
 
     def folder(node):
-        return exact_text(node, {TEST_DIRECTORY.casefold()})
+        return exact_text(node, {directory.casefold()})
 
     def documents(node):
         return exact_text(node, {"documents", "dokumente"})
@@ -109,9 +110,9 @@ def enter_fixture_folder(device, storage_label: str, *, selected_name: str | Non
     return None
 
 
-def pick_fixture_folder(device, storage_label: str) -> None:
+def pick_fixture_folder(device, storage_label: str, *, directory: str = TEST_DIRECTORY) -> None:
     """Tap visible Files controls only; never supply an injected URI or result."""
-    enter_fixture_folder(device, storage_label)
+    enter_fixture_folder(device, storage_label, directory=directory)
     device.click(picker_step(device, use_folder, "Use this folder"))
     device.click(picker_step(device, confirm_folder, "Android folder permission confirmation"))
 
@@ -240,18 +241,38 @@ def confirm_and_wait_for_document_refresh(page, origin: str, start, status, expe
     page.wait_for_load_state("domcontentloaded")
 
 
+def _restored_folder_copy(language: str | None) -> tuple[str, str, str]:
+    # The native bridge passes the current document's exact language into
+    # AndroidFolderImportTask. Locale.ROOT formats MiB identically in DE/EN.
+    count = len(FIXTURE_PATHS)
+    mib = sum(map(len, FIXTURE_PATHS.values())) / 1048576
+    if language == "de":
+        return (
+            "1 Ordner aus einem unterbrochenen Import wiederhergestellt. Zum sicheren Fortsetzen erneut prüfen.",
+            f"{count} Datei(en), {mib:.1f} MiB aus 1 Ordner(n). Import erfolgt in Teilpaketen. Bitte bestätigen.",
+            "Import bestätigen",
+        )
+    if language == "en":
+        return (
+            "1 folders restored from an interrupted import. Check again to resume safely.",
+            f"{count} file(s), {mib:.1f} MiB from 1 folder(s). Import runs in batches. Please confirm.",
+            "Confirm import",
+        )
+    raise AssertionError("Expected the restored Documents page to use German or English")
+
+
 def verify_restored_import(page, origin: str) -> None:
     from playwright.sync_api import expect
 
     open_import(page, origin)
+    expected_restored, expected_preview, expected_confirm = _restored_folder_copy(page.locator("html").get_attribute("lang"))
     status = page.locator("#document-selection")
-    expect(status).to_contain_text(re.compile("wiederhergestellt|restored", re.I))
+    expect(status).to_have_text(expected_restored)
     start = page.locator("#start-folder-import")
     expect(start).to_be_enabled()
     start.click()
-    mib = sum(map(len, FIXTURE_PATHS.values())) / 1048576
-    expect(status).to_contain_text(f"3 Datei(en), {mib:.1f} MiB")
-    expect(start).to_have_text(re.compile("Import bestätigen|Confirm import", re.I))
+    expect(status).to_have_text(expected_preview)
+    expect(start).to_have_text(expected_confirm)
     expect(page.locator(".document-tree-document")).to_have_count(0)
     confirm_and_wait_for_document_refresh(page, origin, start, status, expect)
     expect(page.locator(".document-tree-document")).to_have_count(len(FIXTURE_PATHS), timeout=60000)

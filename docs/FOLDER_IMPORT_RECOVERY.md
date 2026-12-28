@@ -269,11 +269,12 @@ Ausnahmetexte. Der Größenlimit-Fehler bleibt HTTP 400. Es werden weder
 Dokumente gespeichert noch Herkunftsdaten geändert.
 
 The browser checks that each selected file fits into an otherwise empty upload
-batch before creating a checkpoint or sending any request. This uses the same
-conservative multipart estimate as batch construction (including UTF-8 path
-bytes). It prevents a known oversized file later in the selection from causing
-a preventable partial import. Valid selections still split into batches; the
-server remains authoritative for actual request limits and partial failures.
+batch before creating a checkpoint or sending any request, unless the current
+browser-folder staging capability permits a large-file transfer. This uses the
+same conservative multipart estimate as batch construction (including UTF-8
+path bytes). Known oversized unsupported files are rejected before a partial
+import. Supported large files use the staged path below. The server remains
+authoritative for actual request limits and partial failures.
 
 Zusätzlich begrenzt ein kooperatives Zeitbudget von drei Sekunden den
 lesenden Bestandsabgleich: SQLite prüft die Frist während der Abfrage, und
@@ -292,3 +293,74 @@ preserved for diagnosis; an administrator must inspect them before retrying.
 The limit also applies to unusually large configured default tags or states.
 Valid Unicode metadata, actor isolation and the first-batch snapshot remain
 unchanged. This is not a transaction spanning the document store and upload.
+
+## Große Dateien im Browser-Ordnerimport / Large files in browser folder imports
+
+**DE:** Unter Dokumente → Ordner importieren bleibt die Ordnerstruktur samt
+Herkunft und gespeicherten Tags/Status des ersten Teilpakets erhalten. Kleine
+Dateien laufen wie bisher in begrenzten Multipart-Paketen; eine große Datei
+wird, wenn die aktuelle V1-Laufzeit dies anbietet, in bestätigten Teilstücken
+von höchstens 8 MiB übertragen. Die Wahl der Übertragung berücksichtigt auch
+den geschätzten Multipart-Overhead. Bei einem Verbindungsabbruch bleibt der
+bestätigte Dateizähler unverändert, bis der Server das Original geprüft und
+bestätigt hat. Mit derselben Auswahl und demselben Browser-Sitzungskontext
+über **Vollständig importieren** fortsetzen; bereits bestätigte Dateien werden
+nicht neu angelegt. Eine neue Anmeldung oder geänderte Auswahl ist keine
+Garantie für eine Wiederaufnahme. ZIP-Dateien werden als unveränderte Originale
+importiert und dabei nicht entpackt. Es gibt keine automatische Buchung,
+keinen Datei- oder Ordnerumbau und keinen Upload im Hintergrund.
+
+**Admin:** Unter Einstellungen → Dokumente & Medien gelten 1–4096 MiB je
+Anfrage bzw. fortsetzbarer Datei. Der Wert 0 entfernt die feste
+Gesamtdateigrenze für die unterstützten V1-Browser-Ordnerdateien; kleine
+Multipart-Pakete behalten ihre Transportgrenze. Privater Speicher,
+Dateisystemkompatibilität, freie Kapazität, Berechtigungen, Quarantäne und
+bestehende Pfad-/Archivgrenzen gelten weiter. Die Laufzeitübersicht meldet
+Browser-Ordner und Einzeldateien getrennt für den aktuellen Benutzer und
+Speicherzustand. Die Prüfung ist eine Verfügbarkeitsangabe, keine Zusage für
+einen beliebig großen Upload. Die Browser-Freigabe aktiviert native Android-SAF-Ordner nicht automatisch:
+Dafür muss die installierte App die fortsetzbare SAF-Bridge unterstützen und
+der aktuelle Server ausdrücklich die V1-Zwischenablage auf demselben
+Datenträger anbieten. Ohne Fähigkeitssignal gelten die bisherigen
+Anfragegrenzen; eine positive Gesamtdateigrenze bleibt verbindlich. Im
+nativen Bridge-Vertrag bedeutet -1 nicht verfügbar, 0 keine feste
+Gesamtdateigrenze und eine positive Zahl die maximale Datei in Bytes.
+Shadow/V2, feste Archiv-/Akten-Imports und andere Protokolle werden hier
+nicht freigegeben.
+Keine Änderung an der vorhandenen Einzeldatei-Funktion.
+
+**EN:** Documents → Import folder preserves subfolders, source provenance and
+the tags/status saved by the first batch. Small files keep bounded multipart
+requests; an oversized file uses confirmed chunks of at most 8 MiB when the
+current V1 browser-folder capability is available. The decision includes the
+estimated multipart overhead. If the connection drops, the confirmed file
+count advances only after the server verifies and acknowledges the original.
+Use **Import completely** with the same selection and browser-session context
+to resume; previously acknowledged files are not created again. Reloading a
+new session or altering the selection is not a guaranteed resume. ZIP files
+remain opaque originals; this import does not extract them. No automatic
+bookings, source modification or background upload is introduced.
+
+**Admin:** Under Settings → Documents & media, 1–4096 MiB limits each request
+or resumable file. Setting 0 removes the fixed total-file limit for supported
+V1 browser-folder files; small multipart requests retain their transport cap.
+Private staging, filesystem compatibility, free space, authorization,
+quarantine and existing path/archive safeguards still apply. The inventory
+reports current browser-folder capability separately from ordinary single-file
+import; availability is not a guarantee of any arbitrary file size. Browser support does not automatically enable native Android SAF folders:
+the installed app must provide the resumable SAF bridge and the current server
+must explicitly advertise same-device V1 staging. Without this capability,
+existing request limits apply; a positive total-file cap remains binding.
+In the native bridge contract, -1 means unavailable, 0 means no fixed
+total-file cap, and a positive number is the maximum file size in bytes.
+Shadow/V2, fixed archive/case imports and other protocols are not enabled
+by this change. Ordinary single-file behaviour is unchanged.
+
+![Zweisprachig beschriftete Skizze des gemischten Ordnerimports und der Wiederaufnahme — mixed-folder resume design sketch](screenshots/folder-staged-import.svg)
+
+Skizze mit synthetischen Beispielen, kein Screenshot. / Design sketch using
+synthetic examples, not a screenshot. Hosted Chromium acceptance exercises
+German at 390 px and English at 1280 px, keyboard submit/resume, a deliberately
+lost chunk acknowledgement and exact final provenance. Native-device testing
+remains separate. The native bridge acceptance is not evidence that a
+particular installed app, device or server has enabled staged SAF folders.

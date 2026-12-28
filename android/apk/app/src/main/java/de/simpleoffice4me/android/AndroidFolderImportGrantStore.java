@@ -23,6 +23,7 @@ final class AndroidFolderImportGrantStore {
     private static final String KEY = "owned-read-grants";
     private static final String SOURCE_ID_SALT_KEY = "source-identity-salt-v1";
     private static final String RESUME_KEY = "pending-folder-import";
+    private static final String CURSOR_KEY = "pending-folder-stage-cursor-v1";
     private static final Pattern IMPORT_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern OWNER_ID = Pattern.compile("[0-9a-f]{64}");
 
@@ -130,7 +131,12 @@ final class AndroidFolderImportGrantStore {
             value.put("owned", ownedValues);
             value.put("import_id", importId);
             value.put("owner_id", ownerId);
-            if (!preferences(context).edit().putString(RESUME_KEY, value.toString()).commit()) {
+            ResumeState previous = restoreResume(context);
+            SharedPreferences.Editor editor = preferences(context).edit().putString(RESUME_KEY, value.toString());
+            if (previous == null || !previous.importId.equals(importId) || !previous.ownerId.equals(ownerId)) {
+                editor.remove(CURSOR_KEY);
+            }
+            if (!editor.commit()) {
                 throw new IllegalStateException("Android konnte den Wiederaufnahmestatus nicht speichern.");
             }
         } catch (JSONException error) {
@@ -138,8 +144,35 @@ final class AndroidFolderImportGrantStore {
         }
     }
 
+    static synchronized FolderStageCursor.Value readCursor(Context context, String importId, String ownerId)
+            throws java.io.IOException {
+        requireCursorOwner(context, importId, ownerId);
+        SharedPreferences store = preferences(context);
+        if (!store.contains(CURSOR_KEY)) return null;
+        try {
+            return FolderStageCursor.decode(store.getString(CURSOR_KEY, ""));
+        } catch (ClassCastException error) {
+            throw new java.io.IOException("Invalid folder checkpoint");
+        }
+    }
+
+    static synchronized void saveCursor(Context context, String importId, String ownerId, FolderStageCursor.Value value)
+            throws java.io.IOException {
+        requireCursorOwner(context, importId, ownerId);
+        if (!preferences(context).edit().putString(CURSOR_KEY, FolderStageCursor.encode(value)).commit()) {
+            throw new java.io.IOException("Folder checkpoint was not saved");
+        }
+    }
+
+    private static void requireCursorOwner(Context context, String importId, String ownerId) throws java.io.IOException {
+        ResumeState current = restoreResume(context);
+        if (current == null || !current.importId.equals(importId) || !current.ownerId.equals(ownerId)) {
+            throw new java.io.IOException("Folder checkpoint session changed");
+        }
+    }
+
     static synchronized void clearResume(Context context) {
-        if (!preferences(context).edit().remove(RESUME_KEY).commit()) {
+        if (!preferences(context).edit().remove(RESUME_KEY).remove(CURSOR_KEY).commit()) {
             android.util.Log.w("AndroidFolderImport", "Could not clear folder-import resume state.");
         }
     }

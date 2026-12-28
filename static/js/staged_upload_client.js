@@ -10,9 +10,9 @@
   const yieldTask = () => new Promise(resolve => setTimeout(resolve, 0));
   const fail = code => Object.assign(new Error(code), {code});
 
-  function validResume(record, size, hash, source, documentMode = false) {
+  function validResume(record, size, hash, source, documentMode = false, folderMode = false) {
     return record && ID.test(record.upload_id || '') && DIGEST.test(record.sha256 || '') && record.total_bytes === size &&
-      record.sha256 === hash && (documentMode ? record.filename === source && typeof source === 'string' && source.length > 0
+      record.sha256 === hash && (folderMode ? record.folder_context === source : documentMode ? record.filename === source && typeof source === 'string' && source.length > 0
         : PROFILE.test(source || '') && record.source_profile_id === source);
   }
 
@@ -34,8 +34,9 @@
     const transport = options.fetch || scope.fetch.bind(scope);
     const Sha256 = options.Sha256 || scope.SimpleOfficeStreamHash?.Sha256;
     if (!Sha256) throw fail('hash_unavailable');
-    const documentMode = options.purpose === 'document-file';
-    const sourceHeaders = source => documentMode ? {'Upload-Filename': encodeURIComponent(source)} : {'Upload-Source-Profile': source};
+    const folderMode = options.purpose === 'folder-file';
+    const documentMode = folderMode || options.purpose === 'document-file';
+    const sourceHeaders = source => folderMode ? {'Upload-Folder-Context': source} : documentMode ? {'Upload-Filename': encodeURIComponent(source)} : {'Upload-Source-Profile': source};
     const report = options.report || (() => {});
     const checkpoint = options.checkpoint || (() => {});
     let running = null, active = null, record = null, selected = null, selectedHash = null;
@@ -103,12 +104,12 @@
     function remember(value, hash, source) {
       record = {upload_id: value.upload_id, offset: value.offset, total_bytes: value.total_bytes,
         chunk_bytes: value.chunk_bytes || record?.chunk_bytes, sha256: hash,
-        ...(documentMode ? {filename: source} : {source_profile_id: source})};
+        ...(folderMode ? {folder_context: source, retained_metadata: value.retained_metadata === true || record?.retained_metadata === true} : documentMode ? {filename: source} : {source_profile_id: source})};
       checkpoint({...record});
     }
     async function run(file, source, resume) {
       try {
-        if (!Number.isSafeInteger(file.size) || file.size <= 0 || (documentMode ? typeof source !== 'string' || source !== file.name || !source : !PROFILE.test(source || ''))) throw fail('invalid_selection');
+        if (!Number.isSafeInteger(file.size) || file.size <= 0 || (folderMode ? typeof source !== 'string' || source !== options.folderContext || options.folderDescriptor?.filename !== file.name : documentMode ? typeof source !== 'string' || source !== file.name || !source : !PROFILE.test(source || ''))) throw fail('invalid_selection');
         if (selected !== file || !selectedHash) {
           selected = file;
           selectedHash = null;
@@ -119,7 +120,7 @@
         const previous = resume || record;
         let status;
         if (previous) {
-          if (!validResume(previous, file.size, selectedHash, source, documentMode)) throw fail('resume_mismatch');
+          if (!validResume(previous, file.size, selectedHash, source, documentMode, folderMode)) throw fail('resume_mismatch');
           record = {...previous};
           // The server might have committed an in-flight chunk after a lost reply.
           status = verifiedStatus(await (await request(endpoint(previous.upload_id),
@@ -127,8 +128,8 @@
         } else {
           status = verifiedStatus(await (await request(base, {method: 'POST',
             headers: {'Content-Type': 'application/json', 'Accept': 'application/json'},
-            body: JSON.stringify({purpose: documentMode ? 'document-file' : 'amazon-zip', total_bytes: file.size,
-              sha256: selectedHash, ...(documentMode ? {filename: source} : {source_profile_id: source})})})).json(), null, file.size);
+            body: JSON.stringify({purpose: folderMode ? 'folder-file' : documentMode ? 'document-file' : 'amazon-zip', total_bytes: file.size,
+              sha256: selectedHash, ...(folderMode ? {descriptor: options.folderDescriptor, preview_tags: options.folderOverrides?.tags || '', preview_state: options.folderOverrides?.state || ''} : documentMode ? {filename: source} : {source_profile_id: source})})})).json(), null, file.size);
           if (status.offset !== 0) throw fail('invalid_status');
         }
         remember(status, selectedHash, source);
@@ -159,10 +160,11 @@
           const receipt = await response.json();
           if (!receipt || !/^[0-9a-f]{32}$|^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(receipt.document_id || '')
               || typeof receipt.replayed !== 'boolean') throw fail('invalid_finalize');
+          const retainedMetadata = folderMode && record?.retained_metadata === true;
           record = null;
           checkpoint(null);
           announce('complete', {loaded: file.size, total: file.size});
-          return {state: 'complete', documentId: receipt.document_id, replayed: receipt.replayed};
+          return {state: 'complete', documentId: receipt.document_id, replayed: receipt.replayed, ...(folderMode ? {retainedMetadata} : {})};
         }
         if (!response.ok) {
           if (response.headers?.get('X-Upload-Consumed') === '1') {
@@ -208,7 +210,7 @@
     async function cancel(saved = null, source = '') {
       if (phase === 'processing') return false;
       if (!record && saved) {
-        if (!validResume(saved, saved.total_bytes, saved.sha256, source, documentMode)
+        if (!validResume(saved, saved.total_bytes, saved.sha256, source, documentMode, folderMode)
             || !Number.isSafeInteger(saved.total_bytes) || saved.total_bytes <= 0) return false;
         record = {...saved};
       }
@@ -217,7 +219,7 @@
       if (running) await running;
       if (record) {
         try {
-          await request(endpoint(record.upload_id), {method: 'DELETE', headers: {'Accept': 'application/json', ...sourceHeaders(documentMode ? record.filename : record.source_profile_id)}},
+          await request(endpoint(record.upload_id), {method: 'DELETE', headers: {'Accept': 'application/json', ...sourceHeaders(folderMode ? record.folder_context : documentMode ? record.filename : record.source_profile_id)}},
             {stoppable: false});
         } catch (error) {
           if (error.code !== 'http_404') {

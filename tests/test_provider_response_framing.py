@@ -12,6 +12,7 @@ class ProviderResponseFramingTests(unittest.TestCase):
     def setUp(self):
         self.body = json.dumps({"model": "synthetic", "done": True}).encode()
         self.extra_length = 0
+        self.length_headers = None
         self.requests = []
         fixture = self
 
@@ -24,7 +25,10 @@ class ProviderResponseFramingTests(unittest.TestCase):
                 fixture.requests.append(self.path)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
-                if fixture.extra_length is not None:
+                if fixture.length_headers is not None:
+                    for value in fixture.length_headers:
+                        self.send_header("Content-Length", value)
+                elif fixture.extra_length is not None:
                     self.send_header("Content-Length", str(len(fixture.body) + fixture.extra_length))
                 self.end_headers()
                 self.wfile.write(fixture.body)
@@ -54,3 +58,12 @@ class ProviderResponseFramingTests(unittest.TestCase):
                 with self.subTest(extra=extra, path=path):
                     self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
         self.assertEqual(["/api/chat", "/chat/completions"] * 2, self.requests)
+
+    def test_invalid_or_duplicate_length_is_rejected_without_retry(self):
+        exact = str(len(self.body))
+        for lengths in (["invalid"], ["-1"], ["+" + exact], [exact, str(len(self.body) + 10)]):
+            self.length_headers = lengths
+            for path in ("/api/chat", "/chat/completions"):
+                with self.subTest(lengths=lengths, path=path), self.assertRaises(VisionError):
+                    request_json(self.endpoint, "", path, {}, timeout=3)
+        self.assertEqual(["/api/chat", "/chat/completions"] * 4, self.requests)

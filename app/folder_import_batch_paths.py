@@ -65,3 +65,23 @@ def reserve_folder_batch_paths(root: str | Path, actor_import_id: str,
                     raise FolderBatchPathConflict("inconsistent folder batch path")
     except sqlite3.Error as exc:
         raise OSError("folder batch path registry unavailable") from exc
+
+
+def check_folder_batch_paths(root: str | Path, actor_import_id: str,
+                             paths: list[str], source_ids: list[str]) -> None:
+    """Read-only validation of the original path reservations on staged resume."""
+    if not re.fullmatch(r"[a-f0-9]{32}",actor_import_id):
+        raise ValueError("invalid actor import identity")
+    entries = _path_entries(paths,source_ids)
+    directory = Path(root) / CONTROL_DIR / "folder-import-batch-settings"
+    database = directory / f"{actor_import_id}.paths.sqlite3"
+    if directory.is_symlink() or database.is_symlink() or not database.is_file():
+        raise FolderBatchPathConflict("missing path reservation")
+    try:
+        with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as db:
+            for key, entry in entries.items():
+                saved = db.execute("SELECT spelling,is_file,root_identity FROM reserved_path WHERE path_key=?",(key,)).fetchone()
+                if saved != entry:
+                    raise FolderBatchPathConflict("inconsistent folder batch path")
+    except sqlite3.Error as exc:
+        raise OSError("folder batch path registry unavailable") from exc

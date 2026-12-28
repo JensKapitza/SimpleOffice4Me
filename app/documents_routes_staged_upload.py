@@ -52,7 +52,7 @@ def _chunk_cap():
 
 def limit_document_staging_request():
     """Reject oversized or unauthenticated bodies before Flask parses forms."""
-    if not (request.endpoint or "").startswith(_PREFIX) or request.method not in {"POST", "PUT", "DELETE"}:
+    if not (request.endpoint or "").startswith((_PREFIX, "documents.folder_staging_")) or request.method not in {"POST", "PUT", "DELETE"}:
         return
     if not current_app.config.get("UPLOAD_STAGING_AVAILABLE", False):
         abort(404)
@@ -64,7 +64,7 @@ def limit_document_staging_request():
         abort(415)
     length = request.content_length
     if request.endpoint.endswith("initialize"):
-        maximum, mimetype = 4096, "application/json"
+        maximum, mimetype = (16384 if request.endpoint.startswith("documents.folder_staging_") else 4096), "application/json"
     elif request.method == "PUT":
         maximum, mimetype = _chunk_cap(), "application/octet-stream"
     else:
@@ -176,8 +176,9 @@ def document_staging_available():
 
 
 class _AuthorizedStream:
-    def __init__(self, stream, target, declared):
+    def __init__(self, stream, target, declared, *, authorize=_authorize):
         self.stream, self.target, self.remaining = stream, target, declared
+        self.authorize = authorize
 
     def read(self, length):
         if length < 0 or self.remaining < 0:
@@ -186,7 +187,7 @@ class _AuthorizedStream:
         if not isinstance(block, bytes) or len(block) > self.remaining:
             raise StagingError("length")
         self.remaining -= len(block)
-        _authorize("write", self.target)
+        self.authorize("write", self.target)
         return block
 
 
