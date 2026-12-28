@@ -238,9 +238,8 @@ def quick_search():
     query = request.args.get("q", "").strip()
     explicit_results = request.args.get("view") == "results"
     matches: list[dict[str, str]] = []
+    from .documents_routes_quicksearch import collect_quick_matches, quick_collection_scope
     if query:
-        from .documents_routes_quicksearch import collect_quick_matches
-
         matches = collect_quick_matches(query)
         for match in matches:
             if match["kind"] == "document":
@@ -252,9 +251,10 @@ def quick_search():
             return response
     from .search_narrow_hints import suggest_search_narrowing
     page = render_template("documents/quick_search.html", query=query, matches=matches,
+                           collection_scope=quick_collection_scope(),
                            explicit_results=explicit_results,
                            narrow_hints=suggest_search_narrowing(matches, query))
-    # Results and private case titles must not be cached or sent as referrers.
+    # Search results, private case titles and collection metadata must not be cached or sent as referrers.
     return page, {"Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer"}
 
 

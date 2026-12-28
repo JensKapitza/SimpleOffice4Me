@@ -50,7 +50,7 @@ function page({clipboard, desktop, lang = 'de', initialMatches = [], deferSearch
     list.append(row);
   }
   if (initialMatches.length) {
-    input.value = 'Name:Test';
+    input.value = 'Test';
     list.hidden = false;
   }
   root.dataset = {quickApi: '/search', quickPreview: '/preview', quickLang: lang};
@@ -273,6 +273,191 @@ test('a replaced reveal button cannot act on an old selection or write late feed
   assert.deepEqual(calls, [localDocument.ref, secondDocument.ref]);
 });
 
+const initialDocument = {kind: 'document', ref: 'a'.repeat(32), label: 'Test', url: '/documents/test'};
+
+test('clearing an edited server query does not resurrect its previous document rows', () => {
+  const p = page({initialMatches: [initialDocument]});
+  p.edit('Other');
+  p.input.fire('keydown', {key: 'Escape'});
+  assert.equal(p.input.value, '');
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
+
+test('Enter after clearing or entering one character does not navigate but normal manual search remains available', () => {
+  const p = page({initialMatches: [initialDocument]});
+  p.edit('Other');
+  p.input.fire('keydown', {key: 'Escape'});
+  let prevented = 0;
+  const enter = (isComposing = false) => p.input.fire('keydown', {
+    key: 'Enter', isComposing, preventDefault() { prevented += 1; },
+  });
+  assert.equal(p.list.children.length, 0);
+  enter();
+  assert.equal(prevented, 1);
+  p.edit('X');
+  enter();
+  assert.equal(prevented, 2);
+  enter(true);
+  assert.equal(prevented, 2);
+  p.edit('Manual query');
+  enter();
+  assert.equal(prevented, 2);
+});
+
+test('a late live result is discarded after clearing the query', async () => {
+  const p = page({initialMatches: [initialDocument], deferSearch: true});
+  p.edit('Other');
+  p.startSearch();
+  p.edit('');
+  assert.equal(p.delayedSearches[0].signal.aborted, true);
+  await p.finishSearch([initialDocument, examples[1]]);
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
+
+test('a one-character query also clears server results rather than restoring them', () => {
+  const p = page({initialMatches: [initialDocument]});
+  p.edit('Other');
+  p.edit('N');
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
+
+function collectionPage({scope, sessionValues = new Map(), legacy = new Map(), lang = 'de'} = {}) {
+  const root = new Element(), input = new Element(), list = new Element();
+  root.dataset = {quickApi: '/search', quickPreview: '/preview', quickCollection: '/collection',
+    quickCollectionScope: scope, quickLang: lang};
+  root.nodes.set('[data-quick-list]', list);
+  root.nodes.set('[data-quick-preview-close]', new Element());
+  const recents = new Element(), favorites = new Element();
+  const recentSection = new Element(), favoriteSection = new Element();
+  recents.closest = () => recentSection;
+  favorites.closest = () => favoriteSection;
+  root.nodes.set('[data-quick-recents-list]', recents);
+  root.nodes.set('[data-quick-favorites-list]', favorites);
+  const requests = [], windowEvents = new Map(), documentEvents = new Map(), legacyReads = [];
+  let searchTimer, pendingSearch = [];
+  const doc = {hidden: false, createElement: () => new Element(), querySelector: () => root,
+    getElementById: id => id === 'quick-search-query' ? input : null,
+    addEventListener: (event, fn) => documentEvents.set(event, fn)};
+  const storage = values => ({getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key)});
+  const legacyStorage = storage(legacy);
+  legacyStorage.getItem = key => {legacyReads.push(key); return legacy.get(key) || null;};
+  const fetch = (value, options) => {
+    const url = new URL(value, 'https://office.example');
+    if (url.pathname === '/search') return Promise.resolve({ok: true, json: async () => ({matches: pendingSearch})});
+    return new Promise(resolve => requests.push({url, options, resolve}));
+  };
+  vm.runInNewContext(script, {
+    AbortController, URL, URLSearchParams, fetch, navigator: {},
+    window: {location: {origin: 'https://office.example'}, localStorage: legacyStorage,
+      sessionStorage: storage(sessionValues), setTimeout: fn => {searchTimer = fn; return 1;}, clearTimeout() {},
+      addEventListener: (event, fn) => windowEvents.set(event, fn)}, document: doc,
+  });
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  return {recents, favorites, recentSection, favoriteSection, requests, legacyReads, sessionValues, legacy, doc,
+    event: name => windowEvents.get(name)?.(), visibility: () => documentEvents.get('visibilitychange')?.(),
+    async finish(index, items, ok = true, returnedScope = scope) {
+      requests[index].resolve({ok, json: async () => ({scope: returnedScope, items})});
+      await tick();
+    },
+    async search(matches) {
+      pendingSearch = matches;
+      input.value = 'query';
+      input.fire('input');
+      searchTimer();
+      await tick();
+      return list.children[0];
+    },
+    blanks() { input.value = ''; input.fire('input'); },
+  };
+}
+
+const collectionKey = 'quicksearch.collection.v2';
+const refA = 'a'.repeat(32), refGone = 'b'.repeat(32), scopeA = '1'.repeat(64), scopeB = '2'.repeat(64);
+const aRef = {kind: 'document', ref: refA};
+const goneRef = {kind: 'document', ref: refGone};
+const fresh = {...aRef, label: 'Fresh authorized fixture', url: '/documents/' + refA};
+
+test('legacy raw metadata purged without read; same-login references require fresh permission-checked metadata', async () => {
+  const legacy = new Map([
+    ['quicksearch.recent.v1', JSON.stringify([{kind: 'document', label: 'Previous fixture title', url: '/previous'}])],
+    ['quicksearch.fav.v1', JSON.stringify([{kind: 'document', label: 'Previous fixture favorite', url: '/previous-fav'}])],
+  ]);
+  const sessionValues = new Map([[collectionKey, JSON.stringify({scope: scopeA,
+    recents: [{...aRef, label: 'Stale fixture title', url: '/stale'}, goneRef],
+    favorites: [aRef, {kind: 'link', ref: 'bookmark_fixture'}]})]]);
+  const p = collectionPage({scope: scopeA, sessionValues, legacy});
+  assert.equal(legacy.size, 0);
+  assert.deepEqual(p.legacyReads, []);
+  assert.equal(p.recents.children.length, 0);
+  assert.equal(p.favoriteSection.hidden, true);
+  assert.equal(p.requests.length, 1);
+  assert.equal(p.requests[0].options.headers['X-Quick-Search-Scope'], scopeA);
+  assert.equal(p.requests[0].options.credentials, 'same-origin');
+  assert.equal(p.requests[0].options.redirect, 'error');
+  assert.equal(p.requests[0].options.cache, 'no-store');
+  assert.deepEqual(p.requests[0].url.searchParams.getAll('entry'), ['document:' + refA, 'document:' + refGone, 'link:bookmark_fixture']);
+  await p.finish(0, [fresh, {kind: 'document', ref: 'c'.repeat(32), label: 'Unrequested', url: '/wrong'},
+    {kind: 'link', ref: 'bookmark_fixture', label: 'Invalid link', url: 'javascript:fixture'}]);
+  assert.equal(p.recents.children.length, 1);
+  assert.equal(p.recents.children[0].children[0].textContent, fresh.label);
+  assert.equal(p.recents.children[0].attributes.href, fresh.url);
+  assert.equal(p.favorites.children.length, 1);
+  const stored = sessionValues.get(collectionKey);
+  for (const value of ['Previous fixture', 'Stale fixture', 'Fresh authorized fixture', '/stale', '/documents/']) {
+    assert.equal(stored.includes(value), false);
+  }
+  assert.deepEqual(JSON.parse(stored).recents, [aRef, goneRef]);
+});
+
+test('same-browser logout/back and stale response never restore cached collection labels; new scope starts empty', async () => {
+  const sessionValues = new Map([[collectionKey, JSON.stringify({scope: scopeA, recents: [aRef], favorites: []})]]);
+  const p = collectionPage({scope: scopeA, sessionValues});
+  await p.finish(0, [fresh]);
+  assert.equal(p.recents.children.length, 1);
+  p.event('focus');
+  assert.equal(p.recents.children.length, 0);
+  p.event('pagehide');
+  assert.equal(p.requests[1].options.signal.aborted, true);
+  await p.finish(1, [fresh]);
+  assert.equal(p.recents.children.length, 0);
+  p.event('pageshow');
+  await p.finish(2, [], false, scopeB);
+  assert.equal(p.recentSection.hidden, true);
+  p.doc.hidden = true;
+  p.visibility();
+  p.doc.hidden = false;
+  p.visibility();
+  await p.finish(3, [], true, scopeA); // permission now revoked
+  assert.equal(p.recents.children.length, 0);
+  const newLogin = collectionPage({scope: scopeB, sessionValues});
+  assert.equal(newLogin.requests.length, 0);
+  assert.equal(newLogin.recents.children.length, 0);
+  assert.deepEqual(JSON.parse(sessionValues.get(collectionKey)), {scope: scopeB, recents: [], favorites: []});
+  const oldCard = await p.search([fresh]);
+  oldCard.byAttribute('data-quick-open').fire('click');
+  assert.deepEqual(JSON.parse(sessionValues.get(collectionKey)), {scope: scopeB, recents: [], favorites: []});
+  const newTab = collectionPage({scope: scopeA});
+  assert.equal(newTab.requests.length, 0);
+});
+
+test('live result open and favorite store only validated references, not private labels or URLs', async () => {
+  const p = collectionPage({scope: scopeA});
+  const card = await p.search([fresh]);
+  card.byAttribute('data-quick-open').fire('click');
+  card.byAttribute('data-quick-fav').fire('click');
+  assert.deepEqual(JSON.parse(p.sessionValues.get(collectionKey)),
+    {scope: scopeA, recents: [aRef], favorites: [aRef]});
+  const unsupported = await p.search([{kind: 'invoice', ref: refA, label: 'Invoice fixture', url: '/invoice/fixture'}]);
+  unsupported.byAttribute('data-quick-open').fire('click');
+  assert.equal(unsupported.byAttribute('data-quick-fav'), undefined);
+  assert.deepEqual(JSON.parse(p.sessionValues.get(collectionKey)).recents, [aRef]);
+});
+
+
 const initialCase = {kind: 'case', ref: 'case1', label: 'Test', url: '/case-files/case1'};
 
 test('clearing an edited server query does not resurrect its private case rows', () => {
@@ -284,7 +469,7 @@ test('clearing an edited server query does not resurrect its private case rows',
   assert.equal(p.list.hidden, true);
 });
 
-test('a late live result is discarded after clearing the query', async () => {
+test('a late case result is discarded after clearing the query', async () => {
   const p = page({initialMatches: [initialCase], deferSearch: true});
   p.edit('Name:Other');
   p.startSearch();
@@ -295,7 +480,7 @@ test('a late live result is discarded after clearing the query', async () => {
   assert.equal(p.list.hidden, true);
 });
 
-test('a one-character query also clears server results rather than restoring them', () => {
+test('a one-character query also clears case results rather than restoring them', () => {
   const p = page({initialMatches: [initialCase]});
   p.edit('Name:Other');
   p.edit('N');

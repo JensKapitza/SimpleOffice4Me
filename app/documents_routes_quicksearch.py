@@ -5,11 +5,15 @@ so the API never exposes more than the corresponding detail pages.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from pathlib import Path
+import re
+from urllib.parse import urlsplit
 from typing import Any
 
-from flask import abort, current_app, g, jsonify, make_response, request, url_for
+from flask import abort, current_app, g, jsonify, make_response, request, session, url_for
 
 from .access_control import has_feature
 from .auth import login_required
@@ -489,3 +493,118 @@ def quick_search_preview():
                     else make_response(jsonify({"error": "Unbekannter Eintrag."}), 404))
     response.headers["Cache-Control"] = "private, no-store"
     return response
+
+# Collections are limited to kinds with an existing exact, permission-checked
+# projection. Invoices intentionally remain ordinary search results.
+_COLLECTION_FEATURES = {
+    "document": "documents", "appointment": "calendar", "task": "projects",
+    "chat": None, "contact": "contacts", "project": "projects", "object": "documents", "link": None,
+}
+_COLLECTION_REF = re.compile(r"(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", re.ASCII | re.IGNORECASE)
+_MAX_COLLECTION_REFS = 28
+
+
+def quick_collection_scope() -> str:
+    """Opaque current login binding; never an authorization credential."""
+    from .security_controls import csrf_token
+
+    if session.get("web_export_read_only") or not g.user:
+        return ""
+    content = json.dumps([
+        str(current_app.config["DATABASE"]), str(current_app.config["DOCUMENT_ROOT"]),
+        int(g.user["id"]), int(g.user["auth_version"]), csrf_token(),
+    ], separators=(",", ":")).encode()
+    return hmac.new(str(current_app.config["SECRET_KEY"]).encode(),
+                    b"quick-search-collection-v2\0" + content, hashlib.sha256).hexdigest()
+
+
+def _collection_current_owner() -> bool:
+    from .db import get_db
+
+    if not g.user or session.get("web_export_read_only"):
+        return False
+    row = get_db().execute("SELECT id,username,auth_version,is_admin,is_disabled FROM user WHERE id=?",
+                           (g.user["id"],)).fetchone()
+    return (row is not None and not row["is_disabled"]
+            and all(row[key] == g.user[key] for key in ("id", "username", "auth_version", "is_admin", "is_disabled"))
+            and session.get("user_id") == row["id"] and session.get("auth_version") == row["auth_version"]
+            and has_feature(row, "documents"))
+
+
+def _collection_ref(value: str) -> tuple[str, str] | None:
+    kind, separator, ref = value.partition(":")
+    if separator != ":" or kind not in _COLLECTION_FEATURES:
+        return None
+    if kind == "link":
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ref, re.ASCII):
+            return None
+    elif not _COLLECTION_REF.fullmatch(ref):
+        return None
+    return kind, ref
+
+
+def _collection_projection(kind, ref):
+    feature = _COLLECTION_FEATURES[kind]
+    if not _collection_current_owner() or (feature and not has_feature(g.user, feature)):
+        return None
+    try:
+        # Cancelled or moved calendar records are not current search hits.
+        if kind == "appointment":
+            event = _calendar().get(ref, _actor())
+            if event.get("status", "active") in {"cancelled", "deleted", "moved"}:
+                return None
+        found = preview_for(kind, ref)
+    except (OSError, ValueError, KeyError):
+        return None
+    if found is None:
+        return None
+    label, url = found.get("title"), found.get("url")
+    if not isinstance(label, str) or not label.strip() or len(label) > 1024 or not isinstance(url, str):
+        return None
+    try:
+        parts = urlsplit(url)
+        if kind == "link":
+            _ = parts.port
+            if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None or parts.password is not None:
+                return None
+        elif not url.startswith("/") or url.startswith("//") or parts.scheme or parts.netloc:
+            return None
+        if "\\" in url or any(ord(char) < 32 for char in url):
+            return None
+    except ValueError:
+        return None
+    # Return current metadata only, never the existing detailed preview rows.
+    return {"kind": kind, "ref": ref, "label": label, "url": url}
+
+
+def _collection_response(payload, status=200):
+    response = make_response(jsonify(payload), status)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@bp.get("/quick-search/collection")
+@login_required
+def quick_search_collection():
+    scope = request.headers.get("X-Quick-Search-Scope", "")
+    if (len(scope) != 64 or not scope.isascii() or not _collection_current_owner()
+            or not hmac.compare_digest(scope, quick_collection_scope())):
+        return _collection_response({"items": []}, 404)
+    supplied = request.args.getlist("entry")
+    if set(request.args) - {"entry"} or len(supplied) > _MAX_COLLECTION_REFS or len(request.query_string) > 4096:
+        return _collection_response({"items": []}, 400)
+    refs = []
+    for value in supplied:
+        parsed = _collection_ref(value)
+        if parsed is None:
+            return _collection_response({"items": []}, 400)
+        if parsed not in refs:
+            refs.append(parsed)
+    # Revalidate the exact record and feature after assembling the response.
+    # An unavailable or changed record has no stale label fallback.
+    snapshots = [(kind, ref, _collection_projection(kind, ref)) for kind, ref in refs]
+    items = [item for kind, ref, item in snapshots if item is not None and _collection_projection(kind, ref) == item]
+    if not _collection_current_owner() or not hmac.compare_digest(scope, quick_collection_scope()):
+        return _collection_response({"items": []}, 404)
+    return _collection_response({"scope": scope, "items": items})

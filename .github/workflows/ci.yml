@@ -745,6 +745,18 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
               raise SystemExit("Required search keyboard acceptance did not pass")
           PYTHON
+      - name: Verify private quick-search collections on account switch in Chromium
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = ["tests.test_quick_search_browser.QuickSearchBrowserTests.test_collections_same_browser_account_switch_and_revocation",
+                   "tests.test_quick_search_browser.QuickSearchBrowserTests.test_previous_results_clear_without_navigation"]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
+              raise SystemExit("Required private quick-search collection acceptance did not pass")
+          PYTHON
       - name: Verify metadata quick search clear and keyboard navigation in Chromium
         env:
           SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'

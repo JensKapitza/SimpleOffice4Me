@@ -39,6 +39,8 @@ STATE_CHANGING_GET_ENDPOINTS = {"auth.logout"}
 NON_PAGE_GET_ENDPOINTS = {
     # JavaScript JSON lookup. A parameterless request is a valid negative lookup (404).
     "library.resolve_location",
+    # Scoped quick-search collection JSON is not a navigable HTML page.
+    "documents.quick_search_collection",
     # File downloads are covered by their HTTP contracts, not the page-shell smoke test.
     "library.export_books_csv",
     "library.export_books_ris",
@@ -279,6 +281,28 @@ class FrontendNavigationSmokeTests(unittest.TestCase):
             if "<html" not in folded or "<body" not in folded or len(body.strip()) < 300:
                 return f"{endpoint} -> {rule}: empty/incomplete HTML shell ({len(body)} chars)"
         return None
+
+    def test_quick_search_collection_requires_current_page_scope(self):
+        page = self.client.get("/documents/quick-search")
+        self.assertEqual(200, page.status_code)
+        body = page.get_data(as_text=True)
+        endpoint = re.search(r'data-quick-collection="([^"]+)"', body)
+        scope = re.search(r'data-quick-collection-scope="([0-9a-f]{64})"', body)
+        self.assertIsNotNone(endpoint)
+        self.assertIsNotNone(scope)
+        self.assertEqual("/documents/quick-search/collection", endpoint.group(1))
+        denied = self.client.get(endpoint.group(1))
+        self.assertEqual(404, denied.status_code)
+        self.assertEqual("application/json", denied.mimetype)
+        self.assertEqual({"items": []}, denied.get_json())
+        self.assertEqual("private, no-store", denied.headers["Cache-Control"])
+        self.assertEqual("no-referrer", denied.headers["Referrer-Policy"])
+        allowed = self.client.get(endpoint.group(1), headers={"X-Quick-Search-Scope": scope.group(1)})
+        self.assertEqual(200, allowed.status_code)
+        self.assertEqual("application/json", allowed.mimetype)
+        self.assertEqual({"scope": scope.group(1), "items": []}, allowed.get_json())
+        self.assertEqual("private, no-store", allowed.headers["Cache-Control"])
+        self.assertEqual("no-referrer", allowed.headers["Referrer-Policy"])
 
     def test_root_resolves_to_nonempty_html_interface(self):
         response = self.client.get("/", follow_redirects=True)
