@@ -104,6 +104,24 @@ class QuickSearchApiTests(unittest.TestCase):
         matches = response.get_json()["matches"]
         self.assertEqual({"case", "document", "appointment"}, {row["kind"] for row in matches})
         self.assertEqual(case_id, matches[0]["ref"])
+
+        repeated = self.client.get("/documents/quick-search/api", query_string=[
+            ("q", "Name:Quicksilver"), ("type", "case"), ("type", "case"),
+            ("type", "document"), ("type", "invalid"), ("type", "document"),
+            ("type", "appointment"), ("type", "task"),
+        ])
+        self.assertEqual(200, repeated.status_code)
+        self.assertEqual(matches, repeated.get_json()["matches"])
+        normal = self.client.get("/documents/quick-search/api", query_string=[
+            ("q", "Quicksilver"), ("type", "task"), ("type", "link"),
+        ])
+        duplicate = self.client.get("/documents/quick-search/api", query_string=[
+            ("q", "Quicksilver"), ("type", "task"), ("type", "task"), ("type", "link"),
+        ])
+        self.assertEqual(200, normal.status_code)
+        self.assertEqual(200, duplicate.status_code)
+        self.assertTrue(normal.get_json()["matches"])
+        self.assertEqual(normal.get_json()["matches"], duplicate.get_json()["matches"])
         event = next(row for row in matches if row["kind"] == "appointment")
         self.assertTrue(event["url"].endswith("#calendar-event-" + self.event["event_id"]))
         reason_only = self.client.get("/documents/quick-search/api",

@@ -316,7 +316,8 @@ def collect_quick_matches(query: str, *, kinds: list[str] | None = None) -> list
     name_only, query = name_query(query)
     if not query:
         return []
-    wanted = [kind for kind in (kinds or list(KIND_ORDER)) if kind in KIND_ORDER]
+    requested = KIND_ORDER if kinds is None else kinds
+    wanted = list(dict.fromkeys(kind for kind in requested if kind in KIND_ORDER))
     if name_only:
         wanted = [kind for kind in wanted if kind in {"case", "document", "appointment"}]
     actor = _actor()
