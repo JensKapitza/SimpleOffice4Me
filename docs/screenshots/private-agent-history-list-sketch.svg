@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="570" viewBox="0 0 1040 570">
+<title>Private agent history – design sketch, not a browser screenshot</title>
+<rect width="1040" height="570" fill="#eaf0f5"/>
+<g font-family="system-ui,sans-serif" fill="#182939">
+<text x="30" y="35" font-size="21" font-weight="bold">Entwurf / sketch · private history · 390 / 1280 · not a screenshot</text>
+<rect x="30" y="60" width="390" height="480" rx="14" fill="white" stroke="#64748b"/>
+<rect x="48" y="79" width="354" height="42" rx="6" fill="#145e93"/>
+<text x="65" y="105" font-size="16" fill="white">SimpleOffice4Me · Agentenprofile</text>
+<text x="48" y="156" font-size="21" font-weight="bold">Mein privater Agentenverlauf</text>
+<rect x="48" y="171" width="244" height="34" rx="5" fill="#edf3f9" stroke="#7890a9"/>
+<text x="59" y="193" font-size="14">Zurück zu Agentenprofilen</text>
+<text x="48" y="235" font-size="13">Nur deine gespeicherten privaten Verläufe.</text>
+<text x="48" y="253" font-size="13">Beim Öffnen wird nichts gesendet.</text>
+<rect x="48" y="273" width="354" height="98" rx="6" fill="#f3f6fa" stroke="#b1bbc7"/>
+<text x="59" y="297" font-size="14" font-weight="bold">Profil entfernt · schreibgeschützt</text>
+<text x="59" y="321" font-size="11">agent-0123456789abcdef0123456789abcdef</text>
+<rect x="59" y="331" width="133" height="28" rx="5" fill="#fff" stroke="#146b9c" stroke-width="2"/>
+<text x="70" y="350" font-size="13">Verlauf öffnen</text>
+<rect x="48" y="383" width="354" height="98" rx="6" fill="white" stroke="#b1bbc7"/>
+<text x="59" y="410" font-size="14" font-weight="bold">Beispielprofil</text>
+<text x="59" y="432" font-size="11">agent-abcdef0123456789abcdef0123456789</text>
+<rect x="59" y="440" width="133" height="28" rx="5" fill="#fff" stroke="#146b9c"/>
+<text x="70" y="459" font-size="13">Verlauf öffnen</text>
+<rect x="446" y="60" width="564" height="480" rx="12" fill="white" stroke="#64748b"/>
+<rect x="463" y="79" width="530" height="42" rx="5" fill="#145e93"/>
+<text x="480" y="105" font-size="16" fill="white">SimpleOffice4Me · Agent profiles</text>
+<rect x="464" y="141" width="198" height="35" rx="5" fill="#edf3f9" stroke="#7890a9"/>
+<text x="475" y="163" font-size="14">My private agent history</text>
+<text x="464" y="207" font-size="20" font-weight="bold">My drafts</text>
+<rect x="464" y="228" width="529" height="100" rx="6" fill="#f3f6fa" stroke="#b1bbc7"/>
+<text x="479" y="253" font-size="16" font-weight="bold">Synthetic profile</text>
+<text x="479" y="276" font-size="13">Draft – not connected</text>
+<rect x="479" y="288" width="110" height="29" rx="5" fill="white" stroke="#7890a9"/>
+<text x="491" y="307" font-size="13">Edit draft</text>
+<rect x="602" y="288" width="161" height="29" rx="5" fill="white" stroke="#146b9c" stroke-width="2"/>
+<text x="612" y="307" font-size="13">Manual first-turn test</text>
+<path d="M564 337 V392 H835" stroke="#145e93" fill="none" stroke-width="2"/>
+<text x="480" y="421" font-size="15" font-weight="bold">Read-only list → open one existing history</text>
+<text x="480" y="447" font-size="13">Stable thread ID; no prompt or answer previews.</text>
+<text x="480" y="472" font-size="13">No external request, export or shared chat.</text>
+</g></svg>

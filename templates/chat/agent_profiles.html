@@ -8,6 +8,7 @@
 {% set language_index = 1 if en else 0 %}
 <main id="main-content" class="container-xl py-3 py-md-4">
   <a href="{{ url_for('chat.index') }}" class="btn btn-outline-secondary mb-3">{{ 'Back to Chat' if en else 'Zurück zum Chat' }}</a>
+  <a data-private-agent-history-list href="{{ url_for('chat.private_agent_history_list') }}" class="btn btn-outline-secondary mb-3">{{ 'My private agent history' if en else 'Mein privater Agentenverlauf' }}</a>
   <h1 class="h3">{{ 'Agent profiles – setup' if en else 'Agentenprofile – Einrichtung' }}</h1>
   <a class="btn btn-outline-primary mb-3" data-agent-schedules-link href="{{ url_for('chat.agent_schedule_drafts') }}">{{ 'Recurring request drafts' if en else 'Wiederkehrende Anfragen als Entwürfe' }}</a>
   <p>{{ 'Prepare your private agent roles here. No agent connection or conversation is active yet.' if en else 'Hier bereitest du deine privaten Agentenrollen vor. Noch keine Agentenverbindung und kein Gespräch aktiv.' }}</p>
@@ -50,7 +51,7 @@
         {% if profile.provider == 'meta' %}<p class="small mt-2 mb-0">{{ 'Contributor: verified synthetic demo only; no personal Muse connection.' if en else 'Contributor: nur verifizierte synthetische Demo; keine persönliche Muse-Verbindung.' }}</p>{% endif %}
         <p class="small mt-2 mb-1">{{ 'No tools granted. Persistent chat and recurring execution are not enabled for this draft.' if en else 'Keine Werkzeuge freigegeben. Dauerhafter Chat und wiederkehrende Ausführung sind für diesen Entwurf nicht aktiviert.' }}</p>
         <a data-agent-edit class="btn btn-sm btn-outline-primary" href="{{ url_for('chat.agent_profile_edit', profile_id=profile.profile_id) }}" aria-label="{{ ('Edit draft: ' if en else 'Entwurf bearbeiten: ') ~ profile.name }}">{{ 'Edit draft' if en else 'Entwurf bearbeiten' }}</a>
-        {% if setup_allowed %}<a class="btn btn-sm btn-outline-secondary" data-agent-first-turn href="{{ url_for('chat.agent_local_first_turn', profile_id=profile.profile_id) }}">{{ 'Manual first-turn test' if en else 'Manueller erster Dialogtest' }}</a>{% endif %}
+        {% if setup_allowed %}<a class="btn btn-sm btn-outline-secondary" data-agent-first-turn href="{{ url_for('chat.agent_local_first_turn', profile_id=profile.profile_id) }}" aria-label="{{ ('Manual first-turn test: ' if en else 'Manueller erster Dialogtest: ') ~ profile.name }}">{{ 'Manual first-turn test' if en else 'Manueller erster Dialogtest' }}</a>{% endif %}
       </article>{% else %}<p class="text-secondary">{{ 'You have no drafts yet.' if en else 'Du hast noch keine Entwürfe.' }}</p>{% endfor %}
     </div>
   </section>

@@ -44,3 +44,28 @@ for (const fault of [null, 'processor', 'first-disconnect', 'track1-listener', '
     assert.equal(f.calls.length, 17);
   });
 }
+
+for (const target of ['sink', 'ctx']) {
+  test('rejected asynchronous cleanup of ' + target + ' cannot restore stale UI', async () => {
+    const f = fixture(null);
+    const original = f.op[target].close;
+    f.op[target].close = () => {
+      original();
+      return Promise.reject(Error('synthetic async cleanup fault'));
+    };
+    const warnings = [];
+    f.box.console.warn = message => warnings.push(message);
+    f.finish(f.op, 'ended', true);
+    assert.equal(f.box.active, null);
+    assert.equal(f.status.textContent, 'ended');
+    assert.deepEqual(f.calls.slice(-4), ['sink', 'context', 'partial', 'update']);
+    // Model a new transfer before the old close rejection is delivered.
+    f.box.active = {sources: new Set()};
+    f.status.textContent = 'new transfer';
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.status.textContent, 'new transfer');
+    assert.notEqual(f.box.active, null);
+    assert.equal(f.calls.length, 17);
+    assert.deepEqual(warnings, target === 'sink' ? ['Acoustic media temporary storage could not be removed.'] : []);
+  });
+}

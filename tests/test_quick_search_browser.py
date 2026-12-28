@@ -19,9 +19,11 @@ from werkzeug.serving import make_server
 
 from app import app
 from app import db as database
+from app.calendar_store import CalendarStore
 from app.object_store import ObjectStore
 from app.password_security import hash_password
 from app.settings_store import SettingsStore
+from app.todo_store import TodoStore
 
 
 class QuickSearchBrowserTests(unittest.TestCase):
@@ -194,11 +196,102 @@ class QuickSearchBrowserTests(unittest.TestCase):
                 self.assertIn("/objects/", page.url)
                 page.goto(self.origin + "/documents/quick-search", wait_until="domcontentloaded")
                 recents = page.locator("[data-quick-recents]")
-                self.assertTrue(recents.is_visible())
-                self.assertIn("Live Test", recents.inner_text())
+                expect(recents).to_be_visible()
+                expect(recents).to_contain_text("Live Test")
                 self.assertEqual([], errors)
             finally:
                 context.close()
+                browser.close()
+
+    def test_collections_same_browser_account_switch_and_revocation(self):
+        with app.app_context():
+            connection = database.get_db()
+            connection.execute(
+                "INSERT INTO user(username,password,display_name,is_admin,is_disabled,"
+                "auth_version,created_at,updated_at) VALUES (?,?,?,0,0,1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                ("search-other", hash_password("search-other-password"), "Other synthetic tester"),
+            )
+            connection.commit()
+        store = TodoStore(self.root)
+        store.add("Private synthetic collection Alpha", "search-browser", {})
+        group = store.create_list({"name": "Synthetic shared collection"}, "search-other")
+        store.update_list(group["list_id"], {"permissions": {"search-browser": ["read"]}}, "search-other")
+        store.add("Revocable synthetic collection Beta", "search-other", {"list_id": group["list_id"]})
+        path = self.origin + "/documents/quick-search"
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=None if os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER") else shutil.which("chromium"),
+                headless=True, args=["--no-sandbox"],
+            )
+            try:
+                context = self._context(browser, viewport={"width": 390, "height": 850})
+                page = context.new_page()
+                page.route("**/*", lambda route: route.continue_()
+                           if route.request.url.startswith(self.origin + "/") else route.abort())
+                page.goto(path, wait_until="domcontentloaded")
+                scope_a = page.locator("[data-quick-workspace]").get_attribute("data-quick-collection-scope")
+                search = page.locator("#quick-search-query")
+                search.fill("Private synthetic collection Alpha")
+                own = page.locator('[data-quick-match="task"]').filter(has_text="Private synthetic collection Alpha")
+                expect(own).to_have_count(1)
+                own.locator("[data-quick-fav]").click()
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    own.locator("a[data-quick-open]").first.click()
+                page.goto(path, wait_until="domcontentloaded")
+                recents = page.locator("[data-quick-recents]")
+                favorites = page.locator("[data-quick-favorites]")
+                expect(recents).to_contain_text("Private synthetic collection Alpha")
+                expect(favorites).to_contain_text("Private synthetic collection Alpha")
+                stored = page.evaluate("sessionStorage.getItem('quicksearch.collection.v2')")
+                self.assertNotIn("Private synthetic collection Alpha", stored)
+                self.assertNotIn("/tasks/", stored)
+
+                independent = context.new_page()
+                independent.goto(path, wait_until="domcontentloaded")
+                expect(independent.locator("[data-quick-recents]")).to_be_hidden()
+                expect(independent.locator("[data-quick-favorites]")).to_be_hidden()
+                independent.close()
+
+                search.fill("Revocable synthetic collection Beta")
+                shared = page.locator('[data-quick-match="task"]').filter(has_text="Revocable synthetic collection Beta")
+                expect(shared).to_have_count(1)
+                shared.locator("[data-quick-fav]").click()
+                page.goto(path, wait_until="domcontentloaded")
+                expect(favorites).to_contain_text("Revocable synthetic collection Beta")
+                store.update_list(group["list_id"], {"permissions": {}}, "search-other")
+                page.reload(wait_until="domcontentloaded")
+                expect(favorites).to_contain_text("Private synthetic collection Alpha")
+                expect(favorites).not_to_contain_text("Revocable synthetic collection Beta")
+
+                # Model old browser storage using synthetic data, then switch the
+                # actual login in the same tab through the ordinary logout/login.
+                page.evaluate("""() => {
+                    localStorage.setItem('quicksearch.recent.v1', JSON.stringify([{kind:'document',
+                      label:'Legacy synthetic private title',url:'/legacy-fixture'}]));
+                    localStorage.setItem('quicksearch.fav.v1', JSON.stringify([{kind:'document',
+                      label:'Legacy synthetic favorite',url:'/legacy-fixture'}]));
+                }""")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator('form[action="/auth/logout"]').first.evaluate("form => form.requestSubmit()")
+                page.goto(self.origin + "/auth/login", wait_until="domcontentloaded")
+                user = page.locator('input[name="username"]')
+                user.fill("search-other")
+                page.locator('input[name="password"]').fill("search-other-password")
+                with page.expect_navigation(wait_until="domcontentloaded"):
+                    page.locator("form").filter(has=user).locator('button[type="submit"]').click()
+                page.goto(path, wait_until="domcontentloaded")
+                scope_b = page.locator("[data-quick-workspace]").get_attribute("data-quick-collection-scope")
+                self.assertNotEqual(scope_a, scope_b)
+                expect(recents).to_be_hidden()
+                expect(favorites).to_be_hidden()
+                expect(recents).not_to_contain_text("Private synthetic collection Alpha")
+                expect(favorites).not_to_contain_text("Legacy synthetic")
+                self.assertIsNone(page.evaluate("localStorage.getItem('quicksearch.recent.v1')"))
+                self.assertIsNone(page.evaluate("localStorage.getItem('quicksearch.fav.v1')"))
+                self.assertNotIn("Private synthetic collection Alpha", page.evaluate("sessionStorage.getItem('quicksearch.collection.v2')"))
+                search.fill("Revocable synthetic collection Beta")
+                expect(page.locator('[data-quick-match="task"]').filter(has_text="Revocable synthetic collection Beta")).to_have_count(1)
+            finally:
                 browser.close()
 
     def test_preview_opens_without_page_change(self):
@@ -252,6 +345,144 @@ class QuickSearchBrowserTests(unittest.TestCase):
                 expect(manual).to_have_value("")
             finally:
                 context.close()
+                browser.close()
+
+    def test_metadata_results_clear_without_navigation(self):
+        client = app.test_client()
+        client.set_cookie(app.config.get("SESSION_COOKIE_NAME", "session"), self.cookie)
+        created = client.post("/documents/case-files", data={"title": "ClearFixture"})
+        self.assertEqual(303, created.status_code)
+        uploaded = client.post("/documents/upload", data={
+            "files": (io.BytesIO(b"synthetic original"), "ClearFixture.txt"),
+            "batch_upload": "1",
+        })
+        self.assertEqual({"ok": True, "stored": 1}, uploaded.get_json())
+        CalendarStore(self.root).add(
+            "ClearFixture", "Synthetic meeting", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
+        )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=None if os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER") else shutil.which("chromium"),
+                headless=True, args=["--no-sandbox"],
+            )
+            try:
+                for width, language in ((390, "de"), (1280, "en")):
+                    with self.subTest(width=width, language=language):
+                        with client.session_transaction() as session:
+                            session["simpleoffice_language"] = language
+                        cookie = client.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+                        self.assertIsNotNone(cookie)
+                        self.cookie = cookie.value
+                        context = self._context(browser, viewport={"width": width, "height": 900})
+                        try:
+                            page = context.new_page()
+                            page.goto(self.origin + "/documents/quick-search?q=Name%3AClearFixture", wait_until="domcontentloaded")
+                            expect(page.locator("html")).to_have_attribute("lang", language)
+                            collection_note = (
+                                "Akten und Rechnungen sind noch nicht in Sammlungen verfügbar"
+                                if language == "de" else "Cases and invoices cannot be collected yet"
+                            )
+                            expect(page.locator("[data-quick-collection-note]")).to_contain_text(collection_note)
+                            search = page.locator("#quick-search-query")
+                            rows = page.locator("[data-quick-match]")
+                            expect(rows).to_have_count(3)
+                            for kind in ("case", "document", "appointment"):
+                                expect(page.locator(f'[data-quick-match="{kind}"]')).to_have_count(1)
+                            search.fill("Name:ClearFixtur")
+                            expect(rows).to_have_count(3)
+                            search.press("ArrowDown")
+                            expect(page.locator(".quick-card-active")).to_have_count(1)
+                            search.press("Escape")
+                            expect(search).to_have_value("")
+                            expect(rows).to_have_count(0)
+                            expect(page.locator("[data-quick-filters]")).to_be_hidden()
+                            original_url = page.url
+                            search.press("ArrowDown")
+                            search.press("Enter")
+                            self.assertEqual(original_url, page.url)
+                            expect(rows).to_have_count(0)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
+    def _seed_clear_fixture(self):
+        client = app.test_client()
+        client.set_cookie(app.config.get("SESSION_COOKIE_NAME", "session"), self.cookie)
+        uploaded = client.post("/documents/upload", data={
+            "files": (io.BytesIO(b"synthetic original"), "ClearFixture.txt"),
+            "batch_upload": "1",
+        })
+        self.assertEqual({"ok": True, "stored": 1}, uploaded.get_json())
+        CalendarStore(self.root).add(
+            "ClearFixture", "Synthetic calendar fixture", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
+        )
+        for query in ("ClearFixture", "ClearFixtur"):
+            response = client.get("/documents/quick-search/api", query_string={"q": query})
+            self.assertEqual(200, response.status_code)
+            matches = response.get_json()["matches"]
+            self.assertEqual(2, len(matches))
+            self.assertEqual({"document", "appointment"}, {match["kind"] for match in matches})
+        return client
+
+    def test_clear_fixture_search_api(self):
+        client = self._seed_clear_fixture()
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.assertEqual(302, client.post("/auth/language", data={"language": language}).status_code)
+                page = client.get("/documents/quick-search", query_string={"q": "ClearFixture", "view": "results"})
+                self.assertEqual(200, page.status_code)
+                body = page.get_data(as_text=True)
+                self.assertIn(f'data-quick-lang="{language}"', body)
+                self.assertEqual(["document", "appointment"], sorted(
+                    re.findall(r'data-quick-match="([^"]+)"', body), reverse=True))
+
+    def test_previous_results_clear_without_navigation(self):
+        client = self._seed_clear_fixture()
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=None if os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER") else shutil.which("chromium"),
+                headless=True, args=["--no-sandbox"],
+            )
+            try:
+                for width, language in ((390, "de"), (1280, "en")):
+                    with self.subTest(width=width, language=language):
+                        self.assertEqual(302, client.post("/auth/language", data={"language": language}).status_code)
+                        name = app.config.get("SESSION_COOKIE_NAME", "session")
+                        cookie = client.get_cookie(name)
+                        self.assertIsNotNone(cookie)
+                        context = browser.new_context(viewport={"width": width, "height": 900})
+                        try:
+                            context.add_cookies([{"name": name, "value": cookie.value, "url": self.origin}])
+                            page = context.new_page()
+                            page.goto(self.origin + "/documents/quick-search?q=ClearFixture&view=results", wait_until="domcontentloaded")
+                            expect(page.locator("[data-quick-workspace]")).to_have_attribute("data-quick-lang", language)
+                            search = page.locator("#quick-search-query")
+                            rows = page.locator("[data-quick-match]")
+                            expect(rows).to_have_count(2)
+                            for kind in ("document", "appointment"):
+                                expect(page.locator(f'[data-quick-match="{kind}"]')).to_have_count(1)
+                            search.fill("ClearFixtur")
+                            expect(rows).to_have_count(2)
+                            search.press("ArrowDown")
+                            expect(page.locator(".quick-card-active")).to_have_count(1)
+                            search.press("Escape")
+                            expect(search).to_have_value("")
+                            expect(rows).to_have_count(0)
+                            expect(page.locator("[data-quick-filters]")).to_be_hidden()
+                            original_url = page.url
+                            search.press("ArrowDown")
+                            search.press("Enter")
+                            self.assertEqual(original_url, page.url)
+                            expect(rows).to_have_count(0)
+                            search.fill("X")
+                            search.press("Enter")
+                            expect(search).to_have_value("X")
+                            self.assertEqual(original_url, page.url)
+                            expect(rows).to_have_count(0)
+                        finally:
+                            context.close()
+            finally:
                 browser.close()
 
 
