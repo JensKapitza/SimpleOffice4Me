@@ -154,20 +154,32 @@
             await transact('readwrite', store => store.put(bytes.slice(), prefix + index));
           },
           async verify(hash) {
+            if (closing) throw Error('storage-closed');
             verifiedBlob = null;
             const checkedRevision = ++revision;
             const sha = new fast.Sha256(), parts = [];
-            let total = 0;
+            const batchLimit = 256 * 1024;
+            let batch = [], batchBytes = 0, total = 0;
+            const flushBatch = () => {
+              if (!batch.length) return;
+              parts.push(new Blob(batch));
+              batch = [];
+              batchBytes = 0;
+            };
             for (let i = 0; i < meta.count; i++) {
               const bytes = await get(i);
+              if (closing || checkedRevision !== revision) return false;
               const expected = Math.min(fast.CHUNK - (i === 0 ? fast.META_FAST : 0), meta.size - total);
               if (!(bytes instanceof Uint8Array) || expected <= 0 || bytes.length !== expected) return false;
               sha.update(bytes);
-              parts.push(bytes);
+              batch.push(bytes);
+              batchBytes += bytes.length;
+              if (batchBytes >= batchLimit) flushBatch();
               total += bytes.length;
             }
             if (closing || checkedRevision !== revision || total !== meta.size || !sha.digest().every((b, i) => b === hash[i])) return false;
             // Publish the exact checked snapshot, not a second read of mutable storage.
+            flushBatch();
             verifiedBlob = new Blob(parts);
             return true;
           },
