@@ -1,0 +1,24 @@
+{% extends "layout.html" %}
+{% set en = g.language == 'en' %}
+{% block title %}{{ 'My private agent history' if en else 'Mein privater Agentenverlauf' }} · SimpleOffice4Me{% endblock %}
+{% block workspace_export_toolbar %}{% endblock %}
+{% block workspace_navigation %}{% endblock %}
+{% block body %}
+<main class="container py-4" id="main-content">
+  <h1 class="h3">{{ 'My private agent history' if en else 'Mein privater Agentenverlauf' }}</h1>
+  <a data-agent-profiles-back class="btn btn-outline-secondary mb-3" href="{{ url_for('chat.agent_profiles') }}">{{ 'Back to agent profiles' if en else 'Zurück zu Agentenprofilen' }}</a>
+  <p>{{ 'Only your saved private histories. Removed profiles retain read-only history; their former names are not stored. Opening a history does not send anything.' if en else 'Nur deine gespeicherten privaten Verläufe. Entfernte Profile behalten ihren schreibgeschützten Verlauf; der frühere Name wird nicht gespeichert. Beim Öffnen wird nichts gesendet.' }}</p>
+  <ul class="list-group">
+    {% for thread in threads %}
+    <li data-private-history-row class="list-group-item">
+      <strong translate="no" class="text-break">{{ thread.profile_name if thread.profile_present else '' }}</strong>
+      {% if not thread.profile_present %}<span data-retired-profile class="badge text-bg-secondary">{{ 'Profile removed · read-only' if en else 'Profil entfernt · schreibgeschützt' }}</span>{% endif %}
+      <p class="small text-break mt-2 mb-1" translate="no">{{ thread.thread_id }}</p>
+      <a data-private-history-open class="btn btn-sm btn-outline-primary" href="{{ url_for('chat.private_agent_history', thread_id=thread.thread_id) }}" aria-label="{{ ('Open history: ' if en else 'Verlauf öffnen: ') ~ (thread.profile_name if thread.profile_present else ('removed profile' if en else 'entferntes Profil')) ~ ' · ' ~ thread.thread_id }}">{{ 'Open history' if en else 'Verlauf öffnen' }}</a>
+    </li>
+    {% else %}
+    <li class="list-group-item">{{ 'You have no private history yet.' if en else 'Du hast noch keinen privaten Verlauf.' }}</li>
+    {% endfor %}
+  </ul>
+</main>
+{% endblock %}
