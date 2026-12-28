@@ -214,6 +214,76 @@ cp() {
                         self.assertFalse((root / "release-files" / name).exists())
                         self.assertEqual(b"", (root / "release-files/Android-Preview.json").read_bytes())
 
+    def test_linux_piper_seed_pair_collection_uses_the_same_desktop_run(self):
+        import os
+        import tempfile
+        import textwrap
+
+        collect, publish = PREVIEW.split("\n  publish:\n", 1)
+        section = collect.split("          # Collect the paired seed inventory", 1)[1]
+        shell = textwrap.dedent("          # Collect the paired seed inventory" + section.split(
+            '          download_one "$desktop_build" simpleoffice4me-linux-deb-installable', 1)[0])
+        prologue = """set -euo pipefail
+        gh() {
+          [[ "$1 $2 $3 $4 $5 $6" == "run download 43 --name simpleoffice4me-linux-piper-seed-sbom --dir" ]]
+          mkdir -p "$7"
+          printf json > "$7/linux-piper-seed.cdx.json"
+          if [[ "$CASE" != missing ]]; then printf xml > "$7/linux-piper-seed.cdx.xml"; fi
+          if [[ "$CASE" == extra ]]; then printf extra > "$7/extra"; fi
+          if [[ "$CASE" == symlink ]]; then rm "$7/linux-piper-seed.cdx.xml"; ln -s linux-piper-seed.cdx.json "$7/linux-piper-seed.cdx.xml"; fi
+        }
+        cp() {
+          command cp "$@"
+          if [[ "$CASE" == changed ]]; then printf altered > "${@: -1}"; fi
+        }
+        mkdir -p release-files
+        """
+        for case in ("valid", "missing", "extra", "symlink", "changed"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                env = {**os.environ, "desktop_build": "43", "CASE": case}
+                result = subprocess.run(["bash", "-c", textwrap.dedent(prologue) + shell], cwd=root,
+                                        env=env, capture_output=True, timeout=10)
+                if case == "valid":
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    for kind in ("json", "xml"):
+                        path = root / "release-files" / f"SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.{kind}"
+                        self.assertEqual(kind, path.read_text())
+                else:
+                    self.assertNotEqual(0, result.returncode)
+        self.assertIn('download_one "$desktop_build" simpleoffice4me-linux-appimage-installable', collect)
+        self.assertIn('--artifact release-files/SimpleOffice4Me-Linux-x86_64.AppImage --revision "$GITHUB_SHA"', collect)
+        self.assertLess(collect.index("tools.desktop_piper_seed_sbom --verify-pair"), collect.index("sha256sum -- * > SHA256SUMS"))
+        self.assertLess(collect.index("tools.desktop_piper_seed_sbom --verify-pair"),
+                        collect.index('seed_asset="release-files/SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.$kind"'))
+        self.assertLess(publish.index("# Both seed SBOMs"), publish.index("gh release create"))
+
+    def test_linux_piper_seed_checksum_gate_rejects_missing_or_changed_assets(self):
+        import os
+        import tempfile
+        import textwrap
+
+        section = PREVIEW.split("          # Both seed SBOMs", 1)[1]
+        shell = textwrap.dedent("          # Both seed SBOMs" + section.split("          require_current_audit()", 1)[0])
+        for case in ("valid", "missing xml", "missing checksum", "changed json"):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                for kind in ("json", "xml"):
+                    (root / f"SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.{kind}").write_text(kind)
+                result = subprocess.run(["bash", "-c", "sha256sum -- * > SHA256SUMS"], cwd=root,
+                                        capture_output=True, timeout=10)
+                self.assertEqual(0, result.returncode)
+                if case == "missing xml":
+                    (root / "SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.xml").unlink()
+                elif case == "missing checksum":
+                    checksums = root / "SHA256SUMS"
+                    checksums.write_text("\n".join(line for line in checksums.read_text().splitlines() if not line.endswith(".xml")) + "\n")
+                elif case == "changed json":
+                    (root / "SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.json").write_text("changed")
+                result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + shell + "\nsha256sum --strict --check SHA256SUMS"],
+                                        cwd=root, env=os.environ.copy(), capture_output=True, timeout=10)
+                self.assertEqual(case == "valid", result.returncode == 0, result.stderr)
+
     def test_create_requires_pinned_preview_ref_and_main_ancestry(self):
         self.assertIn("on:\n  create:\n  workflow_dispatch:", PREVIEW)
         trigger = PREVIEW.split("permissions:", 1)[0]
