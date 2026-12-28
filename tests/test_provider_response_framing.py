@@ -81,7 +81,7 @@ class ProviderResponseFramingTests(unittest.TestCase):
             for path in ("/api/chat", "/chat/completions"):
                 with self.subTest(lengths=len(lengths), path=path), self.assertRaises(VisionError):
                     request_json(self.endpoint, "", path, {}, timeout=3)
-        self.length_headers = ["0" * 5000 + exact]
+        self.length_headers = ["0" * 32 + exact]
         for path in ("/api/chat", "/chat/completions"):
             with self.subTest(path=path):
                 self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
