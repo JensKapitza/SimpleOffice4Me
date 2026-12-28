@@ -50,9 +50,9 @@
     const row = template.content.firstElementChild.cloneNode(true);
     row.querySelector('[name="line_object_id"]').value = line.object_id || "";
     row.querySelector('[name="line_project_id"]').value = line.project_id || "";
-    row.querySelector('[name="line_source_type"]').value = line.project_source_type || "";
-    row.querySelector('[name="line_source_id"]').value = line.project_source_id || "";
-    row.querySelector(".object-id").textContent = line.object_display_id ? `#${line.object_display_id}` : "frei";
+    row.querySelector('[name="line_source_type"]').value = line.source_type === "calendar_event" ? line.source_type : line.project_source_type || "";
+    row.querySelector('[name="line_source_id"]').value = line.source_type === "calendar_event" ? line.source_id || "" : line.project_source_id || "";
+    row.querySelector(".object-id").textContent = line.object_display_id ? `#${line.object_display_id}` : line.source_type === "calendar_event" ? (data.dataset?.appointmentLabel || "Termin") : "frei";
     row.querySelector(".object-name").textContent = line.object_name || "Freie Rechnungsposition";
     row.querySelector(".line-description").value = line.description || "";
     row.querySelector(".line-category").value = line.category || "";
@@ -72,4 +72,5 @@
   });
   currencyInput?.addEventListener("input", recalculate);
   recalculate();
+  if (lines.some(line => line.source_type === "calendar_event")) body.dispatchEvent(new Event("invoice-draft-restored"));
 })();

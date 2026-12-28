@@ -220,7 +220,8 @@ class BusinessDocumentTests(unittest.TestCase):
             root = Path(temp)
             form = MultiDict([("address_mode", "manual"), ("save_billing_address", "1")])
             buyer = {"label": "Teststr. 1\\n12345 Teststadt", "street": "Teststr. 1", "postal": "12345", "city": "Teststadt", "country": "DE"}
-            row = {"invoice_id": "draft-test", "contact_id": "contact-1", "buyer": buyer, "totals": {}}
+            row = {"invoice_id": "draft-test", "contact_id": "contact-1", "buyer": buyer, "totals": {},
+                   "lines": [{"source_type": "", "description": "Synthetic ordinary position"}]}
             contact = {"addresses": []}
             with mock.patch("app.business_documents._invoice_row_from_form", return_value=row), \
                  mock.patch.object(ContactStore, "get", return_value=contact), \
@@ -237,7 +238,8 @@ class BusinessDocumentTests(unittest.TestCase):
             form = MultiDict([("address_mode", "manual"), ("save_billing_address", "1")])
             buyer = {"label": "Teststr. 1\n12345 Teststadt", "street": "Teststr. 1",
                      "postal": "12345", "city": "Teststadt", "country": "DE"}
-            row = {"invoice_id": "draft-test", "contact_id": "contact-1", "buyer": buyer, "totals": {}}
+            row = {"invoice_id": "draft-test", "contact_id": "contact-1", "buyer": buyer, "totals": {},
+                   "lines": [{"source_type": "", "description": "Synthetic ordinary position"}]}
             with mock.patch("app.business_documents._invoice_row_from_form", return_value=row), \
                  mock.patch.object(ContactStore, "get", side_effect=ValueError("contact lookup unavailable")), \
                  mock.patch("app.business_documents.DocumentStore"):
@@ -251,7 +253,8 @@ class BusinessDocumentTests(unittest.TestCase):
             form = MultiDict([("address_mode", "manual"), ("save_billing_address", "1")])
             buyer = {"label": "Teststr. 1\n12345 Teststadt", "street": "Teststr. 1",
                      "postal": "12345", "city": "Teststadt", "country": "DE"}
-            row = {"invoice_id": "draft-test", "contact_id": "contact-1", "buyer": buyer, "totals": {}}
+            row = {"invoice_id": "draft-test", "contact_id": "contact-1", "buyer": buyer, "totals": {},
+                   "lines": [{"source_type": "", "description": "Synthetic ordinary position"}]}
             with mock.patch("app.business_documents._invoice_row_from_form", return_value=row), \
                  mock.patch.object(ContactStore, "get", return_value={"addresses": []}), \
                  mock.patch.object(ContactStore, "add_address", side_effect=OSError("contact write unavailable")), \
