@@ -13,15 +13,16 @@ import re
 from urllib.parse import urlsplit
 from typing import Any
 
-from flask import current_app, g, jsonify, make_response, request, session, url_for
+from flask import abort, current_app, g, jsonify, make_response, request, session, url_for
 
 from .access_control import has_feature
 from .auth import login_required
 from .documents_core import _calendar, _contacts, _objects, _projects, _store, bp
+from .quick_search_metadata import folded_name, name_query
 
 
 KIND_ORDER = (
-    "document", "appointment", "task", "chat", "contact",
+    "case", "document", "appointment", "task", "chat", "contact",
     "project", "object", "invoice", "link",
 )
 PER_KIND_LIMIT = 12
@@ -71,8 +72,9 @@ def _document_index_query(query: str) -> str:
     return " ".join(json.dumps(term, ensure_ascii=False) for term in terms)
 
 
-def _document_matches(query: str) -> list[dict[str, Any]]:
-    literal = _document_index_query(query)
+def _document_matches(query: str, *, name_only: bool = False) -> list[dict[str, Any]]:
+    literal = (f"name: {json.dumps(query + '*', ensure_ascii=False)}"
+               if name_only else _document_index_query(query))
     if not literal:
         return []
     try:
@@ -90,6 +92,25 @@ def _document_matches(query: str) -> list[dict[str, Any]]:
             "score": relevance_score(needle, label, row.get("state", "")),
         })
     return matches
+
+
+def _case_matches(query: str) -> list[dict[str, Any]]:
+    from .documents_routes_cases import _case_registry
+
+    if not has_feature(g.user, "documents"):
+        return []
+    needle = folded_name(query)
+    try:
+        rows = _case_registry(_store()).summaries()
+    except (OSError, ValueError):
+        # Do not silently treat an unavailable private register as no matches.
+        abort(503)
+    return [
+        {"kind": "case", "label": row["title"], "detail": "",
+         "url": url_for("documents.case_file", case_id=row["id"]), "ref": row["id"],
+         "score": relevance_score(needle, folded_name(row["title"]))}
+        for row in rows if needle in folded_name(row["title"])
+    ]
 
 
 def _object_matches(query: str) -> list[dict[str, Any]]:
@@ -168,20 +189,21 @@ def _invoice_matches(query: str, actor: str) -> list[dict[str, Any]]:
     return matches
 
 
-def _appointment_matches(query: str, actor: str) -> list[dict[str, Any]]:
-    needle = query.casefold()
+def _appointment_matches(query: str, actor: str, *, name_only: bool = False) -> list[dict[str, Any]]:
+    needle = folded_name(query)
     matches = []
     for event in _calendar().events(actor):
         if event.get("status", "active") in {"cancelled", "deleted", "moved"}:
             continue
         title = str(event.get("title", ""))
         reason = str(event.get("reason", ""))
-        if needle not in f"{title} {reason}".casefold():
+        if needle not in folded_name(title if name_only else f"{title} {reason}"):
             continue
         start = str(event.get("start", ""))
         matches.append({
             "kind": "appointment", "label": title or start, "detail": start,
-            "url": url_for("documents.calendar", month=start[:7]) if len(start) >= 7 else url_for("documents.calendar"),
+            "url": url_for("documents.calendar", month=start[:7] if len(start) >= 7 else None,
+                           _anchor=f"calendar-event-{event.get('event_id', '')}"),
             "ref": event.get("event_id", ""),
             "score": relevance_score(needle, title, reason),
         })
@@ -295,15 +317,22 @@ def collect_quick_matches(query: str, *, kinds: list[str] | None = None) -> list
     query = (query or "").strip()
     if not query or len(query) > MAX_QUERY_LENGTH:
         return []
-    wanted = [kind for kind in (kinds or list(KIND_ORDER)) if kind in KIND_ORDER]
+    name_only, query = name_query(query)
+    if not query:
+        return []
+    requested = KIND_ORDER if kinds is None else kinds
+    wanted = list(dict.fromkeys(kind for kind in requested if kind in KIND_ORDER))
+    if name_only:
+        wanted = [kind for kind in wanted if kind in {"case", "document", "appointment"}]
     actor = _actor()
     collectors = {
-        "document": lambda: _document_matches(query),
+        "case": lambda: _case_matches(query),
+        "document": lambda: _document_matches(query, name_only=True) if name_only else _document_matches(query),
         "object": lambda: _object_matches(query),
         "project": lambda: _project_matches(query),
         "contact": lambda: _contact_matches(query, actor),
         "invoice": lambda: _invoice_matches(query, actor),
-        "appointment": lambda: _appointment_matches(query, actor),
+        "appointment": lambda: _appointment_matches(query, actor, name_only=True) if name_only else _appointment_matches(query, actor),
         "task": lambda: _task_matches(query, actor),
         "chat": lambda: _chat_matches(query, actor),
         "link": lambda: _link_matches(query),
@@ -321,6 +350,19 @@ def collect_quick_matches(query: str, *, kinds: list[str] | None = None) -> list
 def preview_for(kind: str, ref: str) -> dict[str, Any] | None:
     """Small permission-checked preview rows; nothing beyond detail-page data."""
     actor = _actor()
+    if kind == "case":
+        from .documents_routes_cases import _case_registry
+
+        if not has_feature(g.user, "documents"):
+            return None
+        try:
+            case = _case_registry(_store()).get(ref)
+        except KeyError:
+            return None
+        except (OSError, ValueError):
+            abort(503)
+        return {"title": case["title"], "rows": [],
+                "url": url_for("documents.case_file", case_id=ref)}
     if kind == "document":
         try:
             from .document_store import DocumentStore
@@ -347,7 +389,8 @@ def preview_for(kind: str, ref: str) -> dict[str, Any] | None:
         return {"title": str(event.get("title", "")), "rows": [
             ("Zeit", str(event.get("start", ""))),
             ("Beschreibung", str(event.get("reason", ""))[:200]),
-        ], "url": url_for("documents.calendar", month=str(event.get("start", ""))[:7])}
+        ], "url": url_for("documents.calendar", month=str(event.get("start", ""))[:7],
+                         _anchor=f"calendar-event-{ref}")}
     if kind == "task":
         from .todo_store import TodoStore
 
@@ -420,21 +463,20 @@ def preview_for(kind: str, ref: str) -> dict[str, Any] | None:
 def quick_search_api():
     query = request.args.get("q", "").strip()
     if len(query) > MAX_QUERY_LENGTH:
-        return jsonify({"error": "Suchbegriff zu lang."}), 400
-    if len(query) < MIN_API_QUERY_LENGTH:
-        return jsonify({"matches": [], "query": query})
-    kinds = [kind.strip() for kind in request.args.getlist("type")] or None
-    if kinds is not None:
-        kinds = [kind for kind in kinds if kind in KIND_ORDER] or None
-        if request.args.getlist("type") and not kinds:
-            return jsonify({"matches": [], "query": query})
-    matches = collect_quick_matches(query, kinds=kinds)
-    response = jsonify({"matches": [
-        {"kind": item["kind"], "label": item["label"], "detail": item["detail"],
-         "url": item["url"], "ref": item["ref"], "score": item["score"]}
-        for item in matches
-    ], "query": query})
+        response = make_response(jsonify({"error": "Suchbegriff zu lang."}), 400)
+    else:
+        requested = request.args.getlist("type")
+        kinds = [kind.strip() for kind in requested if kind.strip() in KIND_ORDER] if requested else None
+        matches = []
+        if len(query) >= MIN_API_QUERY_LENGTH and (kinds is None or kinds):
+            matches = collect_quick_matches(query, kinds=kinds)
+        response = jsonify({"matches": [
+            {"kind": item["kind"], "label": item["label"], "detail": item["detail"],
+             "url": item["url"], "ref": item["ref"], "score": item["score"]}
+            for item in matches
+        ], "query": query})
     response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
