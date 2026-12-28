@@ -64,7 +64,7 @@ function fixture({holdFirst = false, failFirst = false, size = 35, malformedAt =
       const start = index === 0 ? 0 : index * 10 - 2;
       return [start, Math.min(index === 0 ? 8 : 10, session.size - start)];
     },
-    setInterval(fn) { timer = fn; return 1; }, setTimeout() { return 2; },
+    setInterval(fn) { timer = fn; return 1; }, setTimeout() { return 2; }, clearTimeout() {},
     failure(_op, error) { errors.push(error); box.active = null; },
     finish(_op, result) { results.push(result); box.active = null; },
   };

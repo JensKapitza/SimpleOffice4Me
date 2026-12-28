@@ -270,8 +270,12 @@
    * download and cannot be continued from a later block. */
   async function sendFast(op, chosen, mode) {
     status.textContent = msg('Datei wird geprüft (SHA-256) …', 'Checking the file (SHA-256) …');
+    op.deadline = setTimeout(() => finish(op, msg(
+      'Dateiprüfung hat das Zeitlimit überschritten. Bitte erneut senden.',
+      'File verification timed out. Please send again.')), 15 * 60 * 1000);
     const hash = await hashFile(chosen, op);
     if (active !== op) return;
+    clearTimeout(op.deadline);
     const session = fast.createSession(hash, chosen.size, mode);
     const profile = fast.profile(op.ctx.sampleRate, mode);
     const encoder = fast.createEncoder(session, profile);
