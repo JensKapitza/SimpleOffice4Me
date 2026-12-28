@@ -1,0 +1,65 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% from 'finance/_scan_amount.html' import scan_decimal %}
+<main id="main-content" class="container py-4">
+  <h1 class="h3">{{ 'Compare statement evidence' if en else 'Auszugsbeleg vergleichen' }}</h1>
+  <p>{{ 'Only an explicitly confirmed evidence link is saved. No booking is created or changed.' if en else 'Nur eine ausdrücklich bestätigte Belegzuordnung wird gespeichert. Keine Buchung wird erstellt oder geändert.' }}</p>
+  {% if error %}<p role="alert" class="alert alert-warning">
+    {% if error == 'many' %}{{ 'Too many bookings on this day for a complete comparison.' if en else 'Zu viele Buchungen an diesem Tag für einen vollständigen Vergleich.' }}
+    {% elif error == 'confirmation' %}{{ 'Explicit confirmation is required.' if en else 'Eine ausdrückliche Bestätigung ist erforderlich.' }}
+    {% elif error == 'confirmation_unavailable' %}{{ 'Review expired, was already used, or is no longer available. Open a new review.' if en else 'Die Prüfung ist abgelaufen, wurde bereits verwendet oder ist nicht mehr verfügbar. Öffne eine neue Prüfung.' }}
+    {% elif error == 'link_conflict' %}{{ 'The selection changed or conflicts with an existing evidence link. Review again.' if en else 'Die Auswahl hat sich geändert oder steht im Konflikt mit einer bestehenden Belegzuordnung. Prüfe erneut.' }}
+    {% elif error == 'busy' %}{{ 'Review is busy. Open the preview again if needed.' if en else 'Prüfung ausgelastet. Öffne bei Bedarf die Vorschau erneut.' }}
+    {% elif error == 'storage' %}{{ 'Saving evidence links is currently supported only on local V1 storage.' if en else 'Belegzuordnungen können derzeit nur im lokalen V1-Speicher gespeichert werden.' }}
+    {% elif error == 'saved_unavailable' %}{{ 'A link was saved, but its source is no longer available for display. Review the current source before trying again.' if en else 'Eine Zuordnung wurde gespeichert, ihre Quelle ist aber nicht mehr anzeigbar. Prüfe vor einem erneuten Versuch die aktuelle Quelle.' }}
+    {% elif error == 'changed' %}{{ 'Source or selection changed. Open the preview again.' if en else 'Quelle oder Auswahl geändert. Öffne die Vorschau erneut.' }}
+    {% else %}{{ 'This selection is unavailable. Only a verified single-page statement can be compared.' if en else 'Diese Auswahl ist nicht verfügbar. Nur ein geprüfter einseitiger Auszug kann verglichen werden.' }}{% endif %}
+  </p>{% endif %}
+  {% if link %}
+    <h2 class="h5" role="status">{{ 'Evidence link saved; booking unchanged' if en else 'Belegzuordnung gespeichert; Buchung unverändert' }}</h2>
+    <p><code>{{ link.transaction_id }}</code> · <a href="{{ url_for('documents.detail', document_id=link.source.document_id) }}">{{ 'Original PDF' if en else 'Original-PDF' }}</a> · {{ 'PDF page' if en else 'PDF-Seite' }} {{ link.source.physical_page }} · {{ 'Lines' if en else 'Zeilen' }} {{ link.row_numbers|join(', ') }}</p>
+    <p class="text-break">SHA-256: <code>{{ link.source.revision_sha256 }}</code></p>
+  {% endif %}
+  {% if row %}
+  <p><strong>{{ label }}</strong> · {{ 'PDF page' if en else 'PDF-Seite' }} {{ row.source.physical_page }} · {{ 'Lines' if en else 'Zeilen' }} {{ row.row_numbers|join(', ') }}</p>
+  <p>{{ 'Own account' if en else 'Eigenes Konto' }}: <strong>{{ account.name }}</strong> · {{ retained.statement }} · {{ retained.month }}</p>
+  <p>{{ 'Account, statement and month are your entries, not verified by OCR.' if en else 'Konto, Auszug und Monat stammen aus deinen Angaben, nicht aus einer OCR-Bestätigung.' }}</p>
+  <p>{{ row.booking_date }} · {{ scan_decimal(row.amount_cents, en) }} {{ row.currency }}</p>
+  <p>{{ 'Recognized suggestion (unconfirmed)' if en else 'Erkannter Vorschlag (unbestätigt)' }} · {{ ('PDF text' if en else 'PDF-Text') if draft.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}: <span translate="no">{{ draft.cells.get('counterparty', '')|truncate(160) }} {{ draft.cells.get('purpose', '')|truncate(500) }}</span></p>
+  <p class="text-break">SHA-256: <code>{{ row.source.revision_sha256 }}</code></p>
+  {% if selected %}
+    <h2 class="h5">{{ 'Selected existing booking' if en else 'Ausgewählte vorhandene Buchung' }}</h2>
+    <p>{{ selected.counterparty_name }} · {{ selected.purpose }} · {{ selected.bank_transaction_id }} · <code>{{ selected.transaction_id }}</code></p>
+    <p role="status">{{ 'Review prepared, valid for five minutes in this session.' if en else 'Prüfung vorbereitet, fünf Minuten in dieser Sitzung gültig.' }}</p>
+    {% if confirmation_available %}
+    <form method="post" action="{{ url_for('.statement_scan_batch') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="source_action" value="confirm_link">
+      <input type="hidden" id="scan-review-receipt" name="review_token" value="{{ token }}">
+      <div class="form-check mb-3"><input required class="form-check-input" type="checkbox" id="scan-confirm-link" name="confirm_link" value="1">
+        <label for="scan-confirm-link" class="form-check-label">{{ 'I explicitly confirm this source row belongs to the selected existing booking.' if en else 'Ich bestätige ausdrücklich, dass diese Quellzeile zur ausgewählten vorhandenen Buchung gehört.' }}</label></div>
+      <button class="btn btn-primary" type="submit">{{ 'Save evidence link only' if en else 'Nur Belegzuordnung speichern' }}</button>
+    </form>
+    {% else %}<p>{{ 'Saving evidence links is currently supported only on local V1 storage.' if en else 'Belegzuordnungen können derzeit nur im lokalen V1-Speicher gespeichert werden.' }}</p>{% endif %}
+  {% elif candidates %}
+    <form method="post" action="{{ url_for('.statement_scan_batch') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="source_action" value="review">
+      <input type="hidden" name="review_row" value="{{ index }}">
+      <input type="hidden" name="review_digest" value="{{ row.page_digest }}:{{ row.row_digest }}">
+      {% for name, value in retained.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+      <fieldset><legend class="h5">{{ 'Choose an existing booking yourself (same date and amount)' if en else 'Vorhandene Buchung selbst auswählen (gleiches Datum und Betrag)' }}</legend>
+        {% for tx in candidates %}<div class="form-check mb-2">
+          <input required type="radio" class="form-check-input" id="scan-tx-{{ loop.index }}" name="review_transaction" value="{{ tx.transaction_id }}">
+          <label class="form-check-label text-break" for="scan-tx-{{ loop.index }}">{{ tx.counterparty_name }} · {{ tx.purpose }} · {{ tx.bank_transaction_id }} · <code>{{ tx.transaction_id }}</code></label>
+        </div>{% endfor %}
+      </fieldset>
+      <button class="btn btn-primary" type="submit">{{ 'Review selected booking' if en else 'Ausgewählte Buchung prüfen' }}</button>
+    </form>
+  {% else %}<p>{{ 'No existing booking with the same signed amount, date and currency was found.' if en else 'Keine vorhandene Buchung mit gleichem vorzeichenbehaftetem Betrag, Datum und Währung gefunden.' }}</p>{% endif %}
+  {% endif %}
+  <p class="mt-3"><a href="{{ url_for('.statement_scan_batch') }}">{{ 'Return to statement review' if en else 'Zurück zur Auszugsprüfung' }}</a></p>
+</main>
+{% endblock %}

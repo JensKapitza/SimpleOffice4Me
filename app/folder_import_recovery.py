@@ -145,6 +145,54 @@ def confirm_new_folder_import(store, metadata: dict, stored, destination: str,
     return confirmed
 
 
+class _FolderDigestSink:
+    """Stream a verified copy to a digest without a second full temporary file."""
+    def __init__(self, total):
+        self.sha = hashlib.sha256()
+        self.size = 0
+        self.total = total
+
+    def write(self, block):
+        self.size += len(block)
+        if self.size > self.total:
+            raise OSError("folder receipt length mismatch")
+        self.sha.update(block)
+        return len(block)
+
+
+def verify_existing_folder_receipt(store, storage, relative_path, expected, sha256, total):
+    """Validate already-confirmed origin and exact content without a metadata write.
+
+    Unlike legacy replay repair, a new staged ID must not claim an unrelated
+    same-byte destination whose original provenance has never been confirmed.
+    """
+    try:
+        metadata = store.get_document(relative_path)
+        origin = _origin(metadata)
+        if (metadata.get("last_path") != relative_path or metadata.get("sha256") != sha256
+                or metadata.get("deleted_at") or metadata.get("system_state") == "webdav_deleted"
+                or not _catalog_size_matches(metadata,total) or not _verified_origin(origin,expected)):
+            return None
+        imported_at = _import_time(metadata,origin)
+        if imported_at is not None and origin.get("imported_at") != imported_at:
+            return None
+        sink = _FolderDigestSink(total)
+        copied = storage.copy_verified_to(LogicalObjectId(metadata["document_id"]),sink)
+        if (not copied.ok or copied.value.object_id.value != metadata["document_id"]
+                or copied.value.location.relative_path != relative_path or copied.value.version != sha256
+                or not _same_byte_count(copied.value.size,total) or sink.size != total
+                or sink.sha.hexdigest() != sha256):
+            return None
+        current = store.get_document(metadata["document_id"])
+        _check_replay_snapshot(metadata,current,total)
+        if (current.get("deleted_at") or current.get("system_state") == "webdav_deleted"
+                or _origin_snapshot(_origin(current)) != _origin_snapshot(origin)):
+            return None
+        return {**current,"size":total}
+    except (OSError, RuntimeError, TypeError, ValueError, AttributeError, KeyError):
+        return None
+
+
 def existing_matching_folder_import(
     store,
     storage,

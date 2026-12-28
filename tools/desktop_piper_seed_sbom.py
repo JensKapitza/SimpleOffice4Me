@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import runpy
 import sys
+import tempfile
 import uuid
 import zipfile
 
@@ -103,14 +104,78 @@ def build_seed_sbom(seed: Path, artifact: Path, revision: str) -> dict:
                             {"ref":pip["bom-ref"],"dependsOn":[]}]}
 
 
+def _read_pair_file(path: Path) -> bytes:
+    limit = 2 * 1024 * 1024
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Missing regular seed SBOM file")
+    with path.open("rb") as source:
+        raw = source.read(limit + 1)
+    if not raw or len(raw) > limit:
+        raise ValueError("Invalid seed SBOM file size")
+    return raw
+
+
+def _unique_fields(pairs: list[tuple]) -> dict:
+    fields = {}
+    for key, value in pairs:
+        if key in fields:
+            raise ValueError("Duplicate seed SBOM JSON field")
+        fields[key] = value
+    return fields
+
+
+def verify_seed_sbom_pair(artifact: Path, json_path: Path, xml_path: Path, revision: str) -> None:
+    """Verify the generated JSON/XML pair against the exact release-file bytes.
+
+    This is a binding check, not a second inventory of the extracted seed. The
+    same-revision desktop build already verified the seed and built both forms.
+    """
+    if not _REVISION.fullmatch(revision):
+        raise ValueError("Expected full release Git revision")
+    if artifact.is_symlink() or not artifact.is_file() or artifact.stat().st_size == 0:
+        raise ValueError("Missing regular AppImage for the seed SBOM")
+    raw_json, raw_xml = _read_pair_file(json_path), _read_pair_file(xml_path)
+    artifact_hash = digest(artifact)
+    expected_file = {"type": "file", "name": artifact.name, "bom-ref": f"file:sha256:{artifact_hash}",
+                     "hashes": [{"alg": "SHA-256", "content": artifact_hash}]}
+    expected_project = {"type": "application", "name": "SimpleOffice4Me desktop private Python seed",
+                        "version": revision, "bom-ref": f"simpleoffice4me:desktop-piper-seed:{revision}"}
+    try:
+        bom = json.loads(raw_json, object_pairs_hook=_unique_fields)
+        if (bom["bomFormat"] != "CycloneDX" or bom["specVersion"] != "1.6"
+                or bom["metadata"]["component"] != expected_project):
+            raise ValueError("Seed SBOM revision or project mismatch")
+        files = [component for component in bom["components"] if component["type"] == "file"]
+        if files != [expected_file]:
+            raise ValueError("Seed SBOM AppImage name or SHA-256 mismatch")
+        # The desktop job generated both forms with this same serializer. Exact
+        # reproduction checks the XML's revision, file hash, seed and dependency
+        # content without parsing untrusted XML in the collector.
+        with tempfile.TemporaryDirectory(prefix="seed-sbom-pair-") as temporary:
+            expected_xml = Path(temporary) / "seed.xml"
+            write_xml_sbom(bom, expected_xml)
+            if expected_xml.read_bytes() != raw_xml:
+                raise ValueError("Seed SBOM JSON/XML pair mismatch")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("Malformed seed SBOM") from exc
+
+
 def main() -> None:
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--seed",type=Path,required=True)
+    parser.add_argument("--seed",type=Path)
     parser.add_argument("--artifact",type=Path,required=True)
     parser.add_argument("--revision",required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--xml-output",type=Path,required=True)
+    parser.add_argument("--verify-pair",action="store_true",help="Verify the existing JSON/XML output paths")
     args=parser.parse_args()
+    if args.verify_pair:
+        if args.seed is not None:
+            parser.error("--verify-pair does not require --seed")
+        verify_seed_sbom_pair(args.artifact,args.output,args.xml_output,args.revision)
+        return
+    if args.seed is None:
+        parser.error("--seed is required to generate the SBOM")
     bom=build_seed_sbom(args.seed,args.artifact,args.revision)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(bom,indent=2)+"\n",encoding="utf-8")

@@ -189,20 +189,33 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             java + "PdfRasterGeometry.java": {"pdf-reader=true", "pdf-ocr=true", "needed=true"},
             java + "PdfOcrRaster.java": {"pdf-ocr=true", "needed=true"},
             java + "AndroidContentInsets.java": {"content-insets=true", "needed=true"},
-            "tools/android_nfc_fallback_acceptance.py": {"content-insets=true", "pdf-reader=true", "folder-picker=true", "staged-file-picker=true", "needed=true"},
-            "tools/run_android_nfc_fallback_acceptance.sh": {"content-insets=true", "pdf-ocr=true", "folder-picker=true", "staged-file-picker=true", "needed=true"},
-            "tools/android_staged_file_picker_acceptance.py": {"staged-file-picker=true", "needed=true"},
+            "tools/android_nfc_fallback_acceptance.py": {"content-insets=true", "pdf-reader=true", "folder-picker=true", "staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
+            "tools/run_android_nfc_fallback_acceptance.sh": {"content-insets=true", "pdf-ocr=true", "folder-picker=true", "staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
+            "tools/android_staged_file_picker_acceptance.py": {"staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
             "tools/android_staged_picker_diagnostics.py": {"staged-file-picker=true", "needed=true"},
             "tests/test_android_staged_file_picker_acceptance.py": {"staged-file-picker=true", "needed=true"},
             "app/documents_routes_staged_upload.py": {"staged-file-picker=true", "needed=true"},
-            "app/upload_document_finalize.py": {"staged-file-picker=true", "needed=true"},
-            "app/upload_document_publish.py": {"staged-file-picker=true", "needed=true"},
-            "app/upload_staging.py": {"staged-file-picker=true", "needed=true"},
-            "app/upload_staging_runtime.py": {"staged-file-picker=true", "needed=true"},
+            "app/upload_document_finalize.py": {"staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
+            "app/upload_document_publish.py": {"staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
+            "app/upload_staging.py": {"staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
+            "app/upload_staging_runtime.py": {"staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
             "static/js/document_staged_upload_ui.js": {"staged-file-picker=true", "needed=true"},
             "static/js/staged_upload_client.js": {"staged-file-picker=true", "needed=true"},
-            "static/js/stream_sha256.js": {"staged-file-picker=true", "needed=true"},
+            "static/js/stream_sha256.js": {"staged-file-picker=true", "staged-folder-picker=true", "needed=true"},
             "templates/documents/_staged_upload.html": {"staged-file-picker=true", "needed=true"},
+            java + "AndroidFolderImportTask.java": {"folder-picker=true", "staged-folder-picker=true", "needed=true"},
+            java + "FolderStagedTransfer.java": {"staged-folder-picker=true"},
+            java + "AndroidFolderStageApi.java": {"staged-folder-picker=true"},
+            "tools/android_staged_folder_picker_acceptance.py": {"staged-folder-picker=true"},
+            "tests/test_android_staged_folder_picker_acceptance.py": {"staged-folder-picker=true"},
+            "tests/test_android_folder_stage_contract.py": {"staged-folder-picker=true"},
+            "tools/android_folder_picker_acceptance.py": {"folder-picker=true", "staged-folder-picker=true", "needed=true"},
+            "app/documents_routes_folder_staged_upload.py": {"staged-folder-picker=true"},
+            "app/folder_import_staged_plan.py": {"staged-folder-picker=true"},
+            "app/folder_import_batch_settings.py": {"staged-folder-picker=true"},
+            "app/folder_import_batch_paths.py": {"staged-folder-picker=true"},
+            "app/documents_routes_upload.py": {"folder-picker=true", "staged-folder-picker=true", "needed=true"},
+            "templates/documents/index.html": {"folder-picker=true", "staged-folder-picker=true", "needed=true"},
             "static/js/document_reader.js": {"pdf-reader=true", "needed=true"},
             "docs/unrelated.md": set(),
         }
@@ -221,7 +234,7 @@ class AndroidApkBuildMatrixTest(unittest.TestCase):
             git("commit", "-q", "--allow-empty", "-m", "base")
             for path, expected in cases.items():
                 with self.subTest(path=path):
-                    if "staged-file-picker=true" in expected:
+                    if {"staged-file-picker=true", "staged-folder-picker=true"} & expected:
                         self.assertTrue(any(fnmatchcase(path, pattern) for pattern in patterns), path)
                     fixture = root / path
                     fixture.parent.mkdir(parents=True, exist_ok=True)
@@ -452,6 +465,9 @@ case "$*" in
     if [[ "${TEST_SAF:-missing}" != missing && "$*" == *" -e saf yes "* ]]; then
       printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_folder_saf_timestamps=$TEST_SAF"
     fi
+    if [[ "${TEST_STAGED_FOLDER:-pass}" != missing && "$*" == *" -e saf yes "* ]]; then
+      printf '%s\n' "INSTRUMENTATION_RESULT: simpleoffice_android_staged_folder_contract=${TEST_STAGED_FOLDER:-pass}"
+    fi
     printf '%s\n' "INSTRUMENTATION_CODE: $TEST_CODE" ;;
   'logcat -d -t 300 '*) printf '%s\n' 'CalendarProvider2: SQLiteConstraintException: private fixture value' ;;
   'shell am instrument'*) printf 'SIMPLEOFFICE_CONTACTS_PROVIDER_PASS\n' ;;
@@ -478,6 +494,8 @@ esac
                 ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "pass"}, 0),
                 ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "fail"}, 1),
                 ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "missing"}, 1),
+                ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "pass", "TEST_STAGED_FOLDER": "fail"}, 1),
+                ({"SIMPLEOFFICE_ANDROID_VERIFY_SAF": "true", "TEST_SAF": "pass", "TEST_STAGED_FOLDER": "missing"}, 1),
             ]
             for marker in ("TEST_RESULT", "TEST_CALENDAR", "TEST_BULK", "TEST_BIRTHDAY", "TEST_PHOTO",
                            "TEST_CALENDAR_IMPORT", "TEST_CALENDAR_PROTOCOL", "TEST_CONTACT_IMPORT",

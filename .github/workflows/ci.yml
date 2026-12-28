@@ -218,11 +218,27 @@ jobs:
               raise SystemExit("Required OCR source acceptance did not pass")
           PY
           python -m unittest -v tests.test_finance_scan_batch_archived tests.test_finance_scan_batch_preview tests.test_finance_scan_batch_http
+          python - <<'PYTEST'
+          import unittest
+          names = (
+              "tests.test_finance_scan_evidence_links",
+              "tests.test_finance_scan_review_receipts",
+              "tests.test_finance_scan_review_http",
+              "tests.test_finance_scan_confirm_http",
+              "tests.test_finance_scan_evidence_read_http",
+              "tests.test_finance_scan_public_import_order_http",
+          )
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != 36 or result.skipped:
+              raise SystemExit("Required private scan/digital evidence acceptance did not pass")
+          PYTEST
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow
           python -m unittest -v tests.test_eur_ledger_visibility
           python -m unittest -v tests.test_finance_amazon_preview tests.test_finance_amazon_staging_http tests.test_upload_staging_runtime tests.test_upload_staging_boundaries
           python -m unittest -v tests.test_document_staging_http tests.test_upload_document_finalize_real tests.test_upload_document_publish
           node --test tests/test_staged_upload_client.cjs tests/test_document_staged_upload_ui.cjs
+          node --test tests/test_folder_staged_client.cjs
+          python -m unittest -v tests.test_folder_staged_finalize tests.test_folder_staged_http tests.test_runtime_inventory.RuntimeInventoryComponentHTTPTest.test_inventory_upload_availability_is_current_not_shared_cached tests.test_documents_media_settings.DocumentsMediaSettingsTests.test_settings_tab_is_admin_only_and_documents_units_and_limits
       - name: Verify live audio receiver diagnostics and explicit output selection
         run: |
           python -m unittest -v tests.test_audio_lifecycle tests.test_audio_windows tests.test_audio_streamer tests.test_component_runtime
@@ -476,6 +492,30 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
               raise SystemExit('Required resumable ordinary document browser acceptance did not pass')
           PYTHON
+      - name: Verify resumable mixed browser folder import in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_FOLDER_STAGED_BROWSER: '1'
+          SIMPLEOFFICE_FOLDER_STAGED_SCREENSHOTS: ${{ runner.temp }}/folder-staged-previews
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_folder_staged_http.FolderStagedHttpTests.test_browser_mixed_folder_lost_chunk_ack_keyboard']
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
+              raise SystemExit('Required resumable mixed browser folder acceptance did not pass')
+          PYTHON
+          for layout in de-390 en-1280; do
+            test -s "$SIMPLEOFFICE_FOLDER_STAGED_SCREENSHOTS/folder-staged-${layout}-paused.png"
+            test -s "$SIMPLEOFFICE_FOLDER_STAGED_SCREENSHOTS/folder-staged-${layout}.png"
+          done
+      - name: Upload mixed browser folder import previews
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: folder-staged-browser-preview
+          path: ${{ runner.temp }}/folder-staged-previews/*.png
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify private agent profile drafts in Chromium
         timeout-minutes: 5
         env:
@@ -608,6 +648,17 @@ jobs:
           if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
               raise SystemExit("Required navigation keyboard acceptance did not pass")
           PY
+      - name: Verify local search Escape preserves keyboard focus
+        run: |
+          node --test tests/search_shortcuts.test.cjs
+          python - <<'PYTHON'
+          import unittest
+
+          name = "tests.test_global_ui.GlobalUiQuickWinsTest.test_local_search_escape_keeps_focus_and_native_tab_order"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required local search keyboard acceptance did not pass")
+          PYTHON
       - name: Verify wrapped Android FFmpeg status in Chromium
         env:
           SIMPLEOFFICE_ANDROID_DIAGNOSTIC_BROWSER: '1'
@@ -632,7 +683,14 @@ jobs:
       - name: Verify mobile feature index direct navigation and denied access
         env:
           SIMPLEOFFICE_FEATURE_INDEX_BROWSER: '1'
-        run: python -m unittest -v tests.test_feature_index
+        run: |
+          python - <<'PYINDEX'
+          import unittest
+          suite = unittest.defaultTestLoader.loadTestsFromName("tests.test_feature_index")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or not result.testsRun or result.skipped:
+              raise SystemExit("Required feature index and direct keyboard-help acceptance did not pass")
+          PYINDEX
       - name: Verify calendar contact choices by keyboard in Chromium
         env:
           SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER: '1'
@@ -767,6 +825,18 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
           if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
               raise SystemExit("Required bilingual metadata quick search browser acceptance did not pass")
+          PYTHON
+      - name: Verify typed quick-search preview Escape and focus in Chromium
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+          SIMPLEOFFICE_QUICK_ESCAPE_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = "tests.test_quick_search_browser.QuickSearchBrowserTests.test_metadata_preview_escape_keeps_focus_and_next_typing"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required typed quick-search Escape keyboard acceptance did not pass")
           PYTHON
       - name: Verify acoustic media protocol and mobile PNG round trip without uploads
         run: >-

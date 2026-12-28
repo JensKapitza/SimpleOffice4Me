@@ -55,6 +55,17 @@ def _read_settings(path: Path) -> FolderBatchSettings:
     return _validate_settings(saved)
 
 
+def read_folder_batch_settings(root: str | Path, actor_import_id: str) -> FolderBatchSettings:
+    """Existing immutable batch snapshot; never create or replace on resume."""
+    if not re.fullmatch(r"[a-f0-9]{32}", actor_import_id):
+        raise ValueError("invalid actor import identity")
+    directory = Path(root) / CONTROL_DIR / "folder-import-batch-settings"
+    path = directory / f"{actor_import_id}.json"
+    if directory.is_symlink() or path.is_symlink():
+        raise ValueError("unsafe folder batch snapshot")
+    return _read_settings(path)
+
+
 def bind_folder_batch_settings(
     root: str | Path, actor_import_id: str, selected: FolderBatchSettings,
 ) -> FolderBatchSettings:

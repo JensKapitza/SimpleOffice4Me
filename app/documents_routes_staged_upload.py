@@ -52,7 +52,7 @@ def _chunk_cap():
 
 def limit_document_staging_request():
     """Reject oversized or unauthenticated bodies before Flask parses forms."""
-    if not (request.endpoint or "").startswith(_PREFIX) or request.method not in {"POST", "PUT", "DELETE"}:
+    if not (request.endpoint or "").startswith((_PREFIX, "documents.folder_staging_")) or request.method not in {"POST", "PUT", "DELETE"}:
         return
     if not current_app.config.get("UPLOAD_STAGING_AVAILABLE", False):
         abort(404)
@@ -64,7 +64,7 @@ def limit_document_staging_request():
         abort(415)
     length = request.content_length
     if request.endpoint.endswith("initialize"):
-        maximum, mimetype = 4096, "application/json"
+        maximum, mimetype = (16384 if request.endpoint.startswith("documents.folder_staging_") else 4096), "application/json"
     elif request.method == "PUT":
         maximum, mimetype = _chunk_cap(), "application/octet-stream"
     else:
@@ -134,6 +134,17 @@ def _context(filename, upload_id=None):
     return actor, (account, owner, PURPOSE, binding), target
 
 
+def _authorize_response(right, filename, upload_id, expected_context):
+    """Authorize release against the actual owner/session and token-derived target."""
+    actor, context, target = _context(filename, upload_id)
+    if context != expected_context:
+        raise StagingError("not_found")
+    _authorize(right, target)
+    current, current_context, current_target = _context(filename, upload_id)
+    if dict(current) != dict(actor) or current_context != context or current_target != target:
+        raise StagingError("not_found")
+
+
 def _header_filename():
     raw = request.headers.get("Upload-Filename", "")
     if not raw or len(raw) > 1024 or not raw.isascii():
@@ -165,8 +176,9 @@ def document_staging_available():
 
 
 class _AuthorizedStream:
-    def __init__(self, stream, target, declared):
+    def __init__(self, stream, target, declared, *, authorize=_authorize):
         self.stream, self.target, self.remaining = stream, target, declared
+        self.authorize = authorize
 
     def read(self, length):
         if length < 0 or self.remaining < 0:
@@ -175,7 +187,7 @@ class _AuthorizedStream:
         if not isinstance(block, bytes) or len(block) > self.remaining:
             raise StagingError("length")
         self.remaining -= len(block)
-        _authorize("write", self.target)
+        self.authorize("write", self.target)
         return block
 
 
@@ -195,6 +207,7 @@ def document_staging_initialize():
         require_private_destination(stage.root, Path(current_app.config["DOCUMENT_ROOT"]).resolve() / "inbox")
         DocumentReceipt(stage).initialize()
         result = stage.start(*context, data["total_bytes"], data["sha256"], chunk_bytes=_chunk_cap())
+        _authorize_response("write", data["filename"], result["upload_id"], context)
         return _response(result, 201)
     except StagingError as exc:
         return _error(exc.code)
@@ -207,7 +220,8 @@ def document_staging_item(upload_token):
     if not _TOKEN.fullmatch(upload_token):
         return _error("not_found")
     try:
-        _, context, target = _context(_header_filename(), upload_token)
+        filename = _header_filename()
+        _, context, target = _context(filename, upload_token)
         _authorize("read" if request.method in {"GET", "HEAD"} else "write", target)
         stage = _store()
         account, owner, _, binding = context
@@ -216,6 +230,7 @@ def document_staging_item(upload_token):
             return _response({}, 204)
         status = document_stage_status(stage, upload_token, account, owner, binding)
         if request.method in {"GET", "HEAD"}:
+            _authorize_response("read", filename, upload_token, context)
             return _response(status)
         if request.method != "PUT" or status["state"] not in {"open", "ready"}:
             return _error("committing")
@@ -250,6 +265,7 @@ def document_staging_finalize(upload_token):
             defaults={"tags": defaults["default_tags"], "state": defaults["default_state"]},
             authorize=_authorize,
         )
+        _authorize_response("read", filename, upload_token, context)
         return _response(result)
     except StagingError as exc:
         return _error(exc.code)

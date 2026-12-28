@@ -79,6 +79,15 @@
     </form>
   {% endif %}
   {% if result %}
+    {% if review_available %}
+    <form id="scan-row-review" method="post" action="{{ url_for('.statement_scan_batch') }}">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="source_action" value="compare">
+      {% for name in ('account_id', 'statement', 'month', 'profile', 'confirmed', 'source_0', 'page_0') %}
+        <input type="hidden" name="{{ name }}" value="{{ values.get(name, '') }}">
+      {% endfor %}
+    </form>
+    {% endif %}
     <section aria-labelledby="batch-review-title" aria-describedby="batch-identity-note">
       <h2 class="h4" id="batch-review-title">{{ 'Review result' if en else 'Prüfergebnis' }}</h2>
       {% set states = {'complete': ('All printed pages are in this selection.' if en else 'Alle gedruckten Seiten sind in dieser Auswahl.'),
@@ -86,6 +95,9 @@
         'conflicting_folios': ('Conflicting page markers. No completeness conclusion.' if en else 'Widersprüchliche Seitenmarken. Vollständigkeit nicht beurteilbar.')} %}
       <p class="alert alert-info" role="status" aria-live="polite">{{ states.get(result.scan.page_status, 'Page order not confirmed.' if en else 'Seitenfolge nicht bestätigt.') }}
          {% if result.scan.missing_pages %}{{ result.scan.missing_pages|join(', ') }}{% endif %}</p>
+      {% if result.scan.balance_status == 'mismatch' %}
+      <p class="alert alert-warning" role="status" aria-live="polite" data-scan-balance-conflict>{{ 'Recognized balances conflict. Compare the original pages.' if en else 'Erkannte Salden widersprechen sich. Bitte Originalseiten vergleichen.' }}</p>
+      {% endif %}
       <p id="batch-identity-note">{{ 'The account, statement number, and month come from your entries. They were not verified against the PDFs. Amounts and balances are not confirmed.' if en else 'Konto, Auszugsnummer und Monat stammen aus deinen Angaben. Sie wurden nicht mit den PDFs abgeglichen. Beträge und Salden sind nicht bestätigt.' }}</p>
       {% for page in result.pages %}
       {% set physical_page = ('PDF page' if en else 'PDF-Seite') ~ ' ' ~ page.source.physical_page %}
@@ -125,7 +137,10 @@
             {% if show_running_balance %}<td>{{ scan_decimal(row.balance_cents, en) }}</td>{% endif %}
             <td>{{ physical_page }} · {{ ('PDF text' if en else 'PDF-Text') if row.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}
               · {{ ('line' if en else 'Zeile') if row.evidence|length == 1 else ('lines' if en else 'Zeilen') }}
-              {{ row.evidence|map(attribute='row_number')|join(', ') }}</td>
+              {{ row.evidence|map(attribute='row_number')|join(', ') }}
+              {% if review_available and not row.warnings and row.booking_date and row.amount_cents %}<br>
+              <button type="submit" form="scan-row-review" name="review_row" value="{{ loop.index0 }}" class="btn btn-sm btn-outline-secondary">{{ 'Compare existing booking' if en else 'Vorhandene Buchung vergleichen' }}<span class="visually-hidden"> · {{ 'Lines' if en else 'Zeilen' }} {{ row.evidence|map(attribute='row_number')|join(', ') }}</span></button>
+              {% endif %}</td>
           </tr>{% endfor %}</tbody>
         </table></div>
       </article>

@@ -339,16 +339,26 @@ def main():
     cli.add_argument("--device-source-dialogs", action="store_true")
     cli.add_argument("--folder-picker", action="store_true")
     cli.add_argument("--staged-file-picker", action="store_true")
+    cli.add_argument("--staged-folder-picker", action="store_true", help="Verify mixed staged SAF folder on its own disposable emulator")
     cli.add_argument("--staged-file-picker-only", action="store_true",
                      help="Verify only the same staged picker on its own disposable emulator")
     cli.add_argument("--acoustic-media", action="store_true")
     cli.add_argument("--contact-preview", action="store_true")
     cli.add_argument("--calendar-roundtrip-day", type=date.fromisoformat)
     args = cli.parse_args()
-    if args.staged_file_picker_only and any((args.staged_file_picker, args.folder_picker, args.pdf_reader,
+    if args.staged_file_picker_only and any((args.staged_file_picker, args.staged_folder_picker, args.folder_picker, args.pdf_reader,
             args.photo_ocr, args.photo_capture, args.content_insets, args.device_source_dialogs,
             args.acoustic_media, args.contact_preview, args.calendar_roundtrip_day is not None)):
         cli.error("The dedicated staged file picker must not share other acceptance scenarios")
+    if args.staged_folder_picker and any((args.staged_file_picker, args.staged_file_picker_only,
+            args.folder_picker, args.pdf_reader, args.photo_ocr, args.photo_capture, args.content_insets,
+            args.device_source_dialogs, args.acoustic_media, args.contact_preview,
+            args.calendar_roundtrip_day is not None)):
+        cli.error("The dedicated staged-folder picker must not share other acceptance scenarios")
+    if args.staged_folder_picker and (args.serial != "emulator-5574"
+            or os.environ.get("GITHUB_ACTIONS") != "true"
+            or os.environ.get("SIMPLEOFFICE_ANDROID_STAGED_FOLDER_SERIAL") != args.serial):
+        cli.error("Dedicated staged-folder mode requires the newly provisioned CI emulator")
     if args.contact_preview and args.calendar_roundtrip_day is not None:
         cli.error("Use separate disposable emulators for the calendar and contact scenarios")
     serial = args.serial
@@ -364,6 +374,15 @@ def main():
 
         with apk_webview(serial) as page:
             verify_staged_single_import(page=page, device=NativeSourceDevice("adb", serial), origin=ORIGIN, serial=serial)
+        return
+    if args.staged_folder_picker:
+        if _adb("shell", "getprop", "ro.boot.qemu.avd_name", serial=serial).strip() != "simpleoffice-staged-folder-picker":
+            cli.error("The connected emulator is not the dedicated staged-folder AVD")
+        from tools.android_staged_folder_picker_acceptance import verify_staged_folder_import
+
+        with apk_webview(serial) as page:
+            verify(page)
+            verify_staged_folder_import(page, NativeSourceDevice("adb", serial), ORIGIN, serial)
         return
     if args.photo_ocr:
         _adb("shell", "cmd", "connectivity", "airplane-mode", "enable", serial=serial, timeout=15)

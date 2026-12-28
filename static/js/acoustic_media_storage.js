@@ -73,14 +73,16 @@
           verify(hash) {
             return enqueue(async () => {
               if (committed) throw Error('storage-closed');
+              if (closing) return false;
               await writable.close();
               committed = true;
+              if (closing) return false;
               const file = await handle.getFile(), sha = new fast.Sha256(), step = 1024 * 1024;
-              if (file.size !== meta.size) return false;
+              if (closing || file.size !== meta.size) return false;
               for (let at = 0; at < file.size; at += step) {
                 const end = Math.min(file.size, at + step);
                 const bytes = new Uint8Array(await file.slice(at, end).arrayBuffer());
-                if (bytes.length !== end - at) return false;
+                if (closing || bytes.length !== end - at) return false;
                 sha.update(bytes);
               }
               if (!sha.digest().every((b, i) => b === hash[i])) return false;

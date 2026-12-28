@@ -174,6 +174,206 @@ class DocumentStagingHttpTests(unittest.TestCase):
         self.assertEqual(404, self.client.post(target + "/finalize", headers=self.headers).status_code)
         self.assertFalse((self.root / "inbox").exists())
 
+    def _documents_permission(self, allowed):
+        from app.db import get_db
+        db=get_db()
+        user=db.execute("SELECT id FROM user WHERE username='amazon-test'").fetchone()['id']
+        db.execute("DELETE FROM user_permission WHERE user_id=? AND feature='documents'",(user,))
+        if not allowed:
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES(?,?,0,CURRENT_TIMESTAMP)",
+                       (user,'documents'))
+        db.commit()
+
+    def _assert_neutral_staging_denial(self,response,*private_values):
+        self.assertEqual(404,response.status_code)
+        self.assertEqual({'error':'not_found'},response.get_json())
+        self.assertEqual('private, no-store',response.headers['Cache-Control'])
+        self.assertEqual('no-referrer',response.headers['Referrer-Policy'])
+        for value in private_values:
+            self.assertNotIn(value.encode(),response.data)
+
+    def test_late_initialize_revocation_releases_no_token(self):
+        from app.upload_staging import ChunkStaging
+        captured=[]
+        real_start=ChunkStaging.start
+        def start_then_revoke(stage,*args,**kwargs):
+            value=real_start(stage,*args,**kwargs)
+            captured.append(value)
+            self._documents_permission(False)
+            return value
+        with patch.object(ChunkStaging,'start',start_then_revoke):
+            response=self.initialize(payload=b'private synthetic upload')
+        self.assertEqual(1,len(captured))
+        token=captured[0]['upload_id']
+        self._assert_neutral_staging_denial(response,token)
+        with self.app.app_context(): self._documents_permission(True)
+        # Only the test fixture knows the withheld token. The bounded stage
+        # was not deleted or committed; explicit authorized cleanup still works.
+        target=self.base+'/'+token
+        self.assertEqual(0,self.client.get(target,headers=self.headers).get_json()['offset'])
+        self.assertEqual(204,self.client.delete(target,headers=self.headers).status_code)
+        self.assertFalse(any((self.root / "inbox").glob("*")))
+
+    def test_late_status_revocation_and_post_vfs_auth_version_recheck(self):
+        from app import documents_routes_staged_upload as route
+        from app.db import get_db
+        from app.virtual_filesystem import VirtualFileSystem
+        target,_=self.new(b'synthetic progress')
+        self.assertEqual(200,self.put(target,b'synthetic progress').status_code)
+        for boundary in ('status','vfs','role','session','head'):
+            with self.subTest(boundary=boundary):
+                observed=[]
+                if boundary=='role':
+                    with self.app.app_context():
+                        get_db().execute("UPDATE user SET is_admin=1 WHERE username='amazon-test'");get_db().commit()
+                real_status=route.document_stage_status
+                real_require=VirtualFileSystem.require
+                def status_then_revoke(*args,**kwargs):
+                    value=real_status(*args,**kwargs); observed.append('read')
+                    if boundary=='session':
+                        from flask import session
+                        session['_csrf_token']='n'*40
+                    elif boundary not in {'vfs','role'}: self._documents_permission(False)
+                    return value
+                def require_then_revoke(vfs,*args,**kwargs):
+                    value=real_require(vfs,*args,**kwargs)
+                    if boundary in {'vfs','role'} and observed==['read']:
+                        statement=("UPDATE user SET auth_version=auth_version+1 WHERE username='amazon-test'" if boundary=='vfs' else
+                                   "UPDATE user SET is_admin=0 WHERE username='amazon-test'")
+                        get_db().execute(statement);get_db().commit()
+                        observed.append('vfs')
+                    return value
+                with patch.object(route,'document_stage_status',side_effect=status_then_revoke), \
+                     patch.object(VirtualFileSystem,'require',require_then_revoke):
+                    response=(self.client.head if boundary=='head' else self.client.get)(target,headers=self.headers)
+                with self.app.app_context():
+                    if boundary=='vfs':
+                        if 'vfs' in observed:
+                            get_db().execute("UPDATE user SET auth_version=auth_version-1 WHERE username='amazon-test'");get_db().commit()
+                    elif boundary=='role':
+                        get_db().execute("UPDATE user SET is_admin=0 WHERE username='amazon-test'");get_db().commit()
+                    elif boundary!='session': self._documents_permission(True)
+                if boundary=='session':
+                    with self.client.session_transaction() as state: state['_csrf_token']='m'*40
+                self.assertEqual(['read','vfs'] if boundary in {'vfs','role'} else ['read'],observed)
+                if boundary=='head':
+                    self.assertEqual(404,response.status_code); self.assertEqual(b'',response.data)
+                    self.assertEqual('private, no-store',response.headers['Cache-Control'])
+                else:
+                    self._assert_neutral_staging_denial(response,target.rsplit('/',1)[-1])
+                self.assertEqual(len(b'synthetic progress'),self.client.get(target,headers=self.headers).get_json()['offset'])
+
+    def test_late_status_target_acl_revocation_withholds_progress(self):
+        from app import documents_routes_staged_upload as route
+        from app.db import get_db
+        from app.document_store import DocumentStore
+        from app.password_security import hash_password
+        with self.app.app_context():
+            db=get_db();db.execute("INSERT INTO user(username,password,is_admin,created_at,updated_at) VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                                  ('other-synthetic-user',hash_password('test-only-password')));db.commit()
+        policy=DocumentStore(self.root).ensure_folder_policy(self.root)
+        previous=policy.read_bytes()
+        target,_=self.new(b'known progress')
+        self.assertEqual(200,self.put(target,b'known progress').status_code)
+        real_status=route.document_stage_status
+        observed=[]
+        def status_then_revoke(*args,**kwargs):
+            value=real_status(*args,**kwargs)
+            self.assertEqual(len(b'known progress'),value['offset'])
+            denied=json.loads(previous);denied.update(access_enabled=True,inherit=False,grants=[])
+            policy.write_text(json.dumps(denied));observed.append(True)
+            return value
+        try:
+            with patch.object(route,'document_stage_status',side_effect=status_then_revoke):
+                response=self.client.get(target,headers=self.headers)
+            self.assertEqual([True],observed)
+            self._assert_neutral_staging_denial(response,target.rsplit('/',1)[-1])
+        finally:
+            policy.write_bytes(previous)
+        self.assertEqual(len(b'known progress'),self.client.get(target,headers=self.headers).get_json()['offset'])
+
+    def test_late_finalize_cleanup_and_replay_revocation_withhold_receipt_without_rollback(self):
+        from app.document_store import DocumentStore
+        from app.upload_document_finalize import verify_document
+        from app.upload_staging import ChunkStaging
+        target,_=self.new(b'known committed original')
+        self.assertEqual(200,self.put(target,b'known committed original').status_code)
+        token=target.rsplit('/',1)[-1]
+        real_remove=ChunkStaging._remove
+        observed=[]
+        def cleanup_then_revoke(stage,db,upload_id):
+            result=real_remove(stage,db,upload_id)
+            self.assertEqual(token,upload_id)
+            receipt=db.execute("SELECT phase,document_id FROM document_finalize WHERE id=?",(upload_id,)).fetchone()
+            self.assertEqual('done',receipt['phase']);observed.append(receipt['document_id'])
+            self._documents_permission(False)
+            return result
+        with patch.object(ChunkStaging,'_remove',cleanup_then_revoke):
+            response=self.client.post(target+'/finalize',headers=self.headers)
+        self.assertEqual(1,len(observed)); document_id=observed[0]
+        with self.app.app_context(): self._documents_permission(True)
+        with self.subTest(boundary='cleanup'):
+            self._assert_neutral_staging_denial(response,document_id,token)
+        original=DocumentStore(self.root).get_document(document_id)
+        self.assertEqual(b'known committed original',(self.root/original['last_path']).read_bytes())
+        self.assertFalse(any(self.stage_dir.glob('*.part')))
+        self.assertEqual('committed',self.client.get(target,headers=self.headers).get_json()['state'])
+        def receipt_then_revoke(*args,**kwargs):
+            value=verify_document(*args,**kwargs)
+            self.assertEqual(document_id,value['document_id']);self._documents_permission(False)
+            return value
+        with patch('app.upload_document_finalize.verify_document',side_effect=receipt_then_revoke):
+            response=self.client.post(target+'/finalize',headers=self.headers)
+        with self.app.app_context(): self._documents_permission(True)
+        with self.subTest(boundary='receipt-readback'):
+            self._assert_neutral_staging_denial(response,document_id,token)
+        replay=self.client.post(target+'/finalize',headers=self.headers)
+        self.assertEqual(200,replay.status_code)
+        self.assertEqual({'document_id':document_id,'replayed':True},replay.get_json())
+        self.assertEqual(1,len([d for d in DocumentStore(self.root).list_documents() if d['last_path']==original['last_path']]))
+        self.assertEqual(b'known committed original',(self.root/original['last_path']).read_bytes())
+
+    def test_initialize_releases_token_only_after_actual_target_authorization(self):
+        from app.db import get_db
+        from app.document_store import DocumentStore
+        from app.password_security import hash_password
+        from app.upload_staging import ChunkStaging
+        from app.upload_document_finalize import document_target
+        from app.virtual_filesystem import VirtualFileSystem
+        with self.app.app_context():
+            db=get_db();db.execute("INSERT INTO user(username,password,is_admin,created_at,updated_at) VALUES(?,?,0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+                                  ('other-init-synthetic-user',hash_password('test-only-password')));db.commit()
+        policy=DocumentStore(self.root).ensure_folder_policy(self.root)
+        previous=policy.read_bytes()
+        real_start=ChunkStaging.start; real_require=VirtualFileSystem.require
+        for denied in (False,True):
+            with self.subTest(denied=denied):
+                captured=[]; checked=[]
+                def start(stage,account,*args,**kwargs):
+                    value=real_start(stage,account,*args,**kwargs)
+                    captured.append((account,value['upload_id']))
+                    if denied:
+                        policy_value=json.loads(previous);policy_value.update(access_enabled=True,inherit=False,grants=[])
+                        policy.write_text(json.dumps(policy_value))
+                    return value
+                def require(vfs,actor,target,right='read'):
+                    if captured: checked.append((target,right))
+                    return real_require(vfs,actor,target,right)
+                try:
+                    with patch.object(ChunkStaging,'start',start), patch.object(VirtualFileSystem,'require',require):
+                        response=self.initialize(b'actual target check')
+                    account,token=captured[0]
+                    if denied: self._assert_neutral_staging_denial(response,token)
+                    else:
+                        self.assertEqual(201,response.status_code)
+                        self.assertEqual(token,response.get_json()['upload_id'])
+                    self.assertEqual([(document_target(account,token,self.filename),'write')],checked)
+                finally:
+                    policy.write_bytes(previous)
+                self.assertEqual(0,self.client.get(self.base+'/'+token,headers=self.headers).get_json()['offset'])
+                self.assertEqual(204,self.client.delete(self.base+'/'+token,headers=self.headers).status_code)
+                self.assertFalse(any((self.root/'inbox').glob('*')))
+
     def test_documents_page_advertises_only_available_ordinary_upload(self):
         page = self.client.get("/documents/")
         self.assertEqual(200, page.status_code)

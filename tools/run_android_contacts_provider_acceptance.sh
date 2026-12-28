@@ -207,4 +207,5 @@ fi
 
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_SAF:-}" == true ]]; then
   require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_folder_saf_timestamps=pass'
+  require_acceptance 'INSTRUMENTATION_RESULT: simpleoffice_android_staged_folder_contract=pass'
 fi

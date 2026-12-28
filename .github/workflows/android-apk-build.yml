@@ -48,6 +48,13 @@ on:
       - 'tools/android_staged_file_picker_acceptance.py'
       - 'tools/android_staged_picker_diagnostics.py'
       - 'tests/test_android_staged_file_picker_acceptance.py'
+      - 'tools/android_staged_folder_picker_acceptance.py'
+      - 'tests/test_android_staged_folder_picker_acceptance.py'
+      - 'tests/test_android_folder_stage_contract.py'
+      - 'app/documents_routes_folder_staged_upload.py'
+      - 'app/folder_import_staged_plan.py'
+      - 'app/folder_import_batch_settings.py'
+      - 'app/folder_import_batch_paths.py'
       - 'app/documents_routes_staged_upload.py'
       - 'app/upload_document_finalize.py'
       - 'app/upload_document_publish.py'
@@ -868,6 +875,21 @@ jobs:
           if [[ -n "$device_dialogs" ]]; then echo 'device-source-dialogs=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$folder_picker" ]]; then echo 'folder-picker=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$staged_file_picker" ]]; then echo 'staged-file-picker=true' >> "$GITHUB_OUTPUT"; fi
+          staged_folder_picker="$(git diff --name-only HEAD^1 HEAD -- \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/MainActivity.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidFolderImport*.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/FolderStage*.java' \
+            'android/apk/app/src/main/java/de/simpleoffice4me/android/AndroidFolderStageApi.java' \
+            'tools/android_staged_folder_picker_acceptance.py' 'tests/test_android_staged_folder_picker_acceptance.py' \
+            'tests/test_android_folder_stage_contract.py' 'tools/android_folder_picker_acceptance.py' \
+            'tools/android_staged_file_picker_acceptance.py' 'tools/android_nfc_fallback_acceptance.py' \
+            'tools/run_android_nfc_fallback_acceptance.sh' \
+            'app/documents_routes_folder_staged_upload.py' 'app/folder_import_staged_plan.py' \
+            'app/folder_import_batch_settings.py' 'app/folder_import_batch_paths.py' \
+            'app/documents_routes_upload.py' 'app/upload_document_finalize.py' 'app/upload_document_publish.py' \
+            'app/upload_staging.py' 'app/upload_staging_runtime.py' \
+            'templates/documents/index.html' 'static/js/stream_sha256.js')"
+          if [[ -n "$staged_folder_picker" ]]; then echo 'staged-folder-picker=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$acoustic_media" ]]; then echo 'acoustic-media=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$photo_capture_changed" ]]; then echo 'photo-capture=true' >> "$GITHUB_OUTPUT"; fi
           if [[ -n "$content_insets" ]]; then echo 'content-insets=true' >> "$GITHUB_OUTPUT"; fi
@@ -880,7 +902,7 @@ jobs:
           if [[ -n "$motion" ]]; then echo 'motion=true' >> "$GITHUB_OUTPUT"; fi
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: steps.nfc-fallback.outputs.needed == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true'
+        if: steps.nfc-fallback.outputs.needed == 'true' || steps.nfc-fallback.outputs.calendar-roundtrip == 'true' || steps.nfc-fallback.outputs.staged-folder-picker == 'true'
         with:
           python-version: '3.12'
 
@@ -943,6 +965,18 @@ jobs:
           set -euo pipefail
           python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
           python -m unittest -v tests.test_android_calendar_roundtrip_acceptance tests.test_android_calendar_later_edit_acceptance
+          bash tools/run_android_nfc_fallback_acceptance.sh android/apk/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Verify real native staged SAF folder import on a fresh emulator
+        if: ${{ !cancelled() && steps.nfc-fallback.outputs.staged-folder-picker == 'true' }}
+        timeout-minutes: 30
+        shell: bash
+        env:
+          SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FOLDER_PICKER: 'true'
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r requirements-ci-tools.txt -r requirements-ci-browser.txt
+          python -m unittest -v tests.test_android_staged_folder_picker_acceptance tests.test_android_folder_stage_contract
           bash tools/run_android_nfc_fallback_acceptance.sh android/apk/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Check whether Android SMS backup acceptance is affected
@@ -1032,7 +1066,11 @@ jobs:
           saf="$(git diff --name-only HEAD^1 HEAD -- \
             'android/apk/app/src/main/java/**/AndroidFolderImport*.java' \
             'android/apk/app/src/main/java/**/FolderImportModifiedTimes.java' \
-            'android/apk/app/src/androidTest/java/**/FolderImport*.java')"
+            'android/apk/app/src/main/java/**/FolderStage*.java' \
+            'android/apk/app/src/main/java/**/AndroidFolderStageApi.java' \
+            'android/apk/app/src/androidTest/java/**/FolderImport*.java' \
+            'android/apk/app/src/androidTest/java/**/FolderStagedSafContractAcceptance.java' \
+            'tests/test_android_folder_stage_contract.py')"
           if [[ -n "$saf" ]]; then echo 'saf=true' >> "$GITHUB_OUTPUT"; fi
           peer_clock="$(git diff --name-only HEAD^1 HEAD -- \
             'app/federation_remote_clock*.py' 'app/remote_apps.py' \

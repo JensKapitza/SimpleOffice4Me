@@ -17,6 +17,8 @@
     </div>
   </div></section>
 
+  <p><a class="btn btn-outline-secondary" href="{{ url_for('.scan_evidence_sources', transaction_id=transaction.transaction_id) }}">{{ 'Booking sources and confirmed statement evidence' if g.language == 'en' else 'Buchungsquellen und bestätigte Auszugsbelege' }}</a></p>
+
   {% if confirmed %}
   <div class="alert alert-success" role="status" aria-live="polite">
     <strong>{{ 'Confirmed assignment' if g.language == 'en' else 'Bestätigte Zuordnung' }}</strong>

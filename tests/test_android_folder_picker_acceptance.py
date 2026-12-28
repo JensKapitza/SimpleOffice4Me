@@ -97,6 +97,107 @@ class FolderPickerFixtureTests(unittest.TestCase):
         self.assertFalse(safe_emulator("emulator-5564", "qcom"))
 
 
+class FolderPickerLocalizedRestoreTests(unittest.TestCase):
+    COPY = {
+        "de": ("1 Ordner aus einem unterbrochenen Import wiederhergestellt. Zum sicheren Fortsetzen erneut prüfen.",
+               "3 Datei(en), 0.2 MiB aus 1 Ordner(n). Import erfolgt in Teilpaketen. Bitte bestätigen.",
+               "Import bestätigen"),
+        "en": ("1 folders restored from an interrupted import. Check again to resume safely.",
+               "3 file(s), 0.2 MiB from 1 folder(s). Import runs in batches. Please confirm.",
+               "Confirm import"),
+    }
+
+    def run_restore(self, language, *, preview=None, should_pass=True):
+        import re
+        import sys
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from types import ModuleType
+        from unittest.mock import patch
+        from tools import android_folder_picker_acceptance as picker
+
+        restored, correct, confirm = self.COPY.get(language, self.COPY["de"])
+        locators = {key: Mock(name=key) for key in ("html", "#document-selection", "#start-folder-import", ".document-tree-document")}
+        locators["html"].get_attribute.side_effect = lambda name: language if name == "lang" else None
+        state = {"phase": "restored"}
+        start = locators["#start-folder-import"]
+        status = locators["#document-selection"]
+        start.click.side_effect = lambda: state.update(phase="preview")
+        page = Mock()
+        page.locator.side_effect = locators.__getitem__
+        rows = [(path, f"/documents/{index}/preview") for index, path in enumerate(FIXTURE_PATHS)]
+
+        def actual_text(target):
+            if target is start:
+                return confirm
+            self.assertIs(target, status)
+            return restored if state["phase"] == "restored" else (correct if preview is None else preview)
+
+        case = self
+
+        class Expectation:
+            def __init__(self, target):
+                self.target = target
+
+            def to_have_text(self, expected, **_kwargs):
+                actual = actual_text(self.target)
+                if isinstance(expected, re.Pattern):
+                    case.assertRegex(actual, expected)
+                else:
+                    case.assertEqual(expected, actual)
+
+            def to_contain_text(self, expected, **_kwargs):
+                actual = actual_text(self.target)
+                if isinstance(expected, re.Pattern):
+                    case.assertRegex(actual, expected)
+                else:
+                    case.assertIn(expected, actual)
+
+            def to_be_enabled(self):
+                case.assertIs(self.target, start)
+
+            def to_have_count(self, wanted, **_kwargs):
+                case.assertIs(self.target, locators[".document-tree-document"])
+                case.assertEqual(wanted, len(FIXTURE_PATHS) if state["phase"] == "imported" else 0)
+
+        playwright, sync_api = ModuleType("playwright"), ModuleType("playwright.sync_api")
+        sync_api.expect = Expectation
+        origin = "http://127.0.0.1:8765"
+        with (
+            patch.dict(sys.modules, {"playwright": playwright, "playwright.sync_api": sync_api}),
+            patch.object(picker, "open_import"),
+            patch.object(picker, "confirm_and_wait_for_document_refresh", side_effect=lambda *args: state.update(phase="imported")) as commit,
+            patch.object(picker, "imported_documents", return_value=rows),
+            patch.object(picker, "verify_original_bytes") as original,
+            redirect_stdout(StringIO()),
+        ):
+            if should_pass:
+                picker.verify_restored_import(page, origin)
+                commit.assert_called_once()
+                self.assertEqual([(page, origin, href, FIXTURE_PATHS[path]) for path, href in rows],
+                                 [call.args for call in original.call_args_list])
+            else:
+                with self.assertRaises(AssertionError):
+                    picker.verify_restored_import(page, origin)
+                commit.assert_not_called()
+                original.assert_not_called()
+
+    def test_restored_selection_uses_exact_current_page_language_and_all_original_checks(self):
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.run_restore(language)
+
+    def test_wrong_language_or_folder_count_is_rejected_before_confirmation(self):
+        for language, preview in (
+            ("en", self.COPY["de"][1]),
+            ("de", self.COPY["de"][1].replace("1 Ordner(n)", "2 Ordner(n)")),
+            ("en", self.COPY["en"][1].replace("3 file(s)", "2 file(s)")),
+            ("fr", self.COPY["de"][1]),
+        ):
+            with self.subTest(language=language, preview=preview):
+                self.run_restore(language, preview=preview, should_pass=False)
+
+
 class FolderPickerPayloadLinkTests(unittest.TestCase):
     def test_reads_only_local_original_link_without_following_external_origin(self):
         from tools.android_folder_picker_acceptance import same_origin_document_url

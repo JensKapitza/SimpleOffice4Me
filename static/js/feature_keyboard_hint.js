@@ -1,8 +1,23 @@
 (() => {
   "use strict";
   const hint = document.getElementById("feature-keyboard-alt-hint");
-  const help = document.querySelector("#feature-keyboard-help dl");
+  const help = document.querySelector("#feature-keyboard-help-panel dl");
   if (!hint || !help) return;
+  // Initial cross-page fragment focus is not consistent across browsers.
+  // Only an explicitly requested open keyboard-help page may focus its summary.
+  const panel = help.parentElement;
+  const summary = document.getElementById("feature-keyboard-help");
+  const active = document.activeElement;
+  const helpValues = new URLSearchParams(window.location.search).getAll("help");
+  const navigationType = window.performance?.getEntriesByType?.("navigation")[0]?.type;
+  if (window.location.hash === "#feature-keyboard-help"
+      && helpValues.length === 1 && helpValues[0] === "keyboard"
+      && navigationType !== "back_forward" && navigationType !== "reload"
+      && panel.open && summary && panel.firstElementChild === summary
+      && (!active || active === document.body || active === document.documentElement)
+      && !document.querySelector(".modal.show, dialog[open]")) {
+    summary.focus({preventScroll: true});
+  }
   hint.append(help.cloneNode(true));
   const desktop = window.matchMedia("(min-width: 992px)");
   let timer = null;

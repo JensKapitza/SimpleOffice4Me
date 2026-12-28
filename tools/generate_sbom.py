@@ -483,7 +483,6 @@ def build_npm_sbom(
 
 
 CYCLONEDX_NAMESPACE = "http://cyclonedx.org/schema/bom/1.6"
-ET.register_namespace("", CYCLONEDX_NAMESPACE)
 
 
 _BROWSER_ASSET_SUFFIXES = {".js", ".mjs", ".cjs"}
@@ -566,12 +565,8 @@ def build_browser_sbom(project_root: Path, revision: str) -> dict:
     }
 
 
-def _xml_tag(name: str) -> str:
-    return f"{{{CYCLONEDX_NAMESPACE}}}{name}"
-
-
 def _xml_element(parent: ET.Element, tag: str, value: str | None = None, **attrs: str) -> ET.Element:
-    child = ET.SubElement(parent, _xml_tag(tag), attrs)
+    child = ET.SubElement(parent, tag, attrs)
     if value is not None:
         child.text = str(value)
     return child
@@ -581,7 +576,11 @@ def write_xml_sbom(document: dict, path: Path) -> None:
     """Serialize a generated CycloneDX inventory as schema-compatible 1.6 XML."""
     if document.get("specVersion") != "1.6":
         raise ValueError("CycloneDX XML requires specVersion 1.6")
-    root = ET.Element(_xml_tag("bom"), {"serialNumber": document["serialNumber"], "version": str(document["version"])})
+    # All element names are fixed CycloneDX schema names. Declare the default
+    # namespace on the root instead of using ElementTree's process-global
+    # namespace registry, which other serializers (e.g. UBL) can change.
+    root = ET.Element("bom", {"xmlns": CYCLONEDX_NAMESPACE, "serialNumber": document["serialNumber"],
+                              "version": str(document["version"])})
     metadata = _xml_element(root, "metadata")
     _xml_element(metadata, "timestamp", document["metadata"]["timestamp"])
     application = document["metadata"]["component"]
