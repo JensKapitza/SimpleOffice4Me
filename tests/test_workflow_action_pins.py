@@ -249,7 +249,7 @@ class WorkflowActionPinTests(unittest.TestCase):
             "greenlet==3.5.6",
             "jinja2==3.1.6",
             "markupsafe==3.0.4",
-            "playwright==1.66.0",
+            "playwright==1.66.1",
             "pyee==13.0.1",
             "typing-extensions==4.16.0",
         }
