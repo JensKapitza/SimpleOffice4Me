@@ -749,15 +749,29 @@
     } catch (error) { failure(op, error); }
   });
 
-  save.addEventListener('click', event => {
-    const native = window.SimpleOfficeAcousticMedia;
-    if (!verified?.bytes || typeof native?.save !== 'function') return;
+  let nativeSavePending = false;
+  save.addEventListener('click', async event => {
+    const native = window.SimpleOfficeAcousticMedia, result = verified;
+    if (!result || typeof native?.save !== 'function') return;
     event.preventDefault();
-    try { native.save(verified.mime, btoa(String.fromCharCode(...verified.bytes))); }
-    catch {
-      status.textContent = msg('Android-Dateiverwaltung konnte nicht geöffnet werden.',
-        'Android Files could not be opened.');
+    if (nativeSavePending) return;
+    const size = result.bytes?.length ?? result.blob?.size;
+    // The existing native bridge accepts at most 16 KiB, not the fast wire limit.
+    if (!size || size > 16 * 1024) {
+      status.textContent = msg('Android-Dateidialog: maximal 16 KiB. Für größere Dateien einen normalen Browser verwenden.',
+        'Android file picker: up to 16 KiB. Use a regular browser for larger files.');
+      return;
     }
+    nativeSavePending = true;
+    try {
+      const bytes = result.bytes ?? new Uint8Array(await result.blob.arrayBuffer());
+      if (verified !== result) return;
+      if (bytes.length !== size) throw Error('size');
+      native.save(result.mime, btoa(String.fromCharCode(...bytes)));
+    } catch {
+      if (verified === result) status.textContent = msg('Android-Dateiverwaltung konnte nicht geöffnet werden.',
+        'Android Files could not be opened.');
+    } finally { nativeSavePending = false; }
   });
 
   stop.addEventListener('click', () => { if (active) finish(active, msg('Gestoppt.', 'Stopped.'), true); });
