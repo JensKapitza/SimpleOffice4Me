@@ -123,6 +123,7 @@ on:
       - 'requirements-ci-security-tools.in'
       - 'requirements-ci-security-tools.txt'
       - '.github/workflows/android-apk-release.yml'
+      - '.github/workflows/android-piper-onnx-dependency.yml'
       - '.github/workflows/project-preview-release.yml'
       - '.github/workflows/project-release.yml'
       - 'tools/android_elf_diagnostics.py'
@@ -577,6 +578,7 @@ jobs:
               'requirements-ci-security-tools.in' \
               'requirements-ci-security-tools.txt' \
               '.github/workflows/android-apk-release.yml' \
+              '.github/workflows/android-piper-onnx-dependency.yml' \
               '.github/workflows/project-preview-release.yml' \
               '.github/workflows/project-release.yml' \
               'tools/android_apk_python_sbom.py' \
