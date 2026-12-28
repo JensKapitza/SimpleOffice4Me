@@ -238,9 +238,8 @@ def quick_search():
     query = request.args.get("q", "").strip()
     explicit_results = request.args.get("view") == "results"
     matches: list[dict[str, str]] = []
+    from .documents_routes_quicksearch import collect_quick_matches, quick_collection_scope
     if query:
-        from .documents_routes_quicksearch import collect_quick_matches
-
         matches = collect_quick_matches(query)
         for match in matches:
             if match["kind"] == "document":
@@ -251,7 +250,6 @@ def quick_search():
             response.headers["Referrer-Policy"] = "no-referrer"
             return response
     from .search_narrow_hints import suggest_search_narrowing
-    from .documents_routes_quicksearch import quick_collection_scope
     page = render_template("documents/quick_search.html", query=query, matches=matches,
                            collection_scope=quick_collection_scope(),
                            explicit_results=explicit_results,
