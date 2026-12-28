@@ -1,2 +1,2 @@
 # Host-only YAML parser for the isolated Android staged-picker workflow contract tests.
-pyyaml==6.0.3
+pyyaml==6.0.5
