@@ -1,5 +1,6 @@
 """Regression tests for supported Android ABI profiles and security gates."""
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,12 +68,18 @@ class AndroidBuildProfilesTests(unittest.TestCase):
         self.assertIn("--wheel-dir android/apk/app/wheelhouse", workflow)
 
     def test_android_builds_verify_the_same_exact_ssh_wheels(self):
-        for filename, native_job in (("android-apk-build.yml", "native-wheels"),
-                                     ("android-apk-release.yml", "native-wheels"),
-                                     ("ubuntu-26-compat.yml", "android-native-wheels")):
+        for filename, job, expected in (
+            ("android-apk-build.yml", "apk", {"native-wheels", "android-ssh-wheels"}),
+            ("android-apk-release.yml", "release", {"native-wheels", "android-ssh-wheels", "piper-onnx-dependency"}),
+            ("ubuntu-26-compat.yml", "android-arm64", {"android-native-wheels", "android-ssh-wheels"}),
+        ):
             with self.subTest(workflow=filename):
                 workflow = (ROOT / ".github/workflows" / filename).read_text(encoding="utf-8")
-                self.assertIn(f"needs: [{native_job}, android-ssh-wheels]", workflow)
+                block = re.search(rf"(?m)^  {job}:\n((?:^ {{4,}}[^\n]*\n|^\n)*)", workflow)
+                self.assertIsNotNone(block)
+                needs = re.findall(r"(?m)^    needs: \[([^\n]*)\]$", block.group(1))
+                self.assertEqual(len(needs), 1)
+                self.assertCountEqual([value.strip() for value in needs[0].split(",")], expected)
                 self.assertIn("uses: ./.github/workflows/android-ssh-wheel-probe.yml", workflow)
                 for package in ("bcrypt", "pynacl"):
                     self.assertIn(f"name: android-ssh-arm64-{package}", workflow)

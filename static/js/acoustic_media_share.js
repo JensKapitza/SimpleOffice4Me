@@ -70,7 +70,7 @@
     if (!chosen) { budget.textContent = ''; return; }
     if (!valid) {
       budget.textContent = isFast()
-        ? msg('Datei zu groß oder leer. Schnell-Profil bis 100 MB.', 'File empty or too large. Fast profile up to 100 MB.')
+        ? msg('Datei zu groß oder leer. Schnell-Profil bis 100 MiB.', 'File empty or too large. Fast profile up to 100 MiB.')
         : msg('Datei zu groß oder leer. Wähle eine Vorschau bis 16 KiB.', 'File empty or too large. Choose a preview up to 16 KiB.');
       return;
     }
@@ -78,8 +78,8 @@
       const seconds = fast.duration(size, fastMode());
       const kbits = Math.round(size * 8 / seconds / 100) / 10;
       budget.textContent = msg(
-        `${size} Byte · ${formatDuration(seconds)} Signal (${kbits} kbit/s netto, ${fastMode() === 'qam16' ? 'QAM-16' : 'QPSK'})`,
-        `${size} bytes · ${formatDuration(seconds)} of sound (${kbits} kbit/s net, ${fastMode() === 'qam16' ? 'QAM-16' : 'QPSK'})`);
+        `${size} Byte · Berechnete Signalzeit: ${formatDuration(seconds)} (${kbits} kbit/s netto, rechnerisch, ${fastMode() === 'qam16' ? 'QAM-16' : 'QPSK'})`,
+        `${size} bytes · Calculated sound time: ${formatDuration(seconds)} (${kbits} kbit/s net, theoretical, ${fastMode() === 'qam16' ? 'QAM-16' : 'QPSK'})`);
       return;
     }
     const seconds = Math.ceil(codec.duration(size, Number(repeat.value)));

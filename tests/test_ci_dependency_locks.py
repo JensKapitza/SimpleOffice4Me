@@ -7,7 +7,7 @@ from pathlib import Path
 class CiDependencyLocksTests(unittest.TestCase):
     def test_direct_pins_are_hash_locked(self):
         root = Path(__file__).resolve().parents[1]
-        for name in ("browser", "ruff", "pip", "android-wheels", "headless-screen"):
+        for name in ("browser", "ruff", "pip", "android-wheels", "headless-screen", "android-staged-picker"):
             stem = root / f"requirements-ci-{name}"
             pins = [line.strip() for line in stem.with_suffix(".in").read_text(encoding="utf-8").splitlines()
                     if line.strip() and not line.lstrip().startswith("#")]

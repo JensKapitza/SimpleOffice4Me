@@ -249,7 +249,7 @@ class WorkflowActionPinTests(unittest.TestCase):
             "greenlet==3.5.6",
             "jinja2==3.1.6",
             "markupsafe==3.0.4",
-            "playwright==1.66.0",
+            "playwright==1.66.1",
             "pyee==13.0.1",
             "typing-extensions==4.16.0",
         }
@@ -305,6 +305,18 @@ class WorkflowActionPinTests(unittest.TestCase):
                 )[0]
                 self.assertIn("requirements-ci-browser.in", pull_request_paths)
                 self.assertIn("requirements-ci-browser.txt", pull_request_paths)
+
+    def test_desktop_smoke_uses_browser_client_pin(self):
+        root = Path(__file__).resolve().parents[1]
+        pins = (root / "requirements-ci-browser.in").read_text(encoding="utf-8")
+        expected = re.findall(r"(?m)^playwright==[^\s#]+$", pins)
+        self.assertEqual(1, len(expected))
+        workflow = (root / ".github/workflows/desktop-build.yml").read_text(encoding="utf-8")
+        smoke = workflow.split("- name: Verify packaged Linux Quick Search reveals an actual stored file", 1)[1].split("- name:", 1)[0]
+        self.assertEqual(expected, re.findall(r'python -m pip install "(playwright==[^"\s]+)"', smoke))
+        trigger = workflow.split("  pull_request:", 1)[1].split("\npermissions:", 1)[0]
+        self.assertIn("'requirements-ci-browser.in'", trigger)
+        self.assertIn("'tests/test_workflow_action_pins.py'", trigger)
 
     def test_aws_cli_s3_smoke_uses_hash_locked_patched_version(self):
         root = Path(__file__).resolve().parents[1]

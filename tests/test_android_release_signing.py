@@ -309,6 +309,84 @@ class AndroidReleaseSigningTest(unittest.TestCase):
         self.assertIn("cache-disabled: true", setup_step)
         self.assertNotIn("cache-encryption-key:", setup_step)
 
+    def test_onnx_release_dependency_is_isolated_and_artifact_is_bound(self) -> None:
+        workflow = Path(".github/workflows/android-piper-onnx-dependency.yml").read_text(encoding="utf-8")
+        producer = RELEASE_WORKFLOW.split("  piper-onnx-dependency:", 1)[1].split("  release:", 1)[0]
+        self.assertIn("uses: ./.github/workflows/android-piper-onnx-dependency.yml", producer)
+        self.assertIn("contents: read", producer)
+        self.assertNotIn("secrets:", producer)
+        self.assertIn("publish_input: ${{ !(github.workflow == 'Android APK release (signed)'", producer)
+        self.assertIn("github.event_name == 'workflow_dispatch'", producer)
+        self.assertIn("github.ref == 'refs/heads/main'", producer)
+        self.assertIn("needs: [native-wheels, android-ssh-wheels, piper-onnx-dependency]", RELEASE_WORKFLOW)
+        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("pull_request", workflow)
+        self.assertNotIn("restore-keys", workflow)
+        self.assertNotIn("piper-onnx-test-v1", workflow)
+        self.assertNotIn("SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE", workflow)
+        self.assertIn("git merge-base --is-ancestor", workflow)
+        self.assertIn('[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]', workflow)
+        self.assertIn("piper-onnx-release-v1-${{ runner.os }}-e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1-", workflow)
+        self.assertIn("hashFiles('tools/fetch_android_piper_onnx.sh')", workflow)
+        self.assertIn("branches: [main]", workflow)
+        self.assertIn("'simpleoffice-piper-release-onnx-v1'", workflow)
+        self.assertIn("cancel-in-progress: false", workflow)
+        self.assertIn("simpleoffice-piper-onnx-noop-{0}", workflow)
+        save = workflow.split("- name: Save verified default-branch dependency cache before job exit", 1)[1].split("- name:", 1)[0]
+        self.assertIn("github.ref == 'refs/heads/main'", save)
+        self.assertIn("steps.restore.outputs.cache-hit != 'true'", save)
+        self.assertIn("steps.restore.outputs.cache-primary-key", save)
+        self.assertIn("actions/cache/save@", save)
+        self.assertIn('bash tools/fetch_android_piper_onnx.sh "$output" --release-cache "$cache"', workflow)
+        self.assertLess(workflow.index("Acquire and verify the exact ONNX release input"),
+                        workflow.index("Save verified default-branch dependency cache"))
+        self.assertIn("artifact_id: ${{ steps.upload.outputs.artifact-id }}", workflow)
+        self.assertIn("artifact_digest: ${{ steps.upload.outputs.artifact-digest }}", workflow)
+        self.assertIn("name: android-piper-onnx-release-input-${{ github.sha }}-${{ github.run_attempt }}", workflow)
+        self.assertIn("overwrite: false", workflow)
+        self.assertIn("if-no-files-found: error", workflow)
+        download = RELEASE_WORKFLOW.split("- name: Download exact current-run Piper input artifact before signing", 1)[1].split("- name:", 1)[0]
+        self.assertIn("artifact-ids: ${{ needs.piper-onnx-dependency.outputs.artifact_id }}", download)
+        self.assertIn("digest-mismatch: error", download)
+        for option in ("github-token:", "run-id:", "repository:", "name:", "pattern:"):
+            self.assertNotIn(option, download)
+        self.assertIn("SIMPLEOFFICE_ANDROID_DEVICE_SMS == '0'", download)
+        self.assertIn("PIPER_ARTIFACT_DIGEST: ${{ needs.piper-onnx-dependency.outputs.artifact_digest }}", RELEASE_WORKFLOW)
+        stage = RELEASE_WORKFLOW.split("- name: Stage ordinary release media before restoring the signing key", 1)[1].split("- name:", 1)[0]
+        self.assertIn("SIMPLEOFFICE_ANDROID_DEVICE_SMS == '0'", stage)
+        self.assertIn("SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT:", stage)
+        self.assertNotIn("SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE", RELEASE_WORKFLOW)
+        self.assertLess(RELEASE_WORKFLOW.index("Download exact current-run Piper input artifact before signing"),
+                        RELEASE_WORKFLOW.index("Stage ordinary release media before restoring the signing key"))
+        self.assertLess(RELEASE_WORKFLOW.index("Stage ordinary release media before restoring the signing key"),
+                        RELEASE_WORKFLOW.index("Restore release keystore from secrets"))
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "POSIX workflow shell fixture required")
+    def test_release_onnx_cache_restore_hit_and_miss_agree_before_acquire(self) -> None:
+        workflow = Path(".github/workflows/android-piper-onnx-dependency.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Acquire and verify the exact ONNX release input", 1)[1].split("- name:", 1)[0]
+        block = textwrap.dedent(step.split("run: |\n", 1)[1])
+        for hit, exists, expected in (("true", False, False), ("false", True, False),
+                                      ("", True, False), ("true", True, True), ("false", False, True)):
+            with self.subTest(hit=hit, exists=exists), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                cache = root / "simpleoffice-piper-onnx-release-cache-v1"
+                if exists:
+                    cache.mkdir()
+                tools = root / "tools"
+                tools.mkdir()
+                (tools / "fetch_android_piper_onnx.sh").write_text(
+                    'set -eu\n[[ "$2" == --release-cache ]]\nprintf invoked > "$RUNNER_TEMP/trace"\n',
+                    encoding="utf-8",
+                )
+                result = subprocess.run(
+                    ["bash", "-c", block], cwd=root,
+                    env={**os.environ, "RUNNER_TEMP": str(root), "ONNX_CACHE_HIT": hit},
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(expected, result.returncode == 0, result.stderr)
+                self.assertEqual(expected, (root / "trace").exists())
+
     def test_project_release_collects_signed_android_artifact(self) -> None:
         self.assertIn("android-apk-release.yml", PROJECT_RELEASE_WORKFLOW)
         self.assertIn("steps.runs.outputs.android_apk_release", PROJECT_RELEASE_WORKFLOW)
