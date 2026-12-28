@@ -489,6 +489,12 @@
         media = fast.mediaType(prefix);
         if (!media) { failure(op, Error('format')); return; }
         meta = candidate;
+        // A valid first frame ends signal acquisition, even while storage opens.
+        clearTimeout(op.deadline);
+        op.deadline = setTimeout(() => finish(op, msg(
+          'Empfangsspeicher konnte nicht rechtzeitig geöffnet werden. Bitte erneut senden.',
+          'Opening receive storage timed out. Please send again.')), 45_000);
+        status.textContent = msg('Empfangsspeicher wird vorbereitet …', 'Preparing receive storage …');
       }
       if (!fast.matchesSession(frame, meta) || received.has(frame.seq) || queuedSeqs.has(frame.seq)) return;
       if (pendingFrames >= maxPendingFrames) {
