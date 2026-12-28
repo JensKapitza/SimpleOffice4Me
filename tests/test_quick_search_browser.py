@@ -378,6 +378,11 @@ class QuickSearchBrowserTests(unittest.TestCase):
                             page = context.new_page()
                             page.goto(self.origin + "/documents/quick-search?q=Name%3AClearFixture", wait_until="domcontentloaded")
                             expect(page.locator("html")).to_have_attribute("lang", language)
+                            collection_note = (
+                                "Akten und Rechnungen sind noch nicht in Sammlungen verfügbar"
+                                if language == "de" else "Cases and invoices cannot be collected yet"
+                            )
+                            expect(page.locator("[data-quick-collection-note]")).to_contain_text(collection_note)
                             search = page.locator("#quick-search-query")
                             rows = page.locator("[data-quick-match]")
                             expect(rows).to_have_count(3)
