@@ -532,6 +532,14 @@
         `${receivedBytes} / ${meta.size} bytes (${Math.round(receivedBytes / meta.size * 100)}%) · remaining ${remain === null ? '–' : `about ${remain} min`}`);
       if (received.size === meta.count) {
         op.finishing = true;
+        // All frames are stored. Release the microphone before disk verification.
+        op.processor.onaudioprocess = null;
+        const tracks = op.stream?.getTracks?.() ?? [];
+        for (const track of tracks) {
+          if (op.trackEnded) track.removeEventListener('ended', op.trackEnded);
+        }
+        for (const track of tracks) track.stop();
+        op.stream = null;
         const ok = await sink.verify(meta.hash);
         if (active !== op) return;
         if (!ok) { failure(op, Error('digest')); return; }
