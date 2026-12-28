@@ -126,6 +126,19 @@ class BrowserPageCrawlTests(unittest.TestCase):
         self.assertEqual((True, ""), browser_candidate("/printershare/", "printershare.index"))
         self.assertTrue(browser_page_candidate(base + "/printershare/", base))
 
+    def test_quick_search_collection_is_scoped_json_not_navigation(self):
+        base = "http://127.0.0.1:8080"
+        route = "/documents/quick-search/collection"
+        self.assertEqual((False, "non-page-get"), browser_candidate(route, "documents.quick_search_collection"))
+        self.assertFalse(browser_page_candidate(base + route, base))
+        self.assertFalse(browser_page_candidate(base + route + "?entry=fixture", base))
+        self.assertEqual((True, ""), browser_candidate("/documents/quick-search", "documents.quick_search"))
+        self.assertTrue(browser_page_candidate(base + "/documents/quick-search", base))
+        # Neither the exact endpoint classification nor path exclusion masks a
+        # similarly named future HTML page.
+        self.assertTrue(browser_page_candidate(base + route + "/details", base))
+        self.assertEqual((True, ""), browser_candidate(route + "/details", "documents.quick_search_collection_details"))
+
     def test_ipxe_menu_protocol_routes_not_crawled_but_admin_page_is(self):
         base = "http://127.0.0.1:8080"
         for rule, endpoint in (

@@ -20,7 +20,7 @@
   const german = (root.dataset.quickLang || 'de') !== 'en';
   const text = (de, en) => (german ? de : en);
   const KIND_LABELS = {
-    all: ['Alle', 'All'], document: ['Dokument', 'Document'], appointment: ['Termin', 'Appointment'],
+    all: ['Alle', 'All'], case: ['Akte', 'Case'], document: ['Dokument', 'Document'], appointment: ['Termin', 'Appointment'],
     task: ['Aufgabe', 'Task'], chat: ['Chat', 'Chat'], contact: ['Kontakt', 'Contact'],
     project: ['Projekt', 'Project'], object: ['Objekt', 'Object'], invoice: ['Rechnung', 'Invoice'],
     link: ['Link', 'Link'],
@@ -526,11 +526,13 @@
       if (event.key === 'Enter' && input.value.trim().length < 2 && !event.isComposing) event.preventDefault();
       return;
     }
-    event.preventDefault();
     const active = list.querySelector('[data-quick-match].quick-card-active');
     const position = active ? cards.indexOf(active) : -1;
+    // Without an explicit selection the server decides: unique jump or list.
+    if (event.key === 'Enter' && position < 0) return;
+    event.preventDefault();
     if (event.key === 'Enter') {
-      const target = active || cards[0];
+      const target = active;
       const link = target.querySelector('a[data-quick-open]');
       if (link) link.click();
       return;

@@ -69,6 +69,24 @@ jobs:
         run: python -m pip install --editable ".[security,test]"
       - name: Verify blocking runtime matrix contract
         run: python -m unittest -v tests.test_ci_pr_runtime_matrix
+      - name: Verify case metadata quick search and private API responses
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = [
+              "tests.test_case_quick_search_http.CaseQuickSearchHttpTests.test_unique_case_redirect_and_private_preview",
+              "tests.test_case_quick_search_http.CaseQuickSearchHttpTests.test_ambiguous_names_keep_both_cases_and_empty_name_returns_no_matches",
+              "tests.test_case_quick_search_http.CaseQuickSearchHttpTests.test_api_query_responses_are_private_even_for_early_returns",
+              "tests.test_case_quick_search_http.CaseQuickSearchHttpTests.test_member_view_sorts_filename_without_changing_original_or_membership",
+              "tests.test_quick_search_api.QuickSearchApiTests.test_name_query_finds_case_document_and_appointment_but_not_body_or_other_kinds",
+              "tests.test_quick_search_metadata.QuickSearchMetadataTests.test_explicit_name_is_case_insensitive_and_literal",
+              "tests.test_quick_search_metadata.QuickSearchMetadataTests.test_unicode_names_and_stable_filename_order",
+          ]
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
+              raise SystemExit("Required case metadata quick search checks did not pass")
+          PYTHON
+          node --test tests/quick_search_preview.test.cjs
       - name: Verify clock reconnect after a lost overnight punch receipt
         run: python -m unittest -v tests.test_personnel_time_clock.PersonnelTimeClockTest.test_reopening_after_a_lost_clock_in_response_does_not_repeat_the_punch
       - name: Verify personal setup and private project clock
@@ -738,6 +756,17 @@ jobs:
           result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
           if not result.wasSuccessful() or result.testsRun != 2 or result.skipped:
               raise SystemExit("Required private quick-search collection acceptance did not pass")
+          PYTHON
+      - name: Verify metadata quick search clear and keyboard navigation in Chromium
+        env:
+          SIMPLEOFFICE_QUICK_REVEAL_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = "tests.test_quick_search_browser.QuickSearchBrowserTests.test_metadata_results_clear_without_navigation"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required bilingual metadata quick search browser acceptance did not pass")
           PYTHON
       - name: Verify acoustic media protocol and mobile PNG round trip without uploads
         run: >-

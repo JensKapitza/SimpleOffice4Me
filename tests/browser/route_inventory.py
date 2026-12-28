@@ -23,6 +23,9 @@ NATIVE_ANDROID_PAGES = frozenset({
 # not render HTML and are exercised by the network-boot HTTP contract.
 IPXE_MENU_SCRIPT_ROUTES = frozenset({"/network-boot/menu", "/network-boot/choice"})
 
+# Session-bound JSON metadata is exercised by the explicit authenticated smoke probe.
+QUICK_SEARCH_COLLECTION_ROUTE = "/documents/quick-search/collection"
+
 PROTOCOL_PREFIXES = (
     "/api/",
     "/caldav",
@@ -47,6 +50,7 @@ NON_PAGE_ENDPOINTS = {
     "library.print_book_labels",
     "library.export_book_labels_pdf",
     "library.resolve_location",
+    "documents.quick_search_collection",
     "service_worker",
     "admin.activity",
     "audio_output_admin.scan",

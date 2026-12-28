@@ -14,12 +14,24 @@ from .document_case_archive import ZIP_INPUT_LIMIT, ZIP_SLOT, CaseArchiveChanged
 from .document_cases import DocumentCases, MAX_BATCH, MAX_TAG, MAX_TITLE, candidate_tags, tag_cloud
 from .documents_core import _storage, _store, bp
 from .documents_routes_transfer import _transfer_document
+from .quick_search_metadata import case_member_sort_key
 from .safe_paths import SAFE_DOCUMENT_ID
 from .simpleoffice_file import safe_filename
 from .v2.contracts import LogicalObjectId
 
 _CANDIDATE_LIMIT = 100
 _BODY_LIMIT = 32 * 1024
+
+
+def _case_registry(store):
+    """Reuse the account/database-bound identity for every case entry point."""
+    if not has_feature(g.user, "documents"):
+        abort(403)
+    namespace = get_db().execute("SELECT namespace FROM document_case_identity WHERE id=1").fetchone()
+    if namespace is None:
+        abort(503)
+    owner = f"{namespace['namespace']}:user:{int(g.user['id'])}"
+    return DocumentCases(store.root, owner)
 
 
 def _context():
@@ -31,11 +43,7 @@ def _context():
         storage = _storage(actor)
     except (OSError, RuntimeError):
         abort(503)
-    namespace = get_db().execute("SELECT namespace FROM document_case_identity WHERE id=1").fetchone()
-    if namespace is None:
-        abort(503)
-    owner = f"{namespace['namespace']}:user:{int(g.user['id'])}"
-    return DocumentCases(store.root, owner), store, storage
+    return _case_registry(store), store, storage
 
 
 def _visible_document(store, storage, document_id):
@@ -123,6 +131,7 @@ def _page(case_id=""):
     ]
     linked_ids = set(selected["members"]) if selected else set()
     members = [row for key in selected["members"] if (row := load_document(key))] if selected else []
+    members.sort(key=case_member_sort_key)
     return _private_cases(
         cases=summaries, case_id=case_id, case_title=selected["title"] if selected else "",
         candidates=[row for row in visible if row["document_id"] not in linked_ids],

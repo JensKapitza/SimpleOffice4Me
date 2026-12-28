@@ -35,7 +35,12 @@ checkout espeak espeak-ng/espeak-ng 212928b394a96e8fd2096616bfd54e17845c48f6 # u
 ort_version=1.30.0
 ort_name="onnxruntime-android-$ort_version.aar"
 # Accept only validated AAR bytes, regardless of transport.
-bash "$root/tools/fetch_android_piper_onnx.sh" "$work"
+if [[ -n "${SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT:-}" ]]; then
+    bash "$root/tools/fetch_android_piper_onnx.sh" "$work" --release-input \
+        "$SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT"
+else
+    bash "$root/tools/fetch_android_piper_onnx.sh" "$work"
+fi
 mkdir -p "$work/ort"
 unzip -q "$work/$ort_name" "jni/$abi/libonnxruntime.so" 'headers/*.h' -d "$work/ort"
 
@@ -95,10 +100,21 @@ install -m 0644 "$work/piper/COPYING" "$piper_assets/licenses/Piper-COPYING"
 install -m 0644 "$work/espeak/COPYING" "$piper_assets/licenses/eSpeak-NG-COPYING"
 ort_source=f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7 # v1.30.0
 for notice in LICENSE ThirdPartyNotices.txt; do
-    curl --fail --silent --show-error --proto '=https' --max-time 60 \
+    printf 'Fetching pinned ONNX Runtime %s license notice: %s\n' "$ort_version" "$notice"
+    # Retry only curl's transient errors, not permanent HTTP errors or a bad notice.
+    # The retry window is 120s; each transfer is capped at 60s.
+    if ! curl --fail --silent --show-error --proto '=https' --retry 4 \
+        --retry-max-time 120 --connect-timeout 15 --max-time 60 \
         "https://raw.githubusercontent.com/microsoft/onnxruntime/$ort_source/$notice" \
-        -o "$piper_assets/licenses/ONNX-$notice"
-    test -s "$piper_assets/licenses/ONNX-$notice"
+        -o "$work/ONNX-$notice"; then
+        printf 'Pinned ONNX Runtime notice download failed: %s\n' "$notice" >&2
+        exit 1
+    fi
+    if ! test -s "$work/ONNX-$notice"; then
+        printf 'Pinned ONNX Runtime notice is empty: %s\n' "$notice" >&2
+        exit 1
+    fi
+    install -m 0644 "$work/ONNX-$notice" "$piper_assets/licenses/ONNX-$notice"
 done
 # Preserve deterministic gzip bytes under an opaque APK asset suffix.
 # Android packaging can interpret .gz assets instead of copying them verbatim.

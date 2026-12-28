@@ -25,6 +25,8 @@ class SignedMediaStageTests(unittest.TestCase):
             (cmake / "android.toolchain.cmake").touch()
             envfile = root / "env"
             envfile.write_text("")
+            onnx_input = root / "onnx-input"
+            onnx_input.mkdir()
             trace = root / "trace"
             stub = {
                 "install_android_ffmpeg_patchelf.sh": 'printf "patchelf\\n" >> "$TRACE"\n',
@@ -61,7 +63,8 @@ if [[ "${EXTRA_FIXTURE:-}" == 1 ]]; then mkdir -p "$1/fixture"; fi
             env = {**os.environ, "GITHUB_ACTIONS": "true", "RUNNER_TEMP": str(runner),
                    "GITHUB_ENV": str(envfile), "ANDROID_HOME": str(sdk),
                    "SIMPLEOFFICE_ANDROID_ABI": "arm64-v8a", "SIMPLEOFFICE_ANDROID_DEVICE_SMS": "0",
-                   "TRACE": str(trace)}
+                   "SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT": str(onnx_input),
+                   "SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE": "", "TRACE": str(trace)}
             for key in ("SIMPLEOFFICE_RELEASE_KEYSTORE", "SIMPLEOFFICE_RELEASE_KEYSTORE_PASSWORD",
                         "SIMPLEOFFICE_RELEASE_KEY_ALIAS", "SIMPLEOFFICE_RELEASE_KEY_PASSWORD",
                         "ANDROID_RELEASE_KEYSTORE_BASE64", "ANDROID_RELEASE_KEYSTORE_PASSWORD",
@@ -84,6 +87,15 @@ if [[ "${EXTRA_FIXTURE:-}" == 1 ]]; then mkdir -p "$1/fixture"; fi
                 self.assertNotEqual(0, code)
                 self.assertEqual(["patchelf", "ffmpeg", "jni", "piper"], trace)
                 self.assertEqual(([], 0), (paths, dirs))
+
+    def test_signed_staging_rejects_missing_input_and_debug_cache_before_any_build(self):
+        for env in (
+            {"SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT": ""},
+            {"SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT": "/not-the-run-artifact"},
+            {"SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE": "/debug-cache"},
+        ):
+            with self.subTest(env=env):
+                self.assertEqual((64, [], [], 0), self.stage(**env))
 
     def test_wrong_variant_or_key_material_aborts_before_any_build(self):
         for env in ({"SIMPLEOFFICE_ANDROID_DEVICE_SMS": "1"},

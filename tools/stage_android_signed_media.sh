@@ -7,6 +7,12 @@ set -euo pipefail
    && "${SIMPLEOFFICE_ANDROID_ABI:-}" == arm64-v8a \
    && "${SIMPLEOFFICE_ANDROID_DEVICE_SMS:-}" == 0 ]] || exit 64
 [[ -z "${SIMPLEOFFICE_RELEASE_KEYSTORE:-}${SIMPLEOFFICE_RELEASE_KEYSTORE_PASSWORD:-}${SIMPLEOFFICE_RELEASE_KEY_ALIAS:-}${SIMPLEOFFICE_RELEASE_KEY_PASSWORD:-}${ANDROID_RELEASE_KEYSTORE_BASE64:-}${ANDROID_RELEASE_KEYSTORE_PASSWORD:-}${ANDROID_RELEASE_KEY_PASSWORD:-}" ]] || exit 64
+# The signing runner must consume the validated current-run dependency artifact,
+# not a mutable test/build cache or a direct upstream download.
+[[ -n "${SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT:-}" \
+   && -d "$SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT" \
+   && ! -L "$SIMPLEOFFICE_ANDROID_PIPER_ONNX_RELEASE_INPUT" \
+   && -z "${SIMPLEOFFICE_ANDROID_PIPER_ONNX_TEST_CACHE:-}" ]] || exit 64
 [[ -d "${RUNNER_TEMP:-}" && -f "${GITHUB_ENV:-}" ]] || exit 64
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK is required}}"
 ndk="$sdk/ndk/30.0.16248370"

@@ -347,6 +347,65 @@ class QuickSearchBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_metadata_results_clear_without_navigation(self):
+        client = app.test_client()
+        client.set_cookie(app.config.get("SESSION_COOKIE_NAME", "session"), self.cookie)
+        created = client.post("/documents/case-files", data={"title": "ClearFixture"})
+        self.assertEqual(303, created.status_code)
+        uploaded = client.post("/documents/upload", data={
+            "files": (io.BytesIO(b"synthetic original"), "ClearFixture.txt"),
+            "batch_upload": "1",
+        })
+        self.assertEqual({"ok": True, "stored": 1}, uploaded.get_json())
+        CalendarStore(self.root).add(
+            "ClearFixture", "Synthetic meeting", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
+        )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=None if os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER") else shutil.which("chromium"),
+                headless=True, args=["--no-sandbox"],
+            )
+            try:
+                for width, language in ((390, "de"), (1280, "en")):
+                    with self.subTest(width=width, language=language):
+                        with client.session_transaction() as session:
+                            session["simpleoffice_language"] = language
+                        cookie = client.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+                        self.assertIsNotNone(cookie)
+                        self.cookie = cookie.value
+                        context = self._context(browser, viewport={"width": width, "height": 900})
+                        try:
+                            page = context.new_page()
+                            page.goto(self.origin + "/documents/quick-search?q=Name%3AClearFixture", wait_until="domcontentloaded")
+                            expect(page.locator("html")).to_have_attribute("lang", language)
+                            collection_note = (
+                                "Akten und Rechnungen sind noch nicht in Sammlungen verfügbar"
+                                if language == "de" else "Cases and invoices cannot be collected yet"
+                            )
+                            expect(page.locator("[data-quick-collection-note]")).to_contain_text(collection_note)
+                            search = page.locator("#quick-search-query")
+                            rows = page.locator("[data-quick-match]")
+                            expect(rows).to_have_count(3)
+                            for kind in ("case", "document", "appointment"):
+                                expect(page.locator(f'[data-quick-match="{kind}"]')).to_have_count(1)
+                            search.fill("Name:ClearFixtur")
+                            expect(rows).to_have_count(3)
+                            search.press("ArrowDown")
+                            expect(page.locator(".quick-card-active")).to_have_count(1)
+                            search.press("Escape")
+                            expect(search).to_have_value("")
+                            expect(rows).to_have_count(0)
+                            expect(page.locator("[data-quick-filters]")).to_be_hidden()
+                            original_url = page.url
+                            search.press("ArrowDown")
+                            search.press("Enter")
+                            self.assertEqual(original_url, page.url)
+                            expect(rows).to_have_count(0)
+                        finally:
+                            context.close()
+            finally:
+                browser.close()
+
     def _seed_clear_fixture(self):
         client = app.test_client()
         client.set_cookie(app.config.get("SESSION_COOKIE_NAME", "session"), self.cookie)

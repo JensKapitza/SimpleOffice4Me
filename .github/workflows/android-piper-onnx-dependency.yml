@@ -1,0 +1,110 @@
+name: Android Piper release dependency cache
+
+# Warm only the trusted default-branch cache when the pin/recipe changes.
+# Reusable callers acquire an immutable, verified input in a runner with no
+# release credentials. Never write the release cache from a PR or preview ref.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-piper-onnx-dependency.yml'
+      - 'tools/fetch_android_piper_onnx.sh'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      publish_input:
+        type: boolean
+        default: false
+    outputs:
+      artifact_id:
+        value: ${{ jobs.acquire.outputs.artifact_id }}
+      artifact_digest:
+        value: ${{ jobs.acquire.outputs.artifact_digest }}
+
+permissions:
+  contents: read
+
+jobs:
+  acquire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Serialize legitimate cold acquisitions with the main warmer; no extra
+    # download for a direct SMS no-op invocation.
+    concurrency:
+      group: ${{ (inputs.publish_input || github.workflow == 'Android Piper release dependency cache') && 'simpleoffice-piper-release-onnx-v1' || format('simpleoffice-piper-onnx-noop-{0}', github.run_id) }}
+      cancel-in-progress: false
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+      ONNX_ACQUIRE: ${{ inputs.publish_input || (github.workflow == 'Android Piper release dependency cache' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')) }}
+      ONNX_PUBLISH_INPUT: ${{ inputs.publish_input || false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.ONNX_ACQUIRE == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require trusted main-derived dependency checkout
+        if: env.ONNX_ACQUIRE == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == "refs/heads/preview-release/$GITHUB_SHA" ]]; then
+            [[ "$GITHUB_EVENT_NAME" == create && "$GITHUB_WORKFLOW" == "Project preview release" ]]
+          elif [[ "$GITHUB_REF" != refs/heads/main && "$GITHUB_REF" != refs/tags/v* ]]; then
+            exit 1
+          fi
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+
+      - name: Restore exact release-only ONNX dependency cache
+        if: env.ONNX_ACQUIRE == 'true'
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-piper-onnx-release-cache-v1
+          key: piper-onnx-release-v1-${{ runner.os }}-e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1-${{ hashFiles('tools/fetch_android_piper_onnx.sh') }}
+
+      - name: Acquire and verify the exact ONNX release input
+        if: env.ONNX_ACQUIRE == 'true'
+        shell: bash
+        env:
+          ONNX_CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          umask 077
+          output="$RUNNER_TEMP/simpleoffice-piper-onnx-release-artifact"
+          cache="$RUNNER_TEMP/simpleoffice-piper-onnx-release-cache-v1"
+          # A reported exact hit must exist. A reported miss cannot leave an
+          # unexpected partial/prefix restored directory; never fall back on it.
+          if [[ "$ONNX_CACHE_HIT" == true ]]; then
+            [[ -d "$cache" && ! -L "$cache" ]] || { echo 'Missing exact ONNX cache hit.' >&2; exit 1; }
+          elif [[ -e "$cache" || -L "$cache" ]]; then
+            echo 'Unexpected ONNX cache on exact-key miss.' >&2
+            exit 1
+          fi
+          mkdir -m 700 -- "$output"
+          bash tools/fetch_android_piper_onnx.sh "$output" --release-cache "$cache"
+
+      - name: Save verified default-branch dependency cache before job exit
+        if: env.ONNX_ACQUIRE == 'true' && github.ref == 'refs/heads/main' && steps.restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/simpleoffice-piper-onnx-release-cache-v1
+          key: ${{ steps.restore.outputs.cache-primary-key }}
+
+      - name: Publish immutable current-run verified ONNX input
+        if: env.ONNX_PUBLISH_INPUT == 'true'
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-piper-onnx-release-input-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/simpleoffice-piper-onnx-release-artifact/
+          if-no-files-found: error
+          overwrite: false
+          compression-level: 0
+          retention-days: 7
