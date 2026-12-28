@@ -13,6 +13,7 @@ class ProviderResponseFramingTests(unittest.TestCase):
         self.body = json.dumps({"model": "synthetic", "done": True}).encode()
         self.extra_length = 0
         self.length_headers = None
+        self.chunked = False
         self.requests = []
         fixture = self
 
@@ -30,8 +31,13 @@ class ProviderResponseFramingTests(unittest.TestCase):
                         self.send_header("Content-Length", value)
                 elif fixture.extra_length is not None:
                     self.send_header("Content-Length", str(len(fixture.body) + fixture.extra_length))
+                if fixture.chunked:
+                    self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
-                self.wfile.write(fixture.body)
+                if fixture.chunked:
+                    self.wfile.write(f"{len(fixture.body):x}\r\n".encode() + fixture.body + b"\r\n0\r\n\r\n")
+                else:
+                    self.wfile.write(fixture.body)
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -67,3 +73,27 @@ class ProviderResponseFramingTests(unittest.TestCase):
                 with self.subTest(lengths=lengths, path=path), self.assertRaises(VisionError):
                     request_json(self.endpoint, "", path, {}, timeout=3)
         self.assertEqual(["/api/chat", "/chat/completions"] * 4, self.requests)
+
+    def test_explicit_length_is_independent_of_http_parser(self):
+        exact = str(len(self.body))
+        for lengths in (["9" * 5000], [exact, exact]):
+            self.length_headers = lengths
+            for path in ("/api/chat", "/chat/completions"):
+                with self.subTest(lengths=len(lengths), path=path), self.assertRaises(VisionError):
+                    request_json(self.endpoint, "", path, {}, timeout=3)
+        self.length_headers = ["0" * 5000 + exact]
+        for path in ("/api/chat", "/chat/completions"):
+            with self.subTest(path=path):
+                self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
+        self.assertEqual(["/api/chat", "/chat/completions"] * 3, self.requests)
+
+    def test_chunked_response_requires_unambiguous_framing(self):
+        self.chunked = True
+        self.extra_length = None
+        for path in ("/api/chat", "/chat/completions"):
+            self.length_headers = [str(len(self.body))]
+            with self.subTest(path=path), self.assertRaises(VisionError):
+                request_json(self.endpoint, "", path, {}, timeout=3)
+            self.length_headers = None
+            self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
+        self.assertEqual(["/api/chat"] * 2 + ["/chat/completions"] * 2, self.requests)

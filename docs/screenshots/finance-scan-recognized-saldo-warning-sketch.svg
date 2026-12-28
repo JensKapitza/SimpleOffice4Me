@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="270" viewBox="0 0 780 270">
+<title>Designskizze / Design sketch – unbestätigter Saldo</title>
+<rect width="780" height="270" fill="#f3f5f8"/>
+<g font-family="sans-serif" fill="#22364a">
+<text x="20" y="27" font-size="15">Designskizze · kein Browserbild / Design sketch · not a screenshot</text>
+<rect x="20" y="45" width="360" height="205" rx="8" fill="#fff" stroke="#8594a8"/>
+<rect x="400" y="45" width="360" height="205" rx="8" fill="#fff" stroke="#8594a8"/>
+<text x="34" y="75" font-size="17">Prüfergebnis · 2/2</text><text x="414" y="75" font-size="17">Review result · 2/2</text>
+<rect x="34" y="90" width="332" height="60" rx="5" fill="#fff3cd" stroke="#94741c"/>
+<rect x="414" y="90" width="332" height="60" rx="5" fill="#fff3cd" stroke="#94741c"/>
+<text x="44" y="115" font-size="13">Erkannte Salden widersprechen sich.</text><text x="424" y="115" font-size="13">Recognized balances conflict.</text>
+<text x="44" y="135" font-size="13">Bitte Originalseiten vergleichen.</text><text x="424" y="135" font-size="13">Compare the original pages.</text>
+<text x="34" y="173" font-size="12">Endsaldo S. 1 · 95,00 €</text><text x="414" y="173" font-size="12">Closing p. 1 · €95.00</text>
+<text x="34" y="192" font-size="12">Anfangssaldo S. 2 · 96,00 €</text><text x="414" y="192" font-size="12">Opening p. 2 · €96.00</text>
+<text x="34" y="225" font-size="12">Unbestätigt · keine Buchung.</text><text x="414" y="225" font-size="12">Unconfirmed · no booking.</text>
+</g></svg>

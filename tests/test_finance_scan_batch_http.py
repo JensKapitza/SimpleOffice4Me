@@ -18,13 +18,16 @@ from tests.http_api_fixture import PublicHttpTestCase
 URL = "/documents/business/bookkeeping/finances/statements/scan-batch"
 
 
-def pdf(number, *, total=2, physical_page=1):
+def pdf(number, *, total=2, physical_page=1, opening="1.234,56", closing=None):
     payload = BytesIO()
     writer = canvas.Canvas(payload, pagesize=(400, 600))
     for _ in range(physical_page - 1):
         writer.showPage()
     writer.drawString(280, 550, f"Seite {number} / {total}")
-    writer.drawString(35, 505, "Alter Saldo 1.234,56 EUR")
+    if opening is not None:
+        writer.drawString(35, 505, f"Alter Saldo {opening} EUR")
+    if closing is not None:
+        writer.drawString(35, 75, f"Endsaldo {closing} EUR")
     writer.drawString(35, 380, f"0{number}.11.2026")
     writer.drawString(115, 380, f"Fiktive Buchung {number}")
     writer.drawString(275, 380, "-5,00")
@@ -81,6 +84,90 @@ class BatchPreviewHttpTests(PublicHttpTestCase):
         self.assertIn("Fiktive Buchung 2", text)
         self.assertIn("PDF-Text", text)
         self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
+
+    def test_recognized_balance_boundary_conflict_is_visible_but_unconfirmed(self):
+        layout = {**self.profile.layout, "statement": {
+            **self.profile.layout["statement"], "opening": [.04, .13, .65, .22],
+            "closing": [.04, .83, .65, .95],
+        }}
+        profile = self.profiles.save(self.owner, self.folder.folder_id, self.folder.folder_id,
+                                     layout, expected_version=self.profile.version)
+        store = DocumentStore(self.root)
+        first = store.import_upload(pdf(1, opening="100,00", closing="95,00"), "Saldo-first.pdf", "owner")
+        mismatched = store.import_upload(pdf(2, opening="96,00", closing="91,00"), "Saldo-second-conflict.pdf", "owner")
+        matching = store.import_upload(pdf(2, opening="95,00", closing="90,00"), "Saldo-second-match.pdf", "owner")
+        fields = self.fields | {"profile": f"{self.folder.folder_id}:{profile.version}:{profile.digest}",
+                                "source_1": self.token(first)}
+        for language, warning, unconfirmed in (
+            ("de", "Erkannte Salden widersprechen sich. Bitte Originalseiten vergleichen.",
+             "Beträge und Salden sind nicht bestätigt."),
+            ("en", "Recognized balances conflict. Compare the original pages.",
+             "Amounts and balances are not confirmed."),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                for second, expected in ((mismatched, True), (matching, False)):
+                    response = self.client.post(URL, data=fields | {"source_0": self.token(second)})
+                    self.assertEqual(200, response.status_code)
+                    self.assertIn("no-store", response.headers["Cache-Control"])
+                    result = BeautifulSoup(response.data, "html.parser").select_one(
+                        'section[aria-labelledby="batch-review-title"]')
+                    self.assertIn(unconfirmed, result.get_text(" ", strip=True))
+                    self.assertEqual(expected, warning in result.get_text(" ", strip=True))
+                    self.assertEqual(expected, result.select_one("[data-scan-balance-conflict]") is not None)
+                    self.assertEqual(2, len(result.select("article")))
+                    self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
+                incomplete = self.client.post(URL, data=fields | {"source_0": "", "source_1": self.token(first)})
+                self.assertEqual(200, incomplete.status_code)
+                self.assertNotIn(warning, BeautifulSoup(incomplete.data, "html.parser").get_text(" ", strip=True))
+                self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
+
+    def test_reversed_distinct_originals_with_duplicate_printed_folio_are_never_complete(self):
+        # A distinct original supplies physical page 3 with the same printed 2/2.
+        # User-entered statement identity is not verified by OCR.
+        store = DocumentStore(self.root)
+        duplicate = store.import_upload(pdf(2, physical_page=3), "Demo-andere-Quelle.pdf", "owner")
+        self.assertNotEqual(self.second["document_id"], duplicate["document_id"])
+        self.assertNotEqual(self.second["sha256"], duplicate["sha256"])
+        fields = self.fields | {"source_2": self.token(duplicate), "page_2": "3"}
+        origins = ((self.second, "Demo-zweite.pdf", 1, "2/2"),
+                   (self.first, "Demo-erste.pdf", 1, "1/2"),
+                   (duplicate, "Demo-andere-Quelle.pdf", 3, "2/2"))
+        for language, warning, complete, page_label, method in (
+            ("de", "Vollständigkeit nicht beurteilbar", "Alle gedruckten Seiten sind in dieser Auswahl.",
+             "PDF-Seite", "PDF-Text · Zeile"),
+            ("en", "No completeness conclusion", "All printed pages are in this selection.",
+             "PDF page", "PDF text · line"),
+        ):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                response = self.client.post(URL, data=fields)
+                self.assertEqual(200, response.status_code)
+                self.assertIn("no-store", response.headers["Cache-Control"])
+                result = BeautifulSoup(response.data, "html.parser").select_one(
+                    'section[aria-labelledby="batch-review-title"]',
+                )
+                status = result.select_one('[role="status"]').get_text(" ", strip=True)
+                self.assertIn(warning, status)
+                self.assertNotIn(complete, status)
+                # Ambiguous pages remain in selection order, never hidden or merged.
+                articles = result.select("article")
+                self.assertEqual(3, len(articles))
+                for article, (source, filename, physical_page, folio) in zip(articles, origins, strict=True):
+                    link = article.select_one("h3 a")
+                    self.assertEqual(filename, link.get_text(strip=True))
+                    self.assertEqual(f"/documents/{source['document_id']}", link["href"])
+                    self.assertIn(folio, article.select_one("p").get_text(" ", strip=True))
+                    caption = article.select_one("caption .visually-hidden").get_text(" ", strip=True)
+                    self.assertEqual(f"· {filename} · {page_label} {physical_page}", caption)
+                    evidence = article.select("tbody tr > td:last-child")
+                    self.assertEqual(1, len(evidence))
+                    self.assertRegex(" ".join(evidence[0].get_text(" ", strip=True).split()),
+                                     rf"^{page_label} {physical_page} · {method} [0-9]+$")
+                    self.assertEqual(source["sha256"], store.get_document(source["document_id"])["sha256"])
+                self.assertEqual([], self.finance.bank_transactions(self.account["account_id"], "owner"))
 
     def test_row_evidence_distinguishes_pdf_page_from_printed_folio(self):
         later = DocumentStore(self.root).import_upload(

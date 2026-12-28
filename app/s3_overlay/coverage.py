@@ -22,6 +22,7 @@ PERSISTENCE_COVERAGE = {
     "euer_store": "pending-provider:tax records require a dedicated finance role",
     "eur_store": "pending-provider:receipt data requires a dedicated finance role",
     "finance_store": "pending-provider:financial records require a dedicated finance role",
+    "finance_scan_evidence_links": "excluded:confirmed scan evidence links require current owner, booking and document authorization; not a generic S3 projection",
     "finance_schema": "excluded:finance table schema is internal implementation detail",
     "finance_source_profiles": "excluded:account-owned finance source identities and private labels require owner-scoped authorization outside generic S3 projections",
     "form_store": "pending-provider:form records can contain arbitrary submitted personal data",
