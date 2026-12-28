@@ -171,6 +171,11 @@
         'Fast profile requires a 48 kHz audio context. Use a compatible device or the reliable profile.'));
       return;
     }
+    if (key === 'storage-memory-limit') {
+      finish(op, msg('Kein dauerhafter Browser-Speicher verfügbar. Im RAM sind höchstens 16 MiB möglich. Kleinere Datei oder anderes Empfangsgerät verwenden.',
+        'Persistent browser storage unavailable. Memory-only reception is limited to 16 MiB. Use a smaller file or another receiving device.'));
+      return;
+    }
     if (key === 'storage-backpressure') {
       finish(op, msg('Speicher zu langsam. Bitte die Datei vollständig erneut senden.',
         'Storage too slow. Please send the whole file again.'));
@@ -455,8 +460,8 @@
   }
 
   /* Fast profile: persistent sink (OPFS, then IndexedDB, then memory)
-   * so a 100 MB file never sits in RAM. Only verified file bytes are
-   * stored. There is no resume: an interrupted fast transfer
+   * with a 16 MiB cap for the memory-only fallback. Only verified file
+   * bytes are published. There is no resume: an interrupted fast transfer
    * restarts from block 0, and a partial file is never offered. */
   function listenFast(op, profile) {
     let meta = null, sink = null, received = new Set(), writeChain = Promise.resolve();

@@ -12,9 +12,9 @@ const memory = 'function openMemory(meta) {\n' + source.slice(start, end);
 const digest = bytes => createHash('sha256').update(bytes).digest();
 const data = Uint8Array.of(1, 2, 3, 4, 5);
 const mime = 'application/octet-stream';
-function open() {
+function open(size = 5) {
   return vm.runInNewContext(memory + '\nopenMemory(meta);', {
-    meta: {size: 5, count: 2}, Blob, Uint8Array,
+    meta: {size, count: 2}, Blob, Uint8Array,
     fast: {CHUNK: 4, META_FAST: 2, Sha256: class {
       constructor() { this.hash = createHash('sha256'); }
       update(bytes) { this.hash.update(bytes); }
@@ -81,4 +81,16 @@ test('input mutations and writes after publication cannot change a verified blob
   const blob = await sink.toBlob(mime);
   await sink.write(0, Uint8Array.of(8, 8));
   assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), data);
+});
+
+test('memory fallback accepts the 16 MiB boundary without preallocating file bytes', async () => {
+  const sink = open(16 * 1024 * 1024);
+  assert.equal(sink.kind, 'memory');
+  await sink.close();
+});
+
+test('memory fallback refuses large transfers before receiving any bytes', () => {
+  for (const size of [16 * 1024 * 1024 + 1, 100 * 1024 * 1024]) {
+    assert.throws(() => open(size), /storage-memory-limit/);
+  }
 });

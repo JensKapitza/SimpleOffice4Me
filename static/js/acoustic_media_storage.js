@@ -194,6 +194,8 @@
       finally { await releaseIdb?.(); }
     }
     const parts = new Map();
+    // Keep the nonpersistent fallback small; persistent sinks retain the wire limit.
+    if (meta.size > 16 * 1024 * 1024) throw Error('storage-memory-limit');
     let closed = false, verified = false;
     const requireOpen = () => { if (closed) throw Error('storage-closed'); };
     return {
