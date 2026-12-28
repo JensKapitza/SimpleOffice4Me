@@ -567,6 +567,24 @@ class FrontendNavigationSmokeTests(unittest.TestCase):
         self.assertEqual(200, manager.status_code)
         self.assertIn("no active import preview", manager.get_data(as_text=True))
 
+    def _check_quick_search_collection(self, path: str) -> None:
+        # The template advertises a session-bound JSON API, not an ordinary page.
+        # Exercise both the denied request and the real current-session contract.
+        with self.client.get(path) as denied:
+            self.assertEqual(404, denied.status_code)
+            self.assertEqual({"items": []}, denied.get_json())
+            self.assertEqual("private, no-store", denied.headers["Cache-Control"])
+            self.assertEqual("no-referrer", denied.headers["Referrer-Policy"])
+        with self.client.get("/documents/quick-search") as page:
+            self.assertEqual(200, page.status_code)
+            scope = re.search(r'data-quick-collection-scope="([0-9a-f]{64})"', page.get_data(as_text=True))
+            self.assertIsNotNone(scope)
+        with self.client.get(path, headers={"X-Quick-Search-Scope": scope.group(1)}) as allowed:
+            self.assertEqual(200, allowed.status_code)
+            self.assertEqual({"scope": scope.group(1), "items": []}, allowed.get_json())
+            self.assertEqual("private, no-store", allowed.headers["Cache-Control"])
+            self.assertEqual("no-referrer", allowed.headers["Referrer-Policy"])
+
     def test_all_parameterless_template_linked_get_endpoints_render(self):
         """Smoke-test every directly callable GET page advertised anywhere in templates."""
         failures: list[str] = []
@@ -581,6 +599,10 @@ class FrontendNavigationSmokeTests(unittest.TestCase):
                 continue
             rule = _parameterless_get_rule(endpoint)
             if rule is None:
+                continue
+            if endpoint == "documents.quick_search_collection":
+                self._check_quick_search_collection(rule.rule)
+                tested.append(f"{endpoint} -> {rule.rule} [scoped JSON contract]")
                 continue
             response = self.client.get(rule.rule, follow_redirects=True)
             tested.append(f"{endpoint} -> {rule.rule} [{response.status_code}]")

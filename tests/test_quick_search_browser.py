@@ -356,7 +356,7 @@ class QuickSearchBrowserTests(unittest.TestCase):
         })
         self.assertEqual({"ok": True, "stored": 1}, uploaded.get_json())
         CalendarStore(self.root).add(
-            "ClearFixture", "", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
+            "ClearFixture", "Synthetic calendar reason", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
