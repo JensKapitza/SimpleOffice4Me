@@ -9,6 +9,7 @@ motion=${3:-}
 [[ -z "$motion" || "$motion" == "--motion" ]] || { echo 'Unknown emulator acceptance mode.' >&2; exit 2; }
 test -f "$apk"
 staged_only="${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER_ONLY:-}"
+staged_folder="${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FOLDER_PICKER:-}"
 if [[ "$staged_only" == true ]]; then
   [[ "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true && -z "$motion" \
       && "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" != true \
@@ -22,7 +23,20 @@ if [[ "$staged_only" == true ]]; then
     echo 'Dedicated staged-file acceptance cannot share other emulator fixtures.' >&2; exit 2;
   }
 fi
-if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then
+if [[ "$staged_folder" == true ]]; then
+  [[ "$staged_only" != true && "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" != true && -z "$motion" \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_CONTENT_INSETS:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_OCR:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_PHOTO_CAPTURE:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_PDF_READER:-}" != true \
+      && "${SIMPLEOFFICE_ANDROID_VERIFY_DEVICE_SOURCE_DIALOGS:-}" != true \
+      && -z "${SIMPLEOFFICE_ANDROID_FFMPEG_TEST_APK:-}${SIMPLEOFFICE_ANDROID_BOOTSTRAP_INSETS_TEST_APK:-}${SIMPLEOFFICE_ANDROID_PDF_OCR_TEST_APK:-}${SIMPLEOFFICE_ANDROID_CONTACT_PREVIEW_TEST_APK:-}${SIMPLEOFFICE_ANDROID_CALENDAR_ROUNDTRIP_TEST_APK:-}" ]] || {
+    echo 'Dedicated staged-folder acceptance cannot share other emulator fixtures.' >&2; exit 2;
+  }
+fi
+if [[ "$staged_folder" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_FOLDER_PICKER:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true || "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then
   [[ -z "$serial" && "${GITHUB_ACTIONS:-}" == true ]] || {
     echo "Native Files fixtures require a newly provisioned disposable CI emulator." >&2; exit 2;
   }
@@ -74,6 +88,9 @@ if [[ -z "$serial" ]]; then
   if [[ "$staged_only" == true ]]; then
     port=5566
     avd='simpleoffice-staged-file-picker'
+  elif [[ "$staged_folder" == true ]]; then
+    port=5574
+    avd='simpleoffice-staged-folder-picker'
   fi
   serial="emulator-$port"
   if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
@@ -207,6 +224,7 @@ if [[ "$staged_only" == true ]]; then
 elif [[ "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then
   extra+=(--staged-file-picker)
 fi
+if [[ "$staged_folder" == true ]]; then extra+=(--staged-folder-picker); fi
 if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_ACOUSTIC_MEDIA:-}" == true ]]; then extra+=(--acoustic-media); fi
 if [[ -n "$contact_preview_apk" ]]; then extra+=(--contact-preview); fi
 if [[ -n "$calendar_roundtrip_apk" ]]; then extra+=(--calendar-roundtrip-day "$calendar_day"); fi
@@ -220,6 +238,13 @@ if [[ "${SIMPLEOFFICE_ANDROID_VERIFY_STAGED_FILE_PICKER:-}" == true ]]; then
     export SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_PID="$emulator_pid"
     export SIMPLEOFFICE_ANDROID_STAGED_DIAGNOSTIC_SERIAL="$serial"
   fi
+fi
+if [[ "$staged_folder" == true ]]; then
+  acceptance_timeout=900
+  [[ "${GITHUB_ACTIONS:-}" == true && -n "${emulator_pid:-}" && "$target" == "$avd" && "$serial" == emulator-5574 ]] && kill -0 "$emulator_pid" || {
+    echo 'Refused: only the freshly provisioned staged-folder AVD is accepted.' >&2; exit 2;
+  }
+  export SIMPLEOFFICE_ANDROID_STAGED_FOLDER_SERIAL="$serial"
 fi
 timeout "$acceptance_timeout" python -m tools.android_nfc_fallback_acceptance --serial "$serial" "${extra[@]}"
 if [[ -n "$calendar_roundtrip_apk" ]]; then

@@ -136,6 +136,8 @@ public final class ManagedContactsProviderAcceptance extends Instrumentation {
             if (verifySaf) {
                 FolderImportSafAcceptance.verify(getTargetContext());
                 result.putString("simpleoffice_folder_saf_timestamps", "pass");
+                FolderStagedSafContractAcceptance.verify();
+                result.putString("simpleoffice_android_staged_folder_contract", "pass");
             }
             if (verifyAudio) {
                 AndroidAudioRtpAcceptance.verify(getTargetContext());

@@ -85,18 +85,31 @@ class RuntimeInventoryComponentHTTPTest(PublicHttpTestCase):
         with patch.dict(app.config, UPLOAD_LIMIT_MIB=0, UPLOAD_STAGING_AVAILABLE=True), patch(
             "app.runtime_inventory.shutil.which", return_value=None
         ), patch("app.component_runtime.shutil.which", return_value=None), patch(
-            "app.documents_routes_staged_upload.document_staging_available", side_effect=[True, False]
-        ) as available:
+            "app.documents_routes_staged_upload.document_staging_available", side_effect=[True, False, False]
+        ) as available, patch(
+            "app.documents_routes_folder_staged_upload.folder_staging_available", side_effect=[False, True, True]
+        ) as folder_available:
             with self.client.session_transaction() as state:
                 state["simpleoffice_language"] = "de"
             first = self.client.get("/admin/inventory")
             second = self.client.get("/admin/inventory")
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = "en"
+            english = self.client.get("/admin/inventory")
         self.assertEqual(200, first.status_code)
         self.assertEqual(200, second.status_code)
         self.assertIn("V1-Einzeldatei: ressourcenbasiert", first.get_data(as_text=True))
         self.assertNotIn("V1-Einzeldatei: ressourcenbasiert", second.get_data(as_text=True))
         self.assertIn("Fortsetzbarer Einzeldateipfad derzeit nicht verfügbar", second.get_data(as_text=True))
-        self.assertEqual(2, available.call_count)
+        self.assertEqual(3, available.call_count)
+        self.assertIn("Fortsetzbarer Browser-Ordnerpfad derzeit nicht verfügbar", first.get_data(as_text=True))
+        self.assertIn("V1-Browser-Ordner: große Dateien ressourcenbasiert", second.get_data(as_text=True))
+        self.assertIn("Native Android-SAF hängt von der installierten App-Bridge", second.get_data(as_text=True))
+        self.assertEqual(3, folder_available.call_count)
+        self.assertEqual(200, english.status_code)
+        self.assertIn("V1 browser folder: large files storage-based", english.get_data(as_text=True))
+        self.assertIn("Native Android SAF depends on the installed app bridge", english.get_data(as_text=True))
+        self.assertIn("Resumable single-file path currently unavailable", english.get_data(as_text=True))
 
     def test_ffmpeg_component_reports_each_detection_without_running_or_installing(self):
         member = app.test_client()
