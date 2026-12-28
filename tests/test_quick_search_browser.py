@@ -347,7 +347,7 @@ class QuickSearchBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
-    def test_previous_results_clear_without_navigation(self):
+    def _seed_clear_fixture(self):
         client = app.test_client()
         client.set_cookie(app.config.get("SESSION_COOKIE_NAME", "session"), self.cookie)
         uploaded = client.post("/documents/upload", data={
@@ -356,20 +356,48 @@ class QuickSearchBrowserTests(unittest.TestCase):
         })
         self.assertEqual({"ok": True, "stored": 1}, uploaded.get_json())
         CalendarStore(self.root).add(
-            "ClearFixture", "Synthetic calendar reason", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
+            "ClearFixture", "Synthetic calendar fixture", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
         )
+        for query in ("ClearFixture", "ClearFixtur"):
+            response = client.get("/documents/quick-search/api", query_string={"q": query})
+            self.assertEqual(200, response.status_code)
+            matches = response.get_json()["matches"]
+            self.assertEqual(2, len(matches))
+            self.assertEqual({"document", "appointment"}, {match["kind"] for match in matches})
+        return client
+
+    def test_clear_fixture_search_api(self):
+        client = self._seed_clear_fixture()
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                self.assertEqual(302, client.post("/auth/language", data={"language": language}).status_code)
+                page = client.get("/documents/quick-search", query_string={"q": "ClearFixture", "view": "results"})
+                self.assertEqual(200, page.status_code)
+                body = page.get_data(as_text=True)
+                self.assertIn(f'data-quick-lang="{language}"', body)
+                self.assertEqual(["document", "appointment"], sorted(
+                    re.findall(r'data-quick-match="([^"]+)"', body), reverse=True))
+
+    def test_previous_results_clear_without_navigation(self):
+        client = self._seed_clear_fixture()
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path=None if os.getenv("SIMPLEOFFICE_QUICK_REVEAL_BROWSER") else shutil.which("chromium"),
                 headless=True, args=["--no-sandbox"],
             )
             try:
-                for width in (390, 1280):
-                    with self.subTest(width=width):
-                        context = self._context(browser, viewport={"width": width, "height": 900})
+                for width, language in ((390, "de"), (1280, "en")):
+                    with self.subTest(width=width, language=language):
+                        self.assertEqual(302, client.post("/auth/language", data={"language": language}).status_code)
+                        name = app.config.get("SESSION_COOKIE_NAME", "session")
+                        cookie = client.get_cookie(name)
+                        self.assertIsNotNone(cookie)
+                        context = browser.new_context(viewport={"width": width, "height": 900})
                         try:
+                            context.add_cookies([{"name": name, "value": cookie.value, "url": self.origin}])
                             page = context.new_page()
                             page.goto(self.origin + "/documents/quick-search?q=ClearFixture&view=results", wait_until="domcontentloaded")
+                            expect(page.locator("[data-quick-workspace]")).to_have_attribute("data-quick-lang", language)
                             search = page.locator("#quick-search-query")
                             rows = page.locator("[data-quick-match]")
                             expect(rows).to_have_count(2)
@@ -386,6 +414,11 @@ class QuickSearchBrowserTests(unittest.TestCase):
                             original_url = page.url
                             search.press("ArrowDown")
                             search.press("Enter")
+                            self.assertEqual(original_url, page.url)
+                            expect(rows).to_have_count(0)
+                            search.fill("X")
+                            search.press("Enter")
+                            expect(search).to_have_value("X")
                             self.assertEqual(original_url, page.url)
                             expect(rows).to_have_count(0)
                         finally:

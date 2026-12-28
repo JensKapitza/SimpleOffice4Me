@@ -284,6 +284,27 @@ test('clearing an edited server query does not resurrect its previous document r
   assert.equal(p.list.hidden, true);
 });
 
+test('Enter after clearing or entering one character does not navigate but normal manual search remains available', () => {
+  const p = page({initialMatches: [initialDocument]});
+  p.edit('Other');
+  p.input.fire('keydown', {key: 'Escape'});
+  let prevented = 0;
+  const enter = (isComposing = false) => p.input.fire('keydown', {
+    key: 'Enter', isComposing, preventDefault() { prevented += 1; },
+  });
+  assert.equal(p.list.children.length, 0);
+  enter();
+  assert.equal(prevented, 1);
+  p.edit('X');
+  enter();
+  assert.equal(prevented, 2);
+  enter(true);
+  assert.equal(prevented, 2);
+  p.edit('Manual query');
+  enter();
+  assert.equal(prevented, 2);
+});
+
 test('a late live result is discarded after clearing the query', async () => {
   const p = page({initialMatches: [initialDocument], deferSearch: true});
   p.edit('Other');

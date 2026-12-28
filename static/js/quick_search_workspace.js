@@ -522,7 +522,10 @@
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Enter') return;
     const cards = visibleCards();
-    if (!cards.length) return;
+    if (!cards.length) {
+      if (event.key === 'Enter' && input.value.trim().length < 2 && !event.isComposing) event.preventDefault();
+      return;
+    }
     event.preventDefault();
     const active = list.querySelector('[data-quick-match].quick-card-active');
     const position = active ? cards.indexOf(active) : -1;
