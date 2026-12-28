@@ -532,6 +532,11 @@
         `${receivedBytes} / ${meta.size} bytes (${Math.round(receivedBytes / meta.size * 100)}%) · remaining ${remain === null ? '–' : `about ${remain} min`}`);
       if (received.size === meta.count) {
         op.finishing = true;
+        clearTimeout(op.deadline);
+        op.deadline = setTimeout(() => finish(op, msg(
+          'Dateiprüfung hat das Zeitlimit überschritten. Bitte erneut senden.',
+          'File verification timed out. Please send again.')), 15 * 60 * 1000);
+        status.textContent = msg('Datei wird geprüft (SHA-256) …', 'Checking the file (SHA-256) …');
         // All frames are stored. Release the microphone before disk verification.
         op.processor.onaudioprocess = null;
         const tracks = op.stream?.getTracks?.() ?? [];
