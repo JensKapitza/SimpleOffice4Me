@@ -266,7 +266,7 @@ class QuickSearchBrowserTests(unittest.TestCase):
         })
         self.assertEqual({"ok": True, "stored": 1}, uploaded.get_json())
         CalendarStore(self.root).add(
-            "ClearFixture", "", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
+            "ClearFixture", "Synthetic meeting", "2026-12-01T10:00:00", "2026-12-01T11:00:00", "", "search-browser",
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
@@ -274,12 +274,18 @@ class QuickSearchBrowserTests(unittest.TestCase):
                 headless=True, args=["--no-sandbox"],
             )
             try:
-                for width in (390, 1280):
-                    with self.subTest(width=width):
+                for width, language in ((390, "de"), (1280, "en")):
+                    with self.subTest(width=width, language=language):
+                        with client.session_transaction() as session:
+                            session["simpleoffice_language"] = language
+                        cookie = client.get_cookie(app.config.get("SESSION_COOKIE_NAME", "session"))
+                        self.assertIsNotNone(cookie)
+                        self.cookie = cookie.value
                         context = self._context(browser, viewport={"width": width, "height": 900})
                         try:
                             page = context.new_page()
                             page.goto(self.origin + "/documents/quick-search?q=Name%3AClearFixture", wait_until="domcontentloaded")
+                            expect(page.locator("html")).to_have_attribute("lang", language)
                             search = page.locator("#quick-search-query")
                             rows = page.locator("[data-quick-match]")
                             expect(rows).to_have_count(3)

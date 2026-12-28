@@ -458,21 +458,20 @@ def preview_for(kind: str, ref: str) -> dict[str, Any] | None:
 def quick_search_api():
     query = request.args.get("q", "").strip()
     if len(query) > MAX_QUERY_LENGTH:
-        return jsonify({"error": "Suchbegriff zu lang."}), 400
-    if len(query) < MIN_API_QUERY_LENGTH:
-        return jsonify({"matches": [], "query": query})
-    kinds = [kind.strip() for kind in request.args.getlist("type")] or None
-    if kinds is not None:
-        kinds = [kind for kind in kinds if kind in KIND_ORDER] or None
-        if request.args.getlist("type") and not kinds:
-            return jsonify({"matches": [], "query": query})
-    matches = collect_quick_matches(query, kinds=kinds)
-    response = jsonify({"matches": [
-        {"kind": item["kind"], "label": item["label"], "detail": item["detail"],
-         "url": item["url"], "ref": item["ref"], "score": item["score"]}
-        for item in matches
-    ], "query": query})
+        response = make_response(jsonify({"error": "Suchbegriff zu lang."}), 400)
+    else:
+        requested = request.args.getlist("type")
+        kinds = [kind.strip() for kind in requested if kind.strip() in KIND_ORDER] if requested else None
+        matches = []
+        if len(query) >= MIN_API_QUERY_LENGTH and (kinds is None or kinds):
+            matches = collect_quick_matches(query, kinds=kinds)
+        response = jsonify({"matches": [
+            {"kind": item["kind"], "label": item["label"], "detail": item["detail"],
+             "url": item["url"], "ref": item["ref"], "score": item["score"]}
+            for item in matches
+        ], "query": query})
     response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 

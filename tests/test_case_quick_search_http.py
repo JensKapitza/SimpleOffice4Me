@@ -57,6 +57,29 @@ class CaseQuickSearchHttpTests(PublicHttpTestCase):
         self.assertEqual([], self._matches(self.client, "name: "))
         self.assertEqual([], self._matches(self.client, "Name:DuplicateCaseFixture", type="task"))
 
+    def test_api_query_responses_are_private_even_for_early_returns(self):
+        self._create_case(self.client, "CacheFixture")
+        for params, status in (
+            ({"q": "x"}, 200),
+            ({"q": "x" * 201}, 400),
+            ({"q": "Name:CacheFixture", "type": "unknown"}, 200),
+            ({"q": "Name:CacheFixture", "type": " "}, 200),
+        ):
+            with self.subTest(params=params):
+                response = self.client.get("/documents/quick-search/api", query_string=params)
+                self.assertEqual(status, response.status_code)
+                self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                self.assertEqual("no-referrer", response.headers["Referrer-Policy"])
+                if status == 200:
+                    self.assertEqual([], response.get_json()["matches"])
+        response = self.client.get("/documents/quick-search/api", query_string=[
+            ("q", "Name:CacheFixture"), ("type", "unknown"), ("type", "case"),
+        ])
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(["case"], [row["kind"] for row in response.get_json()["matches"]])
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertEqual("no-referrer", response.headers["Referrer-Policy"])
+
     def test_member_view_sorts_filename_without_changing_original_or_membership(self):
         target = self._create_case(self.client, "OrderedFixture")
         store = DocumentStore(app.config["DOCUMENT_ROOT"])
