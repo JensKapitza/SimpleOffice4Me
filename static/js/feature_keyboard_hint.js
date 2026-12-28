@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const hint = document.getElementById("feature-keyboard-alt-hint");
-  const help = document.querySelector("#feature-keyboard-help dl");
+  const help = document.querySelector("#feature-keyboard-help-panel dl");
   if (!hint || !help) return;
   hint.append(help.cloneNode(true));
   const desktop = window.matchMedia("(min-width: 992px)");

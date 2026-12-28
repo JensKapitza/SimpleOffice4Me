@@ -5,8 +5,8 @@
 <main class="container-xl py-3" id="main-content">
   <h1 class="h3">{{ 'All features' if english else 'Alle Funktionen' }}</h1>
   <p class="text-secondary">{{ 'Each link opens the feature directly. Your existing access rights still apply.' if english else 'Jeder Link öffnet die Funktion direkt. Deine bestehenden Zugriffsrechte gelten weiter.' }}</p>
-  <details class="border rounded p-3 mb-3 bg-body-tertiary" id="feature-keyboard-help" tabindex="-1" style="scroll-margin-top: 6rem"{% if request.args.get('help') == 'keyboard' %} open{% endif %}>
-    <summary class="fw-semibold">{{ 'Keyboard shortcuts' if english else 'Tastenkürzel' }}</summary>
+  <details class="border rounded p-3 mb-3 bg-body-tertiary" id="feature-keyboard-help-panel"{% if request.args.get('help') == 'keyboard' %} open{% endif %}>
+    <summary class="fw-semibold" id="feature-keyboard-help" tabindex="0" style="scroll-margin-top: 6rem">{{ 'Keyboard shortcuts' if english else 'Tastenkürzel' }}</summary>
     <dl class="row gy-2 mb-0 mt-2">
       <dt class="col-sm-4"><kbd>Tab</kbd> / <kbd>{{ 'Shift' if english else 'Umschalt' }}</kbd> + <kbd>Tab</kbd></dt>
       <dd class="col-sm-8 mb-0">{{ 'Move to the next or previous control.' if english else 'Zur nächsten oder vorherigen Schaltfläche oder zum nächsten Link.' }}</dd>

@@ -56,9 +56,16 @@ class FeatureIndexTest(unittest.TestCase):
                     state["simpleoffice_language"] = "en" if english else "de"
                 for enabled in (False, True):
                     with patch("app.v3_search_routes.enabled", return_value=enabled):
-                        help_panel = self.read_index().select_one("#feature-keyboard-help")
+                        index = self.read_index()
+                        anchor = index.select_one("#feature-keyboard-help")
+                        self.assertEqual("summary", anchor.name)
+                        help_panel = index.select_one("#feature-keyboard-help-panel")
+                        self.assertIs(anchor, help_panel.find(recursive=False))
                         self.assertEqual(label, help_panel.select_one("summary").get_text(strip=True))
                         self.assertFalse(help_panel.has_attr("open"))
+                        self.assertFalse(help_panel.has_attr("tabindex"))
+                        self.assertEqual("feature-keyboard-help", help_panel.summary["id"])
+                        self.assertEqual("0", help_panel.summary["tabindex"])
                         self.assertIn("Tab", help_panel.get_text(" ", strip=True))
                         space = help_panel.select_one("[data-feature-menu-space]")
                         escape = help_panel.select_one("[data-feature-menu-escape]")
@@ -110,9 +117,11 @@ class FeatureIndexTest(unittest.TestCase):
                         response = self.client.get("/funktionen" + query)
                         self.assertEqual(200, response.status_code)
                         self.assertIn("no-store", response.headers["Cache-Control"])
-                        panel = BeautifulSoup(response.data, "html.parser").select_one("#feature-keyboard-help")
+                        panel = BeautifulSoup(response.data, "html.parser").select_one("#feature-keyboard-help-panel")
                         self.assertEqual(opened, panel.has_attr("open"))
-                        self.assertEqual("-1", panel["tabindex"])
+                        self.assertFalse(panel.has_attr("tabindex"))
+                        self.assertEqual("feature-keyboard-help", panel.summary["id"])
+                        self.assertEqual("0", panel.summary["tabindex"])
                         self.assertEqual(label, panel.select_one("summary").get_text(strip=True))
                     child = self.client.get("/kids/lernen/kasse")
                     self.assertEqual(200, child.status_code)
@@ -135,7 +144,7 @@ class FeatureIndexTest(unittest.TestCase):
                 self.assertEqual(200, response.status_code)
                 page = BeautifulSoup(response.data, "html.parser")
                 self.assertIsNotNone(page.select_one("nav a[data-global-keyboard-help]"))
-                self.assertTrue(page.select_one("#feature-keyboard-help").has_attr("open"))
+                self.assertTrue(page.select_one("#feature-keyboard-help-panel").has_attr("open"))
                 row = next(item for item in page.select("main li") if name in item.get_text())
                 self.assertIn(denied, row.get_text(" ", strip=True))
                 self.assertIsNone(row.find("a"))
@@ -206,8 +215,11 @@ class FeatureIndexTest(unittest.TestCase):
                                     expect(link).to_be_focused()
                                     page.keyboard.press("Enter")
                                 expect(page).to_have_url(expected_url)
-                                panel = page.locator("#feature-keyboard-help")
+                                panel = page.locator("#feature-keyboard-help-panel")
                                 summary = panel.locator("summary")
+                                expect(summary).to_have_attribute("id", "feature-keyboard-help")
+                                expect(summary).to_have_attribute("tabindex", "0")
+                                self.assertIsNone(panel.get_attribute("tabindex"))
                                 expect(panel.locator("dl")).to_be_visible()
                                 expect(summary).to_have_text(label)
                                 expect(panel.locator("[data-feature-menu-space]")).to_contain_text(
@@ -239,7 +251,7 @@ class FeatureIndexTest(unittest.TestCase):
                                     page.keyboard.press("Space")
                                 expect(panel.locator("dl")).to_be_hidden()
                                 page.goto(origin + "/funktionen")
-                                expect(page.locator("#feature-keyboard-help dl")).to_be_hidden()
+                                expect(page.locator("#feature-keyboard-help-panel dl")).to_be_hidden()
                                 if username == "index-denied":
                                     name = "Document search" if language == "en" else "Dokumentensuche"
                                     row = page.locator("main li").filter(has_text=name)
@@ -715,7 +727,7 @@ class FeatureIndexTest(unittest.TestCase):
                                         self.assertEqual(
                                             width == 390, keyboard_page.evaluate("navigator.maxTouchPoints > 0"),
                                         )
-                                        help_panel = keyboard_page.locator("#feature-keyboard-help")
+                                        help_panel = keyboard_page.locator("#feature-keyboard-help-panel")
                                         summary = help_panel.locator("summary")
                                         expect(summary).to_have_text("Tastenkürzel")
                                         expect(help_panel.locator("dl")).to_be_hidden()
