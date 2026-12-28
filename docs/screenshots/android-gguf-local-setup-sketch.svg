@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="760" viewBox="0 0 420 760" role="img" aria-labelledby="title desc">
+<title id="title">Entwurf: GGUF-Modelle lokal</title>
+<desc id="desc">Skizze einer privaten Modellauswahl mit getrennten Zuständen für Dateiprüfung, Engine und tatsächliche Inferenz.</desc>
+<rect width="420" height="760" rx="22" fill="#eef2f6"/>
+<rect x="14" y="12" width="392" height="736" rx="18" fill="#fff" stroke="#8194a7"/>
+<g font-family="system-ui,sans-serif" fill="#203547">
+<text x="34" y="45" font-size="12" font-weight="700" fill="#526b80">ENTWURF · NICHT IMPLEMENTIERT</text>
+<text x="34" y="82" font-size="24" font-weight="700">Lokale Modelle · GGUF</text>
+<text x="34" y="107" font-size="14">Android · CPU · kein externer Dienst</text>
+<rect x="34" y="128" width="352" height="48" rx="8" fill="#176a79"/>
+<text x="210" y="158" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">GGUF-Datei auswählen</text>
+<rect x="34" y="192" width="352" height="130" rx="10" fill="#f3f6f9" stroke="#adc1ce"/>
+<text x="48" y="217" font-size="16" font-weight="700">Beispieldatei (nur Skizze)</text>
+<text x="48" y="244" font-size="14">Dateigröße: noch nicht geprüft</text>
+<text x="48" y="267" font-size="14">Architektur / Quantisierung: unbekannt</text>
+<text x="48" y="290" font-size="14">SHA-256: erst nach vollständiger Kopie</text>
+<text x="34" y="350" font-size="18" font-weight="700">Bereitschaft getrennt prüfen</text>
+<rect x="34" y="366" width="352" height="43" rx="7" fill="#fff5df" stroke="#d3a859"/>
+<text x="48" y="393" font-size="14">Datei: noch nicht geprüft</text>
+<rect x="34" y="418" width="352" height="43" rx="7" fill="#fff5df" stroke="#d3a859"/>
+<text x="48" y="445" font-size="14">Engine: noch nicht verfügbar</text>
+<rect x="34" y="470" width="352" height="43" rx="7" fill="#fff5df" stroke="#d3a859"/>
+<text x="48" y="497" font-size="14">Inferenz: nicht nachgewiesen</text>
+<text x="34" y="546" font-size="14">Speicherreserve und RAM vor Laden prüfen.</text>
+<text x="34" y="568" font-size="14">Kein automatischer Download oder Versand.</text>
+<rect x="34" y="590" width="352" height="48" rx="8" fill="#e1e6eb" stroke="#98a7b3"/>
+<text x="210" y="620" font-size="16" text-anchor="middle" fill="#516574">Modell laden · nicht verfügbar</text>
+<text x="34" y="666" font-size="14">Später: Testdialog · Stopp · Entladen</text>
+<text x="34" y="690" font-size="12" fill="#526b80">Nur freigegebene lokale Datei, keine Cloud.</text>
+</g></svg>
