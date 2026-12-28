@@ -88,7 +88,7 @@ setup(
     ],
     install_requires=RUNTIME_DEPENDENCIES,
     extras_require={
-        "web-export": ["playwright==1.66.0"],
+        "web-export": ["playwright==1.66.1"],
         "security": ["pip-audit>=2.7,<3"],
         "sbom": ["packaging>=26.3,<27"],
         "quality": ["ruff==0.17.8"],
@@ -99,7 +99,7 @@ setup(
         "sftp": ["paramiko>=3.5,<6"],
         "banking": ["fints>=4.2,<6"],
         "erasure": ["zfec>=1.6.0.0,<2"],
-        "test": ["beautifulsoup4>=4.12,<5", "PyYAML==6.0.3"],
+        "test": ["beautifulsoup4>=4.12,<5", "PyYAML==6.0.5"],
     },
     entry_points={
         "console_scripts": [

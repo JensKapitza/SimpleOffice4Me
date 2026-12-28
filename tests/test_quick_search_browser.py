@@ -15,6 +15,7 @@ try:
 except ImportError:  # Browser extras are optional for the regular unit suite.
     sync_playwright = None
 
+from bs4 import BeautifulSoup
 from werkzeug.serving import make_server
 
 from app import app
@@ -504,6 +505,22 @@ class QuickSearchBrowserTests(unittest.TestCase):
                 self.assertIn(f'data-quick-lang="{language}"', body)
                 self.assertEqual(["document", "appointment"], sorted(
                     re.findall(r'data-quick-match="([^"]+)"', body), reverse=True))
+                typed = client.get("/documents/quick-search", query_string={"q": "Name:ClearFixture"})
+                self.assertEqual(200, typed.status_code)
+                self.assertEqual("private, no-store", typed.headers["Cache-Control"])
+                rows = BeautifulSoup(typed.data, "html.parser").select("article[data-quick-match]")
+                self.assertEqual(2, len(rows))
+                self.assertEqual({"document", "appointment"}, {row["data-quick-match"] for row in rows})
+                for row in rows:
+                    buttons = row.select("button[data-quick-preview-open]")
+                    self.assertEqual(1, len(buttons))
+                    self.assertTrue(buttons[0].has_attr("hidden"))
+                    preview = client.get("/documents/quick-search/preview", query_string={
+                        "kind": row["data-quick-match"], "id": row["data-quick-ref"],
+                    })
+                    self.assertEqual(200, preview.status_code)
+                    self.assertEqual("private, no-store", preview.headers["Cache-Control"])
+                    self.assertEqual(row.select_one("a[data-quick-open]")["href"], preview.get_json()["url"])
 
     def test_previous_results_clear_without_navigation(self):
         client = self._seed_clear_fixture()

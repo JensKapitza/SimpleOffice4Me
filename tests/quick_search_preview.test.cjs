@@ -47,6 +47,11 @@ function page({clipboard, desktop, lang = 'de', initialMatches = [], deferSearch
     link.textContent = match.label;
     link.setAttribute('href', match.url);
     row.nodes.set('[data-quick-open]', link);
+    row.nodes.set('a[data-quick-open]', link);
+    const button = new Element();
+    button.setAttribute('data-quick-preview-open', '');
+    row.nodes.set('[data-quick-preview-open]', button);
+    row.append(link, button);
     list.append(row);
   }
   if (initialMatches.length) {
@@ -65,9 +70,11 @@ function page({clipboard, desktop, lang = 'de', initialMatches = [], deferSearch
   const requests = new Map();
   const pendingSearch = [];
   const delayedSearches = [];
+  const fetchCalls = [];
   let searchTimer;
   const fetch = (url, options) => {
     const parsed = new URL(url, 'https://office.example');
+    fetchCalls.push({url: parsed, options});
     if (parsed.pathname === '/search') {
       if (deferSearch) return new Promise(resolve => delayedSearches.push({resolve, signal: options.signal}));
       return Promise.resolve({ok: true, json: async () => ({matches: pendingSearch})});
@@ -85,7 +92,7 @@ function page({clipboard, desktop, lang = 'de', initialMatches = [], deferSearch
   const part = name => preview.querySelector(`[data-quick-preview-${name}]`);
   const tick = () => new Promise(resolve => setImmediate(resolve));
   return {
-    preview, part, requests, input, list, delayedSearches,
+    preview, part, requests, input, list, delayedSearches, fetchCalls,
     edit(query) { input.value = query; input.fire('input'); },
     startSearch() { searchTimer(); },
     async finishSearch(matches) {
@@ -322,6 +329,53 @@ test('composing, legacy IME and already-prevented Escape leave preview and input
     assert.equal(p.input.value, 'Name:Test');
     assert.equal(p.list.children.length, 2);
     assert.equal(p.input.focused, true);
+  }
+});
+
+test('deep-link SSR rows expose the native preview without fetch, replacement or focus on entry', async () => {
+  const p = page({initialMatches: [initialDocument, examples[1], {...initialDocument, ref: ''}]});
+  const original = p.list.children.slice();
+  // The actual template omits this button for empty refs; defend the binding too.
+  assert.equal(original[2].byAttribute('data-quick-preview-open').hidden, true);
+  const button = original[0].byAttribute('data-quick-preview-open');
+  assert.equal(button.hidden, false);
+  assert.equal(button.focused, undefined);
+  assert.equal(p.input.focused, undefined);
+  assert.equal(p.fetchCalls.length, 0);
+  button.focus();
+  p.open(0);
+  assert.equal(p.fetchCalls.length, 1);
+  const request = p.fetchCalls[0];
+  assert.equal(request.url.origin, 'https://office.example');
+  assert.equal(request.url.pathname, '/preview');
+  assert.equal(request.url.searchParams.get('kind'), initialDocument.kind);
+  assert.equal(request.url.searchParams.get('id'), initialDocument.ref);
+  assert.equal(request.options.cache, 'no-store');
+  assert.equal(button.focused, true);
+  assert.equal(p.list.children[0], original[0]);
+  assert.equal(p.list.children[1], original[1]);
+  await p.finish(initialDocument.ref, rows);
+  assert.equal(p.part('title').textContent, initialDocument.label);
+  assert.ok(p.action('Vorschau kopieren'));
+});
+
+test('SSR preview denies revoked detail and late previews cannot reopen after edit or Escape', async () => {
+  for (const cancel of ['edit', 'escape']) {
+    const p = page({initialMatches: [initialDocument], lang: 'en'});
+    p.open(0);
+    await p.finish(initialDocument.ref, [], false);
+    assert.equal(p.action('Copy preview'), undefined);
+    assert.equal(p.part('rows').children[0].textContent, 'Preview unavailable.');
+    p.open(0);
+    const previous = p.requests.get(initialDocument.ref);
+    if (cancel === 'edit') p.edit('Another query');
+    else p.input.fire('keydown', {key: 'Escape'});
+    assert.equal(previous.signal.aborted, true);
+    assert.equal(p.preview.hidden, true);
+    await p.finish(initialDocument.ref, rows);
+    assert.equal(p.preview.hidden, true);
+    assert.equal(p.part('rows').children.length, 0);
+    assert.equal(p.action('Copy preview'), undefined);
   }
 });
 

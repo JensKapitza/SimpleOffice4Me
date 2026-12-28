@@ -31,7 +31,7 @@ dependencies = [
 
 [project.optional-dependencies]
 web-export = [
-  "playwright==1.66.0",
+  "playwright==1.66.1",
 ]
 ocr = [
   "rapidocr==3.10.1",
@@ -57,7 +57,7 @@ erasure = [
 ]
 test = [
   "beautifulsoup4>=4.12,<5",
-  "PyYAML==6.0.3",
+  "PyYAML==6.0.5",
 ]
 
 [project.scripts]

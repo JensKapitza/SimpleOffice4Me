@@ -545,5 +545,16 @@
     setActive(next || null);
   });
 
+  // Enhance the authorized server-rendered rows in place. Do not fetch or
+  // replace them on entry: an existing link may already have keyboard focus.
+  if (preview) list.querySelectorAll('[data-quick-match]').forEach(row => {
+    const button = row.querySelector('[data-quick-preview-open]');
+    const link = row.querySelector('a[data-quick-open]');
+    if (!button || !link || !row.dataset.quickRef) return;
+    const match = {kind: row.dataset.quickMatch, ref: row.dataset.quickRef,
+      label: link.textContent, url: link.getAttribute('href')};
+    button.addEventListener('click', event => { event.stopPropagation(); openPreview(match); });
+    button.hidden = false;
+  });
   renderCollections();
 })();
