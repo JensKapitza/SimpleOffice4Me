@@ -21,7 +21,7 @@ class Element {
   querySelectorAll() { return []; }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(kind, fn) { this.listeners.set(kind, fn); }
-  fire(kind, event = {}) { return this.listeners.get(kind)?.({stopPropagation() {}, ...event}); }
+  fire(kind, event = {}) { return this.listeners.get(kind)?.({stopPropagation() {}, preventDefault() {}, ...event}); }
   dispatchEvent(event) { return this.fire(event.type, event); }
   getAttribute(name) { return this.attributes[name]; }
   append(...nodes) { this.children.push(...nodes); }
@@ -274,6 +274,56 @@ test('a replaced reveal button cannot act on an old selection or write late feed
 });
 
 const initialDocument = {kind: 'document', ref: 'a'.repeat(32), label: 'Test', url: '/documents/test'};
+
+test('handled Escape owns the default action; first closes preview, next clears with focus retained', async () => {
+  const p = page({lang: 'en'});
+  await p.search(examples);
+  p.input.value = 'Name:Test';
+  p.open(0);
+  await p.finish('first', rows);
+  p.input.focus();
+  const press = () => {
+    let calls = 0;
+    p.input.fire('keydown', {key: 'Escape', preventDefault() { calls += 1; }});
+    return calls;
+  };
+  assert.equal(p.preview.hidden, false);
+  assert.equal(press(), 1);
+  assert.equal(p.preview.hidden, true);
+  assert.equal(p.input.value, 'Name:Test');
+  assert.equal(p.list.children.length, 2);
+  assert.equal(p.input.focused, true);
+  assert.equal(press(), 1);
+  assert.equal(p.input.value, '');
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.input.focused, true);
+});
+
+test('composing, legacy IME and already-prevented Escape leave preview and input alone', async () => {
+  const p = page();
+  await p.search(examples);
+  p.input.value = 'Name:Test';
+  p.open(0);
+  await p.finish('first', rows);
+  p.input.focus();
+  for (const flags of [{isComposing: true}, {keyCode: 229}, {defaultPrevented: true}]) {
+    let calls = 0;
+    p.input.fire('keydown', {key: 'Escape', ...flags, preventDefault() { calls += 1; }});
+    assert.equal(calls, 0);
+    assert.equal(p.preview.hidden, false);
+    assert.equal(p.input.value, 'Name:Test');
+    assert.equal(p.input.focused, true);
+  }
+  p.part('close').fire('click');
+  for (const flags of [{isComposing: true}, {keyCode: 229}, {defaultPrevented: true}]) {
+    let calls = 0;
+    p.input.fire('keydown', {key: 'Escape', ...flags, preventDefault() { calls += 1; }});
+    assert.equal(calls, 0);
+    assert.equal(p.input.value, 'Name:Test');
+    assert.equal(p.list.children.length, 2);
+    assert.equal(p.input.focused, true);
+  }
+});
 
 test('clearing an edited server query does not resurrect its previous document rows', () => {
   const p = page({initialMatches: [initialDocument]});

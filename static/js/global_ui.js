@@ -291,10 +291,6 @@
       }
       return;
     }
-    if (event.key === "Escape" && document.activeElement instanceof HTMLInputElement
-        && document.activeElement.matches(searchSelector)) {
-      document.activeElement.blur();
-    }
   });
 
   document.addEventListener("invalid", (event) => {

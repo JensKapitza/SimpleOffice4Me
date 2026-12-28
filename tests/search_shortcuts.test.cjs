@@ -17,6 +17,8 @@ function setup({withPalette = false, modalAvailable = true, withFallback = true,
     constructor(name) { super(); this.name = name; this.isConnected = true; }
     focus() { active = this; calls.push("focus:" + this.name); }
     select() { calls.push("select:" + this.name); }
+    matches() { return this.name === "fallback"; }
+    blur() { active = doc.body; calls.push("blur:" + this.name); }
     children = [];
     dataset = {};
     replaceChildren() { this.children = []; }
@@ -53,6 +55,7 @@ function setup({withPalette = false, modalAvailable = true, withFallback = true,
     window: {bootstrap: modalAvailable ? bootstrap : null, ...searchTimers,
       location: {origin: 'http://example.test', assign: url => calls.push('go:' + url)}},
     bootstrap, URL, AbortController, fetch: searchFetch,
+    searchSelector: global.match(/const searchSelector = '([^']+)';/)[1],
     isEditable: el => !!el?.editable, searchInputs: () => withFallback ? [fallback] : [],
   };
   vm.runInNewContext(keyHandler, context);
@@ -168,4 +171,20 @@ test("closing does not steal focus or target a detached launcher", () => {
   moved.close(true);
   assert.equal(moved.active, moved.editable);
   assert.equal(moved.calls.includes("focus:opener"), false);
+});
+
+test("Escape keeps ordinary local search focus without claiming native browser behavior", () => {
+  for (const opts of [{}, {withPalette:true, modalAvailable:false}]) {
+    const f = setup(opts);
+    for (const fromShortcut of [false, true]) {
+      f.opener.focus();
+      if (fromShortcut) assert.equal(f.press("k", {ctrlKey:true}), true);
+      else f.fallback.focus();
+      f.fallback.value = "synthetic query";
+      assert.equal(f.press("Escape", {}, f.fallback), false);
+      assert.equal(f.active, f.fallback);
+      assert.equal(f.fallback.value, "synthetic query");
+      assert.equal(f.calls.includes("blur:fallback"), false);
+    }
+  }
 });

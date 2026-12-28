@@ -515,6 +515,8 @@
 
   input.addEventListener('keydown', event => {
     if (event.key === 'Escape') {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
       if (preview && !preview.hidden) { closePreview(); return; }
       input.value = '';
       input.dispatchEvent(new Event('input'));

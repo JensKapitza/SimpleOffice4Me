@@ -406,6 +406,74 @@ class QuickSearchBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    @unittest.skipUnless(os.getenv("SIMPLEOFFICE_QUICK_ESCAPE_BROWSER") == "1", "Typed quick-search Escape Chromium gate")
+    def test_metadata_preview_escape_keeps_focus_and_next_typing(self):
+        client = self._seed_clear_fixture()
+        for query in ("Name:ClearFixture", "Name:ClearFixtur"):
+            response = client.get("/documents/quick-search/api", query_string={"q": query})
+            self.assertEqual(200, response.status_code)
+            matches = response.get_json()["matches"]
+            self.assertEqual(2, len(matches))
+            self.assertEqual({"document", "appointment"}, {match["kind"] for match in matches})
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=os.getenv("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None,
+                headless=True, args=["--no-sandbox"],
+            )
+            try:
+                for width, language in ((390, "de"), (1280, "en")):
+                    with self.subTest(width=width, language=language):
+                        self.assertEqual(302, client.post("/auth/language", data={"language": language}).status_code)
+                        name = app.config.get("SESSION_COOKIE_NAME", "session")
+                        cookie = client.get_cookie(name)
+                        self.assertIsNotNone(cookie)
+                        with browser.new_context(viewport={"width": width, "height": 900}, service_workers="block") as context:
+                            context.route("**/*", lambda route: route.continue_()
+                                          if route.request.url.startswith(self.origin + "/") else route.abort())
+                            context.add_cookies([{"name": name, "value": cookie.value, "url": self.origin}])
+                            page = context.new_page()
+                            page.bring_to_front()
+                            original_url = self.origin + "/documents/quick-search?q=Name%3AClearFixture"
+                            page.goto(original_url, wait_until="load")
+                            expect(page.locator("html")).to_have_attribute("lang", language)
+                            self.assertEqual(original_url, page.url)
+                            search = page.locator("#quick-search-query")
+                            rows = page.locator("[data-quick-match]")
+                            expect(rows).to_have_count(2)
+                            preview = page.locator("[data-quick-preview]")
+                            button = page.locator('[data-quick-match="document"] [data-quick-preview-open]')
+                            button.focus()
+                            expect(button).to_be_focused()
+                            page.keyboard.press("Enter")
+                            expect(preview).to_be_visible()
+                            expect(preview.locator("[data-quick-preview-actions] a").first).to_be_visible()
+                            # Deliberately return to the search field before Escape.
+                            # No input-specific press/focus is used between the two
+                            # Escapes and subsequent typing: blur cannot be hidden.
+                            search.focus()
+                            expect(search).to_be_focused()
+                            page.keyboard.press("Escape")
+                            expect(preview).to_be_hidden()
+                            expect(search).to_be_focused()
+                            expect(search).to_have_value("Name:ClearFixture")
+                            expect(rows).to_have_count(2)
+                            self.assertEqual(original_url, page.url)
+                            page.keyboard.press("Escape")
+                            expect(search).to_be_focused()
+                            expect(search).to_have_value("")
+                            expect(rows).to_have_count(0)
+                            expect(page.locator("[data-quick-filters]")).to_be_hidden()
+                            self.assertEqual(original_url, page.url)
+                            page.keyboard.type("Name:ClearFixtur")
+                            expect(search).to_be_focused()
+                            expect(search).to_have_value("Name:ClearFixtur")
+                            expect(rows).to_have_count(2)
+                            for kind in ("document", "appointment"):
+                                expect(page.locator(f'[data-quick-match="{kind}"]')).to_have_count(1)
+                            self.assertEqual(original_url, page.url)
+            finally:
+                browser.close()
+
     def _seed_clear_fixture(self):
         client = app.test_client()
         client.set_cookie(app.config.get("SESSION_COOKIE_NAME", "session"), self.cookie)
