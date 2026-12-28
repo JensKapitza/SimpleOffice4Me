@@ -22,6 +22,7 @@ from .virtual_filesystem import VirtualFileSystem
 _FIELDS = {f"{kind}_{i}" for i in range(MAX_ARCHIVE_PREVIEW_PAGES) for kind in ("source", "page")}
 _REQUIRED = {"account_id", "statement", "month", "profile", "confirmed", "_csrf_token"}
 _QUERY_FIELDS = {"source_query", "source_action"}
+_REVIEW_FIELDS = {"review_row", "review_digest", "review_transaction"}
 _MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])", re.ASCII)
 
 
@@ -155,6 +156,8 @@ def preview_statement_batch(store, maximum, private_response):
             "finance/scan_batch.html", profiles=profiles, accounts=accounts, documents=documents.items(),
             maximum_pages=MAX_ARCHIVE_PREVIEW_PAGES, error=error, has_documents=bool(documents),
             result=result, labels=labels or {}, values=values,
+            review_available=bool(result and len(result.pages) == 1 and result.scan.page_status == "complete"
+                                  and result.pages[0].source.physical_page == 1 and values.get("source_0")),
             source_query=query, source_searched=searched, source_matching=matching, source_more=more,
         ), status))
 
@@ -170,10 +173,13 @@ def preview_statement_batch(store, maximum, private_response):
             or request.mimetype != "application/x-www-form-urlencoded"):
         return show(status=400, error="invalid")
     form = request.form
+    if form.get("source_action") == "confirm_link":
+        from .finance_scan_review_web import confirm_review
+        return confirm_review(store, maximum, private_response, form)
     query = form.get("source_query", "").strip()
     action = form.get("source_action", "")
     if (len(query) > 100 or any(ord(char) < 32 for char in query)
-            or action not in {"", "find"}):
+            or action not in {"", "find", "compare", "review"}):
         return show(status=400, error="invalid")
     if action == "find":
         if (not set(form) <= _REQUIRED | _FIELDS | _QUERY_FIELDS
@@ -181,7 +187,17 @@ def preview_statement_batch(store, maximum, private_response):
             return show(status=400, error="invalid")
         return show(query=query, searched=bool(query))
     try:
-        sources = _selected_sources(form)
+        if action in {"compare", "review"}:
+            required = {"review_row"} if action == "compare" else _REVIEW_FIELDS
+            if (set(form) & _REVIEW_FIELDS != required
+                    or any(len(form.getlist(key)) != 1 for key in form)):
+                raise ValueError("invalid review selection")
+            batch_fields = form.copy()
+            for field in _REVIEW_FIELDS:
+                batch_fields.pop(field, None)
+            sources = _selected_sources(batch_fields)
+        else:
+            sources = _selected_sources(form)
         statement, month = form["statement"].strip(), form["month"]
         if not 1 <= len(statement) <= 64 or not _MONTH.fullmatch(month) or form["confirmed"] != "1":
             raise ValueError("missing statement confirmation")
@@ -216,6 +232,10 @@ def preview_statement_batch(store, maximum, private_response):
         current_profile = profile_store.read(owner, target.folder_id, target.folder_id)
         if current_signatures != signatures or current_profile != revision or current_account != account:
             return show(status=409, error="changed")
+        if action in {"compare", "review"}:
+            from .finance_scan_review_web import compare_review
+            return compare_review(store, maximum, private_response, sources, key, target,
+                                  revision, result, labels, form, action, account)
     except NotFound:
         return show(status=404, error="unavailable")
     except ReadAloudError as exc:
