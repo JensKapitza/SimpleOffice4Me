@@ -168,14 +168,18 @@ assert.ok(hashStart >= 0 && hashEnd > hashStart);
 const hashSource = source.slice(hashStart, hashEnd);
 const MIB = 1024 * 1024;
 
-function hashFixture(length) {
+const pngMagic = [137, 80, 78, 71, 13, 10, 26, 10];
+
+function hashFixture(length, prefix = pngMagic) {
   const op = {}, reads = [];
   const box = {fast: codec, active: op};
   const run = vm.runInNewContext(hashSource + '\nhashFile;', box);
   const file = {size: MIB + 1, slice(start, end) {
     reads.push(start);
     return {async arrayBuffer() {
-      return new Uint8Array(length(start, end)).buffer;
+      const bytes = new Uint8Array(length(start, end));
+      if (start === 0) bytes.set(prefix.slice(0, bytes.length));
+      return bytes.buffer;
     }};
   }};
   return {reads, hash: () => run(file, op)};
@@ -194,7 +198,9 @@ for (const [label, offset, delta] of [
 
 test('hash preflight preserves the digest across a partial final slice', async () => {
   const f = hashFixture((start, end) => end - start);
-  assert.deepEqual(await f.hash(), codec.sha256(new Uint8Array(MIB + 1)));
+  const expected = new Uint8Array(MIB + 1);
+  expected.set(pngMagic);
+  assert.deepEqual(await f.hash(), codec.sha256(expected));
   assert.deepEqual(f.reads, [0, MIB]);
 });
 
@@ -208,3 +214,18 @@ test('hash preflight respects cancellation before a malformed read returns', asy
   release(new Uint8Array(0).buffer);
   assert.equal(await result, null);
 });
+
+test('hash preflight rejects unsupported content before reading further slices', async () => {
+  const f = hashFixture((start, end) => end - start, [60, 104, 116, 109, 108]);
+  await assert.rejects(f.hash(), /format/);
+  assert.deepEqual(f.reads, [0]);
+});
+
+for (const prefix of [[255, 216, 255], pngMagic, [82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80], [79, 103, 103, 83], [73, 68, 51]]) {
+  test('hash preflight accepts supported media signature ' + prefix.join(','), async () => {
+    const f = hashFixture((start, end) => end - start, prefix);
+    const expected = new Uint8Array(MIB + 1);
+    expected.set(prefix);
+    assert.deepEqual(await f.hash(), codec.sha256(expected));
+  });
+}

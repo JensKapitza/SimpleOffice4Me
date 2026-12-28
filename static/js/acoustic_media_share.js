@@ -248,6 +248,7 @@
       const bytes = new Uint8Array(await chosen.slice(at, end).arrayBuffer());
       if (active !== op) return null;
       if (bytes.length !== end - at) throw Error('file-read');
+      if (at === 0 && !fast.mediaType(bytes.subarray(0, 16))) throw Error('format');
       sha.update(bytes);
     }
     return sha.digest();
@@ -459,7 +460,7 @@
    * restarts from block 0, and a partial file is never offered. */
   function listenFast(op, profile) {
     let meta = null, sink = null, received = new Set(), writeChain = Promise.resolve();
-    let startedAt = Date.now(), receivedBytes = 0, firstBytes = null;
+    let startedAt = Date.now(), receivedBytes = 0, media = null;
     const expectedMode = profile.mode === 'qam16' ? 1 : 0;
     // The microphone cannot pause for storage I/O. Bound outstanding frames
     // (including the current write); never silently drop a file block.
@@ -475,6 +476,9 @@
         let candidate;
         try { candidate = fast.parseMeta(frame.payload); } catch { return; }
         if (candidate.mode !== profile.mode || !fast.matchesSession(frame, candidate)) return;
+        const prefix = frame.payload.subarray(fast.META_FAST, fast.META_FAST + Math.min(candidate.size, 16));
+        media = fast.mediaType(prefix);
+        if (!media) { failure(op, Error('format')); return; }
         meta = candidate;
       }
       if (!fast.matchesSession(frame, meta) || received.has(frame.seq) || queuedSeqs.has(frame.seq)) return;
@@ -497,7 +501,6 @@
         if (active !== op) { await opened.close(); return; }
         sink = opened;
         op.sink = sink;
-        firstBytes = frame.payload.slice(fast.META_FAST, fast.META_FAST + 16);
         clearTimeout(op.deadline);
         const seconds = fast.duration(meta.size, meta.mode, profile.rate) + 900;
         op.deadline = setTimeout(() => finish(op,
@@ -527,9 +530,7 @@
         const ok = await sink.verify(meta.hash);
         if (active !== op) return;
         if (!ok) { failure(op, Error('digest')); return; }
-        const type = fast.mediaType(firstBytes || new Uint8Array(0));
-        const mime = type?.[0] || 'application/octet-stream';
-        const name = type?.[1] || 'acoustic-file';
+        const [mime, name] = media;
         const blob = await sink.toBlob(mime);
         if (active !== op) return;
         const retainedSink = sink.kind === 'opfs' ? sink : null;

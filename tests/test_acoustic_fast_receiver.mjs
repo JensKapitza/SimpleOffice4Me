@@ -15,7 +15,7 @@ function deferred() {
   const promise = new Promise(r => { resolve = r; });
   return {promise, resolve};
 }
-function harness({opening, writing, verifying, size = 1800, mode = 'qpsk', metaMode = mode} = {}) {
+function harness({opening, writing, verifying, size = 1800, mode = 'qpsk', metaMode = mode, prefix = [137, 80, 78, 71, 13, 10, 26, 10]} = {}) {
   const id = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
   const meta = {id, size, count: Math.ceil((size + 56) / 1784), mode: metaMode, hash: new Uint8Array(32)};
   const calls = {opens: 0, writes: [], closes: 0, verifies: 0, blobs: 0, results: 0, errors: []};
@@ -34,7 +34,7 @@ function harness({opening, writing, verifying, size = 1800, mode = 'qpsk', metaM
   const context = {
     active: op, Uint8Array, progress, status, op, mode,
     fast: {META_FAST: 56, CHUNK: 1784, Decoder: class { constructor(_profile, cb) { emit = cb; } },
-      parseMeta: () => ({...meta}), matchesSession: codec.matchesSession, duration: () => 1, mediaType: () => null},
+      parseMeta: () => ({...meta}), matchesSession: codec.matchesSession, duration: () => 1, mediaType: codec.mediaType},
     openSink: async () => { calls.opens++; await opening?.promise; return sink; },
     setTimeout() { timers.add(++timer); return timer; },
     clearTimeout(id) { timers.delete(id); },
@@ -51,7 +51,9 @@ function harness({opening, writing, verifying, size = 1800, mode = 'qpsk', metaM
   }
   vm.runInNewContext(receiver + '\nlistenFast(op, {mode, rate: 48000});', context);
   function frame(seq, overrides = {}) {
-    emit({seq, count: meta.count, key: id, mode: mode === 'qam16' ? 1 : 0, payload: new Uint8Array(1784), ...overrides});
+    const payload = new Uint8Array(1784);
+    if (seq === 0) payload.set(prefix, 56);
+    emit({seq, count: meta.count, key: id, mode: mode === 'qam16' ? 1 : 0, payload, ...overrides});
   }
   return {calls, frame, finish, progress, status, timers};
 }
@@ -308,3 +310,17 @@ test('one decoder burst reserves the first and subsequent blocks before asynchro
   assert.equal(h.calls.verifies, 1);
   assert.equal(h.calls.results, 1);
 });
+
+for (const [prefix, size] of [[[60, 104, 116, 109, 108], 20], [[137, 80, 78, 71, 13, 10, 26, 10], 2]]) {
+  test('unsupported or padded media signature cannot allocate storage: ' + size, async () => {
+    const h = harness({prefix, size});
+    h.frame(0);
+    await flush();
+    assert.equal(h.calls.opens, 0);
+    assert.equal(h.calls.writes.length, 0);
+    assert.equal(h.calls.verifies, 0);
+    assert.equal(h.calls.blobs, 0);
+    assert.equal(h.calls.results, 0);
+    assert.equal(h.calls.errors[0]?.message, 'format');
+  });
+}
