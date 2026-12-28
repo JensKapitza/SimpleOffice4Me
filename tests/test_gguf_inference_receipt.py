@@ -1,0 +1,179 @@
+"""Synthetic receipt tests, never a substitute for real hosted inference."""
+from pathlib import Path
+import hashlib
+import json
+import tempfile
+import unittest
+import warnings
+import zipfile
+
+from tools.gguf_inference_receipt import (
+    ASSET, APK_LIB, LIB, SOURCE, android_output, build_receipt, check_apk, finish, host_output, token_output,
+)
+
+
+class GgufInferenceReceiptTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.stage = self.root / "stage"
+        for path, data in ((ASSET, b"synthetic-model-not-valid"), (LIB, b"synthetic-elf-not-valid"),
+                           ("receipt/host-output.txt", b"tokens=1,20;hex=6162\n")):
+            file = self.stage / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(data)
+        self.host = self.root / "host"
+        self.converter = self.root / "converter"
+        self.host.write_bytes(b"not a binary")
+        self.converter.write_bytes(b"not a binary")
+        self.model = hashlib.sha256((self.stage / ASSET).read_bytes()).hexdigest()
+        self.receipt = build_receipt(self.stage, self.host, self.converter, "a" * 40, self.model, self.model)
+        self.apk = self.root / "fixture.apk"
+        self.instrument = self.root / "instrument.txt"
+        self.make_apk()
+        self.make_instrument()
+
+    def make_apk(self, *, lib=APK_LIB, model=None, duplicate=False):
+        with zipfile.ZipFile(self.apk, "w") as archive:
+            archive.writestr(ASSET, model if model is not None else (self.stage / ASSET).read_bytes())
+            archive.writestr(lib, (self.stage / LIB).read_bytes())
+            if duplicate:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", UserWarning)
+                    archive.writestr(ASSET, b"duplicate")
+
+    def make_instrument(self, *, model=None, tokens=None, code=-1, extra=""):
+        self.instrument.write_text(
+            "INSTRUMENTATION_RESULT: stream=GGUF_NATIVE_OFFLINE_ACCEPTANCE_OK\n"
+            f"INSTRUMENTATION_RESULT: gguf_tokens={tokens or self.receipt['host_generated']}\n"
+            f"INSTRUMENTATION_RESULT: gguf_model_sha256={model or self.receipt['fixture_gguf_sha256']}\n"
+            f"INSTRUMENTATION_CODE: {code}\n{extra}", encoding="ascii")
+
+    def test_exact_metadata_only_receipt(self):
+        expected = check_apk(self.stage, self.apk)
+        self.assertEqual(hashlib.sha256(self.apk.read_bytes()).hexdigest(), expected)
+        finish(self.stage, self.apk, expected, self.instrument)
+        result = json.loads((self.stage / "receipt/final.json").read_text())
+        self.assertEqual(SOURCE, result["source_commit"])
+        self.assertEqual("x86_64-emulator-arm64-native-bridge", result["android_runtime"])
+        self.assertEqual(result["host_generated"], result["android_generated"])
+        self.assertEqual(expected, result["acceptance_apk_sha256"])
+        self.assertEqual(self.model, result["fixture_gguf_sha256"])
+        self.assertEqual(self.model, result["host_model_before_sha256"])
+        self.assertEqual(self.model, result["host_model_after_sha256"])
+
+    def test_host_model_drift_before_after_or_later_refused(self):
+        for before, after in ((self.model, "a" * 64), ("a" * 64, "a" * 64), ("bad", "bad")):
+            with self.subTest(before=before, after=after), self.assertRaises(ValueError):
+                build_receipt(self.stage, self.host, self.converter, "a" * 40, before, after)
+        receipt_file = self.stage / "receipt/build.json"
+        for key in ("host_model_before_sha256", "host_model_after_sha256", "fixture_gguf_sha256"):
+            with self.subTest(key=key):
+                receipt_file.write_text(json.dumps({**self.receipt, key: "a" * 64}))
+                with self.assertRaises(ValueError):
+                    check_apk(self.stage, self.apk)
+        receipt_file.write_text(json.dumps(self.receipt))
+        (self.stage / ASSET).write_bytes(b"replacement model")
+        with self.assertRaises(ValueError):
+            build_receipt(self.stage, self.host, self.converter, "a" * 40, self.model, self.model)
+        with self.assertRaises(ValueError):
+            finish(self.stage, self.apk, "b" * 64, self.instrument)
+        self.assertFalse((self.stage / "receipt/final.json").exists())
+
+    def test_no_echoed_prompt_or_empty_tokens(self):
+        for value in ("One day, Lily", "tokens=;hex=ff", "tokens=1;hex=", "tokens=512;hex=ff",
+                      "tokens=1;hex=0", "tokens=1,2,3,4,5,6,7,8,9;hex=ff"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                token_output(value)
+        output = self.stage / "receipt/host-output.txt"
+        output.write_text("tokens=1;hex=ff\nextra\n")
+        with self.assertRaises(ValueError):
+            host_output(output)
+
+    def test_android_exit_digest_tokens_and_duplicate_markers_required(self):
+        for changes in ({"model": "0" * 64}, {"tokens": "tokens=2;hex=ff"}, {"code": 0},
+                        {"extra": "INSTRUMENTATION_CODE: -1\n"},
+                        {"extra": "INSTRUMENTATION_RESULT: stream=GGUF_NATIVE_OFFLINE_ACCEPTANCE_OK\n"}):
+            with self.subTest(changes=changes):
+                self.make_instrument(**changes)
+                with self.assertRaises(ValueError):
+                    android_output(self.instrument, self.receipt["host_generated"], self.receipt["fixture_gguf_sha256"])
+
+    def test_wrong_abi_model_and_duplicate_asset_refuse(self):
+        for changes in ({"lib": "lib/x86_64/libgguf_smoke.so"}, {"model": b"wrong model"}, {"duplicate": True}):
+            with self.subTest(changes=changes):
+                self.make_apk(**changes)
+                with self.assertRaises(ValueError):
+                    check_apk(self.stage, self.apk)
+        self.make_apk()
+        (self.stage / LIB).write_bytes(b"changed ELF")
+        with self.assertRaises(ValueError):
+            check_apk(self.stage, self.apk)
+
+    def test_source_pins_host_and_apk_identity_refuse_drift(self):
+        with self.assertRaises(ValueError):
+            finish(self.stage, self.apk, "b" * 64, self.instrument)
+        receipt_file = self.stage / "receipt/build.json"
+        receipt_file.write_text(json.dumps({**self.receipt, "source_commit": "b" * 40}))
+        with self.assertRaises(ValueError):
+            check_apk(self.stage, self.apk)
+        receipt_file.write_text(json.dumps(self.receipt))
+        (self.stage / "receipt/host-output.txt").write_text("tokens=2;hex=aa\n")
+        with self.assertRaises(ValueError):
+            check_apk(self.stage, self.apk)
+
+    def test_workflow_resolves_runner_stage_inside_job_steps(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-gguf-acceptance.yml").read_text()
+        job_header, steps = workflow.split("    steps:\n", 1)
+        self.assertNotIn("runner.temp", job_header)
+        self.assertNotIn("SIMPLEOFFICE_ANDROID_GGUF_STAGE", job_header)
+        initializer = (
+            '      - name: Set isolated runner staging path\n'
+            "        run: printf 'SIMPLEOFFICE_ANDROID_GGUF_STAGE=%s/simpleoffice-gguf-acceptance\\n' "
+            '"$RUNNER_TEMP" >> "$GITHUB_ENV"\n'
+        )
+        self.assertTrue(steps.startswith(initializer))
+        self.assertEqual(1, steps.count("SIMPLEOFFICE_ANDROID_GGUF_STAGE="))
+        host = steps.index('bash tools/build_gguf_native_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"')
+        gradle = steps.index("gradle -p tests/android-gguf-smoke --no-daemon assembleDebug")
+        android = steps.index('bash tools/run_gguf_android_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"')
+        receipt = steps.index("path: ${{ runner.temp }}/simpleoffice-gguf-acceptance/receipt/")
+        self.assertLess(len(initializer), host)
+        self.assertLess(host, gradle)
+        self.assertLess(gradle, android)
+        self.assertLess(android, receipt)
+        self.assertIn("System.getenv('SIMPLEOFFICE_ANDROID_GGUF_STAGE')",
+                      (root / "tests/android-gguf-smoke/build.gradle").read_text())
+
+    def test_workflow_native_smoke_is_separate_and_offline(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android-gguf-acceptance.yml").read_text()
+        native = (root / "tests/android-gguf-smoke/native/inference.cpp").read_text()
+        manifest = (root / "tests/android-gguf-smoke/src/main/AndroidManifest.xml").read_text()
+        stage = (root / "tools/build_gguf_native_acceptance.sh").read_text()
+        runner = (root / "tools/run_gguf_android_acceptance.sh").read_text()
+        for expected in ("workflow_dispatch:", "pull_request:", "contents: read", "receipt/", "cache-disabled: true"):
+            self.assertIn(expected, workflow)
+        self.assertNotIn("android/apk/build", workflow)
+        self.assertNotIn("continue-on-error", workflow)
+        self.assertIn(SOURCE, stage)
+        self.assertIn("--max-filesize 1200000", stage)
+        self.assertIn("unshare --net", stage)
+        self.assertIn("-DANDROID_PLATFORM=android-28", stage)
+        before = stage.index("host_model_before=$(python3")
+        inference = stage.index('offline 120 "$work/host/bin/gguf_host_acceptance"')
+        after = stage.index("host_model_after=$(python3")
+        self.assertLess(before, inference)
+        self.assertLess(inference, after)
+        self.assertIn('[[ "$host_model_before" == "$host_model_after" ]]', stage)
+        self.assertIn('"$host_model_before" "$host_model_after"', stage)
+        self.assertIn("#if !defined(__aarch64__)", native)
+        self.assertIn("llama_process", native)
+        self.assertIn("llama_sampler_sample", native)
+        self.assertIn("llama_token_to_piece", native)
+        self.assertNotIn("android.permission.INTERNET", manifest)
+        self.assertIn("ro.dalvik.vm.native.bridge", runner)
+        self.assertIn("Active default network", runner)
+        self.assertIn("fixture_sha256", runner)

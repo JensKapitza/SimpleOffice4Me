@@ -1,0 +1,234 @@
+# Native Android GGUF: initial import boundary (#1912)
+
+**Status:** header preflight and executed synthetic Linux host checks; no inference library or model in the
+APK yet. No UI, provider, background task or Android manifest change is activated.
+An accepted file header must never be shown as an installed/loaded working model.
+
+## Proposed immutable engine input
+
+The first evaluation pin is llama.cpp nightly tag `b13726`, commit
+`5ddea817bd72a4963cc769c8c81ca11a7e0a6b40`. It is a pre-release, not a stability
+or security certification. The upstream release enumerates Android ARM64 CPU:
+[release](https://github.com/ggml-org/llama.cpp/releases/tag/b13726).
+[Exact Android guide](https://github.com/ggml-org/llama.cpp/blob/5ddea817bd72a4963cc769c8c81ca11a7e0a6b40/docs/android.md),
+[JNI reference tree](https://github.com/ggml-org/llama.cpp/tree/5ddea817bd72a4963cc769c8c81ca11a7e0a6b40/examples/llama.android)
+and [MIT license](https://github.com/ggml-org/llama.cpp/blob/5ddea817bd72a4963cc769c8c81ca11a7e0a6b40/LICENSE)
+are references, not vendored source. GitHub blobs verified at that commit:
+LICENSE `e7dca554bcb802f98408383a864404e3aa4eacca`, Android guide
+`b36f05e65a93f9b65aad700de2ca635f40726324`, llama.h
+`ad6da2f125f5ee7b9005802d59c9a1c98804b53f` and gguf.h
+`7423d3fcce66e066d52c949ae90493572d72bd99`.
+Do not select HEAD at build time or use unreviewed binaries. This pin must be
+security/compatibility-reviewed before the engine goes into the normal APK.
+
+## Build and acceptance boundary (not wired)
+
+1. Stage the reviewed upstream tree in an isolated CI build input, verify full
+   commit (and source archive SHA if using an archive); reject unexpected
+   submodules/dependencies. Build separate NDK CMake project following the existing
+   Piper pattern, Android `arm64-v8a`, app's actual minSdk, portable CPU baseline
+   and runtime feature selection. Disable native host tuning, OpenMP, GPU/remote
+   backends, HTTP/server/CLI in the shipping library; resolve exact pin's CMake
+   options from source and fail on unexpected outputs. 16-KiB ELF page alignment
+   and actual Android-native ABI inspection, no Linux-host ELF in the APK. No
+   implicit build-time fetch in normal APK until this isolated stage is verified;
+   no runtime pip, Termux, HTTP server or cloud fallback.
+2. Keep the existing Piper/OCR/FFmpeg libraries intact. The new isolated app-owned
+   inference service uses a bounded IPC contract: explicit owned model reference,
+   open verified app-private file, load/unload, one request, bounded UTF-8 prompt,
+   context/token/thread/RAM admission, cancel/deadline and neutral failure. Never
+   pass browser paths or user URIs to JNI, never trust filename or GGUF metadata
+   as authority. No provider tools, attachments or network. Native service failure
+   must not end the document process.
+3. Record exact source pin, all linked third-party source/licences and build
+   toolchain, inputs/output SHA, Android ABI and native SBOM/receipt in existing
+   `tools/android_native_media_sbom.py` / APK verification family when actual
+   linked library exists. MIT upstream attribution travels with distributed
+   library/source; separately review all linked transitive licenses. Do not list
+   unbuilt libraries as packaged, and no APK/signature change in this preflight.
+4. For a genuine test inference, upstream uses the 260K test architecture and
+   the C++ converter in
+   [its CPU workflow at the pin](https://github.com/ggml-org/llama.cpp/blob/5ddea817bd72a4963cc769c8c81ca11a7e0a6b40/.github/workflows/build-cpu.yml).
+   Original author [karpathy/tinyllamas stories260K](https://huggingface.co/karpathy/tinyllamas/tree/main/stories260K)
+   lists MIT model license and a dedicated tiny test model. The convenient
+   already-converted ggml-org-dev/test-model-stories260K model card is absent;
+   do not assume that copy's distribution rights. Before using the original
+   model/tokenizer fixture, independently verify exact full model revision and
+   per-file SHA256, license and conversion provenance. Obtain in an isolated
+   authorized fixture stage, convert with pinned host converter
+   `llama-convert-llama2c-to-ggml --copy-vocab-from-model tok512.bin --llama2c-model stories260K.bin --llama2c-output-model fixture.gguf`.
+   Confirm GGUF hash and host deterministic greedy token output with fixed
+   seed/context, then run same GGUF through actual ARM64 JNI on disposable
+   emulator, offline (network isolation independent from loopback); assert actual
+   generated token IDs/detokenized response, load/cancel/unload, invalid header,
+   unsupported architecture, truncated tensors and insufficient resource
+   admission. Test-only fixture, not user-facing model or bundled default.
+   No fixture bytes or model download are included here; no inference shown.
+
+## The code in this stage
+
+`gguf_preflight.hpp` checks only a fixed 24-byte little-endian v3 header and
+explicit caller-provided limits (declared source size, copy storage reserve, model
+size, tensor/metadata count caps). Count plausibility uses overflow-safe lower
+bounds. It does not allocate from header values or access disk/network. Unknown
+source length is not accepted; SAF can first produce a bounded private staged
+copy with independently counted bytes if the provider cannot disclose size.
+Files that pass still need bounded streaming/hash/atomic store and pinned-engine
+validation, and loading requires separate RAM admission including tensors, KV
+cache/context and working memory. Disk space does not imply RAM fit.
+
+Compile the native contract checks on a trusted host compiler, without fetching
+any dependency:
+
+```sh
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fsyntax-only \
+  android/apk/app/src/main/cpp/gguf/gguf_preflight_acceptance.cpp
+```
+
+The unchanged C++17 acceptance binary was compiled and executed on a Linux
+x86-64 host with GCC 14.2.0 (17 compile-time assertions). Its `main` returns
+zero; that alone does not demonstrate runtime branches. The separate host-only
+runner also compiles and executes the synthetic-input harness:
+
+```sh
+python -B tools/gguf_preflight_host_acceptance.py
+```
+
+Observed: 20 runtime status cases plus three malformed harness inputs and the
+static acceptance all passed. In particular a 61-byte synthetic lower-bound
+header may reach `header_candidate`; this is deliberately **not** a valid model.
+No APK CMake target has been changed. No NDK binary, inference, real model load
+or instrumentation exercised.
+
+### Concrete next isolated inference gate (not executed)
+
+The original author repository's MIT-marked fixture is now pinned to the full
+revision `0bd21da7698eaf29a0d7de3992de8a46ef624add` (tokenizer format change):
+
+| file (under `stories260K/`) | published SHA-256 |
+| --- | --- |
+| `stories260K.bin` | `b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696` |
+| `tok512.bin` | `037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312` |
+
+Author's [revision](https://huggingface.co/karpathy/tinyllamas/commit/0bd21da7698eaf29a0d7de3992de8a46ef624add),
+[model file hash](https://huggingface.co/karpathy/tinyllamas/blob/main/stories260K/stories260K.bin),
+[tokenizer file hash](https://huggingface.co/karpathy/tinyllamas/blob/main/stories260K/tok512.bin),
+and pinned upstream [conversion workflow](https://github.com/ggml-org/llama.cpp/blob/5ddea817bd72a4963cc769c8c81ca11a7e0a6b40/.github/workflows/build-cpu.yml).
+These are published metadata, not locally verified file bytes. A bounded HTTPS
+attempt at the exact revision timed out before verifying any fixture. The
+current host has GCC/make but no CMake/Ninja, Android SDK/NDK or adb; do not
+substitute unverified binaries or claim an inference run. Keep fixture use
+limited to the test; no redistribution without reviewing its exact license.
+
+On an isolated CI host, stage a reviewed source checkout at the exact commit
+above and verify its tree, then fetch only those two files (the model is about
+1.06 MB, tokenizer 6.23 kB; 1.2 MB per-file maximum). Verify the published
+SHA-256 before the converter reads them, then disconnect external networking
+for the actual build/inference acceptance (e.g. isolated disposable container
+with no network, after source/tools/fixture staging; no host route changes).
+Use a known CMake installation (the exact upstream CMake files declare
+3.14...3.28), C++ compiler, and source review. No automatic dependency fetch.
+Example proposed host configuration, from the pinned source checkout:
+
+```sh
+set -eu
+test "$(git rev-parse HEAD)" = 5ddea817bd72a4963cc769c8c81ca11a7e0a6b40
+test -f stories260K.bin && test -f tok512.bin
+printf '%s\n' \
+  'b0a507e7ad0f626624f17112325e66691f9076d622e1d3274d103d00299f2696  stories260K.bin' \
+  '037cb335abb25d1fa9e8ecae30ed2a3a8ace9302862ebcdc05d51a6bbb10c312  tok512.bin' | sha256sum -c -
+cmake -S . -B host -DCMAKE_BUILD_TYPE=Release -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+  -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_EXAMPLES=ON \
+  -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_APP=OFF \
+  -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_CONNECT=OFF \
+  -DLLAMA_OPENSSL=OFF -DLLAMA_LLGUIDANCE=OFF -DGGML_NATIVE=OFF \
+  -DGGML_OPENMP=OFF -DGGML_OPENMP_FETCH=OFF -DGGML_RPC=OFF \
+  -DGGML_CPU=ON -DGGML_BLAS=OFF -DGGML_METAL=OFF -DGGML_CUDA=OFF \
+  -DGGML_VULKAN=OFF -DGGML_SYCL=OFF -DGGML_WEBGPU=OFF \
+  -DGGML_BACKEND_DL=OFF -DBUILD_SHARED_LIBS=OFF
+cmake --build host --parallel 2 --target llama-convert-llama2c-to-ggml llama-simple
+host/bin/llama-convert-llama2c-to-ggml --copy-vocab-from-model tok512.bin \
+  --llama2c-model stories260K.bin --llama2c-output-model fixture.gguf
+sha256sum fixture.gguf > fixture.gguf.sha256
+sha256sum -c fixture.gguf.sha256
+host/bin/llama-simple -m fixture.gguf -n 8 -ngl 0 'One day'
+```
+
+The exact pinned `examples/simple/simple.cpp` (`ebb1969fb5d5c53679087154c0d2dfae234865c9`)
+uses a greedy sampler, positional prompt and `-n`/`-ngl`; it is not the
+completion tool's `-p`/`-c` syntax. Confirm actual token creation, not merely
+process exit or echoed prompt. A fixed tiny acceptance wrapper linked to the
+same llama library should record the generated token IDs, finite logits,
+actual detokenization and decode return status, and compare the host and
+ARM64 sequence for the same verified GGUF and fixed parameters. If output
+differs due to architecture arithmetic, investigate before accepting; do not
+invent expected tokens. Negative cases include truncation, invalid metadata,
+unsupported architecture, resource admission and cancellation.
+
+For Android only, use the project's actual pinned SDK CMake `3.22.1`, NDK
+`30.0.16248370` and Ninja in a disposable runner. The upstream Android guide
+uses `android-28`; SimpleOffice has `minSdk 24`, while Piper's isolated test
+currently uses API 26. The first inference test should target **API 28+**
+ARM64 without changing the existing app minSdk or media build. Verify the
+exact toolchain configuration first. Proposed test-only NDK build uses the
+same CPU/no-network flags plus:
+
+```sh
+test "$(git rev-parse HEAD)" = 5ddea817bd72a4963cc769c8c81ca11a7e0a6b40
+test -s fixture.gguf && test -s fixture.gguf.sha256
+sha256sum -c fixture.gguf.sha256
+cmake -S . -B android-test -G Ninja -DFETCHCONTENT_FULLY_DISCONNECTED=ON \
+  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
+  -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF \
+  -DGGML_RPC=OFF -DLLAMA_OPENSSL=OFF -DLLAMA_CONNECT=OFF \
+  -DGGML_CPU=ON -DGGML_BLAS=OFF -DGGML_BACKEND_DL=OFF \
+  -DGGML_CUDA=OFF -DGGML_METAL=OFF -DGGML_VULKAN=OFF \
+  -DGGML_SYCL=OFF -DGGML_WEBGPU=OFF -DGGML_OPENMP_FETCH=OFF \
+  -DLLAMA_BUILD_COMMON=ON -DLLAMA_BUILD_EXAMPLES=ON \
+  -DLLAMA_BUILD_TOOLS=OFF -DLLAMA_BUILD_TESTS=OFF \
+  -DLLAMA_BUILD_APP=OFF -DLLAMA_BUILD_SERVER=OFF -DLLAMA_BUILD_UI=OFF -DLLAMA_USE_PREBUILT_UI=OFF \
+  -DLLAMA_LLGUIDANCE=OFF -DBUILD_SHARED_LIBS=OFF
+cmake --build android-test --parallel 2 --target llama-simple
+```
+
+For shipping, omit the examples/common/CLI entirely and link the separately
+reviewed private JNI service against the same CPU library. Verify ARM64 ELF,
+all linked libraries, 16 KiB page alignment and native-media SBOM receipts
+before APK wiring. Use a disposable ARM64 emulator at API 28+ with isolated
+network for the same fixture and actual greedy token/decode proof, then the
+real app-owned private JNI service with cancellation/unload and process
+isolation. No real device, no provider account, no change to Piper/FFmpeg and
+no signing/release until those independent gates succeed.
+
+![Sketch: local model setup and separate engine/inference readiness](screenshots/android-gguf-local-setup-sketch.svg)
+
+### Dedicated hosted acceptance candidate (not executed locally)
+
+`.github/workflows/android-gguf-acceptance.yml` is a separate manual/path-triggered
+acceptance workflow, not the normal APK workflow. The x86-64 Ubuntu runner
+uses the same pinned checkout, Java and Gradle actions and SDK package versions
+as the existing Piper test. The exact upstream commit and tiny fixture inputs
+are checked before the offline build. A single native test implementation is
+compiled into a host executable and a true ARM64 NDK shared ELF, using the
+pinned llama.cpp API. It runs a fixed prompt, one CPU thread, bounded context,
+greedy decoded token IDs and detokenized bytes (hex), without echoing the prompt.
+The host and Android results must match exactly; no expected output is guessed.
+The Android JNI library is packaged solely in `tests/android-gguf-smoke`, a
+debug fixture APK with no Internet permission and minSdk 28 (not the product's
+minSdk). The runner verifies the same fixture and ELF SHA in the APK, actual
+ARM64 ELF architecture/16 KiB alignment, exact APK hash before and after the
+run, API 35 x86-64 disposable emulator with ARM64 native bridge advertised,
+64-bit process, offline controls, current fixture SHA, generated tokens and
+one successful raw instrumentation code. Only metadata/token receipts and the
+upstream MIT license text are uploaded; no model, APK or production artifact.
+
+This path deliberately reuses the established Piper native-bridge test model.
+The [GitHub ARM runner image](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Arm64-Readme.md)
+does not enumerate an installed Android SDK and [ARM KVM tracking](https://github.com/actions/runner-images/issues/14062)
+reports no nested ARM64 KVM. Therefore no claim of a true ARM64 Android guest or
+physical hardware is made. If source/fixture/toolchain/bridge/AVD/inference
+fails, the new workflow fails; there is no mock or x86 JNI fallback. The
+actual hosted run, native compilation, inference and Android execution remain
+unverified locally. Shipping model import, engine lifecycle/cancellation,
+resource admission, signed APK and physical ARM64 checks remain separate.

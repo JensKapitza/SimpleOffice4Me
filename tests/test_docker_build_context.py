@@ -54,6 +54,15 @@ class DockerBuildContextSecurityTests(unittest.TestCase):
         self.assertIn("!.github/workflows/android-apk-release.yml", ignore)
         self.assertIn("!.github/workflows/android-native-wheels.yml", ignore)
 
+    def test_oss_scanner_context_includes_gguf_workflow_fixture(self):
+        ignore = (ROOT / ".oss-scanner" / "Dockerfile.dockerignore").read_text(
+            encoding="utf-8"
+        ).splitlines()
+        fixture = "!.github/workflows/android-gguf-acceptance.yml"
+        self.assertIn(fixture, ignore)
+        self.assertLess(ignore.index(".github/workflows/*"), ignore.index(fixture))
+        self.assertNotIn("!.github/workflows/*", ignore)
+
 
 if __name__ == "__main__":
     unittest.main()

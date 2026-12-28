@@ -159,7 +159,7 @@
       button.hidden = count === 0;
     });
     if (countBadge) countBadge.textContent = String(rows.length);
-    if (filtersBar && rows.length) filtersBar.hidden = false;
+    if (filtersBar) filtersBar.hidden = rows.length === 0;
   }
 
   function visibleCards() {
@@ -371,29 +371,6 @@
   }
 
   let timer = 0;
-  let serverSnapshot = null;
-  function snapshotServerRows() {
-    if (serverSnapshot) return serverSnapshot;
-    serverSnapshot = Array.from(list.querySelectorAll('[data-quick-match]')).map(row => {
-      const link = row.querySelector('[data-quick-open]');
-      const detail = row.querySelector('small');
-      return {
-        kind: row.dataset.quickMatch, ref: row.dataset.quickRef || '',
-        label: link ? link.textContent : '', detail: detail ? detail.textContent : '',
-        url: link ? link.getAttribute('href') : '#',
-      };
-    });
-    return serverSnapshot;
-  }
-  function restoreServerRows() {
-    list.replaceChildren();
-    snapshotServerRows().forEach(match => list.append(card(match)));
-    if (emptyState) emptyState.hidden = snapshotServerRows().length > 0;
-    updateCounts();
-    applyFilter(currentFilter());
-    setActive(null);
-  }
-
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
     requestId += 1;
@@ -402,20 +379,20 @@
     closePreview();
     renderCollections();
     const query = input.value.trim();
-    if (query.length < 2) {
-      if (serverSnapshot && serverSnapshot.length) restoreServerRows();
-      else {
-        list.replaceChildren();
-        list.hidden = true;
-        updateCounts();
-      }
-      if (feedback) feedback.textContent = '';
-      return;
-    }
-    snapshotServerRows();
+    // An edited query invalidates its previous results, including server-rendered rows.
     list.replaceChildren();
-    list.hidden = false;
+    list.hidden = query.length < 2;
+    if (emptyState) emptyState.hidden = true;
+    if (emptyFilter) emptyFilter.hidden = true;
+    root.querySelectorAll('[data-quick-filter]').forEach(button => {
+      const selected = button.dataset.quickFilter === 'all';
+      button.setAttribute('aria-pressed', String(selected));
+      button.classList.toggle('btn-primary', selected);
+      button.classList.toggle('btn-outline-secondary', !selected);
+    });
     updateCounts();
+    if (feedback) feedback.textContent = '';
+    if (query.length < 2) return;
     timer = window.setTimeout(() => { liveSearch(query); }, 250);
   });
 

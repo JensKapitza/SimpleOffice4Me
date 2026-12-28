@@ -21,7 +21,9 @@ class Element {
   querySelectorAll() { return []; }
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(kind, fn) { this.listeners.set(kind, fn); }
-  fire(kind) { return this.listeners.get(kind)?.({stopPropagation() {}}); }
+  fire(kind, event = {}) { return this.listeners.get(kind)?.({stopPropagation() {}, ...event}); }
+  dispatchEvent(event) { return this.fire(event.type, event); }
+  getAttribute(name) { return this.attributes[name]; }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren() { this.children = []; }
   byAttribute(name) {
@@ -32,11 +34,25 @@ class Element {
   select() { this.selected = true; }
 }
 
-function page({clipboard, desktop, lang = 'de'} = {}) {
+function page({clipboard, desktop, lang = 'de', initialMatches = [], deferSearch = false} = {}) {
   const root = new Element();
   const input = new Element();
   const list = new Element();
   const preview = new Element();
+  list.querySelectorAll = selector => selector === '[data-quick-match]' ? list.children : [];
+  for (const match of initialMatches) {
+    const row = new Element();
+    row.dataset = {quickMatch: match.kind, quickRef: match.ref};
+    const link = new Element();
+    link.textContent = match.label;
+    link.setAttribute('href', match.url);
+    row.nodes.set('[data-quick-open]', link);
+    list.append(row);
+  }
+  if (initialMatches.length) {
+    input.value = 'Name:Test';
+    list.hidden = false;
+  }
   root.dataset = {quickApi: '/search', quickPreview: '/preview', quickLang: lang};
   root.nodes.set('[data-quick-list]', list);
   root.nodes.set('[data-quick-preview]', preview);
@@ -48,17 +64,19 @@ function page({clipboard, desktop, lang = 'de'} = {}) {
   root.querySelector = selector => lookup(selector) || preview.querySelector(selector);
   const requests = new Map();
   const pendingSearch = [];
+  const delayedSearches = [];
   let searchTimer;
   const fetch = (url, options) => {
     const parsed = new URL(url, 'https://office.example');
-    if (parsed.pathname === '/search') return Promise.resolve({
-      ok: true, json: async () => ({matches: pendingSearch}),
-    });
+    if (parsed.pathname === '/search') {
+      if (deferSearch) return new Promise(resolve => delayedSearches.push({resolve, signal: options.signal}));
+      return Promise.resolve({ok: true, json: async () => ({matches: pendingSearch})});
+    }
     // Simulate an abort that cannot stop an already resolving response.
     return new Promise(resolve => requests.set(parsed.searchParams.get('id'), {resolve, signal: options.signal}));
   };
   vm.runInNewContext(script, {
-    AbortController, URL, URLSearchParams, fetch,
+    AbortController, Event, URL, URLSearchParams, fetch,
     navigator: {clipboard}, window: {simpleOfficeDesktop: desktop, location: {origin: 'https://office.example'},
       setTimeout: fn => { searchTimer = fn; return 1; }, clearTimeout() {}},
     document: {createElement: () => new Element(), querySelector: () => root,
@@ -67,7 +85,13 @@ function page({clipboard, desktop, lang = 'de'} = {}) {
   const part = name => preview.querySelector(`[data-quick-preview-${name}]`);
   const tick = () => new Promise(resolve => setImmediate(resolve));
   return {
-    preview, part, requests,
+    preview, part, requests, input, list, delayedSearches,
+    edit(query) { input.value = query; input.fire('input'); },
+    startSearch() { searchTimer(); },
+    async finishSearch(matches) {
+      delayedSearches[0].resolve({ok: true, json: async () => ({matches})});
+      await tick();
+    },
     async search(matches) {
       pendingSearch.splice(0, pendingSearch.length, ...matches);
       input.value = 'query';
@@ -247,4 +271,34 @@ test('a replaced reveal button cannot act on an old selection or write late feed
   assert.equal(p.part('feedback').textContent, '');
   await p.action(revealLabel).fire('click');
   assert.deepEqual(calls, [localDocument.ref, secondDocument.ref]);
+});
+
+const initialCase = {kind: 'case', ref: 'case1', label: 'Test', url: '/case-files/case1'};
+
+test('clearing an edited server query does not resurrect its private case rows', () => {
+  const p = page({initialMatches: [initialCase]});
+  p.edit('Name:Other');
+  p.input.fire('keydown', {key: 'Escape'});
+  assert.equal(p.input.value, '');
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
+
+test('a late live result is discarded after clearing the query', async () => {
+  const p = page({initialMatches: [initialCase], deferSearch: true});
+  p.edit('Name:Other');
+  p.startSearch();
+  p.edit('');
+  assert.equal(p.delayedSearches[0].signal.aborted, true);
+  await p.finishSearch([initialCase, examples[1]]);
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
+});
+
+test('a one-character query also clears server results rather than restoring them', () => {
+  const p = page({initialMatches: [initialCase]});
+  p.edit('Name:Other');
+  p.edit('N');
+  assert.equal(p.list.children.length, 0);
+  assert.equal(p.list.hidden, true);
 });
