@@ -125,6 +125,18 @@ jobs:
           download_one "$desktop_build" simpleoffice4me-windows-installer '*.exe' ''
           download_one "$desktop_build" simpleoffice4me-windows-portable '*.exe' 'Portable-'
           download_one "$desktop_build" simpleoffice4me-linux-appimage-installable '*.AppImage' ''
+          # Collect the paired seed inventory from the same successful desktop run.
+          seed_dir="staged/simpleoffice4me-linux-piper-seed-sbom"
+          gh run download "$desktop_build" --name simpleoffice4me-linux-piper-seed-sbom --dir "$seed_dir"
+          mapfile -d '' -t seed_files < <(find "$seed_dir" -mindepth 1 -maxdepth 1 -print0)
+          [[ "${#seed_files[@]}" == 2 ]]
+          for kind in json xml; do
+            source="$seed_dir/linux-piper-seed.cdx.$kind"
+            destination="release-files/SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.$kind"
+            [[ -f "$source" && -s "$source" && ! -L "$source" && ! -e "$destination" && ! -L "$destination" ]]
+            cp -- "$source" "$destination"
+            cmp --silent "$source" "$destination"
+          done
           download_one "$desktop_build" simpleoffice4me-linux-deb-installable '*.deb' 'Desktop-'
           download_one "$desktop_build" simpleoffice4me-desktop-macos-x64 '*.dmg' 'Intel-'
           download_one "$desktop_build" simpleoffice4me-desktop-macos-arm64 '*.dmg' 'Apple-Silicon-'
@@ -211,6 +223,15 @@ jobs:
           done
           "$validator" validate --input-file release-files/SimpleOffice4Me-Android-native-media.cdx.json \
             --input-format json --input-version v1_6 --fail-on-errors
+          python -m tools.desktop_piper_seed_sbom --verify-pair \
+            --artifact release-files/SimpleOffice4Me-Linux-x86_64.AppImage --revision "$GITHUB_SHA" \
+            --output release-files/SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.json \
+            --xml-output release-files/SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.xml
+          for kind in json xml; do
+            seed_asset="release-files/SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.$kind"
+            "$validator" validate --input-file "$seed_asset" --input-format "$kind" \
+              --input-version v1_6 --fail-on-errors
+          done
 
       - name: Record the immutable container digest and file checksums
         shell: bash
@@ -291,6 +312,12 @@ jobs:
             test -s "$source"
           done
           test -s Android-Python-Audit.json
+          # Both seed SBOMs must be in the already verified collection and checksum list.
+          for kind in json xml; do
+            seed_asset="SimpleOffice4Me-Linux-x86_64-piper-seed.cdx.$kind"
+            [[ -f "$seed_asset" && -s "$seed_asset" && ! -L "$seed_asset" ]]
+            grep -Fx -- "$(sha256sum -- "$seed_asset")" SHA256SUMS >/dev/null
+          done
           require_current_audit() {
             case "$AUDIT_STATUS" in
               0) ;;
