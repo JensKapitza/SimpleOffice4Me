@@ -27,17 +27,59 @@
   };
   const kindLabel = kind => (KIND_LABELS[kind] || [kind, kind])[german ? 0 : 1];
 
-  function store(key) {
+  const collectionApi = root.dataset.quickCollection;
+  const collectionScope = root.dataset.quickCollectionScope || '';
+  const collectionKey = 'quicksearch.collection.v2';
+  const eligibleKinds = new Set(['document', 'appointment', 'task', 'chat', 'contact', 'project', 'object', 'link']);
+  const scopeValid = /^[0-9a-f]{64}$/.test(collectionScope) && Boolean(collectionApi);
+  // Never read or migrate origin-wide metadata written by older clients.
+  try { window.localStorage.removeItem('quicksearch.recent.v1'); } catch {}
+  try { window.localStorage.removeItem('quicksearch.fav.v1'); } catch {}
+
+  function collectionRef(match) {
+    if (!match || !eligibleKinds.has(match.kind)) return null;
+    let ref = typeof match.ref === 'string' || typeof match.ref === 'number' ? String(match.ref) : '';
+    // A chat message hit belongs to the currently readable room, not a stored snippet.
+    if (match.kind === 'chat') ref = ref.split('/', 1)[0];
+    const valid = match.kind === 'link' ? /^[A-Za-z0-9_-]{1,64}$/.test(ref)
+      : /^(?:[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(ref);
+    return valid ? {kind: match.kind, ref} : null;
+  }
+  const refKey = item => item.kind + ':' + item.ref;
+  function boundedRefs(values, maximum) {
+    const found = new Set();
+    return (Array.isArray(values) ? values : []).slice(0, maximum).map(collectionRef).filter(ref => {
+      if (!ref || found.has(refKey(ref))) return false;
+      found.add(refKey(ref));
+      return true;
+    });
+  }
+  function emptyCollections() { return {scope: collectionScope, recents: [], favorites: []}; }
+  function loadCollections() {
     try {
-      const value = JSON.parse(window.localStorage.getItem(key) || '[]');
-      return Array.isArray(value) ? value : [];
-    } catch { return []; }
+      const previous = JSON.parse(window.sessionStorage.getItem(collectionKey) || 'null');
+      if (!scopeValid || previous?.scope !== collectionScope) {
+        window.sessionStorage.removeItem(collectionKey);
+        return emptyCollections();
+      }
+      return {scope: collectionScope, recents: boundedRefs(previous.recents, 8), favorites: boundedRefs(previous.favorites, 20)};
+    } catch {
+      try { window.sessionStorage.removeItem(collectionKey); } catch {}
+      return emptyCollections();
+    }
   }
-  function saveStore(key, value) {
-    try { window.localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  const collections = loadCollections();
+  function saveCollections() {
+    if (!scopeValid) return;
+    try {
+      // An old restored document must not overwrite the new login's references.
+      const current = JSON.parse(window.sessionStorage.getItem(collectionKey) || 'null');
+      if (current && current.scope !== collectionScope) return;
+      window.sessionStorage.setItem(collectionKey, JSON.stringify(collections));
+    } catch {}
   }
-  const RECENTS_KEY = 'quicksearch.recent.v1';
-  const FAVORITES_KEY = 'quicksearch.fav.v1';
+  // Also strip unexpected/legacy fields from any same-scope reference envelope.
+  saveCollections();
 
   function el(tag, attrs, label) {
     const node = document.createElement(tag);
@@ -49,12 +91,15 @@
     return node;
   }
 
-  function favorites() { return store(FAVORITES_KEY); }
-  function isFavorite(url) { return favorites().some(item => item.url === url); }
+  function isFavorite(key) { return collections.favorites.some(item => refKey(item) === key); }
   function toggleFavorite(match) {
-    const items = favorites().filter(item => item.url !== match.url);
-    if (!isFavorite(match.url)) items.unshift({kind: match.kind, label: match.label, url: match.url});
-    saveStore(FAVORITES_KEY, items.slice(0, 20));
+    const ref = collectionRef(match);
+    if (!scopeValid || !ref) return;
+    const key = refKey(ref);
+    const items = collections.favorites.filter(item => refKey(item) !== key);
+    if (!isFavorite(key)) items.unshift(ref);
+    collections.favorites = items.slice(0, 20);
+    saveCollections();
     renderCollections();
     list.querySelectorAll('[data-quick-fav]').forEach(button => {
       const active = isFavorite(button.dataset.quickFav);
@@ -63,9 +108,10 @@
     });
   }
   function recordRecent(match) {
-    const items = store(RECENTS_KEY).filter(item => item.url !== match.url);
-    items.unshift({kind: match.kind, label: match.label, url: match.url, at: Date.now()});
-    saveStore(RECENTS_KEY, items.slice(0, 8));
+    const ref = collectionRef(match);
+    if (!scopeValid || !ref) return;
+    collections.recents = [ref, ...collections.recents.filter(item => refKey(item) !== refKey(ref))].slice(0, 8);
+    saveCollections();
   }
 
   function copyText(value, okMessage) {
@@ -94,11 +140,13 @@
     main.append(link);
     if (match.detail) main.append(el('small', {class: 'd-block text-secondary text-break'}, match.detail));
     const actions = el('div', {class: 'd-flex gap-2 flex-shrink-0 quick-card-actions'});
+    const collection = collectionRef(match);
+    const favoriteKey = collection ? refKey(collection) : '';
     const fav = el('button', {
-      type: 'button', class: 'btn btn-sm btn-outline-secondary', 'data-quick-fav': match.url,
-      'aria-pressed': String(isFavorite(match.url)),
+      type: 'button', class: 'btn btn-sm btn-outline-secondary', 'data-quick-fav': favoriteKey,
+      'aria-pressed': String(isFavorite(favoriteKey)),
       'aria-label': text('Favorit umschalten', 'Toggle favorite'),
-    }, isFavorite(match.url) ? '★' : '☆');
+    }, isFavorite(favoriteKey) ? '★' : '☆');
     fav.addEventListener('click', event => { event.stopPropagation(); toggleFavorite(match); });
     const copyName = el('button', {
       type: 'button', class: 'btn btn-sm btn-outline-secondary',
@@ -123,7 +171,8 @@
     see.addEventListener('click', event => { event.stopPropagation(); openPreview(match); });
     const open = el('a', {class: 'btn btn-sm btn-outline-primary', 'data-quick-open': '', href: match.url}, text('Öffnen', 'Open'));
     open.addEventListener('click', () => recordRecent(match));
-    actions.append(fav, copyName, copyLink, see, open);
+    if (scopeValid && collection) actions.append(fav);
+    actions.append(copyName, copyLink, see, open);
     body.append(main, actions);
     article.append(body);
     article.addEventListener('click', event => {
@@ -156,7 +205,7 @@
       button.hidden = count === 0;
     });
     if (countBadge) countBadge.textContent = String(rows.length);
-    if (filtersBar && rows.length) filtersBar.hidden = false;
+    if (filtersBar) filtersBar.hidden = rows.length === 0;
   }
 
   function visibleCards() {
@@ -328,13 +377,69 @@
     });
     if (emptyText && !items.length && feedback) feedback.textContent = emptyText;
   }
-  function renderCollections() {
-    const recents = root.querySelector('[data-quick-recents-list]');
-    const favoritesEl = root.querySelector('[data-quick-favorites-list]');
-    const show = input.value.trim().length < 2;
-    if (recents) renderCollection(recents, show ? store(RECENTS_KEY) : []);
-    if (favoritesEl) renderCollection(favoritesEl, show ? favorites() : []);
+  let collectionRequest = null;
+  let collectionGeneration = 0;
+  function clearCollections() {
+    collectionGeneration += 1;
+    collectionRequest?.abort();
+    collectionRequest = null;
+    for (const selector of ['[data-quick-recents-list]', '[data-quick-favorites-list]']) {
+      const container = root.querySelector(selector);
+      if (container) renderCollection(container, []);
+    }
   }
+  function safeCollectionItem(item, expected) {
+    const ref = collectionRef(item);
+    if (!ref || !expected.has(refKey(ref)) || typeof item.label !== 'string' || !item.label.trim()
+        || item.label.length > 1024 || typeof item.url !== 'string' || /[\\\u0000-\u001f]/.test(item.url)) return null;
+    try {
+      const url = new URL(item.url, window.location.origin);
+      if (url.username || url.password) return null;
+      if (ref.kind === 'link') {
+        if (!['http:', 'https:'].includes(url.protocol)) return null;
+      } else if (!item.url.startsWith('/') || item.url.startsWith('//') || url.origin !== window.location.origin) return null;
+      return {...ref, label: item.label, url: item.url};
+    } catch { return null; }
+  }
+  async function renderCollections() {
+    clearCollections();
+    if (!scopeValid || input.value.trim().length >= 2 || document.hidden) return;
+    const refs = new Set([...collections.recents, ...collections.favorites].map(refKey));
+    if (!refs.size) return;
+    const generation = collectionGeneration;
+    const request = new AbortController();
+    collectionRequest = request;
+    try {
+      const params = new URLSearchParams();
+      refs.forEach(ref => params.append('entry', ref));
+      const response = await fetch(`${collectionApi}?${params.toString()}`, {
+        headers: {Accept: 'application/json', 'X-Quick-Search-Scope': collectionScope},
+        credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: request.signal,
+      });
+      if (!response.ok) return;
+      const data = await response.json();
+      if (generation !== collectionGeneration || request !== collectionRequest || data.scope !== collectionScope
+          || input.value.trim().length >= 2 || document.hidden || !Array.isArray(data.items)) return;
+      const verified = new Map();
+      for (const row of data.items.slice(0, 28)) {
+        const item = safeCollectionItem(row, refs);
+        if (item) verified.set(refKey(item), item);
+      }
+      for (const [selector, saved] of [['[data-quick-recents-list]', collections.recents],
+                                      ['[data-quick-favorites-list]', collections.favorites]]) {
+        const container = root.querySelector(selector);
+        if (container) renderCollection(container, saved.map(ref => verified.get(refKey(ref))).filter(Boolean));
+      }
+    } catch {
+      // No previously cached label or URL is rendered on a failed read.
+    }
+  }
+  window.addEventListener?.('pagehide', clearCollections);
+  window.addEventListener?.('pageshow', renderCollections);
+  window.addEventListener?.('focus', renderCollections);
+  document.addEventListener?.('visibilitychange', () => {
+    if (document.hidden) clearCollections(); else renderCollections();
+  });
 
   let requestId = 0;
   let controller = null;
@@ -368,46 +473,28 @@
   }
 
   let timer = 0;
-  let serverSnapshot = null;
-  function snapshotServerRows() {
-    if (serverSnapshot) return serverSnapshot;
-    serverSnapshot = Array.from(list.querySelectorAll('[data-quick-match]')).map(row => {
-      const link = row.querySelector('[data-quick-open]');
-      const detail = row.querySelector('small');
-      return {
-        kind: row.dataset.quickMatch, ref: row.dataset.quickRef || '',
-        label: link ? link.textContent : '', detail: detail ? detail.textContent : '',
-        url: link ? link.getAttribute('href') : '#',
-      };
-    });
-    return serverSnapshot;
-  }
-  function restoreServerRows() {
-    list.replaceChildren();
-    snapshotServerRows().forEach(match => list.append(card(match)));
-    if (emptyState) emptyState.hidden = snapshotServerRows().length > 0;
-    updateCounts();
-    applyFilter(currentFilter());
-    setActive(null);
-  }
-
   input.addEventListener('input', () => {
     window.clearTimeout(timer);
+    requestId += 1;
+    if (controller) controller.abort();
+    setActive(null);
     closePreview();
     renderCollections();
     const query = input.value.trim();
-    if (query.length < 2) {
-      if (serverSnapshot && serverSnapshot.length) restoreServerRows();
-      else {
-        list.replaceChildren();
-        list.hidden = true;
-        updateCounts();
-      }
-      if (feedback) feedback.textContent = '';
-      return;
-    }
-    snapshotServerRows();
-    list.hidden = false;
+    // An edited query invalidates its previous results, including server-rendered rows.
+    list.replaceChildren();
+    list.hidden = query.length < 2;
+    if (emptyState) emptyState.hidden = true;
+    if (emptyFilter) emptyFilter.hidden = true;
+    root.querySelectorAll('[data-quick-filter]').forEach(button => {
+      const selected = button.dataset.quickFilter === 'all';
+      button.setAttribute('aria-pressed', String(selected));
+      button.classList.toggle('btn-primary', selected);
+      button.classList.toggle('btn-outline-secondary', !selected);
+    });
+    updateCounts();
+    if (feedback) feedback.textContent = '';
+    if (query.length < 2) return;
     timer = window.setTimeout(() => { liveSearch(query); }, 250);
   });
 
@@ -421,8 +508,7 @@
     if (open) {
       const article = open.closest('[data-quick-match]');
       if (article) {
-        const link = article.querySelector('a[data-quick-open]');
-        recordRecent({kind: article.dataset.quickMatch, label: link ? link.textContent : '', url: open.getAttribute('href')});
+        recordRecent({kind: article.dataset.quickMatch, ref: article.dataset.quickRef || ''});
       }
     }
   });
