@@ -631,6 +631,10 @@
     status.textContent = msg('Mikrofonzugriff wird angefordert …', 'Requesting microphone access …');
     try {
       openFastAudioContext(op);
+      // Permission prompts and AudioContext.resume() may remain pending indefinitely.
+      op.deadline = setTimeout(() => finish(op, msg(
+        'Mikrofon konnte nicht rechtzeitig gestartet werden. Bitte erneut versuchen.',
+        'Microphone startup timed out. Please try again.')), 60_000);
       const resumed = op.ctx.resume();
       resumed.catch(error => { if (active === op) failure(op, error); });
       op.stream = await navigator.mediaDevices.getUserMedia({
@@ -643,7 +647,10 @@
       for (const track of tracks) track.addEventListener('ended', op.trackEnded, {once: true});
       if (!tracks.length || tracks.some(track => track.readyState === 'ended')) { op.trackEnded(); return; }
       await resumed;
-      if (active === op) listenFast(op, fast.profile(op.ctx.sampleRate, fastMode()));
+      if (active === op) {
+        clearTimeout(op.deadline);
+        listenFast(op, fast.profile(op.ctx.sampleRate, fastMode()));
+      }
     } catch (error) { failure(op, error); }
   });
 

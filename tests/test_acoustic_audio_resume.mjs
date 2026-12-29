@@ -35,6 +35,7 @@ function fixture(action) {
     probeListen: {addEventListener(_name, fn) { clickProbe = fn; }},
     navigator: {mediaDevices: {getUserMedia: () => microphone}}, msg: (_de, en) => en,
     clearResult() {}, forgetPartial() { box.partial = null; }, storePartial(assembly) { box.partial = assembly; calls.partials++; },
+    setTimeout() { return 1; }, clearTimeout() {},
     begin() { const op = {}; box.active = op; return op; },
     finish(op, result, keepPartial) {
       if (box.active !== op) return;

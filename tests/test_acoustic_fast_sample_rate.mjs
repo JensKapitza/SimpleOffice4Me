@@ -53,7 +53,7 @@ function fixture({deviceRate = 44100, unsupported = false, ignoresRate = false, 
     navigator: {mediaDevices: {async getUserMedia() { calls.microphone++; return {getTracks: () => [track]}; }}},
     begin() { const op = {sources: new Set()}; context.active = op; return op; },
     finish(op, message) { if (context.active !== op) return; context.active = null; op.ctx?.close(); status.textContent = message; },
-    setTimeout() { calls.timers++; return 1; }, update() {},
+    setTimeout() { calls.timers++; return 1; }, clearTimeout() {}, update() {},
   };
   vm.runInNewContext(code, context);
   return {click: name => handlers[name](), requested, rates, calls, status, active: () => context.active};
