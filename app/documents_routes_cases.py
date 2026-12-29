@@ -131,11 +131,13 @@ def _page(case_id=""):
     ]
     linked_ids = set(selected["members"]) if selected else set()
     members = [row for key in selected["members"] if (row := load_document(key))] if selected else []
-    members.sort(key=case_member_sort_key)
+    # This is presentation only: retain the stored case membership and ZIP order.
+    member_sort = "name-desc" if selected and request.args.get("member_sort") == "name-desc" else "name-asc"
+    members.sort(key=case_member_sort_key, reverse=member_sort == "name-desc")
     return _private_cases(
         cases=summaries, case_id=case_id, case_title=selected["title"] if selected else "",
         candidates=[row for row in visible if row["document_id"] not in linked_ids],
-        members=members, cloud=cloud, selected_tag=tag, query=query,
+        members=members, member_sort=member_sort, cloud=cloud, selected_tag=tag, query=query,
         pinned_id=pinned_id, max_batch=MAX_BATCH, max_title=MAX_TITLE,
     )
 
