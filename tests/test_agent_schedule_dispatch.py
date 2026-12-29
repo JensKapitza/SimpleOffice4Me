@@ -109,6 +109,18 @@ class AgentDispatchReservationTests(unittest.TestCase):
         self.assertFalse(reopened.reserve_first_dispatch(current, now=1001))
         self.assertFalse(reopened.reserve_first_dispatch(legacy, now=1001))
 
+    def test_exclusive_deadline_uses_clock_after_lock_and_preserves_marker(self):
+        self.enqueue()
+        job = self.queue.claim("worker", now=1000, lease_seconds=30)
+        for expiry in (True, 1005.0, "1005", -1, 1 << 63):
+            with self.subTest(expiry=expiry):
+                self.assertFalse(self.queue.reserve_first_dispatch(job, now=1004, expires_at=expiry))
+        with patch("app.v3_jobs.time.time", return_value=1005):
+            self.assertFalse(self.queue.reserve_first_dispatch(job, expires_at=1005))
+        self.assertFalse(self.queue.reserve_first_dispatch(job, now=1006, expires_at=1005))
+        self.assertTrue(self.queue.reserve_first_dispatch(job, now=1004, expires_at=1005))
+        self.assertFalse(self.queue.reserve_first_dispatch(job, now=1004, expires_at=1005))
+
     def test_retryable_job_is_not_eligible(self):
         self.enqueue(max_attempts=2)
         job = self.queue.claim("worker", now=1000)

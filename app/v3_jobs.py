@@ -253,14 +253,17 @@ class JobStore:
             updated=db.execute("SELECT * FROM v3_job WHERE job_id=?",(row["job_id"],)).fetchone()
         return self._record(updated)
 
-    def reserve_first_dispatch(self, job: Job, *, now: int | None = None) -> bool:
+    def reserve_first_dispatch(
+        self, job: Job, *, now: int | None = None, expires_at: int | None = None,
+    ) -> bool:
         """Consume a one-shot dispatch reservation against the current database lease.
 
         The flag is not reset by progress, failure, reclaim or manual retry.
         Claim generations distinguish retries even with identical lease timestamps.
+        An optional exclusive deadline is checked after the database write lock
+        is acquired, using the live clock unless a test time is supplied.
         This is not authorization or provider acknowledgment: callers must check
-        permissions and the occurrence deadline separately, and must not retry
-        an ambiguous external effect. No existing handler uses this primitive.
+        permissions and must not retry an ambiguous external effect.
         """
         if job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
             return False
@@ -268,9 +271,13 @@ class JobStore:
             return False
         if type(job.claim_generation) is not int or job.claim_generation <= 0:
             return False
+        if expires_at is not None and (type(expires_at) is not int or not 0 < expires_at <= (1 << 63) - 1):
+            return False
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             current = int(time.time()) if now is None else int(now)
+            if expires_at is not None and current >= expires_at:
+                return False
             cursor = db.execute(
                 """UPDATE v3_job SET dispatch_reserved=1
                    WHERE job_id=? AND kind=? AND principal=? AND idempotency_key=?

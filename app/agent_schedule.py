@@ -14,9 +14,9 @@ from typing import Callable
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from .v3_automation import AutomationRule
+from .v3_automation import AutomationRule, AutomationStore
 from .v3_automation_timing import utc_instant
-from .v3_jobs import Job
+from .v3_jobs import Job, JobStore
 
 JOB_KIND = "agents.recurring_request"
 AUTHORIZATION = Callable[[int, str, str], bool]
@@ -173,7 +173,9 @@ def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, author
     generic worker can reclaim a running lease or manually retry a failed job;
     durable attempt/idempotency control is still needed before provider wiring.
     """
-    if job.kind != JOB_KIND or job.state != "running" or job.attempt != 1:
+    if job.kind != JOB_KIND or job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
+        return False
+    if type(job.claim_generation) is not int or job.claim_generation <= 0:
         return False
     try:
         checked = utc_instant(now)
@@ -191,3 +193,28 @@ def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, author
             or job.max_attempts != 1):
         return False
     return _authorized_occurrence(plan, authorized)
+
+def reserve_current_dispatch(
+    rules: AutomationStore, queue: JobStore, job: Job, *, authorized: AUTHORIZATION | None = None,
+) -> bool:
+    """Re-read the owned rule under its lock and reserve a still-valid slot.
+
+    Inert integration primitive: no provider is contacted. The authorizer must
+    be a current, read-only permission check. Provider budget, revocation at
+    actual send, and ambiguous outcome handling remain mandatory before wiring.
+    """
+    if job.kind != JOB_KIND or job.state != "running" or type(job.payload) is not dict:
+        return False
+    try:
+        _owner(job.principal)
+        rule_id = _uuid(job.payload.get("rule_id"), rule_id=True)
+        with rules.rule_lock(rule_id):
+            rule = rules.get(rule_id, job.principal)
+            if not matches_current_job(rule, job, datetime.now(timezone.utc), authorized=authorized):
+                return False
+            # Recheck the deadline with the live clock after the queue lock,
+            # not the possibly stale preflight timestamp.
+            expires_at = int(utc_instant(job.payload["expires"]).timestamp())
+            return queue.reserve_first_dispatch(job, expires_at=expires_at)
+    except (LookupError, ValueError, OverflowError):
+        return False

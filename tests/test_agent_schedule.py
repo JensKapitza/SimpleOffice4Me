@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from app.agent_schedule import JOB_KIND, matches_current_job, plan_occurrence
+from app.agent_schedule import JOB_KIND, matches_current_job, plan_occurrence, reserve_current_dispatch
 from app.v3_automation import AutomationStore
 from app.v3_jobs import JobStore
 
@@ -194,6 +194,56 @@ class AgentScheduleTests(unittest.TestCase):
         self.assertEqual([(42, self.profile, self.prompt)], self.calls)
         self.assertFalse(matches_current_job(rule, claimed, now))
         self.assertFalse(matches_current_job(rule, claimed, now, authorized=lambda *_: False))
+
+    def test_dispatch_reservation_reloads_rule_and_checks_current_authorization(self):
+        rule = self.create()
+        now = instant("2026-01-01T00:10:01Z")
+        queue = JobStore(self.root)
+        with patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            queue.enqueue(**self.plan(rule, now.isoformat()).queue_arguments())
+        claimed = queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=30)
+        self.calls.clear()
+        with patch("app.agent_schedule.datetime", wraps=datetime) as clock, \
+                patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            clock.now.return_value = now
+            self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed))
+            self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed, authorized=lambda *_: False))
+            for invalid in (replace(claimed, principal="user:43"),
+                            replace(claimed, claim_generation=0)):
+                self.assertFalse(reserve_current_dispatch(self.rules, queue, invalid, authorized=self.authorized))
+            self.assertEqual([], self.calls)
+            self.assertTrue(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+            self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+
+    def test_dispatch_reservation_denies_paused_rule_without_private_lookup(self):
+        rule = self.create()
+        now = instant("2026-01-01T00:10:01Z")
+        queue = JobStore(self.root)
+        with patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            queue.enqueue(**self.plan(rule, now.isoformat()).queue_arguments())
+        claimed = queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=30)
+        self.rules.set_enabled(rule.rule_id, rule.owner, False)
+        self.calls.clear()
+        with patch("app.agent_schedule.datetime", wraps=datetime) as clock, \
+                patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            clock.now.return_value = now
+            self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+        self.assertEqual([], self.calls)
+
+    def test_dispatch_reservation_denies_slot_expired_after_preflight(self):
+        rule = self.create()
+        now = instant("2026-01-01T00:14:59Z")
+        queue = JobStore(self.root)
+        with patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            queue.enqueue(**self.plan(rule, now.isoformat()).queue_arguments())
+        claimed = queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=30)
+        with patch("app.agent_schedule.datetime", wraps=datetime) as clock, \
+                patch("app.v3_jobs.time.time", return_value=now.timestamp() + 1):
+            clock.now.return_value = now
+            self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+        with queue._db() as db:
+            self.assertEqual(0, db.execute("SELECT dispatch_reserved FROM v3_job WHERE job_id=?",
+                                           (claimed.job_id,)).fetchone()[0])
 
     def test_invalid_input_never_calls_authorizer(self):
         rule = self.create()
