@@ -923,6 +923,35 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
             self.assertEqual(payload, archive.read(filename))
             self.assertEqual(b"first original", archive.read("rechnung-a.txt"))
 
+        # Extend the existing required 390/1280 browser path with real keyboard sorting.
+        page.bring_to_front()
+        page.wait_for_function("document.hasFocus()")
+        members = page.locator("[data-case-member] > a")
+        ascending = [re.compile(r"rechnung-a\.txt$"), re.compile(re.escape(filename) + "$")]
+        expect(members).to_have_text(ascending)
+        for order, key, expected in (
+            ("name-desc", "End", list(reversed(ascending))),
+            ("name-asc", "Home", ascending),
+        ):
+            selector = page.locator("#case-member-sort")
+            expect(selector).to_have_accessible_name("Sortierung der Aktendokumente" if de else "Sort case documents")
+            selector.focus()
+            expect(selector).to_be_focused()
+            page.keyboard.press(key)
+            expect(selector).to_have_value(order)
+            apply_sort = page.get_by_role("button", name="Sortierung anwenden" if de else "Apply sorting", exact=True)
+            for _ in range(4):
+                page.keyboard.press("Tab")
+                if apply_sort.evaluate("element => element === document.activeElement"):
+                    break
+            expect(apply_sort).to_be_focused()
+            with page.expect_response(lambda response: response.request.method == "GET" and f"member_sort={order}" in response.url) as sorted_response:
+                page.keyboard.press("Enter")
+            self.assertEqual(200, sorted_response.value.status)
+            expect(selector).to_have_value(order)
+            expect(members).to_have_text(expected)
+            self.assertLessEqual(page.locator("body").evaluate("body => body.scrollWidth"), page.viewport_size["width"] + 2)
+
         second_title = f"Zweite Testakte {language}"
         name = page.locator("#case-title")
         name.fill(second_title)
