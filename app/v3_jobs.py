@@ -89,7 +89,8 @@ class JobStore:
                 finished_at INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
                 last_error TEXT NOT NULL DEFAULT '',
-                progress_json TEXT NOT NULL DEFAULT '{}'
+                progress_json TEXT NOT NULL DEFAULT '{}',
+                dispatch_reserved INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS ix_v3_job_claim
               ON v3_job(state,available_at,priority DESC,created_at);
@@ -99,9 +100,12 @@ class JobStore:
               ON v3_job(principal COLLATE BINARY,kind,updated_at);
             DROP INDEX IF EXISTS ix_v3_job_principal_kind;
             """)
+            db.execute("BEGIN IMMEDIATE")
             columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v3_job)")}
             if "progress_json" not in columns:
                 db.execute("ALTER TABLE v3_job ADD COLUMN progress_json TEXT NOT NULL DEFAULT '{}'")
+            if "dispatch_reserved" not in columns:
+                db.execute("ALTER TABLE v3_job ADD COLUMN dispatch_reserved INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _record(row: sqlite3.Row) -> Job:
@@ -242,6 +246,33 @@ class JobStore:
             )
             updated=db.execute("SELECT * FROM v3_job WHERE job_id=?",(row["job_id"],)).fetchone()
         return self._record(updated)
+
+    def reserve_first_dispatch(self, job: Job, *, now: int | None = None) -> bool:
+        """Consume a one-shot dispatch reservation against the current database lease.
+
+        The flag is not reset by progress, failure, reclaim or manual retry.
+        This is not authorization or provider acknowledgment: callers must check
+        permissions and the occurrence deadline separately, and must not retry
+        an ambiguous external effect. No existing handler uses this primitive.
+        """
+        if job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
+            return False
+        if type(job.max_attempts) is not int or job.max_attempts != 1 or not job.lease_owner:
+            return False
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = int(time.time()) if now is None else int(now)
+            cursor = db.execute(
+                """UPDATE v3_job SET dispatch_reserved=1
+                   WHERE job_id=? AND kind=? AND principal=? AND idempotency_key=?
+                     AND payload_json=? AND state='running' AND attempt=1 AND max_attempts=1
+                     AND available_at=? AND available_at<=? AND lease_owner=?
+                     AND lease_until=? AND lease_until>? AND started_at=? AND started_at<=?
+                     AND dispatch_reserved=0""",
+                (job.job_id, job.kind, job.principal, job.idempotency_key, _json(job.payload),
+                 job.available_at, current, job.lease_owner, job.lease_until, current, job.started_at, current),
+            )
+            return cursor.rowcount == 1
 
     def succeed(self, job_id: str, *, now: int | None=None) -> Job:
         return self._terminal(job_id,"succeeded","",now)
