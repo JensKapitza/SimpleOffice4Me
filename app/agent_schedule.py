@@ -161,7 +161,7 @@ def plan_occurrence(rule: AutomationRule, now: datetime, *, authorized: AUTHORIZ
 
 
 def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, authorized: AUTHORIZATION | None = None) -> bool:
-    """Preflight only: deny stale/revoked/late/reclaimed jobs before dispatch.
+    """Preflight only: deny stale/revoked/late/reclaimed or unleased jobs.
 
     A passing check is NOT permission to dispatch a paid request. The current
     generic worker can reclaim a running lease or manually retry a failed job;
@@ -170,7 +170,10 @@ def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, author
     if job.kind != JOB_KIND or job.state != "running" or job.attempt != 1:
         return False
     try:
-        plan = plan_occurrence(rule, now, authorized=authorized)
+        checked = utc_instant(now)
+        if not job.lease_owner or not job.started_at <= checked.timestamp() < job.lease_until:
+            return False
+        plan = plan_occurrence(rule, checked, authorized=authorized)
     except (ValueError, OverflowError):
         return False
     if plan is None:

@@ -147,6 +147,27 @@ class AgentScheduleTests(unittest.TestCase):
         # There is no registered provider handler or external request here.
         self.assertEqual({"rule_id", "rule_version", "profile_id", "prompt_ref", "due", "expires"}, set(first.payload))
 
+    def test_worker_preflight_requires_current_lease_before_authorization(self):
+        rule = self.create()
+        now = instant("2026-01-01T00:10:01Z")
+        queue = JobStore(self.root)
+        with patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            queue.enqueue(**self.plan(rule, now.isoformat()).queue_arguments())
+        claimed = queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=5)
+        self.assertTrue(matches_current_job(rule, claimed, instant("2026-01-01T00:10:05.999Z"),
+                                            authorized=self.authorized))
+        self.calls.clear()
+        for job, checked in (
+            (claimed, "2026-01-01T00:10:06Z"),
+            (claimed, "2026-01-01T00:10:07Z"),
+            (claimed, "2026-01-01T00:10:00Z"),
+            (replace(claimed, lease_owner=""), "2026-01-01T00:10:02Z"),
+        ):
+            with self.subTest(checked=checked, worker=job.lease_owner):
+                self.assertFalse(matches_current_job(rule, job, instant(checked),
+                                                     authorized=self.authorized))
+        self.assertEqual([], self.calls)
+
     def test_invalid_input_never_calls_authorizer(self):
         rule = self.create()
         bad_triggers = ({**rule.trigger, "every_minutes": True}, {**rule.trigger, "every_minutes": 0},
