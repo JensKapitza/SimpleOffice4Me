@@ -183,6 +183,23 @@ for (const failed of [false, true]) {
   });
 }
 
+test("initial unresolved GET disables book scan controls until active state is rendered", async () => {
+  let finish;
+  const ui = sessionController(() => new Promise(resolve => { finish = resolve; }));
+  const loading = ui.control.load();
+  assert.equal(ui.input.disabled, true);
+  assert.equal(ui.scanButton.disabled, true);
+  assert.equal(ui.cameraButton.disabled, true);
+  assert.equal(ui.control.requireActive(), false);
+  assert.equal(ui.control.addRequestFields(new Map()), null);
+  finish({ok: true, json: async () => ({session: activeSession})});
+  await loading;
+  assert.equal(ui.input.disabled, false);
+  assert.equal(ui.scanButton.disabled, false);
+  assert.equal(ui.cameraButton.disabled, false);
+  assert.equal(ui.control.requireActive(), true);
+});
+
 test("initial GET without a newer update still renders a paused session", async () => {
   const ui = sessionController(async () => ({ok: true, json: async () => ({session: {...activeSession, status: "paused"}})}));
   await ui.control.load();

@@ -214,6 +214,7 @@
 
     return Object.freeze({
       load: async () => {
+        updateControls();
         const requested = ++revision;
         try {
           const response = await fetch(options.url, {
