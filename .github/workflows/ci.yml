@@ -482,6 +482,18 @@ jobs:
         env:
           SIMPLEOFFICE_AMAZON_PREVIEW_BROWSER: '1'
         run: python -m unittest -v tests.test_finance_amazon_preview.AmazonPreviewHttpTests.test_mobile_finance_navigation_compares_orders_and_real_invoice
+      - name: Verify archived Amazon original and explicit source in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_AMAZON_ARCHIVE_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          names = ['tests.test_finance_amazon_archive_http.ArchivedAmazonHTTPTests.test_existing_archive_keyboard_source_and_neutral_stale_selection_de_en']
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
+          if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
+              raise SystemExit('Required archived Amazon original browser acceptance did not pass')
+          PYTHON
       - name: Verify visible financial source identity in Chromium
         timeout-minutes: 5
         env:

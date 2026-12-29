@@ -214,6 +214,8 @@ final class AndroidAcousticStaging {
                 MessageDigest sha = MessageDigest.getInstance("SHA-256");
                 int total = 0;
                 try (FileInputStream input = new FileInputStream(file)) {
+                    // Reject an already changed spool before writing any destination bytes.
+                    if (input.getChannel().size() != size) throw new IOException("acoustic size mismatch");
                     byte[] bytes = new byte[CHUNK];
                     for (int n; (n = input.read(bytes)) != -1;) {
                         if (Thread.currentThread().isInterrupted() || n > size - total) throw new IOException("invalid acoustic stream");
