@@ -24,6 +24,10 @@ class PermanentJobError(RuntimeError):
     pass
 
 
+class JobClaimLostError(ValueError):
+    """The reserved dispatch is no longer owned by this live claim."""
+
+
 @dataclass(frozen=True)
 class Job:
     job_id: str
@@ -313,45 +317,54 @@ class JobStore:
             )
             return cursor.rowcount == 1
 
-    def succeed(self, job_id: str, *, now: int | None=None) -> Job:
-        return self._terminal(job_id,"succeeded","",now)
+    def succeed(
+        self, job_id: str, *, now: int | None=None, worker: str | None=None,
+        claim_generation: int | None=None,
+    ) -> Job:
+        return self._terminal(job_id,"succeeded","",now,worker=worker,claim_generation=claim_generation)
 
-    def fail(self, job_id: str, error: str, *, retryable: bool, now: int | None=None) -> Job:
-        current=int(time.time()) if now is None else int(now)
-        job=self.get(job_id)
-        if job is None:
-            raise LookupError("unknown job")
+    def fail(
+        self, job_id: str, error: str, *, retryable: bool, now: int | None=None,
+        worker: str | None=None, claim_generation: int | None=None,
+    ) -> Job:
         message=" ".join(str(error).replace("\x00"," ").split())[:1000]
-        if retryable and job.attempt < job.max_attempts:
-            delay=min(3600, max(5, 5*(2 ** max(0,job.attempt-1))))
-            with self._db() as db:
-                db.execute(
-                    """UPDATE v3_job SET state='retry_scheduled',available_at=?,lease_owner='',
-                       lease_until=0,last_error=?,updated_at=? WHERE job_id=?""",
-                    (current+delay,message,current,job_id),
-                )
-            return self.get(job_id)
-        return self._terminal(job_id,"failed",message,current)
+        return self._terminal(job_id,"failed",message,now,worker=worker,
+                              claim_generation=claim_generation,retryable=retryable)
 
-    def _terminal(self, job_id: str, state: str, error: str="", now: int | None=None) -> Job:
+    def _terminal(
+        self, job_id: str, state: str, error: str="", now: int | None=None, *,
+        worker: str | None=None, claim_generation: int | None=None, retryable: bool=False,
+    ) -> Job:
         if state not in TERMINAL_STATES:
             raise ValueError("invalid terminal state")
-        current=int(time.time()) if now is None else int(now)
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            current=int(time.time()) if now is None else int(now)
             row=db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
             if not row:
                 raise LookupError("unknown job")
-            # Once recovery records an uncertain dispatch, a late worker must
-            # not overwrite the terminal record with a contradictory result.
-            if row["dispatch_reserved"] and row["state"]!="running":
-                return self._record(row)
-            db.execute(
-                """UPDATE v3_job SET state=?,lease_owner='',lease_until=0,finished_at=?,
-                   updated_at=?,last_error=? WHERE job_id=?""",
-                (state,current,current,str(error)[:1000],job_id),
-            )
-        return self.get(job_id)
+            if row["dispatch_reserved"]:
+                # Preserve a terminal result already recorded by completion or recovery.
+                if row["state"]!="running":
+                    return self._record(row)
+                if (state=="cancelled" or not worker or worker!=row["lease_owner"]
+                        or type(claim_generation) is not int or claim_generation<=0
+                        or claim_generation!=row["claim_generation"] or current>=row["lease_until"]):
+                    raise JobClaimLostError("job completion requires the active worker lease")
+            if state=="failed" and retryable and not row["dispatch_reserved"] and row["attempt"]<row["max_attempts"]:
+                delay=min(3600,max(5,5*(2 ** max(0,row["attempt"]-1))))
+                db.execute(
+                    """UPDATE v3_job SET state='retry_scheduled',available_at=?,lease_owner='',
+                       lease_until=0,last_error=?,updated_at=? WHERE job_id=?""",
+                    (current+delay,error,current,job_id),
+                )
+            else:
+                db.execute(
+                    """UPDATE v3_job SET state=?,lease_owner='',lease_until=0,finished_at=?,
+                       updated_at=?,last_error=? WHERE job_id=?""",
+                    (state,current,current,str(error)[:1000],job_id),
+                )
+            return self._record(db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone())
 
     def cancel(self, job_id: str, *, now: int | None=None) -> Job:
         job=self.get(job_id)
@@ -436,18 +449,27 @@ class JobWorker:
         job=self.store.claim(self.worker_id,lease_seconds=self.lease_seconds)
         if job is None:
             return None
+        try:
+            return self._run_claimed(job)
+        except JobClaimLostError:
+            # Do not publish a result for a lost claim. Queue recovery owns
+            # any expired reservation and will record the uncertain outcome.
+            return self.store.get(job.job_id)
+
+    def _run_claimed(self, job: Job) -> Job:
+        claim={"worker":job.lease_owner,"claim_generation":job.claim_generation}
         handler=self.handlers.get(job.kind)
         if handler is None:
-            return self.store.fail(job.job_id,f"no handler registered for {job.kind}",retryable=False)
+            return self.store.fail(job.job_id,f"no handler registered for {job.kind}",retryable=False,**claim)
         try:
             handler(job)
         except RetryableJobError as exc:
-            return self.store.fail(job.job_id,str(exc),retryable=True)
+            return self.store.fail(job.job_id,str(exc),retryable=True,**claim)
         except PermanentJobError as exc:
-            return self.store.fail(job.job_id,str(exc),retryable=False)
+            return self.store.fail(job.job_id,str(exc),retryable=False,**claim)
         except Exception:
-            return self.store.fail(job.job_id,"job handler failed",retryable=True)
-        return self.store.succeed(job.job_id)
+            return self.store.fail(job.job_id,"job handler failed",retryable=True,**claim)
+        return self.store.succeed(job.job_id,**claim)
 
 
 def document_reindex_handler(root: str | Path) -> Handler:

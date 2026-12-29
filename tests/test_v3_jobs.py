@@ -118,10 +118,58 @@ class V3JobTests(unittest.TestCase):
         job = self.store.enqueue("test", {}, "alice", idempotency_key="complete", max_attempts=1)
         claimed = self.store.claim("worker", now=100, lease_seconds=5)
         self.assertTrue(self.store.reserve_first_dispatch(claimed, now=101))
-        succeeded = self.store.succeed(job.job_id, now=102)
+        succeeded = self.store.succeed(job.job_id, now=102, worker="worker",
+                                       claim_generation=claimed.claim_generation)
         self.assertEqual("succeeded", succeeded.state)
         self.assertEqual(succeeded, self.store.fail(job.job_id, "late failure", retryable=False, now=103))
         self.assertIsNone(self.store.claim("other", now=105))
+
+    def test_reserved_completion_requires_current_generation_and_live_lease(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="terminal-fence", max_attempts=1)
+        claimed = self.store.claim("worker", now=100, lease_seconds=5)
+        self.assertTrue(self.store.reserve_first_dispatch(claimed, now=101))
+        valid = {"worker": "worker", "claim_generation": claimed.claim_generation}
+        for options in ({}, {"worker": "other", "claim_generation": claimed.claim_generation},
+                        {"worker": "worker", "claim_generation": True},
+                        {"worker": "worker", "claim_generation": claimed.claim_generation + 1}):
+            with self.subTest(options=options):
+                with self.assertRaises(ValueError):
+                    self.store.succeed(job.job_id, now=104, **options)
+                with self.assertRaises(ValueError):
+                    self.store.fail(job.job_id, "stale", retryable=True, now=104, **options)
+                self.assertEqual(claimed, self.store.get(job.job_id))
+        with patch("app.v3_jobs.time.time", return_value=105):
+            with self.assertRaisesRegex(ValueError, "active worker lease"):
+                self.store.succeed(job.job_id, **valid)
+            with self.assertRaisesRegex(ValueError, "active worker lease"):
+                self.store.fail(job.job_id, "expired", retryable=True, **valid)
+        self.assertEqual(claimed, self.store.get(job.job_id))
+        self.assertIsNone(self.store.claim("replacement", now=105))
+        expired = self.store.get(job.job_id)
+        self.assertIn("dispatch outcome unknown", expired.last_error)
+        self.assertEqual(expired, self.store.succeed(job.job_id, now=106, **valid))
+
+    def test_worker_passes_current_claim_for_reserved_results(self):
+        for outcome in ("succeeded", "failed", "expired"):
+            with self.subTest(outcome=outcome), patch("app.v3_jobs.time.time", return_value=100) as clock:
+                job = self.store.enqueue("test", {}, "alice", idempotency_key=outcome, max_attempts=1)
+
+                def handler(claimed):
+                    self.assertTrue(self.store.reserve_first_dispatch(claimed, now=101))
+                    clock.return_value = 105 if outcome == "expired" else 104
+                    if outcome == "failed":
+                        raise RetryableJobError("unknown provider outcome")
+
+                worker = JobWorker(self.store, {"test": handler}, "worker", lease_seconds=5)
+                result = worker.run_once()
+                self.assertEqual(job.job_id, result.job_id)
+                if outcome == "expired":
+                    self.assertEqual("running", result.state)
+                    self.assertIsNone(worker.run_once())
+                    result = self.store.get(job.job_id)
+                    self.assertIn("dispatch outcome unknown", result.last_error)
+                self.assertEqual("failed" if outcome == "expired" else outcome, result.state)
+                self.assertIsNone(self.store.claim("replacement", now=106))
 
     def test_retry_backoff_and_terminal_failure(self):
         self.store.enqueue("test",{},"alice",idempotency_key="retry",max_attempts=2)

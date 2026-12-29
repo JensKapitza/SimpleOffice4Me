@@ -38,7 +38,8 @@ class AgentDispatchReservationTests(unittest.TestCase):
                 job.job_id, "worker", {"step": 1}, claim_generation=job.claim_generation,
             )
         self.assertFalse(reopened.reserve_first_dispatch(progressed, now=1002))
-        failed = reopened.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1003)
+        failed = reopened.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1003,
+                               worker="worker", claim_generation=job.claim_generation)
         restarted = JobStore(self.root)
         with self.assertRaisesRegex(ValueError, "dispatch already reserved"):
             restarted.retry_failed(original.job_id, now=1004)
@@ -74,7 +75,8 @@ class AgentDispatchReservationTests(unittest.TestCase):
         original = self.enqueue()
         job = self.queue.claim("worker", now=1000)
         self.assertTrue(self.queue.reserve_first_dispatch(job, now=1001))
-        failed = self.queue.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1002)
+        failed = self.queue.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1002,
+                                 worker="worker", claim_generation=job.claim_generation)
         # Isolate the route body; existing login/admin wrappers are unchanged.
         with Flask(__name__).test_request_context(), \
                 patch("app.v3_jobs_admin.enabled", return_value=True), \
