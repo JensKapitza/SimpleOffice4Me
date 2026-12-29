@@ -395,7 +395,7 @@ class ArchivedAmazonHTTPTests(unittest.TestCase):
                                 expect(source.locator("option:checked")).to_contain_text(usage)
                                 upload = form.locator('input#archive-amazon-orders[type=file]')
                                 expect(form.locator('label[for="archive-amazon-orders"]')).to_contain_text(file_label)
-                                page.keyboard.press("Tab"); expect(upload).to_be_focused()
+                                self._tab_archive_source_to_upload(page, source, upload)
                                 data = orders_csv() if lang == "de" else json.dumps([
                                     {"marketplace": "DE", "orderDate": "2026-12-01", "eventDate": "2026-12-02", "orderId": ORDER}
                                 ]).encode()
@@ -428,6 +428,8 @@ class ArchivedAmazonHTTPTests(unittest.TestCase):
                                             con = db.get_db()
                                             con.execute("UPDATE finance_source_profile SET label='Changed fixture' WHERE id=?", (profile_id,))
                                             con.commit()
+                                        source.focus(); expect(source).to_be_focused()
+                                        self._tab_archive_source_to_upload(page, source, upload)
                                         denied = self._browser_submit_archive(page, origin, upload, submit, data, filename)
                                         self.assertEqual(409, denied.status)
                                         self.assertIn("no-store", denied.headers["cache-control"])
@@ -454,12 +456,30 @@ class ArchivedAmazonHTTPTests(unittest.TestCase):
         with finance._db() as connection:
             self.assertEqual(finance_before, list(connection.iterdump()))
 
+    def _tab_archive_source_to_upload(self, page, source, upload):
+        from playwright.sync_api import expect
+
+        expect(source).to_be_focused()
+        # The global UI adds a genuine keyboard stop inside the label, before
+        # its native file input. Verify both stops and the accessible association.
+        expect(upload).to_have_attribute("data-so-help-ready", "1")
+        help_control = page.locator(
+            'label[for="archive-amazon-orders"] .so-field-help[role="button"][tabindex="0"]'
+        )
+        expect(help_control).to_be_visible()
+        help_id = help_control.get_attribute("id")
+        self.assertTrue(help_id)
+        self.assertIn(help_id, (upload.get_attribute("aria-describedby") or "").split())
+        page.keyboard.press("Tab"); expect(help_control).to_be_focused()
+        page.keyboard.press("Tab"); expect(upload).to_be_focused()
+
     def _browser_submit_archive(self, page, origin, upload, submit, data, filename):
         from playwright.sync_api import expect
 
         mime = "text/csv" if filename.endswith(".csv") else "application/json"
+        expect(upload).to_be_focused()
         upload.set_input_files({"name": filename, "mimeType": mime, "buffer": data})
-        upload.focus(); expect(upload).to_be_focused()
+        expect(upload).to_be_focused()
         button = page.get_by_role("button", name=submit, exact=True)
         page.keyboard.press("Tab"); expect(button).to_be_focused()
         with page.expect_navigation(wait_until="domcontentloaded") as submitted:
