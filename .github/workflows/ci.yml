@@ -239,6 +239,8 @@ jobs:
           node --test tests/test_staged_upload_client.cjs tests/test_document_staged_upload_ui.cjs
           node --test tests/test_folder_staged_client.cjs
           python -m unittest -v tests.test_folder_staged_finalize tests.test_folder_staged_http tests.test_runtime_inventory.RuntimeInventoryComponentHTTPTest.test_inventory_upload_availability_is_current_not_shared_cached tests.test_documents_media_settings.DocumentsMediaSettingsTests.test_settings_tab_is_admin_only_and_documents_units_and_limits
+      - name: Verify invoice appointment picker state and focus in Node
+        run: node --test tests/invoice_appointment_original.test.cjs
       - name: Verify live audio receiver diagnostics and explicit output selection
         run: |
           python -m unittest -v tests.test_audio_lifecycle tests.test_audio_windows tests.test_audio_streamer tests.test_component_runtime
@@ -691,6 +693,18 @@ jobs:
           if not result.wasSuccessful() or not result.testsRun or result.skipped:
               raise SystemExit("Required feature index and direct keyboard-help acceptance did not pass")
           PYINDEX
+      - name: Verify original appointment invoice selection by keyboard in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_INVOICE_APPOINTMENT_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = 'tests.test_invoice_appointment_original.InvoiceAppointmentOriginalHttpTests.test_mobile_desktop_original_context_keyboard_selection_and_reload'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required original appointment invoice keyboard acceptance did not pass')
+          PYTHON
       - name: Verify calendar contact choices by keyboard in Chromium
         env:
           SIMPLEOFFICE_CALENDAR_CONTACT_BROWSER: '1'

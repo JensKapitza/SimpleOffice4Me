@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="310" viewBox="0 0 880 310" role="img" aria-labelledby="title desc">
+  <title id="title">Rechnungsentwurf erneut öffnen / Reopen invoice draft – design sketch</title>
+  <desc id="desc">Two distinct appointment IDs with equal titles keep independent edited invoice lines and separately fetched current read-only original fields. Denied or missing original becomes unavailable.</desc>
+  <rect width="880" height="310" fill="#f2f5f7" />
+  <g font-family="sans-serif" fill="#172b3a">
+    <text x="24" y="32" font-size="19" font-weight="bold">Entwurf bearbeiten / Edit draft – Skizze, no screenshot</text>
+    <rect x="24" y="55" width="832" height="106" rx="8" fill="white" stroke="#8697a1"/>
+    <rect x="38" y="69" width="390" height="78" rx="5" fill="#e9f4ff" stroke="#4678a3"/>
+    <text x="51" y="91" font-size="14" font-weight="bold">Termin-ID A · Position / editable line</text>
+    <text x="51" y="116" font-size="15">Bearbeiteter Text A · Menge 3</text>
+    <rect x="442" y="69" width="400" height="78" rx="5" fill="#edf8ee" stroke="#548657"/>
+    <text x="455" y="91" font-size="14" font-weight="bold">Original A · read-only</text>
+    <text x="455" y="112" font-size="14">Gleicher Titel · Ort A · 1. März, 10–11 Uhr</text>
+    <text x="455" y="132" font-size="12">Aktuell autorisierte Quelle / current source</text>
+    <rect x="24" y="171" width="832" height="106" rx="8" fill="white" stroke="#8697a1"/>
+    <rect x="38" y="185" width="390" height="78" rx="5" fill="#e9f4ff" stroke="#4678a3"/>
+    <text x="51" y="207" font-size="14" font-weight="bold">Termin-ID B · Position / editable line</text>
+    <text x="51" y="232" font-size="15">Bearbeiteter Text B · Menge 4</text>
+    <rect x="442" y="185" width="400" height="78" rx="5" fill="#fff4de" stroke="#9b763d"/>
+    <text x="455" y="207" font-size="14" font-weight="bold">Original B · read-only</text>
+    <text x="455" y="230" font-size="14">Nicht verfügbar / unavailable</text>
+    <text x="455" y="249" font-size="12">Keine automatische neue Zuordnung</text>
+    <text x="24" y="298" font-size="13">Vorhandene Termin-ID bleibt erhalten; Entwurf speichert keine Originalangaben / No original data saved in draft.</text>
+  </g>
+</svg>

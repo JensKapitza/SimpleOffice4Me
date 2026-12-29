@@ -393,9 +393,9 @@
     } catch (error) { failure(op, error); }
   });
 
-  function showFastResult(blob, mime, name, retainedSink) {
+  function showFastResult(blob, mime, name, retainedSink, hash) {
     objectUrl = URL.createObjectURL(blob);
-    verified = {mime, name, blob, sink: retainedSink};
+    verified = {mime, name, blob, sink: retainedSink, hash: hash?.slice()};
     const preview = mime.startsWith('image/') ? image : audio;
     preview.src = objectUrl;
     preview.hidden = false;
@@ -562,7 +562,7 @@
         const blob = await sink.toBlob(mime);
         if (active !== op) return;
         const retainedSink = sink.kind === 'opfs' ? sink : null;
-        showFastResult(blob, mime, name, retainedSink);
+        showFastResult(blob, mime, name, retainedSink, meta.hash);
         if (retainedSink) op.sink = null;
         finish(op, msg('Datei geprüft. Du kannst sie speichern.', 'File verified. You can save it.'));
       }
@@ -790,14 +790,34 @@
     event.preventDefault();
     if (nativeSavePending) return;
     const size = result.bytes?.length ?? result.blob?.size;
-    // The existing native bridge accepts at most 16 KiB, not the fast wire limit.
-    if (!size || size > 16 * 1024) {
-      status.textContent = msg('Android-Dateidialog: maximal 16 KiB. Für größere Dateien einen normalen Browser verwenden.',
-        'Android file picker: up to 16 KiB. Use a regular browser for larger files.');
+    const large = size > 16 * 1024;
+    const streaming = ['beginStream', 'appendStream', 'finishStream', 'cancelStream']
+      .every(key => typeof native[key] === 'function');
+    if (!size || (large && (!streaming || !result.blob || result.hash?.length !== 32 || size > 100 * 1024 * 1024))) {
+      status.textContent = msg('Android-Dateidialog: maximal 16 KiB ohne Streaming. Für größere Dateien einen normalen Browser verwenden.',
+        'Android file picker: up to 16 KiB without streaming. Use a regular browser for larger files.');
       return;
     }
     nativeSavePending = true;
+    let id = '';
     try {
+      if (large) {
+        const hash = [...result.hash].map(byte => byte.toString(16).padStart(2, '0')).join('');
+        status.textContent = msg('Datei wird für den Android-Dateidialog vorbereitet …', 'Preparing file for Android Files …');
+        id = native.beginStream(result.mime, size, hash);
+        if (!id) throw Error('native-stream');
+        for (let offset = 0; offset < size; offset += 16 * 1024) {
+          const end = Math.min(offset + 16 * 1024, size);
+          const bytes = new Uint8Array(await result.blob.slice(offset, end).arrayBuffer());
+          if (verified !== result) return;
+          if (bytes.length !== end - offset ||
+              !native.appendStream(id, offset, btoa(String.fromCharCode(...bytes)))) throw Error('native-stream');
+        }
+        if (!native.finishStream(id)) throw Error('native-stream');
+        id = '';
+        status.textContent = msg('Speicherziel im Android-Dateidialog auswählen.', 'Choose the destination in Android Files.');
+        return;
+      }
       const bytes = result.bytes ?? new Uint8Array(await result.blob.arrayBuffer());
       if (verified !== result) return;
       if (bytes.length !== size) throw Error('size');
@@ -805,7 +825,9 @@
     } catch {
       if (verified === result) status.textContent = msg('Android-Dateiverwaltung konnte nicht geöffnet werden.',
         'Android Files could not be opened.');
-    } finally { nativeSavePending = false; }
+    } finally {
+      try { if (id) native.cancelStream(id); } finally { nativeSavePending = false; }
+    }
   });
 
   stop.addEventListener('click', () => { if (active) finish(active, msg('Gestoppt.', 'Stopped.'), true); });

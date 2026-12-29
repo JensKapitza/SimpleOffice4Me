@@ -33,9 +33,12 @@ final class AndroidDownloadHandler {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private PendingDownload pending;
+    private final AndroidAcousticStaging acousticStaging;
+    private volatile boolean closed;
 
     AndroidDownloadHandler(Activity activity) {
         this.activity = activity;
+        this.acousticStaging = new AndroidAcousticStaging(activity.getCacheDir());
     }
 
     boolean begin(String url, String userAgent, String contentDisposition, String mimeType) {
@@ -79,6 +82,64 @@ final class AndroidDownloadHandler {
         beginSave(new PendingDownload(null, "", mime, bytes), name);
     }
 
+    String beginAcousticStream(String mime, int size, String hash) {
+        if (closed) return "";
+        String id = acousticStaging.begin(mime, size, hash);
+        if (!id.isEmpty() && (closed || !mainHandler.postDelayed(
+                () -> acousticStaging.cancel(id), 15 * 60 * 1000L))) {
+            acousticStaging.cancel(id);
+            return "";
+        }
+        return id;
+    }
+
+    boolean appendAcousticStream(String id, int offset, String encoded) {
+        if (closed || encoded == null || encoded.length() > 21848) {
+            acousticStaging.cancel(id);
+            return false;
+        }
+        try {
+            return acousticStaging.append(id, offset,
+                    android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP));
+        } catch (IllegalArgumentException error) {
+            acousticStaging.cancel(id);
+            return false;
+        }
+    }
+
+    boolean completeAcousticStream(String id) {
+        return !closed && acousticStaging.complete(id);
+    }
+
+    void presentAcousticStream(String id) {
+        if (closed || pending != null) {
+            acousticStaging.cancel(id);
+            if (!closed) Toast.makeText(activity, "Bitte den laufenden Download zuerst abschließen.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        AndroidAcousticStaging.Entry entry = acousticStaging.claim(id);
+        if (entry != null) {
+            beginSave(new PendingDownload(null, "", entry.mime, null, entry),
+                    AndroidAcousticStaging.filename(entry.mime));
+        }
+    }
+
+    void cancelAcousticStream(String id) {
+        acousticStaging.cancel(id);
+    }
+
+    void cancelAcousticPage() {
+        acousticStaging.cancelUnclaimed();
+        if (pending != null && pending.localStream != null) {
+            pending.cancelled = true;
+            acousticStaging.release(pending.localStream.id);
+        }
+    }
+
+    private void releaseStream(PendingDownload item) {
+        if (item != null && item.localStream != null) acousticStaging.release(item.localStream.id);
+    }
+
     private boolean beginSave(PendingDownload item, String filename) {
         pending = item;
         String mime = item.mimeType;
@@ -89,7 +150,8 @@ final class AndroidDownloadHandler {
         try {
             activity.startActivityForResult(save, SAVE_DOCUMENT_REQUEST);
             debugStage("picker-opened");
-        } catch (ActivityNotFoundException error) {
+        } catch (ActivityNotFoundException | SecurityException error) {
+            releaseStream(item);
             pending = null;
             debugStage("picker-unavailable");
             Toast.makeText(activity, "Keine Android-Dateiverwaltung zum Speichern verfügbar.", Toast.LENGTH_LONG).show();
@@ -101,14 +163,20 @@ final class AndroidDownloadHandler {
         if (requestCode != SAVE_DOCUMENT_REQUEST) return false;
         PendingDownload download = pending;
         pending = null;
-        if (download == null || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+        if (download == null || download.cancelled || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            releaseStream(download);
             debugStage(resultCode == Activity.RESULT_CANCELED ? "picker-canceled" : "picker-result-incomplete");
             return true;
         }
         debugStage("picker-confirmed");
         Uri destination = data.getData();
         if (!"content".equalsIgnoreCase(destination.getScheme())) {
+            releaseStream(download);
             Toast.makeText(activity, "Unsicheres Speicherziel wurde abgelehnt.", Toast.LENGTH_LONG).show();
+            return true;
+        }
+        if (download.localStream != null) {
+            executor.execute(() -> saveAcousticStream(download, destination));
             return true;
         }
         if (download.localBytes != null) {
@@ -119,6 +187,22 @@ final class AndroidDownloadHandler {
         String cookie = CookieManager.getInstance().getCookie(download.url);
         executor.execute(() -> downloadTo(download, destination, cookie));
         return true;
+    }
+
+    private void saveAcousticStream(PendingDownload download, Uri destination) {
+        try {
+            try (OutputStream output = activity.getContentResolver().openOutputStream(destination, "wt")) {
+                if (output == null) throw new IOException("destination is not writable");
+                download.localStream.copyTo(output);
+            }
+            mainHandler.post(() -> showCompleted(destination, download.mimeType));
+        } catch (IOException | SecurityException error) {
+            mainHandler.post(() -> Toast.makeText(activity,
+                    "Datei konnte nicht vollständig gespeichert werden. Bitte ggf. unvollständige Zieldatei entfernen.",
+                    Toast.LENGTH_LONG).show());
+        } finally {
+            releaseStream(download);
+        }
     }
 
     private void saveAcousticMedia(PendingDownload download, Uri destination) {
@@ -138,8 +222,11 @@ final class AndroidDownloadHandler {
     }
 
     void close() {
+        closed = true;
         pending = null;
         executor.shutdownNow();
+        acousticStaging.close();
+        mainHandler.removeCallbacksAndMessages(null);
     }
 
     private void downloadTo(PendingDownload download, Uri destination, String cookie) {
@@ -239,12 +326,20 @@ final class AndroidDownloadHandler {
         final String mimeType;
 
         final byte[] localBytes;
+        final AndroidAcousticStaging.Entry localStream;
+        boolean cancelled;
 
         PendingDownload(String url, String userAgent, String mimeType, byte[] localBytes) {
+            this(url, userAgent, mimeType, localBytes, null);
+        }
+
+        PendingDownload(String url, String userAgent, String mimeType, byte[] localBytes,
+                        AndroidAcousticStaging.Entry localStream) {
             this.url = url;
             this.userAgent = userAgent == null ? "" : userAgent;
             this.mimeType = mimeType;
             this.localBytes = localBytes;
+            this.localStream = localStream;
         }
     }
 }
