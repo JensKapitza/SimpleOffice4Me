@@ -44,6 +44,7 @@ class Job:
     finished_at: int
     updated_at: int
     last_error: str
+    claim_generation: int = 0
 
 
 def _json(value: Mapping | None) -> str:
@@ -90,7 +91,8 @@ class JobStore:
                 updated_at INTEGER NOT NULL,
                 last_error TEXT NOT NULL DEFAULT '',
                 progress_json TEXT NOT NULL DEFAULT '{}',
-                dispatch_reserved INTEGER NOT NULL DEFAULT 0
+                dispatch_reserved INTEGER NOT NULL DEFAULT 0,
+                claim_generation INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS ix_v3_job_claim
               ON v3_job(state,available_at,priority DESC,created_at);
@@ -106,6 +108,8 @@ class JobStore:
                 db.execute("ALTER TABLE v3_job ADD COLUMN progress_json TEXT NOT NULL DEFAULT '{}'")
             if "dispatch_reserved" not in columns:
                 db.execute("ALTER TABLE v3_job ADD COLUMN dispatch_reserved INTEGER NOT NULL DEFAULT 0")
+            if "claim_generation" not in columns:
+                db.execute("ALTER TABLE v3_job ADD COLUMN claim_generation INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _record(row: sqlite3.Row) -> Job:
@@ -116,6 +120,7 @@ class JobStore:
             int(row["attempt"]),int(row["max_attempts"]),int(row["available_at"]),
             str(row["lease_owner"]),int(row["lease_until"]),int(row["created_at"]),
             int(row["started_at"]),int(row["finished_at"]),int(row["updated_at"]),str(row["last_error"]),
+            int(row["claim_generation"]),
         )
 
     def enqueue(
@@ -241,6 +246,7 @@ class JobStore:
             started=int(row["started_at"]) or current
             db.execute(
                 """UPDATE v3_job SET state='running',attempt=?,lease_owner=?,lease_until=?,
+                   claim_generation=claim_generation+1,
                    started_at=?,updated_at=?,last_error='' WHERE job_id=?""",
                 (attempt,owner,lease_until,started,current,row["job_id"]),
             )
@@ -251,6 +257,7 @@ class JobStore:
         """Consume a one-shot dispatch reservation against the current database lease.
 
         The flag is not reset by progress, failure, reclaim or manual retry.
+        Claim generations distinguish retries even with identical lease timestamps.
         This is not authorization or provider acknowledgment: callers must check
         permissions and the occurrence deadline separately, and must not retry
         an ambiguous external effect. No existing handler uses this primitive.
@@ -258,6 +265,8 @@ class JobStore:
         if job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
             return False
         if type(job.max_attempts) is not int or job.max_attempts != 1 or not job.lease_owner:
+            return False
+        if type(job.claim_generation) is not int or job.claim_generation <= 0:
             return False
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -268,9 +277,10 @@ class JobStore:
                      AND payload_json=? AND state='running' AND attempt=1 AND max_attempts=1
                      AND available_at=? AND available_at<=? AND lease_owner=?
                      AND lease_until=? AND lease_until>? AND started_at=? AND started_at<=?
-                     AND dispatch_reserved=0""",
+                     AND claim_generation=? AND dispatch_reserved=0""",
                 (job.job_id, job.kind, job.principal, job.idempotency_key, _json(job.payload),
-                 job.available_at, current, job.lease_owner, job.lease_until, current, job.started_at, current),
+                 job.available_at, current, job.lease_owner, job.lease_until, current, job.started_at, current,
+                 job.claim_generation),
             )
             return cursor.rowcount == 1
 

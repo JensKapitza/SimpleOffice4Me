@@ -76,11 +76,38 @@ class AgentDispatchReservationTests(unittest.TestCase):
         # Reconstruct the prior schema using the actual queue database.
         with self.queue._db() as db:
             db.execute("ALTER TABLE v3_job DROP COLUMN dispatch_reserved")
+            db.execute("ALTER TABLE v3_job DROP COLUMN claim_generation")
         reopened = JobStore(self.root)
         self.assertEqual(original, reopened.get(original.job_id))
         claimed = reopened.claim("worker", now=1000)
         self.assertTrue(reopened.reserve_first_dispatch(claimed, now=1001))
         self.assertFalse(JobStore(self.root).reserve_first_dispatch(claimed, now=1001))
+
+    def test_stale_claim_after_same_second_manual_retry_cannot_reserve(self):
+        original = self.enqueue()
+        first = self.queue.claim("worker", now=1000, lease_seconds=5)
+        self.queue.fail(original.job_id, "synthetic failure before dispatch", retryable=False, now=1000)
+        self.queue.retry_failed(original.job_id, now=1000)
+        reopened = JobStore(self.root)
+        second = reopened.claim("worker", now=1000, lease_seconds=5)
+        self.assertEqual((first.attempt, first.available_at, first.started_at, first.lease_until),
+                         (second.attempt, second.available_at, second.started_at, second.lease_until))
+        self.assertFalse(reopened.reserve_first_dispatch(first, now=1001))
+        self.assertFalse(reopened.reserve_first_dispatch(replace(second, claim_generation=True), now=1001))
+        self.assertGreater(second.claim_generation, first.claim_generation)
+        self.assertTrue(reopened.reserve_first_dispatch(second, now=1001))
+        self.assertFalse(reopened.reserve_first_dispatch(second, now=1001))
+
+    def test_legacy_running_claim_requires_fresh_generation(self):
+        self.enqueue()
+        legacy = self.queue.claim("worker", now=1000, lease_seconds=5)
+        with self.queue._db() as db:
+            db.execute("ALTER TABLE v3_job DROP COLUMN claim_generation")
+        reopened = JobStore(self.root)
+        current = reopened.get(legacy.job_id)
+        self.assertEqual(0, current.claim_generation)
+        self.assertFalse(reopened.reserve_first_dispatch(current, now=1001))
+        self.assertFalse(reopened.reserve_first_dispatch(legacy, now=1001))
 
     def test_retryable_job_is_not_eligible(self):
         self.enqueue(max_attempts=2)
