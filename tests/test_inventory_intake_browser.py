@@ -325,6 +325,81 @@ class InventoryIntakeBrowserTests(PublicHttpTestCase):
             self.assertEqual(original, self.objects.object(self.first["object_id"]))
             self.assertEqual([], outbound)
 
+    def test_mobile_open_acknowledged_card_after_fragment_failure(self):
+        original_objects = self.objects.objects()
+        with sync_playwright() as playwright, self._mobile_context(playwright) as context:
+            page = context.new_page()
+            failed_reads, capture_posts = [], []
+            fail_fragment = [False]
+
+            def local_only(route):
+                url = route.request.url
+                if not url.startswith(self.origin + "/"):
+                    route.abort()
+                    return
+                if route.request.method == "POST" and url == self.origin + INTAKE:
+                    capture_posts.append(url)
+                if (fail_fragment[0] and route.request.method == "GET"
+                        and url.startswith(self.origin + INTAKE + "/") and url.endswith("/card")):
+                    fail_fragment[0] = False
+                    failed_reads.append(url)
+                    route.fulfill(status=503, content_type="text/plain", body="Synthetic temporary read failure")
+                    return
+                route.continue_()
+
+            page.route("**/*", local_only)
+            self._sign_in(page)
+            a = self._scan(page, FIRST, 1)
+            a_id = a.get_attribute("id")
+            manual = a.locator('input[name="title"]')
+            manual.fill("Unsaved A manual title")
+            search = page.locator("#intake-draft-search")
+            search.fill(FIRST)
+            page.evaluate("window.__intakeRecoveryMarker = 'same page'")
+            token = page.locator('#intake-capture input[name="capture_token"]')
+            before_b = token.input_value()
+            fail_fragment[0] = True
+            page.locator("#intake-barcode").fill(SECOND)
+            page.locator("#intake-capture button[type=submit]").tap()
+            pending = page.locator("#intake-pending")
+            expect(pending.locator('[role="status"]')).to_contain_text("Die neue Karte konnte nicht geladen werden")
+            expect(token).not_to_have_value(before_b)
+            self.assertEqual(1, len(failed_reads))
+            self.assertEqual(2, len(capture_posts))
+            entries = CaptureInboxStore(self.root).list_intake("owner")
+            self.assertEqual(2, len(entries))
+            b_id = entries[1]["entry_id"]
+            expect(page.locator("#draft-" + b_id)).to_have_count(0)
+            expect(manual).to_have_value("Unsaved A manual title")
+
+            open_saved = pending.locator("[data-intake-open-saved]")
+            for _ in range(120):
+                page.keyboard.press("Tab")
+                if open_saved.evaluate("element => element === document.activeElement"):
+                    break
+            expect(open_saved).to_be_focused()
+            page.keyboard.press("Enter")
+            b = page.locator("#draft-" + b_id)
+            expect(b).to_have_count(1)
+            expect(b).to_be_visible()
+            expect(b.locator("h3")).to_be_focused()
+            expect(search).to_have_value("")
+            expect(manual).to_have_value("Unsaved A manual title")
+            self.assertEqual(2, len(capture_posts))
+            self.assertEqual("same page", page.evaluate("window.__intakeRecoveryMarker"))
+
+            c = self._scan(page, "9783161484100", 3)
+            c_id = c.get_attribute("id")
+            expect(page.locator("#draft-" + b_id)).to_have_count(1)
+            expect(manual).to_have_value("Unsaved A manual title")
+            self.assertEqual("same page", page.evaluate("window.__intakeRecoveryMarker"))
+            self.assertEqual(3, len(capture_posts))
+            entries = CaptureInboxStore(self.root).list_intake("owner")
+            self.assertEqual([a_id.removeprefix("draft-"), b_id, c_id.removeprefix("draft-")],
+                             [entry["entry_id"] for entry in entries])
+            self.assertTrue(all(not entry["intake"]["confirmed"] for entry in entries))
+            self.assertEqual(original_objects, self.objects.objects())
+
     def test_mobile_confirm_one_draft_without_reloading_other_edits(self):
         with sync_playwright() as playwright, self._mobile_context(playwright) as context:
             page = context.new_page()
