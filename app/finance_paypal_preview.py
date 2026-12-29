@@ -135,7 +135,7 @@ def limit_paypal_preview_request():
 
 
 def paypal_activity_preview():
-    from flask import abort, g, make_response, render_template, request
+    from flask import abort, g, make_response, redirect, render_template, request, url_for
     from .db import get_db
     from .finance_source_profiles import list_source_profiles, lookup_source_profile, source_profile_display_refs
     from .finance_web_response import finance_access_denied_response, finance_session_is_current, private_finance_response
@@ -143,6 +143,9 @@ def paypal_activity_preview():
     if not finance_session_is_current():
         return finance_access_denied_response()
     sources = request.args.getlist("source")
+    if request.method == "GET" and not sources:
+        # A normal entry without a source opens the explicit selection, not an account.
+        return private_finance_response(redirect(url_for(".source_profiles_view"), code=303))
     if len(sources) != 1:
         abort(400)
     profile = lookup_source_profile(get_db(), g.user["id"], sources[0], "paypal")

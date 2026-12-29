@@ -175,13 +175,68 @@ class PayPalPreviewHttpTests(PublicHttpTestCase):
             self.assertNotIn("SYNTH001", events)
             self.assertNotIn("synthetic.csv", events)
 
+    def test_bare_get_requires_explicit_source_selection(self):
+        before = self.business_data()
+        for language in ("de", "en"):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                with (patch("app.finance_source_profiles.lookup_source_profile") as lookup,
+                      patch("app.finance_source_profiles.list_source_profiles") as listing,
+                      patch("app.finance_paypal_preview.parse_activity_csv") as parse):
+                    response = self.client.get(PREVIEW)
+                    self.assertEqual(303, response.status_code)
+                    self.assertEqual(LIST, response.headers["Location"])
+                    self.assertIn("no-store", response.headers["Cache-Control"])
+                    self.assertEqual("no-referrer", response.headers["Referrer-Policy"])
+                    for value in (*self.ids, self.foreign_id, "Haus", "SYNTH001"):
+                        self.assertNotIn(value, response.get_data(as_text=True))
+                    lookup.assert_not_called()
+                    listing.assert_not_called()
+                    parse.assert_not_called()
+                selection = self.client.get(response.headers["Location"])
+                self.assertEqual(200, selection.status_code)
+                page = BeautifulSoup(selection.data, "html.parser")
+                links = page.select('a[href*="paypal-preview?source="]')
+                self.assertEqual({self.path(key) for key in self.ids[:3]}, {link["href"] for link in links})
+                self.assertNotIn(self.foreign_id, selection.get_data(as_text=True))
+                self.assertIsNone(page.select_one("#paypal-source, #paypal-activity, [data-paypal-row]"))
+        self.assertEqual(before, self.business_data())
+
+    def test_bare_get_permission_revoked_is_not_redirected(self):
+        second = app.test_client()
+        self._login(second, "second")
+        initial = second.get(PREVIEW)
+        self.assertEqual(303, initial.status_code)
+        self.assertEqual(LIST, initial.headers["Location"])
+        with app.app_context():
+            connection = db.get_db()
+            connection.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) "
+                               "VALUES (?,'contacts',0,CURRENT_TIMESTAMP)", (self.foreign,))
+            connection.commit()
+        with (patch("app.finance_source_profiles.lookup_source_profile") as lookup,
+              patch("app.finance_paypal_preview.parse_activity_csv") as parse):
+            for path in (PREVIEW, initial.headers["Location"]):
+                denied = second.get(path)
+                self.assertEqual(403, denied.status_code)
+                self.assertNotIn("Location", denied.headers)
+                self.assertNotIn(self.foreign_id, denied.get_data(as_text=True))
+                self.assertNotIn("Haus", denied.get_data(as_text=True))
+            lookup.assert_not_called()
+            parse.assert_not_called()
+
     def test_invalid_source_and_request_do_not_enter_parser(self):
         with patch("app.finance_paypal_preview.parse_activity_csv") as parse:
-            for key in (self.foreign_id, self.ids[3], "0" * 32):
+            for key in (self.foreign_id, self.ids[3], "0" * 32, "", "invalid"):
                 self.assertEqual(404, self.client.get(self.path(key)).status_code)
                 self.assertEqual(404, self.post(key, payload()).status_code)
-            self.assertEqual(400, self.client.get(PREVIEW).status_code)
-            self.assertEqual(400, self.client.get(self.path(self.ids[0]) + "&source=" + self.ids[1]).status_code)
+            self.assertEqual(303, self.client.get(PREVIEW).status_code)
+            self.assertEqual(400, self.client.post(PREVIEW, data={"activity": (BytesIO(payload()), "synthetic.csv")},
+                                                   headers=self.headers).status_code)
+            duplicate = self.path(self.ids[0]) + "&source=" + self.ids[1]
+            self.assertEqual(400, self.client.get(duplicate).status_code)
+            self.assertEqual(400, self.client.post(duplicate, data={"activity": (BytesIO(payload()), "synthetic.csv")},
+                                                   headers=self.headers).status_code)
             oversized = self.post(self.ids[0], b"x" * (CSV_LIMIT + 128 * 1024))
             self.assertEqual(413, oversized.status_code)
             self.assertIn("Ressourcengrenze", oversized.get_data(as_text=True))
@@ -252,6 +307,10 @@ class PayPalPreviewHttpTests(PublicHttpTestCase):
                             with browser.new_context(viewport={"width": width, "height": 844}) as ctx:
                                 ctx.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
                                 page = ctx.new_page()
+                                bare = page.goto(origin + PREVIEW)
+                                self.assertEqual(200, bare.status)
+                                expect(page).to_have_url(origin + LIST)
+                                expect(page.locator("#paypal-source, #paypal-activity, [data-paypal-row]")).to_have_count(0)
                                 page.goto(origin + LIST + "?usage=private")
                                 first = page.get_by_role("link", name=f"{action} Haus · {personal} · {identity} 1bbbbbb", exact=True)
                                 second = page.get_by_role("link", name=f"{action} Haus · {personal} · {identity} 2bbbbbb", exact=True)
