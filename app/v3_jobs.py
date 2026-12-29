@@ -207,15 +207,27 @@ class JobStore:
         progress: Mapping | None,
         *,
         lease_seconds: int = 900,
+        claim_generation: int | None = None,
     ) -> Job:
-        """Atomically update bounded progress only for the current lease owner."""
+        """Update progress; reserved dispatches require a live, matching claim generation.
+
+        Legacy callers for non-reserved jobs retain their existing lease-owner contract.
+        A supplied generation always requires a live lease.
+        """
         encoded = _json(progress)
-        current = int(time.time())
+        if claim_generation is not None and (type(claim_generation) is not int or not 0 < claim_generation <= (1 << 63) - 1):
+            raise ValueError("invalid claim generation")
+        generation = claim_generation or 0
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = int(time.time())
             cursor = db.execute(
                 """UPDATE v3_job SET progress_json=?,updated_at=?,lease_until=?
-                   WHERE job_id=? AND state='running' AND lease_owner=?""",
-                (encoded,current,current+max(5,min(3600,int(lease_seconds))),str(job_id),str(worker)),
+                   WHERE job_id=? AND state='running' AND lease_owner=?
+                     AND ((dispatch_reserved=0 AND ?=0)
+                          OR (claim_generation=? AND claim_generation>0 AND lease_until>?))""",
+                (encoded,current,current+max(5,min(3600,int(lease_seconds))),str(job_id),str(worker),
+                 generation,generation,current),
             )
             if cursor.rowcount != 1:
                 raise ValueError("job progress update requires the active worker lease")

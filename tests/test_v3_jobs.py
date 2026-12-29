@@ -75,6 +75,45 @@ class V3JobTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "dispatch already reserved"):
             reopened.retry_failed(job.job_id, now=108)
 
+    def test_reserved_progress_requires_current_generation_and_live_lease(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="reserved-progress", max_attempts=1)
+        claimed = self.store.claim("worker", now=100, lease_seconds=5)
+        self.assertTrue(self.store.reserve_first_dispatch(claimed, now=101))
+        with patch("app.v3_jobs.time.time", return_value=104):
+            for options in ({}, {"claim_generation": claimed.claim_generation + 1},
+                            {"claim_generation": True}, {"claim_generation": 1 << 63}):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    self.store.update_progress(job.job_id, "worker", {"completed": 1}, **options)
+                self.assertEqual(claimed, self.store.get(job.job_id))
+            with self.assertRaisesRegex(ValueError, "active worker lease"):
+                self.store.update_progress(job.job_id, "other", {}, claim_generation=claimed.claim_generation)
+            updated = self.store.update_progress(
+                job.job_id, "worker", {"completed": 1}, lease_seconds=10,
+                claim_generation=claimed.claim_generation,
+            )
+        self.assertEqual(114, updated.lease_until)
+        self.assertEqual({"completed": 1}, updated.progress)
+        with patch("app.v3_jobs.time.time", return_value=114):
+            with self.assertRaisesRegex(ValueError, "active worker lease"):
+                self.store.update_progress(job.job_id, "worker", {"completed": 2},
+                                           claim_generation=claimed.claim_generation)
+        self.assertEqual(updated, self.store.get(job.job_id))
+        self.assertIsNone(self.store.claim("other", now=114))
+        self.assertIn("dispatch outcome unknown", self.store.get(job.job_id).last_error)
+
+    def test_explicit_progress_generation_fences_reclaimed_non_reserved_job(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="progress-generation")
+        first = self.store.claim("worker", now=100, lease_seconds=5)
+        second = self.store.claim("worker", now=100, lease_seconds=5)
+        with patch("app.v3_jobs.time.time", return_value=101):
+            with self.assertRaisesRegex(ValueError, "active worker lease"):
+                self.store.update_progress(job.job_id, "worker", {},
+                                           claim_generation=first.claim_generation)
+            self.assertEqual(second, self.store.get(job.job_id))
+            updated = self.store.update_progress(job.job_id, "worker", {"completed": 1},
+                                                 claim_generation=second.claim_generation)
+        self.assertEqual({"completed": 1}, updated.progress)
+
     def test_reserved_dispatch_can_complete_before_recovery(self):
         job = self.store.enqueue("test", {}, "alice", idempotency_key="complete", max_attempts=1)
         claimed = self.store.claim("worker", now=100, lease_seconds=5)
