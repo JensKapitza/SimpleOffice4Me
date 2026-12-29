@@ -935,6 +935,15 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
         ):
             selector = page.locator("#case-member-sort")
             expect(selector).to_have_accessible_name("Sortierung der Aktendokumente" if de else "Sort case documents")
+            expect(selector).to_have_attribute("aria-labelledby", "case-member-sort-label")
+            help_name = ("Hilfe: Sortierung der Aktendokumente: gewünschte Option auswählen." if de
+                         else "Help: Sort case documents: choose the desired option.")
+            help_button = page.locator('label[for="case-member-sort"]').get_by_role("button", name=help_name, exact=True)
+            expect(help_button).to_be_visible()
+            expect(help_button).to_have_attribute("tabindex", "0")
+            help_id = help_button.get_attribute("id")
+            self.assertEqual({"case-member-sort-help", help_id}, set(selector.get_attribute("aria-describedby").split()))
+            expect(page.locator("#case-member-sort-help")).to_be_visible()
             selector.focus()
             expect(selector).to_be_focused()
             page.keyboard.press(key)

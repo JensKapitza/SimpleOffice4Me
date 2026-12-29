@@ -58,8 +58,8 @@
           {% if pinned_id %}<input type="hidden" name="document" value="{{ pinned_id }}">{% endif %}
           <div class="row g-2 align-items-end">
             <div class="col-sm">
-              <label class="form-label" for="case-member-sort">{{ 'Sort case documents' if en else 'Sortierung der Aktendokumente' }}</label>
-              <select class="form-select" id="case-member-sort" name="member_sort" aria-describedby="case-member-sort-help">
+              <label class="form-label" for="case-member-sort"><span id="case-member-sort-label">{{ 'Sort case documents' if en else 'Sortierung der Aktendokumente' }}</span></label>
+              <select class="form-select" id="case-member-sort" name="member_sort" aria-labelledby="case-member-sort-label" aria-describedby="case-member-sort-help">
                 <option value="name-asc"{% if member_sort == 'name-asc' %} selected{% endif %}>{{ 'File name A–Z' if en else 'Dateiname A–Z' }}</option>
                 <option value="name-desc"{% if member_sort == 'name-desc' %} selected{% endif %}>{{ 'File name Z–A' if en else 'Dateiname Z–A' }}</option>
               </select>
