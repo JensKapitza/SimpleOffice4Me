@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="525" viewBox="0 0 1100 525" role="img" aria-labelledby="title description">
+  <title id="title">Akten: Dokumente nach Dateiname sortieren</title>
+  <desc id="description">Entwurf, kein Screenshot. Links bisher feste alphabetische Liste, rechts neue Sortierung Z bis A mit Auswahl und Anwenden. Aktenzuordnung und ZIP bleiben gleich.</desc>
+  <rect width="1100" height="525" rx="12" fill="#eef3f8"/>
+  <g font-family="system-ui, sans-serif" fill="#192d42">
+    <text x="30" y="45" font-size="25" font-weight="700">Dokumentenakte · Sortierung der verknüpften Dokumente</text>
+    <text x="30" y="75" font-size="15">SCHEMATISCHER ENTWURF · Design sketch · kein Browser- oder Gerätenachweis</text>
+    <rect x="30" y="105" width="468" height="350" rx="10" fill="#fff" stroke="#9bb3c8"/>
+    <text x="52" y="140" font-size="19" font-weight="700">Vorher · feste Reihenfolge A–Z</text>
+    <text x="52" y="175" font-size="17">Beispielakte · sichtbare Dokumente</text>
+    <g fill="#f5f8fb" stroke="#bed0e0">
+      <rect x="52" y="197" width="424" height="48" rx="5"/>
+      <rect x="52" y="251" width="424" height="48" rx="5"/>
+      <rect x="52" y="305" width="424" height="48" rx="5"/>
+    </g>
+    <text x="67" y="227" font-size="17">alpha.txt</text>
+    <text x="67" y="281" font-size="17">Beta.txt</text>
+    <text x="67" y="335" font-size="17">Zeta.txt</text>
+    <text x="52" y="402" font-size="15">Keine Auswahl der Anzeigereihenfolge.</text>
+    <rect x="602" y="105" width="468" height="350" rx="10" fill="#fff" stroke="#9bb3c8"/>
+    <text x="624" y="140" font-size="19" font-weight="700">Nachher · A–Z oder Z–A</text>
+    <text x="624" y="174" font-size="15">Sortierung der Aktendokumente</text>
+    <rect x="624" y="185" width="212" height="42" rx="5" fill="#f5f8fb" stroke="#86a5bd"/>
+    <text x="635" y="211" font-size="15">Dateiname Z–A</text>
+    <path d="M815 201l7 7 7-7" fill="none" stroke="#192d42" stroke-width="2"/>
+    <rect x="846" y="185" width="202" height="42" rx="5" fill="#175aa1"/>
+    <text x="862" y="211" font-size="15" font-weight="600" fill="#fff">Sortierung anwenden</text>
+    <g fill="#f5f8fb" stroke="#bed0e0">
+      <rect x="624" y="240" width="424" height="43" rx="5"/>
+      <rect x="624" y="289" width="424" height="43" rx="5"/>
+      <rect x="624" y="338" width="424" height="43" rx="5"/>
+    </g>
+    <text x="639" y="267" font-size="17">Zeta.txt</text>
+    <text x="639" y="316" font-size="17">Beta.txt</text>
+    <text x="639" y="365" font-size="17">alpha.txt</text>
+    <text x="624" y="405" font-size="15">Nur die Anzeige ändert sich.</text>
+    <text x="624" y="425" font-size="15">Mobil: Auswahl und Schaltfläche untereinander.</text>
+    <path d="M518 269h64m-12-10 12 10-12 10" fill="none" stroke="#456783" stroke-width="3"/>
+    <text x="30" y="483" font-size="15">Tastatur: Auswahl per Pfeiltasten bzw. Anfang/Ende, Tab zur Schaltfläche, Enter anwenden.</text>
+    <text x="30" y="506" font-size="15">Akte, Originale, Zugriffsrechte und Reihenfolge im ZIP bleiben unverändert.</text>
+  </g>
+</svg>

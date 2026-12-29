@@ -217,6 +217,8 @@ final class AndroidAcousticStaging {
                     // Reject an already changed spool before writing any destination bytes.
                     if (input.getChannel().size() != size) throw new IOException("acoustic size mismatch");
                     byte[] bytes = new byte[CHUNK];
+                    // Check the complete spool on the same descriptor before any destination write.
+                    verifyBeforeCopy(input, sha, bytes);
                     for (int n; (n = input.read(bytes)) != -1;) {
                         if (Thread.currentThread().isInterrupted() || n > size - total) throw new IOException("invalid acoustic stream");
                         sha.update(bytes, 0, n);
@@ -231,6 +233,18 @@ final class AndroidAcousticStaging {
             } catch (NoSuchAlgorithmException error) {
                 throw new IOException("SHA-256 unavailable", error);
             }
+        }
+
+        private void verifyBeforeCopy(FileInputStream input, MessageDigest sha, byte[] bytes) throws IOException {
+            int total = 0;
+            for (int n; (n = input.read(bytes)) != -1;) {
+                if (Thread.currentThread().isInterrupted() || n > size - total) throw new IOException("invalid acoustic stream");
+                sha.update(bytes, 0, n);
+                total += n;
+            }
+            if (total != size || !hex(sha.digest()).equals(hash)) throw new IOException("acoustic digest mismatch");
+            if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
+            input.getChannel().position(0);
         }
 
         Entry(String id, String mime, int size, String hash, File file) {

@@ -3,6 +3,7 @@
 {% block body %}
 {% set en = g.language == 'en' %}
 {% set entry = url_for('documents.case_file', case_id=case_id) if case_id else url_for('documents.case_files') %}
+{% set member_sort_arg = 'name-desc' if member_sort == 'name-desc' else none %}
 <main class="container-xl py-4" id="main-content">
   <a href="{{ url_for('documents.index') }}">{{ 'Documents' if en else 'Dokumente' }}</a>
   <h1 class="h2">{{ 'Document cases' if en else 'Dokumentenakten' }}</h1>
@@ -23,7 +24,7 @@
       <ul class="list-group">
         {% for case in cases %}
         <li class="list-group-item">
-          <a translate="no" class="text-break" href="{{ url_for('documents.case_file', case_id=case.id, document=pinned_id or None, tag=selected_tag or None, q=query or None) }}"{% if case.id == case_id %} aria-current="page"{% endif %}>{{ case.title }}</a>
+          <a translate="no" class="text-break" href="{{ url_for('documents.case_file', case_id=case.id, document=pinned_id or None, tag=selected_tag or None, q=query or None, member_sort=member_sort_arg) }}"{% if case.id == case_id %} aria-current="page"{% endif %}>{{ case.title }}</a>
         </li>
         {% else %}
         <li class="list-group-item">{{ 'No cases yet.' if en else 'Noch keine Akten.' }}</li>
@@ -34,7 +35,7 @@
       {% if case_id %}
       <section class="mb-4" aria-labelledby="case-file-heading">
         <h2 class="h4 text-break" id="case-file-heading" translate="no">{{ case_title }}</h2>
-        <p>{{ 'Visible documents in this case (sorted by file name)' if en else 'Sichtbare Dokumente in dieser Akte (nach Dateiname sortiert)' }}</p>
+        <p>{{ 'Visible documents in this case' if en else 'Sichtbare Dokumente in dieser Akte' }}</p>
         <form method="post" enctype="multipart/form-data" class="mb-3" action="{{ url_for('documents.upload_to_case', case_id=case_id) }}">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
           <label class="form-label" for="case-new-file"><span id="case-new-file-label">{{ 'File to import' if en else 'Datei zum Importieren' }}</span></label>
@@ -51,6 +52,24 @@
           <p class="form-text">{{ 'Readable originals only. The case and documents stay unchanged.' if en else 'Nur lesbare Originale. Die Akte und die Dokumente bleiben unverändert.' }}</p>
         </form>
         {% endif %}
+        <form method="get" action="{{ entry }}" class="mb-3">
+          {% if selected_tag %}<input type="hidden" name="tag" value="{{ selected_tag }}">{% endif %}
+          {% if query %}<input type="hidden" name="q" value="{{ query }}">{% endif %}
+          {% if pinned_id %}<input type="hidden" name="document" value="{{ pinned_id }}">{% endif %}
+          <div class="row g-2 align-items-end">
+            <div class="col-sm">
+              <label class="form-label" for="case-member-sort"><span id="case-member-sort-label">{{ 'Sort case documents' if en else 'Sortierung der Aktendokumente' }}</span></label>
+              <select class="form-select" id="case-member-sort" name="member_sort" aria-labelledby="case-member-sort-label" aria-describedby="case-member-sort-help">
+                <option value="name-asc"{% if member_sort == 'name-asc' %} selected{% endif %}>{{ 'File name A–Z' if en else 'Dateiname A–Z' }}</option>
+                <option value="name-desc"{% if member_sort == 'name-desc' %} selected{% endif %}>{{ 'File name Z–A' if en else 'Dateiname Z–A' }}</option>
+              </select>
+            </div>
+            <div class="col-sm-auto d-grid">
+              <button type="submit" class="btn btn-outline-primary">{{ 'Apply sorting' if en else 'Sortierung anwenden' }}</button>
+            </div>
+          </div>
+          <p class="form-text" id="case-member-sort-help">{{ 'Changes the displayed list only; case membership and ZIP order remain unchanged.' if en else 'Ändert nur die Anzeige; Aktenzuordnung und ZIP-Reihenfolge bleiben unverändert.' }}</p>
+        </form>
         <ul class="list-group">
           {% for item in members %}
           <li class="list-group-item d-flex flex-wrap gap-2 justify-content-between align-items-center" data-case-member>
@@ -72,16 +91,17 @@
         <p class="small">{{ 'Tags filter the document list. They do not change case memberships.' if en else 'Tags filtern die Dokumentliste. Sie ändern keine Zuordnung zu einer Akte.' }}</p>
         <p class="small">{{ 'The tag cloud shows a selection of recent documents. Open an older document directly to add it.' if en else 'Die Tag-Wolke zeigt eine Auswahl neuerer Dokumente. Ältere Dokumente kannst du über ihre Detailseite hinzufügen.' }}</p>
         <div class="d-flex flex-wrap gap-2 mb-3">
-          <a class="btn btn-sm btn-outline-secondary" href="{{ entry }}{% if pinned_id %}?document={{ pinned_id|urlencode }}{% endif %}">{{ 'Clear tag filter' if en else 'Tag-Filter aufheben' }}</a>
+          <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.case_file', case_id=case_id, document=pinned_id or None, member_sort=member_sort_arg) if case_id else url_for('documents.case_files', document=pinned_id or None) }}">{{ 'Clear tag filter' if en else 'Tag-Filter aufheben' }}</a>
           {% for title, count, key in cloud %}
           <a class="btn btn-sm {% if key == selected_tag %}btn-primary{% else %}btn-outline-primary{% endif %} text-break"
-             href="{{ url_for('documents.case_file', case_id=case_id, tag=key, document=pinned_id or None) if case_id else url_for('documents.case_files', tag=key, document=pinned_id or None) }}"
+             href="{{ url_for('documents.case_file', case_id=case_id, tag=key, document=pinned_id or None, member_sort=member_sort_arg) if case_id else url_for('documents.case_files', tag=key, document=pinned_id or None) }}"
              {% if key == selected_tag %}aria-current="true"{% endif %} translate="no" data-case-tag>{{ title }} · {{ count }}</a>
           {% endfor %}
         </div>
         <form method="get" action="{{ entry }}" class="mb-3">
           {% if selected_tag %}<input type="hidden" name="tag" value="{{ selected_tag }}">{% endif %}
           {% if pinned_id %}<input type="hidden" name="document" value="{{ pinned_id }}">{% endif %}
+          {% if member_sort_arg %}<input type="hidden" name="member_sort" value="{{ member_sort_arg }}">{% endif %}
           <label class="form-label" for="case-filter">{{ 'Filter by file name' if en else 'Nach Dateiname filtern' }}</label>
           <div class="input-group">
             <input id="case-filter" class="form-control" name="q" value="{{ query }}" maxlength="{{ max_title }}">
