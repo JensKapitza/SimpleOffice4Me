@@ -128,10 +128,15 @@ def plan_occurrence(rule: AutomationRule, now: datetime, *, authorized: AUTHORIZ
     from a request's username. Call under the existing rule lock after reading
     the latest revision. This foundation does not enqueue or execute anything.
     """
-    checked = utc_instant(now)
+    candidate = _candidate_occurrence(rule, utc_instant(now))
+    return candidate if candidate is not None and _authorized_occurrence(candidate, authorized) else None
+
+
+def _candidate_occurrence(rule: AutomationRule, checked: datetime) -> Occurrence | None:
+    """Validate the rule and resolve a slot without accessing private request data."""
     if not rule.enabled or rule.scope != {"agent_state": "active"}:
         return None
-    uid = _owner(rule.owner)
+    _owner(rule.owner)
     rule_id = _uuid(rule.rule_id, rule_id=True)
     if type(rule.version) is not int or rule.version < 1:
         raise ValueError("invalid agent schedule revision")
@@ -149,15 +154,16 @@ def plan_occurrence(rule: AutomationRule, now: datetime, *, authorized: AUTHORIZ
     # retroactively run a slot that preceded that explicit user action.
     if due is None or due < utc_instant(rule.updated_at) or not due <= checked < due + timedelta(seconds=grace):
         return None
-    if authorized is None:
-        return None
-    try:
-        allowed = authorized(uid, profile_id, prompt_ref) is True
-    except Exception:
-        return None
-    if not allowed:
-        return None
     return Occurrence(rule.owner, rule_id, rule.version, profile_id, prompt_ref, due, due + timedelta(seconds=grace))
+
+
+def _authorized_occurrence(plan: Occurrence, authorized: AUTHORIZATION | None) -> bool:
+    if authorized is None:
+        return False
+    try:
+        return authorized(_owner(plan.principal), plan.profile_id, plan.prompt_ref) is True
+    except Exception:
+        return False
 
 
 def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, authorized: AUTHORIZATION | None = None) -> bool:
@@ -173,12 +179,15 @@ def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, author
         checked = utc_instant(now)
         if not job.lease_owner or not job.started_at <= checked.timestamp() < job.lease_until:
             return False
-        plan = plan_occurrence(rule, checked, authorized=authorized)
+        plan = _candidate_occurrence(rule, checked)
     except (ValueError, OverflowError):
         return False
     if plan is None:
         return False
     args = plan.queue_arguments()
-    return (job.principal == plan.principal and job.idempotency_key == plan.key
-            and job.payload == args["payload"] and job.available_at == args["not_before"]
-            and job.max_attempts == 1)
+    if (job.principal != plan.principal or job.idempotency_key != plan.key
+            or type(job.payload) is not dict or type(job.payload.get("rule_version")) is not int
+            or job.payload != args["payload"] or job.available_at != args["not_before"]
+            or job.max_attempts != 1):
+        return False
+    return _authorized_occurrence(plan, authorized)

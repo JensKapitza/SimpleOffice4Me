@@ -168,6 +168,33 @@ class AgentScheduleTests(unittest.TestCase):
                                                      authorized=self.authorized))
         self.assertEqual([], self.calls)
 
+    def test_worker_preflight_checks_job_identity_before_authorization(self):
+        rule = self.create()
+        now = instant("2026-01-01T00:10:01Z")
+        queue = JobStore(self.root)
+        with patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            queue.enqueue(**self.plan(rule, now.isoformat()).queue_arguments())
+        claimed = queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=5)
+        self.calls.clear()
+        for invalid in (
+            replace(claimed, principal="user:43"),
+            replace(claimed, idempotency_key="wrong"),
+            replace(claimed, payload={**claimed.payload, "rule_version": 2}),
+            replace(claimed, payload={**claimed.payload, "rule_version": True}),
+            replace(claimed, payload={**claimed.payload, "rule_version": 1.0}),
+            replace(claimed, payload={**claimed.payload, "prompt_ref": str(uuid4())}),
+            replace(claimed, available_at=claimed.available_at + 1),
+            replace(claimed, max_attempts=2),
+        ):
+            with self.subTest(job=invalid):
+                self.assertFalse(matches_current_job(rule, invalid, now, authorized=self.authorized))
+                self.assertEqual([], self.calls)
+                self.calls.clear()
+        self.assertTrue(matches_current_job(rule, claimed, now, authorized=self.authorized))
+        self.assertEqual([(42, self.profile, self.prompt)], self.calls)
+        self.assertFalse(matches_current_job(rule, claimed, now))
+        self.assertFalse(matches_current_job(rule, claimed, now, authorized=lambda *_: False))
+
     def test_invalid_input_never_calls_authorizer(self):
         rule = self.create()
         bad_triggers = ({**rule.trigger, "every_minutes": True}, {**rule.trigger, "every_minutes": 0},
