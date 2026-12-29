@@ -123,16 +123,20 @@ test('saved invoice loader retains exact calendar identity independently of edit
     {source_type:'calendar_event',source_id:'event-b',description:'Edited B',quantity:'3',net_unit_price:'20',vat_rate:'19'},
     {project_id:'project',project_source_type:'time_group',project_source_id:'group',description:'Project',quantity:'1'},
     {description:'Manual',quantity:'1'}];
-  const events=[];
-  const body={children:[],append(value){this.children.push(value);},querySelectorAll(){return this.children;},dispatchEvent(event){events.push(event.type);}};
-  const ids={'invoice-draft-lines':{textContent:JSON.stringify(lines)},'invoice-line-template':{content:{firstElementChild:{cloneNode:row}}},
-    'empty-lines':{},'sum-net':{},'sum-tax':{},'sum-gross':{}};
-  const document={getElementById:id=>ids[id]||null,querySelector:()=>body};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../static/js/invoice_draft_form.js'),'utf8'),{document,Event:class {constructor(type){this.type=type;}}});
-  const actual=body.children.map(el=>fields.slice(1,4).map(name=>el.querySelector(`[name="${name}"]`).value));
-  assert.deepEqual(actual,[['','calendar_event','event-a'],['','calendar_event','event-b'],['project','time_group','group'],['','','']]);
-  assert.deepEqual(body.children.map(el=>el.querySelector('.line-description').value),['Edited A','Edited B','Project','Manual']);
-  assert.deepEqual(events,['invoice-draft-restored']);
+  for(const label of ['Termin','Appointment']) {
+    const events=[];
+    const body={children:[],append(value){this.children.push(value);},querySelectorAll(){return this.children;},dispatchEvent(event){events.push(event.type);}};
+    const ids={'invoice-draft-lines':{textContent:JSON.stringify(lines)},
+      'invoice-line-template':{dataset:{appointmentLabel:label},content:{firstElementChild:{cloneNode:row}}},
+      'empty-lines':{},'sum-net':{},'sum-tax':{},'sum-gross':{}};
+    const document={getElementById:id=>ids[id]||null,querySelector:()=>body};
+    vm.runInNewContext(fs.readFileSync(require.resolve('../static/js/invoice_draft_form.js'),'utf8'),{document,Event:class {constructor(type){this.type=type;}}});
+    const actual=body.children.map(el=>fields.slice(1,4).map(name=>el.querySelector(`[name="${name}"]`).value));
+    assert.deepEqual(actual,[['','calendar_event','event-a'],['','calendar_event','event-b'],['project','time_group','group'],['','','']]);
+    assert.deepEqual(body.children.map(el=>el.querySelector('.line-description').value),['Edited A','Edited B','Project','Manual']);
+    assert.deepEqual(body.children.slice(0,2).map(el=>el.querySelector('.object-id').textContent),[label,label]);
+    assert.deepEqual(events,['invoice-draft-restored']);
+  }
 });
 
 
