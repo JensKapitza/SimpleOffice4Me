@@ -489,7 +489,8 @@ jobs:
         run: |
           python - <<'PYTHON'
           import unittest
-          names = ['tests.test_finance_source_profile_identity.SourceProfileIdentityHttpTests.test_same_name_link_keyboard_visible_identity_de_en']
+          names = ['tests.test_finance_source_profile_identity.SourceProfileIdentityHttpTests.test_same_name_link_keyboard_visible_identity_de_en',
+                   'tests.test_finance_paypal_preview.PayPalPreviewHttpTests.test_paypal_csv_keyboard_visible_identity_and_amounts_de_en']
           result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
           if not result.wasSuccessful() or result.testsRun != len(names) or result.skipped:
               raise SystemExit('Required finance source identity browser acceptance did not pass')

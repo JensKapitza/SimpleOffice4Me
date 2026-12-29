@@ -1,6 +1,8 @@
 """PayPal preview: strictly synthetic amounts, identities and report files."""
 import csv
 import hashlib
+import os
+import threading
 from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -221,3 +223,147 @@ class PayPalPreviewHttpTests(PublicHttpTestCase):
         self.assertEqual(403, response.status_code)
         self.assertNotIn("SYNTH001", response.get_data(as_text=True))
         self.assertIn("no-store", response.headers["Cache-Control"])
+
+    @unittest.skipUnless(os.environ.get("SIMPLEOFFICE_SOURCE_PROFILE_BROWSER") == "1",
+                         "prepared Chromium runner required")
+    def test_paypal_csv_keyboard_visible_identity_and_amounts_de_en(self):
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.serving import make_server
+
+        raw = payload((*ROWS, ROWS[0]))
+        cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+        with make_server("127.0.0.1", 0, app, threaded=True) as server:
+            origin = f"http://127.0.0.1:{server.server_port}"
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch(executable_path=os.environ.get("SIMPLEOFFICE_CHROMIUM_EXECUTABLE_PATH") or None)
+                    try:
+                        for language, width, identity, personal, business, action, field, submit, heading, repeated, back in (
+                            ("de", 390, "Kennung", "Privat", "Geschäftlich", "PayPal-CSV prüfen für",
+                             "Aktivitätsbericht (CSV)", "CSV prüfen", "Berichtszeilen (4)", "Wiederholte ID", "Konkrete Quelle wählen"),
+                            ("en", 1280, "ID", "Personal", "Business", "Preview PayPal CSV for",
+                             "Activity Download CSV", "Preview CSV", "Report rows (4)", "Repeated ID", "Choose a specific source"),
+                        ):
+                            with self.client.session_transaction() as state:
+                                state["simpleoffice_language"] = language
+                            cookie = self.client.get_cookie(cookie_name)
+                            with browser.new_context(viewport={"width": width, "height": 844}) as ctx:
+                                ctx.add_cookies([{"name": cookie_name, "value": cookie.value, "url": origin}])
+                                page = ctx.new_page()
+                                page.goto(origin + LIST + "?usage=private")
+                                first = page.get_by_role("link", name=f"{action} Haus · {personal} · {identity} 1bbbbbb", exact=True)
+                                second = page.get_by_role("link", name=f"{action} Haus · {personal} · {identity} 2bbbbbb", exact=True)
+                                expect(first).to_be_visible()
+                                expect(second).to_be_visible()
+                                expect(second.locator("xpath=..").locator("[data-source-profile-ref]")).to_contain_text("2bbbbbb")
+                                expect(page.locator(f'a[href="{self.path(self.foreign_id)}"]')).to_have_count(0)
+                                first.focus()
+                                expect(first).to_be_focused()
+                                page.keyboard.press("Tab")
+                                expect(second).to_be_focused()
+                                with page.expect_navigation(wait_until="domcontentloaded") as chosen:
+                                    page.keyboard.press("Enter")
+                                self.assertEqual(200, chosen.value.status)
+                                self._browser_submit_and_check_paypal(page, origin, self.ids[1], personal,
+                                                                      f"{identity} 2bbbbbb", field, submit, heading, repeated, raw)
+
+                                change = page.get_by_role("link", name=back, exact=True)
+                                change.focus()
+                                expect(change).to_be_focused()
+                                with page.expect_navigation(wait_until="domcontentloaded") as returned:
+                                    page.keyboard.press("Enter")
+                                self.assertEqual(200, returned.value.status)
+                                expect(page).to_have_url(origin + LIST)
+                                business_filter = page.locator('a[href$="usage=business"]')
+                                business_filter.focus()
+                                expect(business_filter).to_be_focused()
+                                with page.expect_navigation(wait_until="domcontentloaded") as filtered:
+                                    page.keyboard.press("Enter")
+                                self.assertEqual(200, filtered.value.status)
+                                expect(page).to_have_url(origin + LIST + "?usage=business")
+                                business_link = page.get_by_role("link", name=f"{action} Haus · {business}", exact=True)
+                                business_link.focus()
+                                expect(business_link).to_be_focused()
+                                with page.expect_navigation(wait_until="domcontentloaded") as chosen:
+                                    page.keyboard.press("Enter")
+                                self.assertEqual(200, chosen.value.status)
+                                self._browser_submit_and_check_paypal(page, origin, self.ids[2], business,
+                                                                      "", field, submit, heading, repeated, raw)
+                                for wrong in (self.foreign_id, self.ids[3]):
+                                    denied = page.goto(origin + self.path(wrong))
+                                    self.assertEqual(404, denied.status)
+                                    expect(page.locator("#paypal-source")).to_have_count(0)
+                                    expect(page.locator("[data-paypal-row]")).to_have_count(0)
+                    finally:
+                        browser.close()
+            finally:
+                server.shutdown()
+                worker.join(timeout=5)
+
+    def _browser_submit_and_check_paypal(self, page, origin, source, usage, ref, field, submit, heading, repeated, raw):
+        from playwright.sync_api import expect
+
+        path = self.path(source)
+        expect(page).to_have_url(origin + path)
+        form = page.locator('form[enctype="multipart/form-data"]')
+        expect(form).to_have_attribute("action", path)
+        selected = page.locator("#paypal-source")
+        expect(selected).to_contain_text(f"Haus · PayPal · {usage}")
+        if ref:
+            expect(selected).to_contain_text(ref)
+            expect(selected.locator("[data-source-profile-ref]")).to_be_visible()
+        else:
+            expect(selected.locator("[data-source-profile-ref]")).to_have_count(0)
+        expect(page.locator("[data-paypal-row]")).to_have_count(0)
+        upload = page.get_by_label(field, exact=True)
+        upload.set_input_files({"name": "synthetic.csv", "mimeType": "text/csv", "buffer": raw})
+        upload.focus()
+        expect(upload).to_be_focused()
+        button = page.get_by_role("button", name=submit, exact=True)
+        page.keyboard.press("Tab")
+        expect(button).to_be_focused()
+        with page.expect_navigation(wait_until="domcontentloaded") as submitted:
+            page.keyboard.press("Enter")
+        self.assertEqual(200, submitted.value.status)
+        self.assertEqual(("POST", origin + path), (submitted.value.request.method, submitted.value.url))
+        expect(form).to_have_attribute("action", path)
+        expect(selected).to_contain_text(f"Haus · PayPal · {usage}")
+        if ref:
+            expect(selected).to_contain_text(ref)
+        else:
+            expect(selected.locator("[data-source-profile-ref]")).to_have_count(0)
+        region = page.get_by_role("region", name=heading, exact=True)
+        expect(region).to_be_visible()
+        button.focus()
+        page.keyboard.press("Tab")
+        expect(region).to_be_focused()
+        rows = region.locator("[data-paypal-row]")
+        expect(rows).to_have_count(4)
+        for index, (gross, fee, net, impact, currency) in enumerate((
+            ("1200.00", "-20.10", "1179.90", "Credit", "EUR"),
+            ("-40.00", "+0.70", "-39.30", "Debit", "EUR"),
+            ("17.00", "—", "—", "Memo", "USD"),
+            ("1200.00", "-20.10", "1179.90", "Credit", "EUR"),
+        )):
+            row = rows.nth(index)
+            expect(row.get_by_role("rowheader")).to_have_text(str(index + 2))
+            for attribute, value in (("gross", gross), ("fee", fee), ("net", net), ("impact", impact)):
+                cell = row.locator(f"[data-paypal-{attribute}]")
+                cell.scroll_into_view_if_needed()
+                expect(cell).to_be_visible()
+                expect(cell).to_have_text(value)
+            expect(row.locator("td").nth(2)).to_have_text(currency)
+        badges = region.locator(".badge.text-bg-warning")
+        expect(badges).to_have_count(2)
+        for index in (0, 3):
+            transaction = rows.nth(index).get_by_text("SYNTH001", exact=True)
+            transaction.scroll_into_view_if_needed()
+            expect(transaction).to_be_visible()
+            badge = rows.nth(index).locator(".badge.text-bg-warning")
+            badge.scroll_into_view_if_needed()
+            expect(badge).to_be_visible()
+            expect(badge).to_have_text(repeated)
+        expect(page.get_by_text(hashlib.sha256(raw).hexdigest(), exact=True)).to_be_visible()
+        expect(page.locator("main")).not_to_contain_text("Synthetic private name")
