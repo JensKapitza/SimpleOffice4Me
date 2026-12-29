@@ -109,8 +109,8 @@ class ScanMultiReviewBrowserTests(unittest.TestCase):
         original = result.locator(f'a[href="/documents/{source["document_id"]}"]')
         expect(original).to_contain_text("separate-2.pdf")
         action = result.get_by_role("button", name=re.compile(
-            r"Compare existing booking.*Printed 2/3.*Lines" if en else
-            r"Vorhandene Buchung vergleichen.*Gedruckt 2/3.*Zeilen"))
+            r"Compare existing booking.*Printed 2\x2f3.*Lines" if en else
+            r"Vorhandene Buchung vergleichen.*Gedruckt 2\x2f3.*Zeilen"))
         expect(action).to_have_attribute("value", "1:0")
         original.focus()
         self._tab_to(page, action, intermediate=(result.locator(
