@@ -1,12 +1,17 @@
 """One-shot dispatch reservations on the real SQLite queue; no provider calls."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from inspect import unwrap
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 from unittest.mock import patch
 
+from flask import Flask
+from werkzeug.exceptions import HTTPException
+
 from app.v3_jobs import JobStore
+from app.v3_jobs_admin import retry
 
 
 class AgentDispatchReservationTests(unittest.TestCase):
@@ -22,7 +27,7 @@ class AgentDispatchReservationTests(unittest.TestCase):
                                       idempotency_key="synthetic-slot", not_before=1000,
                                       max_attempts=max_attempts)
 
-    def test_reservation_survives_restart_progress_and_manual_retry(self):
+    def test_reservation_survives_restart_progress_and_blocks_manual_retry(self):
         original = self.enqueue()
         job = self.queue.claim("worker", now=1000, lease_seconds=5)
         self.assertTrue(self.queue.reserve_first_dispatch(job, now=1001))
@@ -31,11 +36,52 @@ class AgentDispatchReservationTests(unittest.TestCase):
         with patch("app.v3_jobs.time.time", return_value=1002):
             progressed = reopened.update_progress(job.job_id, "worker", {"step": 1})
         self.assertFalse(reopened.reserve_first_dispatch(progressed, now=1002))
-        reopened.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1003)
-        reopened.retry_failed(original.job_id, now=1003)
-        retried = reopened.claim("worker", now=1003)
-        self.assertEqual(1, retried.attempt)
-        self.assertFalse(reopened.reserve_first_dispatch(retried, now=1004))
+        failed = reopened.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1003)
+        restarted = JobStore(self.root)
+        with self.assertRaisesRegex(ValueError, "dispatch already reserved"):
+            restarted.retry_failed(original.job_id, now=1004)
+        self.assertEqual(failed, restarted.get(original.job_id))
+        self.assertIsNone(restarted.claim("worker", now=1004))
+        with restarted._db() as db:
+            self.assertEqual(1, db.execute("SELECT dispatch_reserved FROM v3_job WHERE job_id=?",
+                                           (original.job_id,)).fetchone()[0])
+
+    def test_concurrent_manual_retry_only_one_transition(self):
+        original = self.enqueue()
+        self.queue.claim("worker", now=1000)
+        self.queue.fail(original.job_id, "before dispatch", retryable=False, now=1001)
+        second = JobStore(self.root)
+        barrier = Barrier(2)
+
+        def retry_once(queue):
+            barrier.wait(timeout=10)
+            try:
+                queue.retry_failed(original.job_id, now=1002)
+                return True
+            except ValueError:
+                return False
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first_result = pool.submit(retry_once, self.queue)
+            second_result = pool.submit(retry_once, second)
+            self.assertEqual([False, True], sorted((first_result.result(), second_result.result())))
+        claimed = second.claim("worker", now=1002)
+        self.assertTrue(second.reserve_first_dispatch(claimed, now=1003))
+
+    def test_admin_retry_returns_conflict_for_reserved_job_and_not_found_for_missing_job(self):
+        original = self.enqueue()
+        job = self.queue.claim("worker", now=1000)
+        self.assertTrue(self.queue.reserve_first_dispatch(job, now=1001))
+        failed = self.queue.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1002)
+        # Isolate the route body; existing login/admin wrappers are unchanged.
+        with Flask(__name__).test_request_context(), \
+                patch("app.v3_jobs_admin.enabled", return_value=True), \
+                patch("app.v3_jobs_admin._store", return_value=self.queue):
+            for identifier, code in ((original.job_id, 409), ("missing", 404)):
+                with self.subTest(code=code), self.assertRaises(HTTPException) as raised:
+                    unwrap(retry)(job_id=identifier)
+                self.assertEqual(code, raised.exception.code)
+        self.assertEqual(failed, self.queue.get(original.job_id))
 
     def test_database_lease_and_identity_are_checked(self):
         queued = self.enqueue()

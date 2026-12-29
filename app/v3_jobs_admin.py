@@ -38,5 +38,10 @@ def index():
 def retry(job_id):
     if not enabled("v3.jobs"):
         abort(404)
-    _store().retry_failed(job_id)
+    try:
+        _store().retry_failed(job_id)
+    except LookupError:
+        abort(404)
+    except ValueError:
+        abort(409)
     return redirect(url_for("v3_jobs_admin.index"))

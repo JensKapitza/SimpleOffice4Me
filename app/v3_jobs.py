@@ -258,7 +258,8 @@ class JobStore:
     ) -> bool:
         """Consume a one-shot dispatch reservation against the current database lease.
 
-        The flag is not reset by progress, failure, reclaim or manual retry.
+        The flag is not reset by progress, failure or reclaim; manual retry
+        is rejected after reservation because the external outcome may be unknown.
         Claim generations distinguish retries even with identical lease timestamps.
         An optional exclusive deadline is checked after the database write lock
         is acquired, using the live clock unless a test time is supplied.
@@ -337,19 +338,23 @@ class JobStore:
         return self._terminal(job_id,"cancelled","",now)
 
     def retry_failed(self, job_id: str, *, now: int | None=None) -> Job:
+        """Retry only a failed job with no reserved external dispatch."""
         current=int(time.time()) if now is None else int(now)
-        job=self.get(job_id)
-        if job is None:
-            raise LookupError("unknown job")
-        if job.state!="failed":
-            raise ValueError("only failed jobs can be retried")
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
+            if row is None:
+                raise LookupError("unknown job")
+            if row["state"]!="failed":
+                raise ValueError("only failed jobs can be retried")
+            if row["dispatch_reserved"]:
+                raise ValueError("dispatch already reserved; external outcome may be unknown")
             db.execute(
                 """UPDATE v3_job SET state='queued',attempt=0,available_at=?,finished_at=0,
                    lease_owner='',lease_until=0,last_error='',updated_at=? WHERE job_id=?""",
                 (current,current,job_id),
             )
-        return self.get(job_id)
+            return self._record(db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone())
 
     def list(self, *, state: str="", kind: str="", limit: int=100) -> list[Job]:
         size=max(1,min(500,int(limit)))
