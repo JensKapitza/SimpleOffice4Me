@@ -28,10 +28,7 @@ final class AndroidAcousticStaging {
     AndroidAcousticStaging(File cache) {
         this.cache = cache;
         synchronized (LIVE) {
-            File[] leftovers = cache.listFiles((dir, name) -> name.startsWith("acoustic-save-") && name.endsWith(".part"));
-            if (leftovers != null) for (File file : leftovers) {
-                if (!LIVE.contains(file)) remove(file);
-            }
+            cleanOrphans();
         }
     }
 
@@ -56,7 +53,7 @@ final class AndroidAcousticStaging {
             if (cache.getUsableSpace() < size) return "";
             synchronized (LIVE) {
                 // Activities may overlap during recreation; bound staging process-wide.
-                if (!LIVE.isEmpty()) return "";
+                if (!LIVE.isEmpty() || !cleanOrphans()) return "";
                 file = File.createTempFile("acoustic-save-", ".part", cache);
                 LIVE.add(file);
             }
@@ -125,10 +122,37 @@ final class AndroidAcousticStaging {
         if (entry != null) release(entry.id);
     }
 
-    private static void remove(File file) {
+    // Called with LIVE held; never delete another Activity's active spool.
+    private boolean cleanOrphans() {
+        try {
+            File[] leftovers = cache.listFiles((dir, name) -> name.startsWith("acoustic-save-") && name.endsWith(".part"));
+            if (leftovers == null) {
+                LOG.warning("Acoustic temporary storage could not be inspected.");
+                return false;
+            }
+            boolean clean = true;
+            for (File file : leftovers) {
+                if (!LIVE.contains(file) && !remove(file)) clean = false;
+            }
+            return clean;
+        } catch (SecurityException error) {
+            LOG.warning("Acoustic temporary storage could not be inspected.");
+            return false;
+        }
+    }
+
+    private static boolean remove(File file) {
         synchronized (LIVE) {
             LIVE.remove(file);
-            if (!file.delete() && file.exists()) LOG.warning("Acoustic temporary file could not be removed.");
+            try {
+                if (file.delete()) return true;
+                // A failed deletion is not proof of absence. Recheck on the next reservation.
+            } catch (SecurityException error) {
+                LOG.warning("Acoustic temporary file access denied.");
+                return false;
+            }
+            LOG.warning("Acoustic temporary file could not be removed.");
+            return false;
         }
     }
 

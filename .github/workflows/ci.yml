@@ -356,6 +356,17 @@ jobs:
         run: |
           bash tools/ci_prepare_ubuntu_browser_sources.sh
           python -m playwright install --with-deps chromium webkit
+      - name: Verify filtered library pagination by keyboard on phone and desktop
+        env:
+          SIMPLEOFFICE_LIBRARY_PAGINATION_BROWSER: '1'
+        run: |
+          python - <<'PYTHON'
+          import unittest
+          name = "tests.test_library_pagination_browser.LibraryPaginationBrowserTests.test_filtered_page_keyboard_navigation_does_not_carry_hidden_selection"
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit("Required library pagination browser acceptance did not pass")
+          PYTHON
       - name: Test desktop/mobile search, capture, invoice icons, media previews and reports
         env:
           SIMPLEOFFICE_KITCHEN_BROWSER: '1'

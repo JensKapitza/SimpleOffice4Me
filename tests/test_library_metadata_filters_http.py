@@ -216,6 +216,163 @@ class LibraryMetadataFiltersHttpTest(unittest.TestCase):
         self.assertIn('name="author" value="rivers"', body)
         self.assertIn('name="genre" value="history"', body)
 
+    def test_book_list_pages_preserve_combined_filters_without_truncating_inventory(self):
+        from bs4 import BeautifulSoup
+        from urllib.parse import parse_qs, urlsplit
+
+        matching_ids = []
+        for number in range(83):
+            item = self.objects.create({
+                "name": f"Pagination book {number:03d}",
+                "type": "book",
+                "fields": {"authors": "Pagination author", "genre": "History"},
+            }, "reader")
+            self.library.assign(item["object_id"], self.history["location_id"], "reader")
+            matching_ids.append(item["object_id"])
+        excluded = self.objects.create({
+            "name": "Pagination book wrong shelf", "type": "book",
+            "fields": {"authors": "Pagination author", "genre": "History"},
+        }, "reader")
+        self.library.assign(excluded["object_id"], self.fiction["location_id"], "reader")
+        before = {oid: self.library.assignment(oid) for oid in (*matching_ids, excluded["object_id"])}
+        expected = list(reversed(matching_ids))
+        params = {"q": "Pagination book", "author": "Pagination author", "genre": "History",
+                  "location": self.history["location_id"]}
+
+        def read_page(extra):
+            response = self.client.get("/library", query_string={**params, **extra})
+            self.assertEqual(200, response.status_code)
+            markup = BeautifulSoup(response.data, "html.parser")
+            ids = [row["value"] for row in markup.select("#books input[name=object_id]")]
+            self.assertNotIn(excluded["object_id"], ids)
+            for link in markup.select("[data-library-book-pages] a"):
+                parsed = urlsplit(link["href"])
+                query = parse_qs(parsed.query)
+                self.assertEqual("/library", parsed.path)
+                self.assertEqual("books", parsed.fragment)
+                self.assertTrue(all(query[key] == [value] for key, value in params.items()))
+                self.assertNotIn("object_id", query)
+                self.assertNotIn("captured", query)
+            return ids, markup
+
+        for language, labels in (("de", ("Nächste Seite", "Vorherige Seite")),
+                                 ("en", ("Next page", "Previous page"))):
+            with self.subTest(language=language):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = language
+                first, first_page = read_page({})
+                self.assertEqual(expected[:80], first)
+                next_link = first_page.select_one("[data-library-books-next]")
+                self.assertEqual(labels[0], next_link.get_text(strip=True))
+                self.assertIsNone(first_page.select_one("[data-library-books-previous]"))
+                second, second_page = read_page({"page": 2})
+                self.assertEqual(expected[80:], second)
+                self.assertEqual(expected, first + second)
+                self.assertIsNone(second_page.select_one("[data-library-books-next]"))
+                self.assertEqual(labels[1], second_page.select_one(
+                    "[data-library-books-previous]").get_text(strip=True))
+                self.assertIsNotNone(second_page.select_one("[data-library-books-first]"))
+                for invalid in ("invalid", "0", "-1"):
+                    self.assertEqual(first, read_page({"page": invalid})[0])
+                self.assertEqual([], read_page({"page": 3})[0])
+        self.assertEqual(before, {oid: self.library.assignment(oid) for oid in before})
+        self.assertEqual(set(matching_ids), {row["object_id"] for row in self.objects.objects()
+                         if row["object_id"] in matching_ids})
+
+        # Move three synthetic books only after proving the 83-book read path
+        # was unchanged. Exactly 80 matches must not advertise an empty next page.
+        for oid in matching_ids[-3:]:
+            self.library.assign(oid, self.fiction["location_id"], "reader")
+        after_fixture_change = {oid: self.library.assignment(oid) for oid in before}
+        exactly, boundary = read_page({})
+        self.assertEqual(list(reversed(matching_ids[:-3])), exactly)
+        self.assertEqual(80, len(exactly))
+        self.assertIsNone(boundary.select_one("[data-library-books-next]"))
+        beyond, empty = read_page({"page": 2})
+        self.assertEqual([], beyond)
+        self.assertIsNotNone(empty.select_one("[data-library-books-first]"))
+        self.assertIsNotNone(empty.select_one("[data-library-books-previous]"))
+        self.assertIsNone(empty.select_one("[data-library-books-next]"))
+        self.assertEqual(after_fixture_change, {oid: self.library.assignment(oid) for oid in before})
+
+    def test_book_list_reaches_all_505_filtered_books_across_seven_pages(self):
+        import hashlib
+        import uuid
+        from bs4 import BeautifulSoup
+        from urllib.parse import parse_qs, urlsplit
+
+        entries = [
+            (str(uuid.uuid5(uuid.NAMESPACE_URL, f"fixture:library-book-{number}")),
+             hashlib.sha256(f"book-{number}".encode()).hexdigest(),
+             {"name": f"Large fixture book {number:03d}",
+              "fields": {"authors": "Large fixture author", "genre": "History"}})
+            for number in range(505)
+        ]
+        # Use the actual store's validated batch creation solely for fixture setup;
+        # the assertions below exercise the ordinary authenticated HTML list.
+        outcomes = self.objects.create_library_imports(entries, "filter-reader", count=len(entries))
+        self.assertEqual(505, outcomes["created"])
+        expected = [entry[0] for entry in reversed(entries)]
+        query = {"q": "Large fixture book", "author": "Large fixture author", "genre": "History"}
+        response = self.client.get("/library", query_string=query)
+        seen = []
+
+        for page_number in range(1, 8):
+            with self.subTest(page=page_number):
+                self.assertEqual(200, response.status_code)
+                page = BeautifulSoup(response.data, "html.parser")
+                ids = [row["value"] for row in page.select("#books input[name=object_id]")]
+                start = (page_number - 1) * 80
+                self.assertEqual(expected[start:start + 80], ids)
+                self.assertEqual(80 if page_number < 7 else 25, len(ids))
+                seen.extend(ids)
+                next_link = page.select_one("[data-library-books-next]")
+                self.assertEqual(page_number < 7, next_link is not None)
+                if next_link:
+                    parsed = urlsplit(next_link["href"])
+                    self.assertEqual("/library", parsed.path)
+                    params = parse_qs(parsed.query)
+                    self.assertEqual([str(page_number + 1)], params["page"])
+                    self.assertTrue(all(params[key] == [value] for key, value in query.items()))
+                    response = self.client.get(parsed.path + "?" + parsed.query)
+        self.assertEqual(expected, seen)
+        self.assertEqual(505, len(set(seen)))
+        self.assertEqual(expected[480:], seen[480:])
+        expected_ids = set(expected)
+        self.assertEqual(expected_ids, {item["object_id"] for item in self.objects.objects()
+                                       if item["object_id"] in expected_ids})
+
+    def test_book_list_no_match_and_denied_feature_direct_page_do_not_reveal_books(self):
+        from bs4 import BeautifulSoup
+        with app.app_context():
+            db = database.get_db()
+            db.execute("UPDATE user SET is_admin=0 WHERE id=?", (self.user_id,))
+            db.commit()
+        selected = self.client.get("/library", query_string={"author": "Rivers", "page": 1})
+        self.assertEqual(200, selected.status_code)
+        page = BeautifulSoup(selected.data, "html.parser")
+        self.assertEqual(2, len(page.select("#books input[name=object_id]")))
+        self.assertIsNone(page.select_one("[data-library-books-next]"))
+        for requested in ({"q": "No synthetic book matches"}, {"page": 9999999}):
+            response = self.client.get("/library", query_string=requested)
+            self.assertEqual(200, response.status_code)
+            markup = BeautifulSoup(response.data, "html.parser")
+            self.assertFalse(markup.select("#books input[name=object_id]"))
+            self.assertIsNone(markup.select_one("[data-library-books-next]"))
+            self.assertEqual("page" in requested, bool(markup.select_one("[data-library-books-previous]")))
+            self.assertFalse(markup.select("[data-library-book-pages] button"))
+        with app.app_context():
+            db = database.get_db()
+            db.execute("INSERT INTO user_permission(user_id,feature,enabled,updated_at) VALUES (?,?,0,CURRENT_TIMESTAMP)",
+                       (self.user_id, "documents"))
+            db.commit()
+        denied = self.client.get("/library", query_string={"author": "Rivers", "page": 2})
+        self.assertEqual(403, denied.status_code)
+        html = denied.get_data(as_text=True)
+        self.assertNotIn(self.target["object_id"], html)
+        self.assertNotIn(self.target["name"], html)
+        self.assertIsNone(BeautifulSoup(denied.data, "html.parser").select_one("[data-library-book-pages]"))
+
     def test_free_text_search_combines_with_author_filter(self):
         response = self.client.get(
             "/library",
