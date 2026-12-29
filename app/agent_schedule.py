@@ -205,10 +205,17 @@ def reserve_current_dispatch(
     """
     if job.kind != JOB_KIND or job.state != "running" or type(job.payload) is not dict:
         return False
+    # Both stores must belong to the same application data directory.
+    if rules.path.parent != queue.path.parent:
+        return False
     try:
         _owner(job.principal)
         rule_id = _uuid(job.payload.get("rule_id"), rule_id=True)
         with rules.rule_lock(rule_id):
+            # Do not resolve private references for a missing or stale claim.
+            # The later atomic UPDATE still fences concurrent queue changes.
+            if queue.get(job.job_id) != job:
+                return False
             rule = rules.get(rule_id, job.principal)
             if not matches_current_job(rule, job, datetime.now(timezone.utc), authorized=authorized):
                 return False

@@ -245,6 +245,41 @@ class AgentScheduleTests(unittest.TestCase):
             self.assertEqual(0, db.execute("SELECT dispatch_reserved FROM v3_job WHERE job_id=?",
                                            (claimed.job_id,)).fetchone()[0])
 
+    def test_dispatch_reservation_rejects_missing_and_stale_claim_before_private_lookup(self):
+        rule = self.create()
+        now = instant("2026-01-01T00:10:01Z")
+        queue = JobStore(self.root)
+        with patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            queue.enqueue(**self.plan(rule, now.isoformat()).queue_arguments())
+        claimed = queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=30)
+        self.calls.clear()
+        with patch("app.agent_schedule.datetime", wraps=datetime) as clock, \
+                patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+            clock.now.return_value = now
+            self.assertFalse(reserve_current_dispatch(
+                self.rules, queue, replace(claimed, job_id=str(uuid4())), authorized=self.authorized))
+            queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=30)
+            self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+        self.assertEqual([], self.calls)
+
+    def test_dispatch_reservation_rejects_queue_from_another_instance(self):
+        rule = self.create()
+        now = instant("2026-01-01T00:10:01Z")
+        with TemporaryDirectory() as foreign_root:
+            queue = JobStore(foreign_root)
+            with patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+                queue.enqueue(**self.plan(rule, now.isoformat()).queue_arguments())
+            claimed = queue.claim("synthetic-worker", now=int(now.timestamp()), lease_seconds=30)
+            self.calls.clear()
+            with patch("app.agent_schedule.datetime", wraps=datetime) as clock, \
+                    patch("app.v3_jobs.time.time", return_value=now.timestamp()):
+                clock.now.return_value = now
+                self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+            self.assertEqual([], self.calls)
+            with queue._db() as db:
+                self.assertEqual(0, db.execute("SELECT dispatch_reserved FROM v3_job WHERE job_id=?",
+                                               (claimed.job_id,)).fetchone()[0])
+
     def test_invalid_input_never_calls_authorizer(self):
         rule = self.create()
         bad_triggers = ({**rule.trigger, "every_minutes": True}, {**rule.trigger, "every_minutes": 0},
