@@ -223,7 +223,9 @@ final class AndroidAcousticStaging {
                     }
                 }
                 if (total != size || !hex(sha.digest()).equals(hash)) throw new IOException("acoustic digest mismatch");
+                if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
                 destination.flush();
+                if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
             } catch (NoSuchAlgorithmException error) {
                 throw new IOException("SHA-256 unavailable", error);
             }

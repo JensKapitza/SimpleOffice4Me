@@ -52,6 +52,7 @@ from .finance_scan_evidence_read_web import register_scan_evidence_read
 from .finance_amazon_preview import amazon_purchase_preview
 from .finance_amazon_staging_web import register_amazon_zip_staging
 from .finance_source_profiles import source_profiles_view
+from .finance_paypal_preview import paypal_activity_preview
 from .safe_paths import safe_filename
 from .translations import translate
 
@@ -61,6 +62,7 @@ register_scan_evidence_read(bp)
 register_amazon_zip_staging(bp)
 bp.add_url_rule("/source-profiles", view_func=login_required(source_profiles_view), methods=("GET", "POST"))
 bp.add_url_rule("/amazon-preview", view_func=login_required(amazon_purchase_preview), methods=("GET", "POST"))
+bp.add_url_rule("/paypal-preview", view_func=login_required(paypal_activity_preview), methods=("GET", "POST"))
 
 def _root() -> Path:
     return Path(current_app.config["DOCUMENT_ROOT"]).expanduser().resolve()

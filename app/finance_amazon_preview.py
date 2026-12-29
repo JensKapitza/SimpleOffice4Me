@@ -186,13 +186,38 @@ def _pdf_text(payload: bytes) -> str:
 
 
 def show_amazon_preview(profile, *, error="", orders=None, documents=(), archive=None, status=200):
-    from flask import current_app, make_response, render_template, url_for
+    from flask import current_app, g, make_response, render_template, url_for
+    from .db import get_db
+    from .finance_source_profiles import list_source_profiles, source_profile_display_refs
+    from .finance_web_response import finance_access_denied_response, finance_session_is_current, private_finance_response
 
+    def selected_ref():
+        return source_profile_display_refs(list_source_profiles(
+            get_db(), g.user["id"], profile["usage"],
+        )).get(profile["id"], "")
+
+    if not finance_session_is_current():
+        return finance_access_denied_response()
+    if profile is not None:
+        denied = check_zip_access(profile)
+        if denied is not None:
+            return denied
+    display_ref = selected_ref() if profile is not None else ""
     response = make_response(render_template(
         "finance/amazon_preview.html", error=error, orders=orders, documents=documents,
-        profile=profile, archive=archive,
+        profile=profile, archive=archive, profile_display_ref=display_ref,
         amazon_staging_url=url_for(".amazon_zip_staging_initialize") if profile and current_app.config.get("UPLOAD_STAGING_AVAILABLE", False) else "",
     ), status)
+    if not finance_session_is_current():
+        return finance_access_denied_response()
+    if profile is not None:
+        denied = check_zip_access(profile)
+        if denied is not None:
+            return denied
+        if selected_ref() != display_ref:
+            message = ("Source changed. Choose it again." if g.language == "en"
+                       else "Die Quelle wurde geändert. Bitte erneut auswählen.")
+            return private_finance_response(make_response(message, 409))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
