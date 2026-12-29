@@ -11,7 +11,9 @@ from .access_control import has_feature
 from .auth import login_required
 from .db import get_db
 from .document_case_archive import ZIP_INPUT_LIMIT, ZIP_SLOT, CaseArchiveChanged, build_case_zip
-from .document_cases import DocumentCases, MAX_BATCH, MAX_TAG, MAX_TITLE, candidate_tags, tag_cloud
+from .document_cases import (
+    CASE_STATUSES, CaseStatusChanged, DocumentCases, MAX_BATCH, MAX_TAG, MAX_TITLE, candidate_tags, tag_cloud,
+)
 from .documents_core import _storage, _store, bp
 from .documents_routes_transfer import _transfer_document
 from .quick_search_metadata import case_member_sort_key
@@ -105,7 +107,7 @@ def _page(case_id=""):
     tag, query = _filters()
     try:
         selected = cases.get(case_id) if case_id else None
-        summaries = cases.summaries()
+        summaries = cases.summaries(include_status=True)
     except KeyError:
         abort(404)
     except (OSError, ValueError):
@@ -136,6 +138,7 @@ def _page(case_id=""):
     members.sort(key=case_member_sort_key, reverse=member_sort == "name-desc")
     return _private_cases(
         cases=summaries, case_id=case_id, case_title=selected["title"] if selected else "",
+        case_status=selected.get("status") if selected else None, case_statuses=CASE_STATUSES,
         candidates=[row for row in visible if row["document_id"] not in linked_ids],
         members=members, member_sort=member_sort, cloud=cloud, selected_tag=tag, query=query,
         pinned_id=pinned_id, max_batch=MAX_BATCH, max_title=MAX_TITLE,
@@ -159,6 +162,7 @@ def limit_case_form_before_csrf():
     # The documents blueprint is registered before the app-wide CSRF hook.
     if request.method != "POST" or request.endpoint not in {
         "documents.create_case_file", "documents.modify_case_documents", "documents.download_case_archive",
+        "documents.update_case_status",
     }:
         return
     if (request.content_length is None or request.content_length > _BODY_LIMIT
@@ -183,6 +187,38 @@ def create_case_file():
     except OSError:
         abort(503)
     return redirect(url_for("documents.case_file", case_id=case_id, document=pinned or None), code=303)
+
+
+@bp.post("/case-files/<case_id>/status")
+@login_required
+def update_case_status(case_id):
+    cases, _, _ = _context()
+    expected = request.form.getlist("expected_status")
+    selected = request.form.getlist("status")
+    if (len(expected) != 1 or len(selected) != 1 or expected[0] not in ("unset", *CASE_STATUSES)
+            or selected[0] not in CASE_STATUSES):
+        abort(400)
+    en = g.language == "en"
+    try:
+        cases.set_status(case_id, None if expected[0] == "unset" else expected[0], selected[0])
+    except KeyError:
+        abort(404)
+    except CaseStatusChanged:
+        message = ("Case status has changed. Reload the case and try again." if en else
+                   "Der Aktenstatus wurde inzwischen geändert. Bitte Akte neu laden.")
+        response = make_response(message, 409)
+        response.mimetype = "text/plain"
+    except (OSError, ValueError):
+        abort(503)
+    else:
+        flash("Case status saved. Documents remain unchanged." if en else
+              "Aktenstatus gespeichert. Dokumente bleiben unverändert.")
+        # Preserve the view's explicit reverse order; do not persist a sort preference.
+        order = "name-desc" if request.args.get("member_sort") == "name-desc" else None
+        response = redirect(url_for("documents.case_file", case_id=case_id, member_sort=order), code=303)
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @bp.post("/case-files/<case_id>/documents")
