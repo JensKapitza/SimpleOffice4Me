@@ -10,7 +10,6 @@ import re
 import sqlite3
 from flask import Blueprint
 from werkzeug.exceptions import Conflict
-
 from .access_control import has_feature
 from .business_document_generation import *  # noqa: F401,F403
 from .business_customer_documents import (
@@ -31,6 +30,7 @@ from .business_template_dispatch import (
 from .einvoice_snapshot import freeze_snapshot, raise_for_einvoice_fields, stamp_einvoice_snapshot
 from .invoice_addresses import parse_free_text_invoice_address as _parse_free_text_invoice_address
 from .invoice_access import _managed_invoice  # noqa: F401 (re-exported facade for invoice_relation_routes)
+from .invoice_appointment_original import AppointmentAuthorityChanged, appointment_publication_guard
 from .invoice_display import _display_invoice
 from .invoice_draft_exchange import DraftExchangeGuard
 from .invoice_overview_routes import register_invoice_overview_routes
@@ -51,7 +51,6 @@ from .safe_paths import resolve_file_under
 from .v2.materialize import materialize_verified_object
 from .v2.contracts import LogicalObjectId
 from .v2.storage_runtime import result_or_raise, storage_for
-
 bp = Blueprint("business_documents", __name__, url_prefix="/documents/business")
 register_invoice_relation_routes(bp)
 register_template_editor_routes(bp, root_provider=_root, actor_provider=_actor, business_settings_provider=business_settings, business_settings_saver=save_business_settings)
@@ -389,6 +388,15 @@ def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id
         if existing and (str(form.get("draft_updated_at", "")) != str(existing.get("updated_at", "")) or (exchange_guard is not None and not exchange_guard.matches_base(existing))):
             raise Conflict(description="This invoice draft changed in another session. Reload it before saving.")
         row = _invoice_row_from_form(root, contact_id, form, actor, existing)
+        # A newly selected appointment must still be a current billable source
+        # for this contact. Existing draft lines remain editable/removable;
+        # finalization still revalidates every source before any numbering.
+        previous_appointments = {line.get("source_id") for line in (existing or {}).get("lines", [])
+                                 if line.get("source_type") == "calendar_event"}
+        new_appointments = [line for line in row["lines"] if line.get("source_type") == "calendar_event"
+                            and line.get("source_id") not in previous_appointments]
+        if new_appointments:
+            _validate_project_sources(root, {**row, "lines": new_appointments}, actor)
         if exchange_guard is not None:
             row = {**(existing or {}), **row}
             row.pop("draft_review", None)
@@ -432,7 +440,6 @@ def draft_invoice_pdf(root: Path, row: dict[str, Any]) -> bytes:
         seller.get("bank_account_label", "Rechnungskonto"),
     )
     tpl=_business_template(root,row.get("template_id",""),"invoice"); visual=_render_invoice_with_template(root,tpl,row); return _draft_watermark(visual)
-
 def finalize_invoice(root: Path, invoice_id: str, actor: str) -> tuple[dict[str,Any],dict[str,Any]]:
     path = _invoice_store_path(root, invoice_id)
     timings: dict[str, float] = {}
@@ -446,7 +453,7 @@ def finalize_invoice(root: Path, invoice_id: str, actor: str) -> tuple[dict[str,
             # Invoice identifiers can be linked to customer and financial data.
             # Keep operational timing useful without copying them into logs.
             log("invoice_finalization step=%s duration_ms=%.1f", step, elapsed_ms)
-    with exclusive_file_lock(path.with_suffix(".lock"), blocking=False) as acquired, exclusive_file_lock(root / CONTROL_DIR / ".project-billing.lock"):
+    with exclusive_file_lock(path.with_suffix(".lock"), blocking=False) as acquired, exclusive_file_lock(root / CONTROL_DIR / ".project-billing.lock"), appointment_publication_guard(root) as publication:
         if not acquired: raise ValueError("invoice finalization is already in progress")
         row = timed("invoice_load", lambda: invoice(root, invoice_id))
         if row.get("status") != "draft": raise ValueError("invoice is already finalized")
@@ -499,18 +506,20 @@ def finalize_invoice(root: Path, invoice_id: str, actor: str) -> tuple[dict[str,
                         "status": "pdf_only",
                         "error": "Technische Validierung fehlgeschlagen; Einzelheiten stehen im Serverprotokoll.",
                     })
+            if _appointment_source_refs(row): timed("appointment_sources_revalidate", lambda: publication(row, actor, _validate_project_sources))
             document = timed("final_file_save_and_contact_link", lambda: _store_generated_pdf(root, row["contact_id"], f"Rechnung-{number}", output_pdf, actor, "invoice", tpl["template_id"], metadata={"invoice_id": invoice_id, "invoice_number": number, "invoice_total": row["totals"]["gross"], "invoice_currency": row["currency"], "zugferd_status": row["zugferd"]["status"], "zugferd_version": row.get("zugferd", {}).get("version", ZUGFERD_VERSION)}))
         except Exception as exc:
             error_type = type(exc).__name__
             logger.error("Invoice finalization failed (step=%s error_type=%s)",
                          next(reversed(timings), "unknown"), error_type)
             safe_error = "Rechnungsfinalisierung fehlgeschlagen. Bitte Serverprotokoll prüfen."
-            row["status"] = "draft"; row["finalization_error"] = safe_error; row["finalization_timings_ms"] = timings; row["history"].append({"type": "finalization_failed", "at": utc_now(), "actor": actor, "error": safe_error, "error_type": error_type}); atomic_json_write(path, row); raise InvoiceFinalizationError(error_type) from None
+            row["status"] = "draft"; row["finalization_error"] = safe_error; row["finalization_timings_ms"] = timings; row["history"].append({"type": "finalization_failed", "at": utc_now(), "actor": actor, "error": safe_error, "error_type": error_type}); atomic_json_write(path, row)
+            if isinstance(exc, AppointmentAuthorityChanged): raise exc from None
+            raise InvoiceFinalizationError(error_type) from None
         row.pop("finalization_error", None); row.pop("draft_review", None); row["document_id"] = document["document_id"]; row["status"] = "open"; row["history"].append({"type": "issued", "at": utc_now(), "actor": actor})
         timed("invoice_and_project_links_save", lambda: atomic_json_write(path, row)); timed("audit_history_save", lambda: DocumentStore(root).history.record("invoice_created", actor, "invoice", invoice_id, {"invoice_number": number, "contact_id": row["contact_id"], "document_id": document["document_id"], "totals": row["totals"], "zugferd": row["zugferd"]})); row["finalization_timings_ms"] = timings; atomic_json_write(path, row)
     if Decimal(row.get("settlement", {}).get("customer_credit", "0")) > 0: row = timed("customer_credit_apply", lambda: apply_available_customer_credit(root, invoice_id, actor))
     total_ms = round((time.perf_counter() - started_total) * 1000, 1); row["finalization_timings_ms"] = {**timings, "total": total_ms}; logger.info("invoice_finalization total_ms=%.1f status=%s timings=%s", total_ms, row["zugferd"]["status"], timings); return row, document
-
 def _create_invoice(root: Path, contact_id: str, form, actor: str) -> tuple[dict[str,Any],dict[str,Any]]:
     draft=save_invoice_draft(root,contact_id,form,actor); return finalize_invoice(root,draft["invoice_id"],actor)
 
@@ -578,18 +587,9 @@ def project_invoice_candidates():
 @bp.get("/contacts/<contact_id>/appointment-invoice-candidates.json")
 @login_required
 def appointment_invoice_candidates(contact_id: str):
-    root, actor = _root(), _actor(); contacts = ContactStore(root)
-    if not contacts.can_manage(contact_id, actor): abort(403)
-    billed = _billed_appointment_sources(root); items = []
-    for event in CalendarStore(root).events(actor):
-        billing = event.get("billing", {}) if isinstance(event.get("billing"), dict) else {}
-        if event.get("contact_id") != contact_id or event.get("event_id") in billed or not billing.get("billable"): continue
-        if event.get("status", "active") in {"cancelled", "deleted", "moved"}: continue
-        appointment_type = str(event.get("appointment_type") or "").strip(); description = str(billing.get("description") or "").strip()
-        if not description:
-            prefix = f"{appointment_type}: " if appointment_type else "Termin: "; description = f"{prefix}{event.get('title', 'Leistung')} ({str(event.get('start', ''))[:10]})"
-        items.append({"source_type": "calendar_event", "source_id": event["event_id"], "event_id": event["event_id"], "event_start": event.get("start", ""), "appointment_type": appointment_type, "attendance": event.get("attendance", ""), "description": description, "quantity": billing.get("quantity", "1"), "net_price": billing.get("net_price", "0.00"), "vat_rate": billing.get("vat_rate", "19"), "currency": billing.get("currency", "EUR"), "category": "Termin"})
-    return jsonify({"items": sorted(items, key=lambda item: item["event_start"], reverse=True)})
+    from .invoice_appointment_original import appointment_candidates_response
+
+    return appointment_candidates_response(_root(), _actor(), contact_id, _billed_appointment_sources)
 
 @bp.route("/contacts/<contact_id>/letter",methods=("GET","POST"))
 @login_required
