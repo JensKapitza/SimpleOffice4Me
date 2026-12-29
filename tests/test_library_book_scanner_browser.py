@@ -1,5 +1,6 @@
 """Real browser acceptance for sharing the freshly downloaded PDF in-place."""
 
+from contextlib import contextmanager
 import os
 import threading
 import unittest
@@ -23,6 +24,16 @@ class BookScannerBrowserTests(PublicHttpTestCase):
             raise unittest.SkipTest("Set SIMPLEOFFICE_INTAKE_BROWSER_REQUIRED=1 for the Chromium gate")
         if browser_fixture.sync_playwright is None:
             raise RuntimeError("Use the project's [test,web-export] extras and Playwright Chromium.")
+
+    @staticmethod
+    @contextmanager
+    def _finish_owned_scan_fixture(sessions, session_id):
+        try:
+            yield
+        finally:
+            current = sessions.get("owner")
+            if current and current["session_id"] == session_id:
+                sessions.transition("owner", "finish")
 
     def test_shared_isbn_pending_copy_choice_preserves_next_input(self):
         from playwright.sync_api import expect, sync_playwright
@@ -56,12 +67,13 @@ class BookScannerBrowserTests(PublicHttpTestCase):
                             for item, shelf in ((first, shelf_a), (second, shelf_b)):
                                 assign_object_to_location(item["object_id"], shelf["location_id"], "owner", root=root)
                         before = {item["object_id"]: lib.assignment(item["object_id"]) for item in (first, second)}
-                        sessions.start("owner", target["location_id"], target["name"])
+                        fixture_session = sessions.start("owner", target["location_id"], target["name"])
                         with self.client.session_transaction() as state:
                             state["simpleoffice_language"] = language
                         cookie = self.client.get_cookie(name)
                         mobile = width == 390
-                        with browser.new_context(viewport={"width": width, "height": 850}, is_mobile=mobile,
+                        with self._finish_owned_scan_fixture(sessions, fixture_session["session_id"]), \
+                                browser.new_context(viewport={"width": width, "height": 850}, is_mobile=mobile,
                                                  has_touch=mobile, service_workers="block") as context:
                             context.add_cookies([{"name": name, "value": cookie.value, "url": origin}])
                             page = context.new_page()
@@ -70,14 +82,33 @@ class BookScannerBrowserTests(PublicHttpTestCase):
                             posts = []
                             page.on("request", lambda req: posts.append(req) if req.method == "POST"
                                     and req.url == origin + "/library/assign" else None)
+                            page.bring_to_front()
                             page.goto(origin + "/library?location=" + target["location_id"] + "#bulk-scan")
                             expect(page.locator("html")).to_have_attribute("lang", language)
                             entry = page.locator("#bulk-book-code")
+                            expect(page.locator("#bulk-session-status")).to_contain_text(
+                                "Sitzung läuft:" if language == "de" else "Session running:"
+                            )
                             expect(entry).to_be_enabled()
+                            expect(page.locator("#bulk-scan-book")).to_be_enabled()
+                            expect(page.locator("#bulk-location")).to_have_value(target["location_id"])
                             group = page.get_by_role("group", name="Offene Exemplarwahl" if language == "de" else "Pending copy choice")
                             entry.fill(code)
-                            with page.expect_response(lambda r: r.url.endswith("/library/assign")) as denied:
-                                entry.press("Enter")
+                            expect(entry).to_have_value(code)
+                            expect(entry).to_be_focused()
+                            try:
+                                with page.expect_response(lambda r: r.url.endswith("/library/assign")) as denied:
+                                    page.keyboard.press("Enter")
+                            except Exception:
+                                diagnostic = page.evaluate("""() => ({
+                                  focus: document.activeElement?.id,
+                                  hasFocus: document.hasFocus(),
+                                  inputDisabled: document.getElementById('bulk-book-code')?.disabled,
+                                  scanDisabled: document.getElementById('bulk-scan-book')?.disabled,
+                                  status: document.getElementById('bulk-session-status')?.textContent,
+                                  result: document.getElementById('bulk-status')?.textContent?.slice(0, 200)
+                                })""")
+                                self.fail(f"Initial keyboard assignment did not receive a response: {diagnostic!r}; requests={len(posts)}")
                             self.assertEqual(409, denied.value.status)
                             expect(group).to_be_visible()
                             expect(group.locator("strong")).to_contain_text(code)
@@ -109,7 +140,6 @@ class BookScannerBrowserTests(PublicHttpTestCase):
                             self.assertEqual(before[first["object_id"]], lib.assignment(first["object_id"]))
                             self.assertEqual(target["location_id"], lib.assignment(second["object_id"])["location_id"])
                             self.assertEqual(1, sessions.get("owner")["assigned"])
-                        sessions.transition("owner", "finish")
 
     def test_bulk_scan_entry_keyboard_uses_selected_language_and_keeps_shelf(self):
         from playwright.sync_api import sync_playwright
