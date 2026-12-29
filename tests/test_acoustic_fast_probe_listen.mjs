@@ -40,6 +40,7 @@ function harness({resume, ended = false, noTracks = false, lagError = false} = {
       measuredRecording = recording; return -1;
     },
     setTimeout(fn) { timers.set(++timerId, fn); return timerId; },
+    clearTimeout(id) { timers.delete(id); },
     begin() { const op = {}; context.active = op; return op; },
     failure(op) { finish(op, 'Failed.'); }, finish, update() {}};
   function finish(op, result) {

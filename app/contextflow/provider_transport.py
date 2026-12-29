@@ -89,6 +89,17 @@ def request_json(endpoint: str, key: str, path: str, body: dict | None, timeout:
             raise VisionError(f"Anbieter-Anfrage fehlgeschlagen (HTTP {response.status}).")
         if len(raw) > MAX_RESPONSE_BYTES:
             raise VisionError("Anbieter-Antwort ist zu groß.")
+        # Check the wire length independently of HTTPResponse's integer conversion.
+        lengths = response.headers.get_all("Content-Length", [])
+        if lengths:
+            if len(lengths) != 1 or response.headers.get_all("Transfer-Encoding", []):
+                raise VisionError("Anbieter-Antwort hat eine ungültige Längenangabe.")
+            declared = lengths[0].strip(" \t")
+            if not re.fullmatch(r"[0-9]+", declared):
+                raise VisionError("Anbieter-Antwort hat eine ungültige Längenangabe.")
+            # Compare decimal strings to avoid unbounded integer conversion.
+            if (declared.lstrip("0") or "0") != str(len(raw)):
+                raise VisionError("Anbieter-Antwort ist unvollständig.")
         result = json.loads(raw.decode("utf-8"))
         if not isinstance(result, dict):
             raise VisionError("Anbieter antwortete nicht mit einem JSON-Objekt.")

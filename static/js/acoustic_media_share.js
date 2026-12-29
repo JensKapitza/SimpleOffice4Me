@@ -717,6 +717,9 @@
     status.textContent = msg('Mikrofonzugriff wird angefordert …', 'Requesting microphone access …');
     try {
       openFastAudioContext(op);
+      op.deadline = setTimeout(() => finish(op, msg(
+        'Mikrofon konnte nicht rechtzeitig gestartet werden. Bitte erneut versuchen.',
+        'Microphone startup timed out. Please try again.')), 60_000);
       const resumed = op.ctx.resume();
       resumed.catch(error => { if (active === op) failure(op, error); });
       op.stream = await navigator.mediaDevices.getUserMedia({
@@ -730,6 +733,7 @@
       if (!tracks.length || tracks.some(track => track.readyState === 'ended')) { op.trackEnded(); return; }
       await resumed;
       if (active !== op) return;
+      clearTimeout(op.deadline);
       const profile = fast.profile(op.ctx.sampleRate, 'qpsk');
       const template = fast.probeSamples(profile, 2).subarray(0, profile.symbol);
       // Bound the recording by samples as well as wall time: timers may be delayed.
