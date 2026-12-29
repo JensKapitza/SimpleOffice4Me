@@ -34,7 +34,9 @@ class AgentDispatchReservationTests(unittest.TestCase):
         reopened = JobStore(self.root)
         self.assertFalse(reopened.reserve_first_dispatch(job, now=1001))
         with patch("app.v3_jobs.time.time", return_value=1002):
-            progressed = reopened.update_progress(job.job_id, "worker", {"step": 1})
+            progressed = reopened.update_progress(
+                job.job_id, "worker", {"step": 1}, claim_generation=job.claim_generation,
+            )
         self.assertFalse(reopened.reserve_first_dispatch(progressed, now=1002))
         failed = reopened.fail(original.job_id, "synthetic uncertain outcome", retryable=False, now=1003)
         restarted = JobStore(self.root)
