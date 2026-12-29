@@ -376,7 +376,18 @@ class PayPalPreviewHttpTests(PublicHttpTestCase):
         else:
             expect(selected.locator("[data-source-profile-ref]")).to_have_count(0)
         expect(page.locator("[data-paypal-row]")).to_have_count(0)
-        upload = page.get_by_label(field, exact=True)
+        # Shared UI adds a visible required marker to the label. Verify the
+        # exact localized text and its native association separately.
+        upload = form.locator('input#paypal-activity[type=file]')
+        label = form.locator('label[for=paypal-activity]')
+        expect(label).to_be_visible()
+        expect(label.locator(".so-required-marker")).to_have_text("*")
+        expect(label.locator(".so-required-marker")).to_have_attribute("aria-hidden", "true")
+        self.assertEqual(field, label.evaluate(
+            """el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE)
+                .map(n => n.textContent).join("").trim()"""))
+        self.assertTrue(upload.evaluate(
+            "el => el.required && el.labels.length === 1 && el.labels[0].control === el"))
         upload.set_input_files({"name": "synthetic.csv", "mimeType": "text/csv", "buffer": raw})
         upload.focus()
         expect(upload).to_be_focused()
