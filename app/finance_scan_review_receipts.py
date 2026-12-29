@@ -19,7 +19,9 @@ from typing import Callable
 from flask import current_app, g, request, session
 
 from .finance_scan_archived_source import ScanSource
-from .finance_scan_evidence_links import ReviewedScanRow, ReviewedSelection
+from .finance_scan_evidence_links import (
+    MAX_BOOKINGS_PER_DAY, ReviewedScanRow, ReviewedSelection, candidate_set_digest, matching_day_candidates,
+)
 from .finance_store import FinanceStore
 from .finance_web_response import finance_session_is_current
 
@@ -94,6 +96,8 @@ class ReviewBatch:
     statement: str
     month: str
     language: str
+    snapshot_digest: str = ""
+    candidates_digest: str = ""
 
 
 @dataclass(frozen=True)
@@ -127,6 +131,11 @@ def review_target(finance: FinanceStore, identity: ReviewIdentity, profile_id: s
                 or tx["currency"] != row.currency or tx["booking_date"] != row.booking_date
                 or tx["amount_cents"] != row.amount_cents):
             raise _unavailable()
+        if batch is not None and batch.snapshot_digest:
+            items = finance.bank_transactions(row.account_id, identity.actor, booking_from=row.booking_date,
+                                              booking_to=row.booking_date, limit=MAX_BOOKINGS_PER_DAY + 1)
+            if candidate_set_digest(matching_day_candidates(items, row)) != batch.candidates_digest:
+                raise _unavailable()
         return ReviewTarget(ReviewedSelection(identity.owner_key, identity.actor, transaction_id, row),
                             profile_id, _digest(accounts[0]), _digest(tx), batch)
     except (ValueError, KeyError, TypeError):

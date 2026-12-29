@@ -227,9 +227,10 @@ jobs:
               "tests.test_finance_scan_confirm_http",
               "tests.test_finance_scan_evidence_read_http",
               "tests.test_finance_scan_public_import_order_http",
+              "tests.test_finance_scan_multi_review_http",
           )
           result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromNames(names))
-          if not result.wasSuccessful() or result.testsRun != 36 or result.skipped:
+          if not result.wasSuccessful() or result.testsRun != 44 or result.skipped:
               raise SystemExit("Required private scan/digital evidence acceptance did not pass")
           PYTEST
           python -m unittest -v tests.test_eur_receipts tests.test_finance_matching_http tests.test_eur_period_workflow

@@ -15,7 +15,7 @@
     {% elif error == 'storage' %}{{ 'Saving evidence links is currently supported only on local V1 storage.' if en else 'Belegzuordnungen können derzeit nur im lokalen V1-Speicher gespeichert werden.' }}
     {% elif error == 'saved_unavailable' %}{{ 'A link was saved, but its source is no longer available for display. Review the current source before trying again.' if en else 'Eine Zuordnung wurde gespeichert, ihre Quelle ist aber nicht mehr anzeigbar. Prüfe vor einem erneuten Versuch die aktuelle Quelle.' }}
     {% elif error == 'changed' %}{{ 'Source or selection changed. Open the preview again.' if en else 'Quelle oder Auswahl geändert. Öffne die Vorschau erneut.' }}
-    {% else %}{{ 'This selection is unavailable. Only a verified single-page statement can be compared.' if en else 'Diese Auswahl ist nicht verfügbar. Nur ein geprüfter einseitiger Auszug kann verglichen werden.' }}{% endif %}
+    {% else %}{{ 'This selection is unavailable. Compare a verified single-page original or a complete selection of separate single-page originals.' if en else 'Diese Auswahl ist nicht verfügbar. Vergleiche ein geprüftes einseitiges Original oder eine vollständig geprüfte Auswahl separater einseitiger Originale.' }}{% endif %}
   </p>{% endif %}
   {% if link %}
     <h2 class="h5" role="status">{{ 'Evidence link saved; booking unchanged' if en else 'Belegzuordnung gespeichert; Buchung unverändert' }}</h2>
@@ -26,6 +26,12 @@
   <p><strong>{{ label }}</strong> · {{ 'PDF page' if en else 'PDF-Seite' }} {{ row.source.physical_page }} · {{ 'Lines' if en else 'Zeilen' }} {{ row.row_numbers|join(', ') }}</p>
   <p>{{ 'Own account' if en else 'Eigenes Konto' }}: <strong>{{ account.name }}</strong> · {{ retained.statement }} · {{ retained.month }}</p>
   <p>{{ 'Account, statement and month are your entries, not verified by OCR.' if en else 'Konto, Auszug und Monat stammen aus deinen Angaben, nicht aus einer OCR-Bestätigung.' }}</p>
+  {% if review_pages %}
+  <section aria-label="{{ 'Complete selected statement' if en else 'Vollständige Auszugsauswahl' }}">
+    <p>{{ 'All selected printed pages are bound to this review. Only this one source row will be linked; amounts and balances remain unconfirmed.' if en else 'Alle ausgewählten gedruckten Seiten sind an diese Prüfung gebunden. Nur diese eine Quellzeile wird verknüpft; Beträge und Salden bleiben unbestätigt.' }}</p>
+    <ul>{% for page in review_pages %}<li>{{ review_labels[page.source] }} · {{ 'Printed' if en else 'Gedruckt' }} {{ page.scan.folio.number }}/{{ page.scan.folio.total }}</li>{% endfor %}</ul>
+  </section>
+  {% endif %}
   <p>{{ row.booking_date }} · {{ scan_decimal(row.amount_cents, en) }} {{ row.currency }}</p>
   <p>{{ 'Recognized suggestion (unconfirmed)' if en else 'Erkannter Vorschlag (unbestätigt)' }} · {{ ('PDF text' if en else 'PDF-Text') if draft.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}: <span translate="no">{{ draft.cells.get('counterparty', '')|truncate(160) }} {{ draft.cells.get('purpose', '')|truncate(500) }}</span></p>
   <p class="text-break">SHA-256: <code>{{ row.source.revision_sha256 }}</code></p>
@@ -48,7 +54,7 @@
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source_action" value="review">
       <input type="hidden" name="review_row" value="{{ index }}">
-      <input type="hidden" name="review_digest" value="{{ row.page_digest }}:{{ row.row_digest }}">
+      <input type="hidden" name="review_digest" value="{{ selection_digest }}">
       {% for name, value in retained.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <fieldset><legend class="h5">{{ 'Choose an existing booking yourself (same date and amount)' if en else 'Vorhandene Buchung selbst auswählen (gleiches Datum und Betrag)' }}</legend>
         {% for tx in candidates %}<div class="form-check mb-2">

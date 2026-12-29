@@ -1,7 +1,7 @@
 """Read-only explicit review of one physical statement row against an existing booking.
 
 Explicit confirmation consumes the receipt and saves only a nonmonetary
-association. Only single-page originals and local V1 commit are supported.
+association. Separate single-page originals and local V1 commit are supported.
 """
 from pathlib import Path
 import re
@@ -11,28 +11,36 @@ from time import monotonic
 from flask import current_app, g, make_response, render_template
 from werkzeug.exceptions import NotFound
 
-from .finance_scan_batch_archived import preview_archived_batch
+from .finance_scan_batch_archived import MAX_ARCHIVE_PREVIEW_PAGES, preview_archived_batch
 from .finance_scan_batch_web import _load_sources
-from .finance_scan_evidence_links import ScanEvidenceLinks, reviewed_scan_row
+from .finance_scan_evidence_links import (
+    MAX_BOOKINGS_PER_DAY, ScanEvidenceLinks, candidate_set_digest, matching_day_candidates, reviewed_scan_row,
+)
 from .finance_scan_profiles import FolderScanProfiles
+from .finance_scan_review_batch import batch_review_digest, verify_single_originals
 from .finance_scan_review_receipts import (
     ReviewBatch, ScanReviewReceipts, _digest, review_request_identity, review_target,
 )
 from .finance_scan_sample import SCAN_SAMPLE_LIMIT_BYTES, SCAN_SAMPLE_SLOT
 from .private_read_aloud import ReadAloudError
-from .reader_speech_text import copy_verified_reader_source, pdf_page_count, staged_speech_pdf
+from .reader_speech_text import copy_verified_reader_source
 from .v2.cutover import load_cutover_state
 from .v2.storage_runtime import storage_for
 
 _RECEIPTS = ScanReviewReceipts()
 _ROW = re.compile(r"[0-9]{1,2}", re.ASCII)
-_MAX_BOOKINGS_PER_DAY = 100
+_PAGE_ROW = re.compile(r"[0-3]:[0-9]{1,2}", re.ASCII)
 
 
-def _single_original(storage, page):
-    with staged_speech_pdf(storage, page.document, SCAN_SAMPLE_LIMIT_BYTES) as source:
-        if pdf_page_count(source) != 1:
-            raise ValueError("single page required")
+def _batch_allows_row(batch, row):
+    if batch is None or batch.language != g.language:
+        return False
+    if batch.snapshot_digest:
+        return (2 <= len(batch.sources) <= MAX_ARCHIVE_PREVIEW_PAGES
+                and row.source in batch.sources and bool(batch.candidates_digest)
+                and len({source.document_id for source in batch.sources}) == len(batch.sources)
+                and all(source.physical_page == 1 for source in batch.sources))
+    return batch.sources == (row.source,)
 
 
 def _current_target(store, maximum, expected, index=None):
@@ -41,7 +49,7 @@ def _current_target(store, maximum, expected, index=None):
     root = Path(current_app.config["DOCUMENT_ROOT"])
     batch = expected.batch
     row = expected.selection.row
-    if batch is None or batch.sources != (row.source,) or batch.language != g.language:
+    if not _batch_allows_row(batch, row):
         return None
     profiles = FolderScanProfiles(root)
     revision = profiles.read(identity.owner_key, expected.profile_id, expected.profile_id)
@@ -50,15 +58,18 @@ def _current_target(store, maximum, expected, index=None):
     key = (row.account_id, batch.statement, batch.month, row.currency)
     pages, signatures, _ = _load_sources(batch.sources, key, maximum)
     storage = storage_for(root, identity.actor)
-    _single_original(storage, pages[0])
+    verify_single_originals(storage, pages)
     layout = revision.layout["statement"]
     result = preview_archived_batch(storage, pages, columns=layout["columns"], booking_band=layout["booking_band"],
                                     folio_region=layout["folio"], opening_region=layout.get("opening"),
                                     closing_region=layout.get("closing"), language=batch.language)
+    if batch.snapshot_digest and batch_review_digest(result, batch.sources, revision, batch.language) != batch.snapshot_digest:
+        return None
     if index is None:
-        if len(result.pages) != 1:
+        matching_pages = [page for page in result.pages if page.source == row.source]
+        if len(matching_pages) != 1:
             return None
-        matches = [i for i, draft in enumerate(result.pages[0].rows)
+        matches = [i for i, draft in enumerate(matching_pages[0].rows)
                    if tuple(item.row_number for item in draft.evidence) == row.row_numbers]
         if len(matches) != 1 or matches[0] >= 60:
             return None
@@ -85,36 +96,66 @@ def _neutral_release(private_response, status, *, saved=False):
 
 def _candidates(store, identity, row):
     items = store.bank_transactions(row.account_id, identity.actor, booking_from=row.booking_date,
-                                    booking_to=row.booking_date, limit=_MAX_BOOKINGS_PER_DAY + 1)
-    if len(items) > _MAX_BOOKINGS_PER_DAY:
-        return None
-    return tuple(tx for tx in items if tx["amount_cents"] == row.amount_cents and tx["currency"] == row.currency)
+                                    booking_to=row.booking_date, limit=MAX_BOOKINGS_PER_DAY + 1)
+    return matching_day_candidates(items, row)
+
+
+def _selection_digest(row, batch_snapshot):
+    if not batch_snapshot:
+        return f"{row.page_digest}:{row.row_digest}"
+    # Identical recognized rows on different printed pages can have identical
+    # legacy row/page digests. Bind the actual selected physical original too.
+    return _digest((batch_snapshot, row.source.document_id, row.source.revision_sha256,
+                    row.source.physical_page, row.page_digest, row.row_digest))
 
 
 def compare_review(store, maximum, private_response, sources, key, target, revision, result, labels, form, action, account):
     """Already authorized batch; no write, no automatic match, no external access."""
+    multi = len(sources) > 1
+    snapshot = ""
+    page_index, index = 0, 0
     def show(status=200, *, row=None, candidates=(), selected=None, token="", error="", mode=None):
-        retained = {name: form[name] for name in ("account_id", "statement", "month", "profile", "confirmed",
-                                                "source_0", "page_0") if name in form}
+        names = ("account_id", "statement", "month", "profile", "confirmed",
+                 *(f"{kind}_{i}" for i in range(MAX_ARCHIVE_PREVIEW_PAGES) for kind in ("source", "page")))
+        retained = {name: form[name] for name in names if name in form}
+        if multi and row:
+            retained["review_batch_digest"] = snapshot
+            if selected is None:
+                retained["review_candidates_digest"] = candidate_set_digest(candidates)
+
         return private_response(make_response(render_template(
             "finance/scan_review.html", row=row, label=labels.get(row.source, "") if row else "",
             candidates=candidates, selected=selected, token=token, error=error,
             retained=retained, index=form.get("review_row", ""), account=account if row else None,
-            draft=result.pages[0].rows[int(form["review_row"])] if row else None,
+            selection_digest=_selection_digest(row, snapshot) if row else "",
+            draft=result.pages[page_index].rows[index] if row else None,
+            review_pages=result.pages if multi and row else (), review_labels=labels if multi and row else {},
             confirmation_available=bool(selected and mode == "v1"),
         ), status))
 
     try:
         identity = review_request_identity()
         index_raw = form["review_row"]
-        if (len(sources) != 1 or sources[0].physical_page != 1 or len(result.pages) != 1
-                or not _ROW.fullmatch(index_raw) or int(index_raw) >= 60 or not form.get("source_0")):
-            raise ValueError("unsupported selection")
-        index = int(index_raw)
-        row = reviewed_scan_row(result, sources[0], index, profile_version=revision.version,
+        if multi:
+            if not _PAGE_ROW.fullmatch(index_raw):
+                raise ValueError("unsupported selection")
+            page_index, index = map(int, index_raw.split(":"))
+            snapshot = batch_review_digest(result, sources, revision, g.language)
+            if snapshot != form.get("review_batch_digest"):
+                return show(409, error="changed")
+            if page_index >= len(result.pages) or index >= 60:
+                raise ValueError("unsupported selection")
+            selected_source = result.pages[page_index].source
+        else:
+            if (len(sources) != 1 or sources[0].physical_page != 1 or len(result.pages) != 1
+                    or not _ROW.fullmatch(index_raw) or int(index_raw) >= 60 or not form.get("source_0")):
+                raise ValueError("unsupported selection")
+            index = int(index_raw)
+            selected_source = sources[0]
+        row = reviewed_scan_row(result, selected_source, index, profile_version=revision.version,
                                 profile_digest=revision.digest)
         pages, signatures, _ = _load_sources(sources, key, maximum)
-        _single_original(storage_for(Path(current_app.config["DOCUMENT_ROOT"]), identity.actor), pages[0])
+        verify_single_originals(storage_for(Path(current_app.config["DOCUMENT_ROOT"]), identity.actor), pages)
         candidates = _candidates(store, identity, row)
         if candidates is None:
             return show(422, error="many")
@@ -133,7 +174,7 @@ def compare_review(store, maximum, private_response, sources, key, target, revis
                 pages, current_signatures, current_labels = _load_sources(sources, key, maximum)
                 if current_signatures != signatures or current_labels != labels:
                     return _neutral_release(private_response, 409)
-                _single_original(storage_for(Path(current_app.config["DOCUMENT_ROOT"]), identity.actor), pages[0])
+                verify_single_originals(storage_for(Path(current_app.config["DOCUMENT_ROOT"]), identity.actor), pages)
                 _, current_signatures, current_labels = _load_sources(sources, key, maximum)
                 if (current_signatures != signatures or current_labels != labels
                         or profiles.read(identity.owner_key, target.folder_id, target.folder_id) != revision
@@ -159,12 +200,14 @@ def compare_review(store, maximum, private_response, sources, key, target, revis
 
         if action == "compare":
             return release(show(row=row, candidates=candidates))
-        if form["review_digest"] != f"{row.page_digest}:{row.row_digest}":
+        if (form["review_digest"] != _selection_digest(row, snapshot)
+                or (multi and form.get("review_candidates_digest") != candidate_set_digest(candidates))):
             return show(409, error="changed")
         selected = next((tx for tx in candidates if tx["transaction_id"] == form["review_transaction"]), None)
         if selected is None:
             return show(404, error="unavailable")
-        batch = ReviewBatch(tuple(sources), key[1], key[2], g.language)
+        batch = ReviewBatch(tuple(sources), key[1], key[2], g.language, snapshot,
+                            candidate_set_digest(candidates) if multi else "")
         expected = review_target(store, identity, target.folder_id, row, selected["transaction_id"], batch=batch)
         if _digest(selected) != expected.transaction_digest or _digest(account) != expected.account_digest:
             return show(409, error="changed")
@@ -199,7 +242,7 @@ def _current_source(identity, expected, maximum):
     deadline = monotonic() + 1.0
     root = Path(current_app.config["DOCUMENT_ROOT"])
     batch, row = expected.batch, expected.selection.row
-    if (batch is None or batch.sources != (row.source,) or batch.language != g.language
+    if (not _batch_allows_row(batch, row)
             or review_request_identity() != identity or load_cutover_state(root).mode != "v1"):
         return False
     profiles = FolderScanProfiles(root)
@@ -215,8 +258,9 @@ def _current_source(identity, expected, maximum):
     from .v2.adapters.document_store import DocumentStoreStorageAdapter
     if type(storage) is not DocumentStoreStorageAdapter:
         return False
-    copy_verified_reader_source(storage, pages[0].document, _Discard(), min(maximum, SCAN_SAMPLE_LIMIT_BYTES),
-                                deadline=deadline)
+    for page in pages:
+        copy_verified_reader_source(storage, page.document, _Discard(), min(maximum, SCAN_SAMPLE_LIMIT_BYTES),
+                                    deadline=deadline)
     _, final_signatures, _ = _load_sources(batch.sources, key, maximum)
     return (signatures == final_signatures
             and profiles.read(identity.owner_key, expected.profile_id, expected.profile_id) == current
@@ -248,7 +292,9 @@ def confirm_review(store, maximum, private_response, form):
         link = links.confirm(expected.selection, confirmed=True,
                              current=lambda selection: selection == expected.selection
                              and _current_source(identity, expected, maximum),
-                             expected_digests=(expected.account_digest, expected.transaction_digest))
+                             expected_digests=(expected.account_digest, expected.transaction_digest),
+                             expected_candidates=expected.batch.candidates_digest if expected.batch.snapshot_digest else None,
+                             batch_sources=expected.batch.sources if expected.batch.snapshot_digest else ())
         # Nothing about a stale source is returned if it changed after commit.
         # The receipt remains consumed and the saved link is never compensated.
         def saved_current():

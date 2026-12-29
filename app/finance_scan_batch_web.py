@@ -1,6 +1,7 @@
 """Private on-demand preview of explicitly selected saved statement pages."""
 from pathlib import Path
 import re
+import sqlite3
 
 from flask import abort, current_app, g, make_response, render_template, request
 from werkzeug.exceptions import NotFound
@@ -23,6 +24,7 @@ _FIELDS = {f"{kind}_{i}" for i in range(MAX_ARCHIVE_PREVIEW_PAGES) for kind in (
 _REQUIRED = {"account_id", "statement", "month", "profile", "confirmed", "_csrf_token"}
 _QUERY_FIELDS = {"source_query", "source_action"}
 _REVIEW_FIELDS = {"review_row", "review_digest", "review_transaction"}
+_MULTI_REVIEW_FIELDS = {"review_batch_digest", "review_candidates_digest"}
 _MONTH = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])", re.ASCII)
 
 
@@ -120,6 +122,38 @@ def _load_sources(sources, key, maximum):
     return pages, signatures, labels
 
 
+def _release_multi_preview(store, maximum, private_response, root, profile_store, target, revision,
+                           sources, key, account, signatures, labels, render):
+    """New complete-batch review action must not survive stale response authority."""
+    from .finance_scan_review_batch import verify_single_originals
+    from .finance_scan_review_receipts import review_request_identity
+    from .finance_scan_review_web import _neutral_release
+
+    try:
+        identity = review_request_identity()
+        response = render()
+        if review_request_identity() != identity:
+            raise PermissionError("review unavailable")
+        pages, current_signatures, current_labels = _load_sources(sources, key, maximum)
+        if current_signatures != signatures or current_labels != labels:
+            return _neutral_release(private_response, 409)
+        verify_single_originals(storage_for(root, identity.actor), pages)
+        _, current_signatures, current_labels = _load_sources(sources, key, maximum)
+        if (current_signatures != signatures or current_labels != labels
+                or profile_store.read(identity.owner_key, target.folder_id, target.folder_id) != revision
+                or target not in profile_store.targets(identity.owner_key)
+                or next((item for item in store.accounts(identity.actor)
+                         if item["account_id"] == key[0]), None) != account):
+            return _neutral_release(private_response, 409)
+        if review_request_identity() != identity:
+            raise PermissionError("review unavailable")
+        return response
+    except (PermissionError, NotFound):
+        return _neutral_release(private_response, 403)
+    except (ValueError, KeyError, ReadAloudError, OSError, sqlite3.Error):
+        return _neutral_release(private_response, 409)
+
+
 def preview_statement_batch(store, maximum, private_response):
     _check_features(g.user)
     root = Path(current_app.config["DOCUMENT_ROOT"])
@@ -132,7 +166,7 @@ def preview_statement_batch(store, maximum, private_response):
         accounts = [account for account in store.accounts(username) if account.get("kind") == "bank"]
         return profiles, accounts
 
-    def show(*, status=200, error="", result=None, labels=None, pinned=None, query="", searched=False):
+    def show(*, status=200, error="", result=None, labels=None, pinned=None, query="", searched=False, review_batch=""):
         profiles, accounts = options()
         documents, more = _catalog(root, query)
         matching = len(documents)
@@ -156,8 +190,9 @@ def preview_statement_batch(store, maximum, private_response):
             "finance/scan_batch.html", profiles=profiles, accounts=accounts, documents=documents.items(),
             maximum_pages=MAX_ARCHIVE_PREVIEW_PAGES, error=error, has_documents=bool(documents),
             result=result, labels=labels or {}, values=values,
-            review_available=bool(result and len(result.pages) == 1 and result.scan.page_status == "complete"
-                                  and result.pages[0].source.physical_page == 1 and values.get("source_0")),
+            review_available=bool(review_batch or (result and len(result.pages) == 1 and result.scan.page_status == "complete"
+                                  and result.pages[0].source.physical_page == 1 and values.get("source_0"))),
+            review_batch=review_batch,
             source_query=query, source_searched=searched, source_matching=matching, source_more=more,
         ), status))
 
@@ -189,13 +224,17 @@ def preview_statement_batch(store, maximum, private_response):
     try:
         if action in {"compare", "review"}:
             required = {"review_row"} if action == "compare" else _REVIEW_FIELDS
-            if (set(form) & _REVIEW_FIELDS != required
-                    or any(len(form.getlist(key)) != 1 for key in form)):
+            supplied = set(form) & (_REVIEW_FIELDS | _MULTI_REVIEW_FIELDS)
+            if (not required <= supplied or any(len(form.getlist(key)) != 1 for key in form)):
                 raise ValueError("invalid review selection")
             batch_fields = form.copy()
-            for field in _REVIEW_FIELDS:
+            for field in _REVIEW_FIELDS | _MULTI_REVIEW_FIELDS:
                 batch_fields.pop(field, None)
             sources = _selected_sources(batch_fields)
+            if len(sources) > 1:
+                required = required | ({"review_batch_digest"} if action == "compare" else _MULTI_REVIEW_FIELDS)
+            if supplied != required:
+                raise ValueError("invalid review selection")
         else:
             sources = _selected_sources(form)
         statement, month = form["statement"].strip(), form["month"]
@@ -223,6 +262,17 @@ def preview_statement_batch(store, maximum, private_response):
             folio_region=layout["folio"], opening_region=layout.get("opening"), closing_region=layout.get("closing"),
             language=g.language,
         )
+        review_batch = ""
+        if action not in {"compare", "review"} and len(sources) > 1:
+            from .finance_scan_review_batch import batch_review_digest, verify_single_originals
+            try:
+                digest = batch_review_digest(result, sources, revision, g.language)
+                verify_single_originals(storage_for(root, username), pages)
+                review_batch = digest
+            except ValueError:
+                # The existing archived preview is still useful; no compare
+                # action is offered for incomplete, conflicted or multi-page originals.
+                pass
         actor = get_db().execute(
             "SELECT id, username, is_admin, is_disabled FROM user WHERE id = ?", (g.user["id"],),
         ).fetchone()
@@ -236,6 +286,13 @@ def preview_statement_batch(store, maximum, private_response):
             from .finance_scan_review_web import compare_review
             return compare_review(store, maximum, private_response, sources, key, target,
                                   revision, result, labels, form, action, account)
+        if review_batch:
+            # Release the new complete-batch review only after a fresh check
+            # following the rendered response, while still holding the scan slot.
+            return _release_multi_preview(store, maximum, private_response, root, profile_store, target,
+                                          revision, sources, key, account, signatures, labels,
+                                          lambda: show(result=result, labels=labels, query=query,
+                                                       searched=bool(query), review_batch=review_batch))
     except NotFound:
         return show(status=404, error="unavailable")
     except ReadAloudError as exc:
@@ -245,4 +302,4 @@ def preview_statement_batch(store, maximum, private_response):
         return show(status=422, error="unreadable")
     finally:
         SCAN_SAMPLE_SLOT.release()
-    return show(result=result, labels=labels, query=query, searched=bool(query))
+    return show(result=result, labels=labels, query=query, searched=bool(query), review_batch=review_batch)
