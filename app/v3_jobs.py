@@ -347,6 +347,12 @@ class JobStore:
             row=db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
             if not row:
                 raise LookupError("unknown job")
+            if state=="cancelled":
+                # Decide under the same write lock as claim/completion.
+                if row["state"]=="running":
+                    raise ValueError("running jobs require cooperative cancellation")
+                if row["state"] in TERMINAL_STATES:
+                    return self._record(row)
             if row["dispatch_reserved"]:
                 # Preserve a terminal result already recorded by completion or recovery.
                 if row["state"]!="running":
@@ -378,13 +384,6 @@ class JobStore:
             return self._record(db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone())
 
     def cancel(self, job_id: str, *, now: int | None=None) -> Job:
-        job=self.get(job_id)
-        if job is None:
-            raise LookupError("unknown job")
-        if job.state=="running":
-            raise ValueError("running jobs require cooperative cancellation")
-        if job.state in TERMINAL_STATES:
-            return job
         return self._terminal(job_id,"cancelled","",now)
 
     def retry_failed(self, job_id: str, *, now: int | None=None) -> Job:

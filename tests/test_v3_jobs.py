@@ -88,6 +88,51 @@ class V3JobTests(unittest.TestCase):
             job.job_id for job in reopened.recent_for_principal("alice", kind, limit=2)
         ])
 
+    def test_cancel_cannot_overwrite_concurrent_claim(self):
+        job = self.store.enqueue("agents.recurring_request", {}, "user:42",
+                                 idempotency_key="cancel-claim")
+        other = JobStore(self.root)
+        terminal = self.store._terminal
+        claimed = []
+
+        def compete(*args, **kwargs):
+            claimed.append(other.claim("worker", now=100))
+            return terminal(*args, **kwargs)
+
+        with patch.object(self.store, "_terminal", side_effect=compete):
+            with self.assertRaisesRegex(ValueError, "running jobs require cooperative cancellation"):
+                self.store.cancel(job.job_id, now=101)
+        self.assertEqual(claimed[0], other.get(job.job_id))
+        self.assertEqual("running", claimed[0].state)
+
+    def test_cancel_preserves_concurrent_terminal_result(self):
+        job = self.store.enqueue("agents.recurring_request", {}, "user:42",
+                                 idempotency_key="cancel-completion")
+        other = JobStore(self.root)
+        terminal = self.store._terminal
+        finished = []
+
+        def compete(*args, **kwargs):
+            claimed = other.claim("worker", now=100)
+            finished.append(other.fail(job.job_id, "synthetic failure", retryable=False, now=101,
+                                       worker="worker", claim_generation=claimed.claim_generation))
+            return terminal(*args, **kwargs)
+
+        with patch.object(self.store, "_terminal", side_effect=compete):
+            result = self.store.cancel(job.job_id, now=102)
+        self.assertEqual(finished[0], result)
+        self.assertEqual(result, other.get(job.job_id))
+
+    def test_cancel_queued_is_idempotent_and_missing_is_rejected(self):
+        job = self.store.enqueue("agents.recurring_request", {}, "user:42",
+                                 idempotency_key="cancel-queued")
+        cancelled = self.store.cancel(job.job_id, now=100)
+        self.assertEqual("cancelled", cancelled.state)
+        self.assertEqual(cancelled, self.store.cancel(job.job_id, now=101))
+        self.assertIsNone(self.store.claim("worker", now=102))
+        with self.assertRaises(LookupError):
+            self.store.cancel("missing", now=103)
+
     def test_expired_running_lease_is_recovered(self):
         job=self.store.enqueue("test",{},"alice",idempotency_key="recover")
         claimed=self.store.claim("dead",lease_seconds=5,now=100)
