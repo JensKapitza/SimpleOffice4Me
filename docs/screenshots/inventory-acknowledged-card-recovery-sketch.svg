@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="510" viewBox="0 0 1040 510" role="img" aria-labelledby="title description">
+  <title id="title">Fortlaufender privater Stapelscan A, B, C</title>
+  <desc id="description">Skizze, kein Screenshot: A bleibt ungespeichert. B ist serverseitig bestätigt, ein Lesefehler wird mit einer GET-Anfrage erneut geprüft. Dann kann C mit der neuen Capture-Kennung erfasst werden. Design sketch, not a screenshot.</desc>
+  <rect width="1040" height="510" rx="12" fill="#eef3f8"/>
+  <g font-family="system-ui, sans-serif" fill="#192d42">
+    <text x="32" y="46" font-size="24" font-weight="700">A · B · C: private Entwürfe im selben Dokument</text>
+    <text x="32" y="76" font-size="14">ENTWURF / DESIGN SKETCH · keine Browseraufnahme / not a screenshot</text>
+    <rect x="32" y="112" width="302" height="300" rx="12" fill="#fff" stroke="#91a6b8"/>
+    <rect x="369" y="112" width="302" height="300" rx="12" fill="#fff" stroke="#91a6b8"/>
+    <rect x="706" y="112" width="302" height="300" rx="12" fill="#fff" stroke="#91a6b8"/>
+    <text x="52" y="150" font-size="19" font-weight="700">A · Eingabe / Edit</text>
+    <rect x="52" y="174" width="262" height="44" rx="6" fill="#fff3cd" stroke="#bf973a"/>
+    <text x="65" y="202" font-size="14">Manuelle Eingabe bleibt erhalten</text>
+    <text x="52" y="250" font-size="15">Ungespeichert / Unsaved</text>
+    <text x="52" y="280" font-size="14">Kein Neuladen, kein Überschreiben.</text>
+    <text x="52" y="304" font-size="14">No reload or overwrite.</text>
+    <text x="389" y="150" font-size="19" font-weight="700">B · Gespeichert / Saved</text>
+    <text x="389" y="184" font-size="14">POST: bestätigt / acknowledged</text>
+    <text x="389" y="211" font-size="14">GET: Karte vorübergehend fehlt</text>
+    <rect x="389" y="235" width="262" height="56" rx="7" fill="#175aa1"/>
+    <text x="402" y="257" fill="#fff" font-size="14" font-weight="600">Gespeicherten Entwurf öffnen</text>
+    <text x="402" y="276" fill="#fff" font-size="13">Open saved draft</text>
+    <text x="389" y="320" font-size="15">GET erneut / Retry read only</text>
+    <text x="389" y="345" font-size="14">Kein zweiter POST, B genau einmal.</text>
+    <text x="389" y="369" font-size="14">No second POST; one B card.</text>
+    <text x="726" y="150" font-size="19" font-weight="700">C · Nächster Scan / Next</text>
+    <rect x="726" y="174" width="262" height="44" rx="6" fill="#e1f4e3" stroke="#8ab98d"/>
+    <text x="739" y="202" font-size="14">Neue bestätigte Capture-Kennung</text>
+    <text x="726" y="250" font-size="15">C einmal erfassen</text>
+    <text x="726" y="280" font-size="14">B bleibt sichtbar; A unverändert.</text>
+    <text x="726" y="304" font-size="14">B visible, A unchanged.</text>
+    <path d="M338 247h25m-8-7 8 7-8 7 M675 247h25m-8-7 8 7-8 7" fill="none" stroke="#456783" stroke-width="2.5"/>
+    <text x="32" y="460" font-size="14">Berechtigung beim vorhandenen Server-GET / Existing server GET authorization retained.</text>
+    <text x="32" y="482" font-size="14">Keine Bestandsbuchung / No inventory booking · kein Geräte- oder Browsernachweis.</text>
+  </g>
+</svg>

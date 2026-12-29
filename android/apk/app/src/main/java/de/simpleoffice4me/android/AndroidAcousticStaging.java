@@ -50,10 +50,11 @@ final class AndroidAcousticStaging {
         File file = null;
         try {
             digest = MessageDigest.getInstance("SHA-256");
-            if (cache.getUsableSpace() < size) return "";
             synchronized (LIVE) {
                 // Activities may overlap during recreation; bound staging process-wide.
                 if (!LIVE.isEmpty() || !cleanOrphans()) return "";
+                // Recheck space after orphan cleanup, not before it.
+                if (cache.getUsableSpace() < size) return "";
                 file = File.createTempFile("acoustic-save-", ".part", cache);
                 LIVE.add(file);
             }

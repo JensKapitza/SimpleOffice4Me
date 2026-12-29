@@ -5,7 +5,7 @@ const {runInNewContext} = require('node:vm');
 
 const script = readFileSync('static/js/inventory_intake.js', 'utf8');
 
-function harness({scope, initialChoice} = {}) {
+function harness({scope, initialChoice, recoverCards = false, language = "de"} = {}) {
   let request;
   const timers = new Map();
   let timerId = 0;
@@ -20,7 +20,7 @@ function harness({scope, initialChoice} = {}) {
   const barcode = node({value: ''});
   const codeLabel = node();
   const code = node({hidden: true, querySelector: () => codeLabel});
-  const openSaved = node({hidden: true});
+  const openSaved = node({hidden: true, focus() { this.focused = true; }});
   const captureToken = node({value: 'stable-token'});
   let dirty = false;
   let editedFields = [];
@@ -38,7 +38,13 @@ function harness({scope, initialChoice} = {}) {
     : key.includes('pending-barcode') ? code : key.includes('open-saved') ? openSaved
       : key.includes('tab-count') ? tabCount : status});
   const map = {'#intake-batch-location': batch, '#intake-capture': form, '#intake-photo': input, '#intake-pending': pending};
-  const location = {reloads: 0, reload() { this.reloads++; }};
+  const location = {href: 'http://local.test/inventory/capture/intake', origin: 'http://local.test', reloads: 0, reload() { this.reloads++; }};
+  const cards = new Map(), cardEvents = [];
+  const cardList = recoverCards ? node({append(card) {
+    card.parentElement = this;
+    cards.set(card.id, card);
+  }, dispatchEvent(event) {cardEvents.push(event.type);}}) : null;
+  if (cardList) map['#intake-draft-cards'] = cardList;
   const calls = [];
   let decodedWidth = 640;
   let decodedHeight = 480;
@@ -58,13 +64,28 @@ function harness({scope, initialChoice} = {}) {
       get(key) { return key === 'location_id' ? this.location : this.token; }
       set(key, value) { assert.equal(key, 'location_id'); this.location = value; }
     },
-    document: {querySelector: key => key.includes('data-so-dirty') ? dirty : map[key], querySelectorAll: selector => selector.includes('input:not') ? editedFields : [], createElement: tag => {
+    document: {documentElement: {lang: language}, querySelector: key => key.includes('data-so-dirty') ? dirty : map[key], querySelectorAll: selector => selector.includes('input:not') ? editedFields : [], createElement: tag => {
       const context = {draws: [], drawImage(...args) { this.draws.push(args); }};
       return node({tag, context, attributes: {}, setAttribute(key, value) { this.attributes[key] = value; },
         getContext: () => context});
     }}};
+  if (recoverCards) {
+    ctx.URL = URL;
+    ctx.document.getElementById = id => cards.get(id);
+    ctx.document.importNode = card => card;
+    ctx.DOMParser = class {
+      parseFromString(id) {
+        const heading = node({focus() {this.focused = true;}});
+        const card = node({id: 'draft-' + id, tagName: 'ARTICLE', dataset: {intakeDraftState: 'in_review'},
+          hasAttribute: attribute => attribute === 'data-intake-draft-state',
+          querySelector: selector => selector === 'h3' ? heading : null,
+          querySelectorAll: () => [], dispatchEvent(event) {cardEvents.push(event.type);}});
+        return {body: {children: [card], firstElementChild: card}};
+      }
+    };
+  }
   runInNewContext(script, ctx);
-  return {input, form, pending, picture, status, tabCount, calls, location, barcode, code, codeLabel, openSaved, scan, submit, timers,
+  return {cards, cardEvents, input, form, pending, picture, status, tabCount, calls, location, barcode, code, codeLabel, openSaved, scan, submit, timers,
     batch, getChoice: () => choice, setDirty(on = true) { dirty = on; }, setEditedFields(fields) { editedFields = fields; }, ack: data => request(data),
     setBitmapSize(width, height) { decodedWidth = width; decodedHeight = height; },
     setDecode(callback) { decode = callback; }};
@@ -303,6 +324,82 @@ test('after acknowledged native draft B, another scan C uses a fresh key without
   assert.equal(ui.location.hash, 'draft-' + 'c'.repeat(32));
 });
 
+
+
+for (const language of ['de', 'en']) {
+  test(`an acknowledged B card can be reopened after its GET failed, preserving A and the next C token (${language})`, async () => {
+    const ui = harness({recoverCards: true, language});
+    const a = {tagName: 'INPUT', type: 'text', value: 'A manual input', defaultValue: 'A stored'};
+    ui.setEditedFields([a]);
+    ui.input.files = [];
+    let save;
+    ui.form.requestSubmit = () => { save = ui.form.handlers.submit({preventDefault() {}}); };
+    const b = 'b'.repeat(32), c = 'c'.repeat(32), next = 'a'.repeat(32);
+    const fragment = id => ({ok: true, headers: {get: () => 'text/html'}, text: async () => id});
+    const waitFor = async count => {
+      for (let i = 0; i < 10 && ui.calls.length < count; i++) await new Promise(setImmediate);
+      assert.equal(ui.calls.length, count);
+    };
+    ui.barcode.value = '9780140328721';
+    ui.form.handlers['intake:native-scan']();
+    ui.ack({ok: true, json: async () => ({ok: true, draft: {id: b}, next_capture_token: next})});
+    await waitFor(2);
+    assert.equal(ui.calls[1][1].method, 'GET');
+    ui.ack({ok: false, status: 404});
+    await save;
+    assert.equal(ui.cards.size, 0);
+    assert.equal(ui.scan.disabled, false);
+    assert.equal(ui.location.reloads, 0);
+
+    const denied = ui.openSaved.handlers.click();
+    assert.equal(ui.calls.length, 3);
+    assert.equal(ui.calls[2][0], 'http://local.test/inventory/capture/intake/' + b + '/card');
+    assert.equal(ui.calls[2][1].method, 'GET');
+    assert.equal(ui.calls[2][1].credentials, 'same-origin');
+    assert.equal(ui.calls[2][1].redirect, 'error');
+    assert.equal('body' in ui.calls[2][1], false);
+    assert.equal(ui.scan.disabled, true);
+    await ui.openSaved.handlers.click();
+    ui.form.handlers['intake:native-scan']();
+    await ui.form.handlers.submit({preventDefault() {}});
+    assert.equal(ui.calls.length, 3);
+    // Mismatched fragment is not admitted, just like a refused/read error.
+    ui.ack(fragment(c));
+    await denied;
+    assert.equal(ui.cards.size, 0);
+    assert.equal(ui.openSaved.disabled, false);
+    assert.equal(ui.openSaved.focused, true);
+    assert.match(ui.status.textContent, language === 'en' ? /Try opening again/ : /Öffnen erneut versuchen/);
+    assert.equal(a.value, 'A manual input');
+
+    const recovered = ui.openSaved.handlers.click();
+    assert.equal(ui.calls.length, 4);
+    ui.ack(fragment(b));
+    await recovered;
+    assert.deepEqual([...ui.cards.keys()], ['draft-' + b]);
+    assert.equal(ui.cards.get('draft-' + b).querySelector('h3').focused, true);
+    assert.ok(ui.cardEvents.includes('intake:open-card'));
+    assert.equal(ui.scan.disabled, false);
+    assert.equal(ui.tabCount.textContent, '1 confirmed');
+    await ui.openSaved.handlers.click();
+    assert.equal(ui.calls.length, 4);
+
+    ui.barcode.value = '9783161484100';
+    ui.form.handlers['intake:native-scan']();
+    assert.equal(ui.calls[4][1].method, 'POST');
+    assert.equal(ui.calls[4][1].body.get('capture_token'), next);
+    ui.ack({ok: true, json: async () => ({ok: true, draft: {id: c}, next_capture_token: 'd'.repeat(32)})});
+    await waitFor(6);
+    ui.ack(fragment(c));
+    await save;
+    assert.deepEqual([...ui.cards.keys()], ['draft-' + b, 'draft-' + c]);
+    assert.equal(ui.tabCount.textContent, '2 confirmed');
+    assert.equal(a.value, 'A manual input');
+    assert.equal(ui.location.reloads, 0);
+    assert.equal(ui.scan.disabled, false);
+    assert.deepEqual(ui.calls.map(([, options]) => options.method), ['POST', 'GET', 'GET', 'GET', 'POST', 'GET']);
+  });
+}
 
 test('confirmed draft count does not duplicate an id on repeated acknowledgments', async () => {
   const ui = harness();

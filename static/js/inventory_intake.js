@@ -23,6 +23,7 @@
   let nativeDestinationEditable = false;
   let previewVersion = 0;
   let uploading = false;
+  let openingSaved = false;
   let saved = false;
   let lastSaved = '';
   // A restored or early edit may predate the deferred dirty-event listeners.
@@ -237,23 +238,46 @@
     }
   });
 
-  openSaved.addEventListener('click', () => {
-    if (!lastSaved || uploading || nativeCapture && !saved) return;
-    if (typeof document.getElementById === 'function' && document.getElementById('draft-' + lastSaved)) {
-      const card = document.getElementById('draft-' + lastSaved);
-      card.dispatchEvent(new Event('intake:open-card', {bubbles: true}));
-      card.querySelector('h3')?.focus();
-      return;
-    }
+  const revealSavedCard = id => {
+    const card = typeof document.getElementById === 'function' ? document.getElementById('draft-' + id) : null;
+    if (!card || card.parentElement !== draftList) return false;
+    card.dispatchEvent(new Event('intake:open-card', {bubbles: true}));
+    card.querySelector('h3')?.focus();
+    return true;
+  };
+  openSaved.addEventListener('click', async () => {
+    if (!lastSaved || uploading || openingSaved || nativeCapture && !saved) return;
+    if (revealSavedCard(lastSaved)) return;
     if (editedElsewhere()) {
-      status.textContent = intakeText("Ungespeicherte Änderungen zuerst speichern. Der neue Entwurf ist bereits gespeichert.", "Save your unsaved changes first. The new draft has already been saved.");
+      if (!draftList || typeof DOMParser !== 'function' || typeof AbortController !== 'function') {
+        status.textContent = intakeText("Ungespeicherte Änderungen zuerst speichern. Der neue Entwurf ist bereits gespeichert.", "Save your unsaved changes first. The new draft has already been saved.");
+        return;
+      }
+      // The write was already acknowledged. Recover only this authorized
+      // fragment, never POST the capture again or reload another editor.
+      const id = lastSaved;
+      openingSaved = true;
+      openSaved.disabled = true;
+      lockCapture(true);
+      let opened = false;
+      try {
+        opened = Boolean(await addSavedCard(id)) && revealSavedCard(id);
+        status.textContent = opened
+          ? intakeText("Gespeicherter Entwurf geöffnet. Andere Eingaben bleiben erhalten.", "Saved draft opened. Other edits are preserved.")
+          : intakeText("Entwurf bereits gespeichert; die Karte konnte nicht geladen werden. Öffnen erneut versuchen.", "Draft already saved; its card could not be loaded. Try opening again.");
+      } finally {
+        openingSaved = false;
+        openSaved.disabled = false;
+        if (!saved) lockCapture(false);
+        if (!opened) openSaved.focus?.();
+      }
       return;
     }
     window.location.hash = 'draft-' + lastSaved;
     window.location.reload();
   });
   form.addEventListener('intake:native-scan', () => {
-    if (input.files[0] || uploading || saved || nativeCapture) return;
+    if (input.files[0] || uploading || openingSaved || saved || nativeCapture) return;
     // Reuse the original payload, including its capture token, until confirmed.
     nativeCapture = new FormData(form);
     form.requestSubmit();
@@ -301,7 +325,7 @@
     if (photo.size <= 12 * 1024 * 1024 && form.requestSubmit) form.requestSubmit();
   });
   form.addEventListener('submit', async event => {
-    if (uploading || saved) {
+    if (uploading || openingSaved || saved) {
       event.preventDefault();
       return;
     }
