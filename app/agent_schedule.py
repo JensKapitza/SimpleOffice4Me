@@ -72,18 +72,30 @@ def _latest_slot(trigger: dict, checked: datetime) -> tuple[datetime | None, int
         step = timedelta(minutes=minutes)
         return (None if checked < anchor else anchor + ((checked - anchor) // step) * step,
                 min(GRACE_SECONDS, minutes * 60))
-    if trigger.get("recurrence") != "daily" or set(trigger) != common | {"timezone", "local_time"}:
+    recurrence = trigger.get("recurrence")
+    fields = common | {"timezone", "local_time"}
+    weekday = None
+    if recurrence == "weekly":
+        if set(trigger) != fields | {"weekday"}:
+            raise ValueError("invalid weekly recurrence")
+        weekday = trigger["weekday"]
+        if type(weekday) is not int or not 1 <= weekday <= 7:
+            raise ValueError("invalid weekly ISO weekday")
+    elif recurrence != "daily" or set(trigger) != fields:
         raise ValueError("invalid daily recurrence")
     clock = trigger["local_time"]
     if not isinstance(clock, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", clock):
-        raise ValueError("invalid daily wall time")
+        raise ValueError("invalid recurrence wall time")
     zone = _zone(trigger["timezone"])
     day = checked.astimezone(zone).date()
     # Include yesterday for a grace window crossing local midnight, but no
     # historical catch-up scan. A nonexistent spring-forward wall time is
     # skipped; a repeated hour occurs once at the later instant.
     for offset in (0, 1):
-        naive = datetime.combine(day - timedelta(days=offset), time.fromisoformat(clock))
+        local_day = day - timedelta(days=offset)
+        if weekday is not None and local_day.isoweekday() != weekday:
+            continue
+        naive = datetime.combine(local_day, time.fromisoformat(clock))
         candidates = {candidate.astimezone(timezone.utc)
                       for candidate in (naive.replace(tzinfo=zone, fold=0), naive.replace(tzinfo=zone, fold=1))
                       if candidate.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) == naive}

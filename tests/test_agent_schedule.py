@@ -80,6 +80,46 @@ class AgentScheduleTests(unittest.TestCase):
         self.assertEqual(winter.key, self.plan(rule, "2026-10-25T01:34:59Z").key)
         self.assertIsNone(self.plan(rule, "2026-10-25T01:35:00Z"))
 
+    def test_weekly_wall_clock_respects_weekday_grace_and_no_backlog(self):
+        rule = self.create({"type": "schedule", "name": JOB_KIND, "recurrence": "weekly",
+                            "timezone": "Europe/Berlin", "local_time": "02:30", "weekday": 1})
+        first = self.plan(rule, "2026-01-05T01:30:01Z")
+        self.assertEqual(instant("2026-01-05T01:30:00Z"), first.due)
+        self.assertEqual(first.key, self.plan(rule, "2026-01-05T01:34:59Z").key)
+        self.calls.clear()
+        for value in ("2026-01-05T01:35:00Z", "2026-01-06T01:30:01Z",
+                      "2026-01-12T01:29:59Z"):
+            self.assertIsNone(self.plan(rule, value))
+        self.assertEqual([], self.calls)
+        self.assertNotEqual(first.key, self.plan(rule, "2026-01-12T01:30:00Z").key)
+
+    def test_weekly_grace_crosses_local_midnight_on_selected_day(self):
+        rule = self.create({"type": "schedule", "name": JOB_KIND, "recurrence": "weekly",
+                            "timezone": "Europe/Berlin", "local_time": "23:59", "weekday": 1})
+        before = self.plan(rule, "2026-01-05T22:59:01Z")
+        after = self.plan(rule, "2026-01-05T23:00:01Z")
+        self.assertEqual(before.key, after.key)
+        self.assertIsNone(self.plan(rule, "2026-01-05T23:04:00Z"))
+
+    def test_weekly_dst_gap_and_fold(self):
+        rule = self.create({"type": "schedule", "name": JOB_KIND, "recurrence": "weekly",
+                            "timezone": "Europe/Berlin", "local_time": "02:30", "weekday": 7})
+        self.assertIsNone(self.plan(rule, "2026-03-29T01:30:00Z"))
+        self.assertIsNone(self.plan(rule, "2026-10-25T00:30:00Z"))
+        later = self.plan(rule, "2026-10-25T01:30:01Z")
+        self.assertEqual(instant("2026-10-25T01:30:00Z"), later.due)
+        self.assertEqual(later.key, self.plan(rule, "2026-10-25T01:34:59Z").key)
+
+    def test_weekly_invalid_weekday_rejected_before_authorization(self):
+        trigger = {"type": "schedule", "name": JOB_KIND, "recurrence": "weekly",
+                   "timezone": "Europe/Berlin", "local_time": "02:30"}
+        for extra in ({}, {"weekday": True}, {"weekday": 0}, {"weekday": 8},
+                      {"weekday": "1"}, {"weekday": 1.0}, {"weekday": 1, "extra": 0}):
+            rule = self.create({**trigger, **extra})
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.plan(rule, "2026-01-05T01:30:00Z")
+        self.assertEqual([], self.calls)
+
     def test_daily_grace_crosses_local_midnight_only_once(self):
         rule = self.create({"type": "schedule", "name": JOB_KIND, "recurrence": "daily",
                             "timezone": "Europe/Berlin", "local_time": "23:59"})
