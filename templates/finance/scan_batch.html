@@ -83,9 +83,16 @@
     <form id="scan-row-review" method="post" action="{{ url_for('.statement_scan_batch') }}">
       <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="source_action" value="compare">
-      {% for name in ('account_id', 'statement', 'month', 'profile', 'confirmed', 'source_0', 'page_0') %}
+      {% for name in ('account_id', 'statement', 'month', 'profile', 'confirmed') %}
         <input type="hidden" name="{{ name }}" value="{{ values.get(name, '') }}">
       {% endfor %}
+      {% for i in range(maximum_pages) %}
+        {% if values.get('source_' ~ i) %}
+        <input type="hidden" name="source_{{ i }}" value="{{ values.get('source_' ~ i) }}">
+        <input type="hidden" name="page_{{ i }}" value="{{ values.get('page_' ~ i) }}">
+        {% endif %}
+      {% endfor %}
+      {% if review_batch %}<input type="hidden" name="review_batch_digest" value="{{ review_batch }}">{% endif %}
     </form>
     {% endif %}
     <section aria-labelledby="batch-review-title" aria-describedby="batch-identity-note">
@@ -100,6 +107,7 @@
       {% endif %}
       <p id="batch-identity-note">{{ 'The account, statement number, and month come from your entries. They were not verified against the PDFs. Amounts and balances are not confirmed.' if en else 'Konto, Auszugsnummer und Monat stammen aus deinen Angaben. Sie wurden nicht mit den PDFs abgeglichen. Beträge und Salden sind nicht bestätigt.' }}</p>
       {% for page in result.pages %}
+      {% set review_page_index = loop.index0 %}
       {% set physical_page = ('PDF page' if en else 'PDF-Seite') ~ ' ' ~ page.source.physical_page %}
       <article class="card card-body mb-3">
         <h3 class="h5"><a href="{{ url_for('documents.detail', document_id=page.source.document_id) }}">{{ labels[page.source] }}</a></h3>
@@ -138,8 +146,8 @@
             <td>{{ physical_page }} · {{ ('PDF text' if en else 'PDF-Text') if row.evidence[0].source == 'pdf_text' else ('Local OCR' if en else 'Lokale OCR') }}
               · {{ ('line' if en else 'Zeile') if row.evidence|length == 1 else ('lines' if en else 'Zeilen') }}
               {{ row.evidence|map(attribute='row_number')|join(', ') }}
-              {% if review_available and not row.warnings and row.booking_date and row.amount_cents %}<br>
-              <button type="submit" form="scan-row-review" name="review_row" value="{{ loop.index0 }}" class="btn btn-sm btn-outline-secondary">{{ 'Compare existing booking' if en else 'Vorhandene Buchung vergleichen' }}<span class="visually-hidden"> · {{ 'Lines' if en else 'Zeilen' }} {{ row.evidence|map(attribute='row_number')|join(', ') }}</span></button>
+              {% if review_available and loop.index0 < 60 and not row.warnings and row.booking_date and row.amount_cents %}<br>
+              <button type="submit" form="scan-row-review" name="review_row" value="{{ (review_page_index ~ ':' ~ loop.index0) if review_batch else loop.index0 }}" class="btn btn-sm btn-outline-secondary">{{ 'Compare existing booking' if en else 'Vorhandene Buchung vergleichen' }}<span class="visually-hidden"> · {% if review_batch %}{{ 'Printed' if en else 'Gedruckt' }} {{ page.scan.folio.number }}/{{ page.scan.folio.total }} · {% endif %}{{ 'Lines' if en else 'Zeilen' }} {{ row.evidence|map(attribute='row_number')|join(', ') }}</span></button>
               {% endif %}</td>
           </tr>{% endfor %}</tbody>
         </table></div>
