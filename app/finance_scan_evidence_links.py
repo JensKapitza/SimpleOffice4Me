@@ -20,6 +20,7 @@ from .finance_schema import iban_checksum_valid, new_id
 from .finance_store import FinanceStore
 
 _MAX_PAGE_LINKS = 1000
+MAX_BOOKINGS_PER_DAY = 100
 _READ_LIMIT = 4
 _MAX_ROWS = 30_000
 _DIGEST = re.compile(r"[0-9a-f]{64}", re.ASCII)
@@ -54,6 +55,19 @@ def _ensure_schema(db):
 def _hash(value: object) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
                                      separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def matching_day_candidates(items, row):
+    """Same bounded canonical day and matching candidate set at review/commit."""
+    if len(items) > MAX_BOOKINGS_PER_DAY:
+        return None
+    return tuple(tx for tx in items if tx["amount_cents"] == row.amount_cents and tx["currency"] == row.currency)
+
+
+def candidate_set_digest(candidates):
+    if candidates is None:
+        return None
+    return _hash(tuple(sorted(candidates, key=lambda item: item["transaction_id"])))
 
 
 def _row_signature(row: StatementRowDraft, source: ScanSource) -> tuple[str, tuple[int, ...]]:
@@ -175,7 +189,9 @@ class ScanEvidenceLinks:
 
     def confirm(self, selection: ReviewedSelection, *, confirmed: bool = False,
                 current: Callable[[ReviewedSelection], bool] | None = None,
-                expected_digests: tuple[str, str] | None = None) -> EvidenceLink:
+                expected_digests: tuple[str, str] | None = None,
+                expected_candidates: str | None = None,
+                batch_sources: tuple[ScanSource, ...] = ()) -> EvidenceLink:
         """Caller has validated CSRF and consumed/bound an opaque review receipt.
 
         Callback must recheck current authenticated identity, document source
@@ -193,6 +209,15 @@ class ScanEvidenceLinks:
         if expected_digests is not None and (type(expected_digests) is not tuple
                 or len(expected_digests) != 2 or any(not isinstance(value, str) or not _DIGEST.fullmatch(value)
                                                       for value in expected_digests)):
+            raise PermissionError("scan evidence unavailable")
+        if (expected_candidates is not None and
+                (not isinstance(expected_candidates, str) or not _DIGEST.fullmatch(expected_candidates)
+                 or type(batch_sources) is not tuple or not 2 <= len(batch_sources) <= 4
+                 or any(not isinstance(item, ScanSource) for item in batch_sources) or row.source not in batch_sources
+                 or len({item.document_id for item in batch_sources}) != len(batch_sources)
+                 or any(item.physical_page != 1 for item in batch_sources))):
+            raise PermissionError("scan evidence unavailable")
+        if expected_candidates is None and batch_sources:
             raise PermissionError("scan evidence unavailable")
         iban = selection.confirmed_counterparty_iban
         if iban and not iban_checksum_valid(iban):
@@ -218,7 +243,20 @@ class ScanEvidenceLinks:
             snapshot_digests = (_hash(dict(account_snapshot)), _hash(dict(tx_snapshot)))
             if expected_digests is not None and snapshot_digests != expected_digests:
                 raise PermissionError("scan evidence unavailable")
+            if expected_candidates is not None:
+                day = db.execute("""SELECT * FROM finance_bank_transaction
+                    WHERE account_id=? AND booking_date=? ORDER BY booking_date DESC,created_at DESC,transaction_id DESC LIMIT ?""",
+                    (row.account_id, row.booking_date, MAX_BOOKINGS_PER_DAY + 1)).fetchall()
+                if candidate_set_digest(matching_day_candidates([dict(item) for item in day], row)) != expected_candidates:
+                    raise PermissionError("scan evidence unavailable")
             _ensure_schema(db)
+            if batch_sources:
+                for other in batch_sources:
+                    if other != source and db.execute("""SELECT 1 FROM finance_scan_evidence_link
+                        WHERE owner_key=? AND document_id=? AND revision_sha256=? AND physical_page=? AND transaction_id=?""",
+                        (owner, other.document_id, other.revision_sha256, other.physical_page,
+                         selection.transaction_id)).fetchone():
+                        raise ValueError("booking already associated with this statement selection")
             page = db.execute("""SELECT * FROM finance_scan_evidence_link
                 WHERE owner_key=? AND document_id=? AND revision_sha256=? AND physical_page=? LIMIT ?""",
                 (owner, source.document_id, source.revision_sha256, source.physical_page, _MAX_PAGE_LINKS + 1)).fetchall()
