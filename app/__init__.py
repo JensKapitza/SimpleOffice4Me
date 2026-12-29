@@ -634,7 +634,7 @@ def verify_browser_request():
             abort(413)
         prior = request.max_content_length
         request.max_content_length = min(prior, 4096) if prior is not None else 4096
-    if request.method == "POST" and request.endpoint == "contact_audit.euer.finance.amazon_purchase_preview":
+    if request.method == "POST" and request.endpoint in {"contact_audit.euer.finance.amazon_purchase_preview", "contact_audit.euer.finance.amazon_archive_preview"}:
         from .finance_amazon_preview import limit_amazon_preview_request
 
         limit_amazon_preview_request()

@@ -1,0 +1,59 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+{% set labels = {
+  'invalid': ('Choose one CSV or Physical Orders JSON, not a ZIP.', 'Wähle eine CSV oder Physical-Orders-JSON, keine ZIP.'),
+  'profile': ('Select your Amazon source.', 'Wähle deine Amazon-Quelle.'),
+  'large': ('The archived PDF exceeds the 3 MiB inspection budget.', 'Das archivierte PDF überschreitet das Prüfbudget von 3 MiB.'),
+  'busy': ('Another Amazon preview is running. Try again.', 'Eine Amazon-Vorschau läuft bereits. Versuche es erneut.'),
+  'unavailable': ('The original cannot be inspected right now.', 'Das Original kann derzeit nicht geprüft werden.'),
+  'csv_size': ('CSV is empty or over 4 MiB.', 'Die CSV ist leer oder größer als 4 MiB.'),
+  'order_size': ('Order file is empty or over 4 MiB.', 'Die Bestelldatei ist leer oder größer als 4 MiB.'),
+  'csv_format': ('No supported order column in the CSV.', 'Keine unterstützte Bestellspalte in der CSV.'),
+  'json_format': ('Select the exported Physical Orders JSON.', 'Wähle die exportierte Physical-Orders-JSON.'),
+  'csv_rows': ('Too many rows. Choose a smaller order file.', 'Zu viele Zeilen. Wähle eine kleinere Bestelldatei.'),
+  'suggested': ('Matching labeled order reference', 'Passende beschriftete Bestellreferenz'),
+  'ambiguous': ('Several order references; review', 'Mehrere Bestellreferenzen; bitte prüfen'),
+  'unverified': ('Not verified; review', 'Nicht bestätigt; bitte prüfen')
+} %}
+<main class="container-xl py-4" id="main-content">
+  <a href="{{ url_for('documents.detail', document_id=document_id) }}">{{ 'Back to document' if en else 'Zurück zum Dokument' }}</a>
+  <h1 class="h2 mt-3">{{ 'Compare archived PDF with Amazon orders' if en else 'Archiviertes PDF mit Amazon-Bestellungen abgleichen' }}</h1>
+  <p>{{ 'Only a text reference from the first four PDF pages can suggest a match. Nothing is imported, copied, linked or booked. Scans without a text layer remain unverified.' if en else 'Nur eine Textreferenz aus den ersten vier PDF-Seiten kann eine Zuordnung vorschlagen. Nichts wird importiert, kopiert, verknüpft oder gebucht. Scans ohne Textschicht bleiben unbestätigt.' }}</p>
+  <section class="card p-3 mb-3">
+    <strong>{{ 'Already archived original' if en else 'Bereits archiviertes Original' }}</strong>
+    <p class="text-break mb-1" translate="no" data-archive-name>{{ name }}</p>
+    <p class="small text-break mb-2">{{ 'Selected version SHA-256:' if en else 'Gewählte Fassung SHA-256:' }} <code>{{ digest }}</code></p>
+    <a href="{{ url_for('documents.image_preview', document_id=document_id) }}">{{ 'Open original (current version)' if en else 'Original öffnen (aktuelle Fassung)' }}</a>
+  </section>
+  {% if error %}<p role="alert" class="alert alert-danger">{{ labels[error][0 if en else 1] }}</p>{% endif %}
+  {% if profiles and error != "large" %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('.amazon_archive_preview', document_id=document_id) }}" class="vstack gap-3 mb-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="source_revision" value="{{ revision }}">
+    <div><label class="form-label" for="archive-amazon-source">{{ 'Choose your Amazon source' if en else 'Eigene Amazon-Quelle wählen' }}</label>
+      <select class="form-select" id="archive-amazon-source" name="source_profile" required>
+        <option value="">{{ 'Choose source' if en else 'Quelle wählen' }}</option>
+        {% for option in profiles %}<option value="{{ option.token }}"{% if option.token == selected %} selected{% endif %} translate="no">{{ option.label }} · {{ ('Personal' if en else 'Privat') if option.usage == 'private' else ('Business' if en else 'Geschäftlich') }} · {{ option.short_id }}</option>{% endfor %}
+      </select>
+    </div>
+    <div><label class="form-label" for="archive-amazon-orders">{{ 'Order CSV or Physical Orders JSON (up to 4 MiB)' if en else 'Bestell-CSV oder Physical-Orders-JSON (bis 4 MiB)' }}</label>
+      <input class="form-control" id="archive-amazon-orders" type="file" name="orders" accept=".csv,.json,text/csv,application/json" required></div>
+    <button class="btn btn-primary align-self-start" type="submit">{{ 'Compare original' if en else 'Original abgleichen' }}</button>
+  </form>
+  {% elif not profiles %}
+    <p role="status">{{ 'No Amazon source configured. Create your own personal or business source first.' if en else 'Keine Amazon-Quelle eingerichtet. Lege zuerst deine eigene private oder geschäftliche Quelle an.' }}</p>
+    <a href="{{ url_for('.source_profiles_view') }}">{{ 'Manage sources' if en else 'Quellen verwalten' }}</a>
+  {% endif %}
+  {% if result %}
+    <section class="card p-3" aria-labelledby="archive-amazon-result">
+      <h2 class="h4" id="archive-amazon-result">{{ 'Comparison proposal' if en else 'Abgleichvorschlag' }}</h2>
+      <p data-result-source>{{ 'Selected source:' if en else 'Gewählte Quelle:' }} <span translate="no">{{ profile.label }}</span> · {{ ('Personal' if en else 'Privat') if profile.usage == 'private' else ('Business' if en else 'Geschäftlich') }} · <code>{{ profile.short_id }}</code></p>
+      <p>{{ 'Orders found:' if en else 'Gefundene Bestellungen:' }} {{ result.order_count }} · {{ 'Records not assigned:' if en else 'Nicht zugeordnete Datensätze:' }} {{ result.unknown }}</p>
+      <p role="status" data-archive-match-state="{{ result.state }}">{{ labels[result.state][0 if en else 1] }}{% if result.reference %} · <code>{{ result.reference }}</code>{% endif %}{% if result.kind == 'invoice' %} · {{ 'Invoice' if en else 'Rechnung' }}{% elif result.kind == 'credit' %} · {{ 'Credit note' if en else 'Gutschrift' }}{% endif %}</p>
+      <p class="small">{{ 'A proposal is not an account assignment. The original remains unchanged.' if en else 'Ein Vorschlag ist keine Kontozuordnung. Das Original bleibt unverändert.' }}</p>
+    </section>
+  {% endif %}
+</main>
+{% endblock %}
