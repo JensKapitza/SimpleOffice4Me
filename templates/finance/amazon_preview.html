@@ -30,7 +30,7 @@
   <p>{{ 'Select an Amazon export ZIP directly, or an order CSV or Physical Orders JSON with optional invoice PDFs. Nothing is booked or archived.' if en else 'Wähle direkt eine Amazon-Export-ZIP oder eine Bestell-CSV beziehungsweise Physical-Orders-JSON mit optionalen Rechnungs-PDFs. Es wird nichts gebucht oder archiviert.' }}</p>
   <p><a href="https://www.amazon.de/hz/privacy-central/data-requests/preview.html" rel="noreferrer">{{ 'Request order data from Amazon.de' if en else 'Bestelldaten bei Amazon.de anfordern' }}</a></p>
   {% if profile %}
-  <p id="amazon-preview-source"><strong>{{ 'Selected source:' if en else 'Gewählte Quelle:' }}</strong> {{ profile.label }} · {{ ('Personal' if en else 'Privat') if profile.usage == 'private' else ('Business' if en else 'Geschäftlich') }}</p>
+  <p id="amazon-preview-source"><strong>{{ 'Selected source:' if en else 'Gewählte Quelle:' }}</strong> <span translate="no">{{ profile.label }}</span> · {{ ('Personal' if en else 'Privat') if profile.usage == 'private' else ('Business' if en else 'Geschäftlich') }}{% if profile_display_ref|default('') %} <small class="text-break" data-source-profile-ref>· {{ 'ID' if en else 'Kennung' }} <span translate="no">{{ profile_display_ref }}</span></small>{% endif %}</p>
   {% else %}
   <p id="amazon-preview-source">{{ 'File preview without an assigned source.' if en else 'Dateivorschau ohne zugeordnete Quelle.' }}</p>
   {% endif %}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from uuid import uuid4
 
 PROVIDERS = {"amazon": "Amazon", "paypal": "PayPal"}
@@ -29,6 +30,24 @@ def list_source_profiles(db, user_id, usage=""):
            ORDER BY provider, usage, label COLLATE NOCASE, id""",
         (user_id, usage, usage),
     ).fetchall()
+
+
+def source_profile_display_refs(profiles) -> dict[str, str]:
+    """Distinguish ambiguous owner-scoped display names without renaming profiles."""
+    groups = {}
+    for profile in profiles:
+        key = (profile["provider"], profile["usage"], unicodedata.normalize("NFC", profile["label"]).casefold())
+        groups.setdefault(key, []).append(profile["id"])
+    refs = {}
+    for ids in groups.values():
+        if len(ids) < 2:
+            continue
+        # The stored UUID is already in the authorized source URL. Extend only
+        # when a short suffix collides; deterministic within the visible group.
+        width = next((length for length in range(6, 33)
+                      if len({value[-length:] for value in ids}) == len(ids)), 32)
+        refs.update({value: value[-width:] for value in ids})
+    return refs
 
 
 def lookup_source_profile(db, user_id, profile_id, provider):
@@ -67,7 +86,10 @@ def add_source_profile(db, user_id, provider, usage, label):
 def source_profiles_view():
     from flask import abort, g, make_response, redirect, render_template, request, url_for
     from .db import get_db
+    from .finance_web_response import finance_access_denied_response, finance_session_is_current
 
+    if not finance_session_is_current():
+        return finance_access_denied_response()
     user_id = g.user["id"]
     db = get_db()
     filters = request.args.getlist("usage")
@@ -88,9 +110,19 @@ def source_profiles_view():
             return response
     else:
         error = False
+    profiles = [dict(row) for row in list_source_profiles(db, user_id, usage)]
+    refs = source_profile_display_refs(profiles)
     response = make_response(render_template(
-        "finance/source_profiles.html", profiles=list_source_profiles(db, user_id, usage),
+        "finance/source_profiles.html", profiles=[{**row, "display_ref": refs.get(row["id"], "")}
+                                                  for row in profiles],
         providers=PROVIDERS, selected_usage=usage, error=error,
     ), 400 if error else 200)
+    if not finance_session_is_current():
+        return finance_access_denied_response()
+    if [dict(row) for row in list_source_profiles(db, user_id, usage)] != profiles:
+        message = ("Sources changed. Reload the page." if g.language == "en"
+                   else "Quellen wurden geändert. Bitte Seite neu laden.")
+        response = make_response(message, 409)
     response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response

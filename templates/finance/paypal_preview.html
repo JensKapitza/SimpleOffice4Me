@@ -1,0 +1,37 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% set en = g.language == 'en' %}
+<main id="main-content" class="container py-4">
+  <h1 class="h3">{{ 'PayPal activity preview' if en else 'PayPal-Aktivitätsvorschau' }}</h1>
+  <p>{{ 'Read-only preview. Nothing is booked, linked, archived or retrieved from PayPal.' if en else 'Nur Vorschau. Nichts wird gebucht, verknüpft, archiviert oder von PayPal abgerufen.' }}</p>
+  <p id="paypal-source"><strong>{{ 'Selected source:' if en else 'Gewählte Quelle:' }}</strong> <span translate="no">{{ profile.label }}</span> · PayPal · {{ ('Personal' if en else 'Privat') if profile.usage == 'private' else ('Business' if en else 'Geschäftlich') }}{% if display_ref %} · {{ 'ID' if en else 'Kennung' }} <span translate="no" data-source-profile-ref>{{ display_ref }}</span>{% endif %}</p>
+  <p><a href="{{ url_for('.source_profiles_view') }}">{{ 'Choose a specific source' if en else 'Konkrete Quelle wählen' }}</a></p>
+  <p id="paypal-format">{{ 'Supported first step: English Activity Download CSV (UTF-8, comma-separated, dot-decimal amounts, max. 4 MiB and ' ~ max_rows ~ ' rows). Date/time and status are shown as exported. For other formats, no partial preview is produced.' if en else 'Unterstützter erster Schritt: englische Activity-Download-CSV (UTF-8, Kommatrennung, Dezimalpunkt, max. 4 MiB und ' ~ max_rows ~ ' Zeilen). Datum/Uhrzeit und Status werden wie exportiert angezeigt. Andere Formate ergeben keine Teilvorschau.' }}</p>
+  {% if error %}
+  {% set errors = {'size': ('File is empty or exceeds the preview budget.', 'Datei ist leer oder überschreitet das Prüfbudget.'), 'format': ('Unsupported or incomplete report. Check the required columns and format.', 'Nicht unterstützter oder unvollständiger Bericht. Prüfe erforderliche Spalten und Format.'), 'numbers': ('Unsupported number format. No amounts were converted.', 'Nicht unterstütztes Zahlenformat. Es wurden keine Beträge umgerechnet.'), 'rows': ('Too many rows for this preview. Choose a smaller date range; no rows were silently omitted.', 'Zu viele Zeilen für diese Vorschau. Wähle einen kleineren Zeitraum; keine Zeile wurde stillschweigend ausgelassen.')} %}
+  <p role="alert" class="alert alert-danger">{{ errors[error][0 if en else 1] }}</p>
+  {% endif %}
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('.paypal_activity_preview', source=profile.id) }}" aria-describedby="paypal-source paypal-format" class="vstack gap-3 mb-4">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <div><label class="form-label" for="paypal-activity">{{ 'Activity Download CSV' if en else 'Aktivitätsbericht (CSV)' }}</label>
+    <input class="form-control" id="paypal-activity" name="activity" type="file" accept=".csv,text/csv" required></div>
+    <button class="btn btn-primary align-self-start" type="submit">{{ 'Preview CSV' if en else 'CSV prüfen' }}</button>
+  </form>
+  {% if preview %}
+  <h2 class="h5" id="paypal-results">{{ 'Report rows' if en else 'Berichtszeilen' }} ({{ preview.rows|length }})</h2>
+  <p>{{ 'Source file SHA-256:' if en else 'Quelldatei SHA-256:' }} <code class="text-break" translate="no">{{ preview.digest }}</code></p>
+  <p>{{ 'Amounts and balances are separate exported values, without conversion or totals. Blank amounts are not zero. Memo is not a debit or credit. The report assignment is yours, not verified by PayPal.' if en else 'Beträge und Salden bleiben separate Exportwerte, ohne Umrechnung oder Summen. Leere Beträge sind nicht Null. Memo ist weder Belastung noch Gutschrift. Die Quellenzuordnung erfolgt durch dich, nicht durch PayPal bestätigt.' }}</p>
+  {% if preview.repeated_ids %}<p role="status" class="alert alert-warning">{{ 'Repeated transaction IDs in this file: check the rows. None was removed or combined.' if en else 'Wiederholte Transaktions-IDs in dieser Datei: Zeilen prüfen. Keine wurde entfernt oder zusammengeführt.' }}</p>{% endif %}
+  <div class="table-responsive" tabindex="0" role="region" aria-labelledby="paypal-results">
+    <table class="table table-sm align-middle"><thead><tr>
+      {% for col in (('CSV line','CSV-Zeile'), ('Date / time','Datum / Zeit'), ('Type / status','Art / Status'), ('Currency','Währung'), ('Gross','Brutto'), ('Fee','Gebühr'), ('Net','Netto'), ('Balance impact','Saldowirkung'), ('Balance','Saldo'), ('Transaction ID','Transaktions-ID'), ('Reference ID','Referenz-ID')) %}<th scope="col">{{ col[0 if en else 1] }}</th>{% endfor %}
+    </tr></thead><tbody>
+    {% for row in preview.rows %}
+    <tr data-paypal-row><th scope="row">{{ row.line }}{% if row.end_line != row.line %}–{{ row.end_line }}{% endif %}</th><td translate="no">{{ row.day }} {{ row.time }} {{ row.timezone }}</td><td translate="no">{{ row.kind }} · {{ row.status }}</td><td translate="no">{{ row.currency }}</td><td data-paypal-gross translate="no">{{ row.gross }}</td><td data-paypal-fee translate="no">{{ row.fee or '—' }}</td><td data-paypal-net translate="no">{{ row.net or '—' }}</td><td data-paypal-impact translate="no">{{ row.impact }}</td><td translate="no">{{ row.balance or '—' }}</td><td class="text-break"><span translate="no">{{ row.transaction }}</span>{% if row.transaction in preview.repeated_ids %}<br><span class="badge text-bg-warning">{{ 'Repeated ID' if en else 'Wiederholte ID' }}</span>{% endif %}</td><td class="text-break" translate="no">{{ row.reference or '—' }}</td></tr>
+    {% endfor %}
+    </tbody></table>
+  </div>
+  {% endif %}
+</main>
+{% endblock %}
