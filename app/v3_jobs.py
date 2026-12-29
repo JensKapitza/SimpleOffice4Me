@@ -154,6 +154,10 @@ class JobStore:
             db.execute("BEGIN IMMEDIATE")
             existing=db.execute("SELECT * FROM v3_job WHERE idempotency_key=?",(key,)).fetchone()
             if existing:
+                # A global key collision must not expose another owner's payload
+                # or silently substitute a job of a different kind.
+                if existing["principal"] != principal or existing["kind"] != kind:
+                    raise ValueError("job idempotency key conflict")
                 return self._record(existing)
             if max_open_total:
                 db.execute(

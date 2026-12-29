@@ -1,4 +1,6 @@
 from __future__ import annotations
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import sqlite3
 import tempfile
 import unittest
@@ -24,6 +26,46 @@ class V3JobTests(unittest.TestCase):
         self.assertEqual(first.job_id,second.job_id)
         self.assertEqual({"x":1},second.payload)
         self.assertEqual(0,first.available_at)
+
+    def test_idempotency_collision_does_not_return_another_principals_job(self):
+        kind = "agents.recurring_request"
+        original = self.store.enqueue(kind, {"prompt_ref": "synthetic-private"}, "user:42",
+                                      idempotency_key="same")
+        reopened = JobStore(self.root)
+        with self.assertRaisesRegex(ValueError, "job idempotency key conflict"):
+            reopened.enqueue(kind, {}, "user:43", idempotency_key="same")
+        self.assertEqual(original, reopened.enqueue(kind, {}, "user:42", idempotency_key="same"))
+        self.assertEqual(original, reopened.get(original.job_id))
+        self.assertEqual(1, len(reopened.list()))
+
+    def test_idempotency_collision_rejects_different_kind(self):
+        original = self.store.enqueue("agents.recurring_request", {}, "user:42", idempotency_key="same")
+        with self.assertRaisesRegex(ValueError, "job idempotency key conflict"):
+            self.store.enqueue("documents.smart_folder_batch", {}, "user:42", idempotency_key="same")
+        self.assertEqual(original, self.store.get(original.job_id))
+        self.assertEqual(1, len(self.store.list()))
+
+    def test_concurrent_idempotency_collision_never_returns_foreign_job(self):
+        second = JobStore(self.root)
+        barrier = Barrier(2)
+
+        def enqueue(store, owner):
+            barrier.wait(timeout=10)
+            try:
+                return store.enqueue("agents.recurring_request", {"owner": owner}, owner,
+                                     idempotency_key="race")
+            except ValueError as exc:
+                self.assertEqual("job idempotency key conflict", str(exc))
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(enqueue, self.store, "user:42")
+            other = pool.submit(enqueue, second, "user:43")
+            results = [first.result(), other.result()]
+        self.assertEqual(1, sum(job is not None for job in results))
+        winner = next(job for job in results if job is not None)
+        self.assertEqual(winner.principal, winner.payload["owner"])
+        self.assertEqual([winner], second.list())
 
     def test_recent_jobs_preserve_latest_insert_at_the_same_second(self):
         kind = "workflow.peer_notice"
