@@ -114,6 +114,62 @@ class V3JobTests(unittest.TestCase):
                                                  claim_generation=second.claim_generation)
         self.assertEqual({"completed": 1}, updated.progress)
 
+    def test_explicit_completion_generation_fences_reclaimed_non_reserved_job(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="terminal-generation")
+        first = self.store.claim("worker", now=100, lease_seconds=5)
+        second = self.store.claim("worker", now=100, lease_seconds=5)
+        for options in ({"worker": "worker", "claim_generation": first.claim_generation},
+                        {"worker": "other", "claim_generation": second.claim_generation},
+                        {"worker": "worker", "claim_generation": True},
+                        {"worker": "worker"}):
+            with self.subTest(options=options):
+                with self.assertRaisesRegex(ValueError, "active worker lease"):
+                    self.store.succeed(job.job_id, now=104, **options)
+                with self.assertRaisesRegex(ValueError, "active worker lease"):
+                    self.store.fail(job.job_id, "stale", retryable=True, now=104, **options)
+                self.assertEqual(second, self.store.get(job.job_id))
+        valid = {"worker": "worker", "claim_generation": second.claim_generation}
+        scheduled = self.store.fail(job.job_id, "temporary", retryable=True, now=104, **valid)
+        self.assertEqual("retry_scheduled", scheduled.state)
+        with self.assertRaisesRegex(ValueError, "active worker lease"):
+            self.store.succeed(job.job_id, now=104, **valid)
+        self.assertEqual(scheduled, self.store.get(job.job_id))
+
+    def test_explicit_completion_lease_expiry_and_legacy_compatibility(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="terminal-expiry")
+        claimed = self.store.claim("worker", now=100, lease_seconds=5)
+        valid = {"worker": "worker", "claim_generation": claimed.claim_generation}
+        with self.assertRaisesRegex(ValueError, "active worker lease"):
+            self.store.succeed(job.job_id, now=105, **valid)
+        with self.assertRaisesRegex(ValueError, "active worker lease"):
+            self.store.fail(job.job_id, "expired", retryable=True, now=105, **valid)
+        self.assertEqual(claimed, self.store.get(job.job_id))
+        replacement = self.store.claim("other", now=105, lease_seconds=5)
+        done = self.store.succeed(job.job_id, now=106, worker="other",
+                                  claim_generation=replacement.claim_generation)
+        self.assertEqual("succeeded", done.state)
+        with self.assertRaisesRegex(ValueError, "active worker lease"):
+            self.store.fail(job.job_id, "late", retryable=True, now=107, **valid)
+        self.assertEqual(done, self.store.get(job.job_id))
+        legacy = self.store.enqueue("test", {}, "alice", idempotency_key="legacy-terminal")
+        self.assertEqual("succeeded", self.store.succeed(legacy.job_id, now=108).state)
+
+    def test_worker_lost_claim_does_not_finish_replacement(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="worker-race")
+        replacements = []
+
+        def handler(claimed):
+            self.assertEqual(job.job_id, claimed.job_id)
+            replacements.append(self.store.claim("replacement", now=105, lease_seconds=5))
+            clock.return_value = 106
+
+        with patch("app.v3_jobs.time.time", return_value=100) as clock:
+            result = JobWorker(self.store, {"test": handler}, "worker", lease_seconds=5).run_once()
+        self.assertEqual(replacements[0], result)
+        self.assertEqual("running", result.state)
+        self.assertEqual("replacement", result.lease_owner)
+        self.assertEqual(result, self.store.get(job.job_id))
+
     def test_reserved_dispatch_can_complete_before_recovery(self):
         job = self.store.enqueue("test", {}, "alice", idempotency_key="complete", max_attempts=1)
         claimed = self.store.claim("worker", now=100, lease_seconds=5)

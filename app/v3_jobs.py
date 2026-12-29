@@ -25,7 +25,7 @@ class PermanentJobError(RuntimeError):
 
 
 class JobClaimLostError(ValueError):
-    """The reserved dispatch is no longer owned by this live claim."""
+    """The job is no longer owned by this live claim."""
 
 
 @dataclass(frozen=True)
@@ -350,6 +350,13 @@ class JobStore:
                 if (state=="cancelled" or not worker or worker!=row["lease_owner"]
                         or type(claim_generation) is not int or claim_generation<=0
                         or claim_generation!=row["claim_generation"] or current>=row["lease_until"]):
+                    raise JobClaimLostError("job completion requires the active worker lease")
+            elif worker is not None or claim_generation is not None:
+                # Explicit worker claims must also be fenced before dispatch reservation.
+                if (row["state"]!="running" or state=="cancelled" or not worker
+                        or worker!=row["lease_owner"] or type(claim_generation) is not int
+                        or claim_generation<=0 or claim_generation!=row["claim_generation"]
+                        or current>=row["lease_until"]):
                     raise JobClaimLostError("job completion requires the active worker lease")
             if state=="failed" and retryable and not row["dispatch_reserved"] and row["attempt"]<row["max_attempts"]:
                 delay=min(3600,max(5,5*(2 ** max(0,row["attempt"]-1))))
