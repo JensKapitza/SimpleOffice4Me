@@ -160,6 +160,10 @@ def match_pdf_text(text: str, known_ids: set[str]) -> tuple[str, str, str]:
 def limit_amazon_preview_request() -> None:
     from flask import request
 
+    if request.endpoint == "contact_audit.euer.finance.amazon_archive_preview":
+        from .finance_amazon_archive_web import limit_archive_request
+        return limit_archive_request()
+
     # The configured global upload cap applies; ZIP safety is enforced after upload.
     request.max_form_parts = min(request.max_form_parts or MAX_PDFS + 2, MAX_PDFS + 2)
     request.max_form_memory_size = min(request.max_form_memory_size or 64 * 1024, 64 * 1024)
