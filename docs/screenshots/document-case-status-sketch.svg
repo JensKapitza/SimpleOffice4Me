@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="565" viewBox="0 0 1100 565" role="img" aria-labelledby="title description">
+  <title id="title">Dokumentenakte: ausdrücklichen Aktenstatus speichern</title>
+  <desc id="description">Entwurf, kein Screenshot. Nicht festgelegter Zustand einer alten Akte bleibt erhalten, bis der Besitzer ausdrücklich einen Status auswählt und speichert. Akten mit gleichem Namen bleiben getrennt. Bei einer zwischenzeitlichen Änderung wird nicht überschrieben.</desc>
+  <rect width="1100" height="565" rx="12" fill="#eef3f8"/>
+  <g font-family="system-ui, sans-serif" fill="#192d42">
+    <text x="30" y="44" font-size="25" font-weight="700">Dokumentenakte · Status ausdrücklich festlegen</text>
+    <text x="30" y="73" font-size="15">SCHEMATISCHER ENTWURF · Design sketch · kein Browser- oder Gerätenachweis</text>
+    <rect x="30" y="104" width="280" height="330" rx="10" fill="#fff" stroke="#9bb3c8"/>
+    <text x="52" y="138" font-size="19" font-weight="700">Meine Akten</text>
+    <rect x="52" y="160" width="236" height="76" rx="5" fill="#f5f8fb" stroke="#bed0e0"/>
+    <text x="65" y="186" font-size="16" font-weight="600">Projektakte</text>
+    <text x="65" y="211" font-size="15">Nicht festgelegt</text>
+    <rect x="52" y="245" width="236" height="76" rx="5" fill="#f5f8fb" stroke="#bed0e0"/>
+    <text x="65" y="271" font-size="16" font-weight="600">Beispielakte</text>
+    <text x="65" y="296" font-size="15">Offen</text>
+    <text x="52" y="363" font-size="14">Auch gleichnamige Akten</text>
+    <text x="52" y="382" font-size="14">behalten ihre eigene ID.</text>
+    <rect x="330" y="104" width="740" height="330" rx="10" fill="#fff" stroke="#9bb3c8"/>
+    <text x="354" y="138" font-size="23" font-weight="700">Projektakte</text>
+    <text x="354" y="173" font-size="17">Aktueller Aktenstatus: <tspan font-weight="700">Nicht festgelegt</tspan></text>
+    <text x="354" y="211" font-size="15">Aktenstatus ändern</text>
+    <rect x="354" y="223" width="410" height="46" rx="5" fill="#f5f8fb" stroke="#86a5bd"/>
+    <text x="368" y="251" font-size="16">In Bearbeitung</text>
+    <path d="M740 240l7 7 7-7" fill="none" stroke="#192d42" stroke-width="2"/>
+    <rect x="776" y="223" width="270" height="46" rx="5" fill="#175aa1"/>
+    <text x="842" y="251" font-size="16" font-weight="600" fill="#fff">Status speichern</text>
+    <text x="354" y="294" font-size="14">Auswahl: Offen · In Bearbeitung · Abgeschlossen</text>
+    <rect x="354" y="311" width="692" height="46" rx="5" fill="#e6f4ea" stroke="#7aa88a"/>
+    <text x="367" y="339" font-size="16">Nach Speichern: Aktenstatus aktualisiert, Dokumente unverändert.</text>
+    <rect x="354" y="367" width="692" height="46" rx="5" fill="#fff3d4" stroke="#c59c40"/>
+    <text x="367" y="395" font-size="15">Veraltetes Formular: Bitte Akte neu laden. Keine Überschreibung.</text>
+    <text x="30" y="473" font-size="16" font-weight="600">Keine automatische Einstufung alter oder neuer Akten.</text>
+    <text x="30" y="499" font-size="15">Status ist nur ein Akten-Metadatum: keine Rechte-, Original-, Such-, Mitglieder- oder ZIP-Änderung.</text>
+    <text x="30" y="527" font-size="15">Mobil: Auswahl und Schaltfläche untereinander; Tastatur: Auswahl, Tab, Enter.</text>
+  </g>
+</svg>

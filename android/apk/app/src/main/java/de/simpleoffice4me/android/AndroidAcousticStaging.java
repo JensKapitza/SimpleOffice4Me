@@ -209,27 +209,44 @@ final class AndroidAcousticStaging {
         final int size;
         final File file;
 
+        @FunctionalInterface
+        interface Destination {
+            OutputStream open() throws IOException;
+        }
+
         void copyTo(OutputStream destination) throws IOException {
+            copyTo(() -> destination, false);
+        }
+
+        void saveTo(Destination opener) throws IOException {
+            copyTo(opener, true);
+        }
+
+        private void copyTo(Destination opener, boolean closeDestination) throws IOException {
             try {
                 MessageDigest sha = MessageDigest.getInstance("SHA-256");
-                int total = 0;
                 try (FileInputStream input = new FileInputStream(file)) {
-                    // Reject an already changed spool before writing any destination bytes.
                     if (input.getChannel().size() != size) throw new IOException("acoustic size mismatch");
                     byte[] bytes = new byte[CHUNK];
-                    // Check the complete spool on the same descriptor before any destination write.
+                    // Verify the private spool before opening a potentially truncating provider.
                     verifyBeforeCopy(input, sha, bytes);
-                    for (int n; (n = input.read(bytes)) != -1;) {
-                        if (Thread.currentThread().isInterrupted() || n > size - total) throw new IOException("invalid acoustic stream");
-                        sha.update(bytes, 0, n);
-                        destination.write(bytes, 0, n);
-                        total += n;
+                    OutputStream destination = opener.open();
+                    if (destination == null) throw new IOException("destination is not writable");
+                    try (OutputStream owned = closeDestination ? destination : null) {
+                        int total = 0;
+                        for (int n; (n = input.read(bytes)) != -1;) {
+                            if (Thread.currentThread().isInterrupted() || n > size - total) throw new IOException("invalid acoustic stream");
+                            sha.update(bytes, 0, n);
+                            destination.write(bytes, 0, n);
+                            total += n;
+                        }
+                        if (total != size || !hex(sha.digest()).equals(hash)) throw new IOException("acoustic digest mismatch");
+                        if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
+                        destination.flush();
+                        if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
                     }
+                    if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
                 }
-                if (total != size || !hex(sha.digest()).equals(hash)) throw new IOException("acoustic digest mismatch");
-                if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
-                destination.flush();
-                if (Thread.currentThread().isInterrupted()) throw new IOException("acoustic copy interrupted");
             } catch (NoSuchAlgorithmException error) {
                 throw new IOException("SHA-256 unavailable", error);
             }

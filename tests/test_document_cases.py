@@ -961,12 +961,8 @@ class DocumentCasesHttpTests(PublicHttpTestCase):
             expect(members).to_have_text(expected)
             self.assertLessEqual(page.locator("body").evaluate("body => body.scrollWidth"), page.viewport_size["width"] + 2)
 
-        second_title = f"Zweite Testakte {language}"
-        name = page.locator("#case-title")
-        name.fill(second_title)
-        name.press("Tab")
-        page.keyboard.press("Enter")
-        expect(page.locator("#case-file-heading")).to_have_text(second_title)
+        from tests.case_status_browser import verify_status_then_create_second_case
+        second_title = verify_status_then_create_second_case(page, expect, de, members, ascending, language)
         find = page.locator("#case-filter")
         find.fill(filename)
         find.press("Enter")

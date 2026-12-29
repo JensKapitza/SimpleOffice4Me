@@ -4,6 +4,7 @@
 {% set en = g.language == 'en' %}
 {% set entry = url_for('documents.case_file', case_id=case_id) if case_id else url_for('documents.case_files') %}
 {% set member_sort_arg = 'name-desc' if member_sort == 'name-desc' else none %}
+{% set status_labels = {'unset': 'Not set', 'open': 'Open', 'in_progress': 'In progress', 'closed': 'Closed'} if en else {'unset': 'Nicht festgelegt', 'open': 'Offen', 'in_progress': 'In Bearbeitung', 'closed': 'Abgeschlossen'} %}
 <main class="container-xl py-4" id="main-content">
   <a href="{{ url_for('documents.index') }}">{{ 'Documents' if en else 'Dokumente' }}</a>
   <h1 class="h2">{{ 'Document cases' if en else 'Dokumentenakten' }}</h1>
@@ -25,6 +26,7 @@
         {% for case in cases %}
         <li class="list-group-item">
           <a translate="no" class="text-break" href="{{ url_for('documents.case_file', case_id=case.id, document=pinned_id or None, tag=selected_tag or None, q=query or None, member_sort=member_sort_arg) }}"{% if case.id == case_id %} aria-current="page"{% endif %}>{{ case.title }}</a>
+          <span class="d-block small text-secondary" data-case-list-status>{{ status_labels[case.status or 'unset'] }}</span>
         </li>
         {% else %}
         <li class="list-group-item">{{ 'No cases yet.' if en else 'Noch keine Akten.' }}</li>
@@ -35,6 +37,26 @@
       {% if case_id %}
       <section class="mb-4" aria-labelledby="case-file-heading">
         <h2 class="h4 text-break" id="case-file-heading" translate="no">{{ case_title }}</h2>
+        <p>{{ 'Current status:' if en else 'Aktueller Aktenstatus:' }} <strong data-case-current-status>{{ status_labels[case_status or 'unset'] }}</strong></p>
+        <form method="post" action="{{ url_for('documents.update_case_status', case_id=case_id, member_sort=member_sort_arg) }}" class="mb-3">
+          <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="expected_status" value="{{ case_status or 'unset' }}">
+          <div class="row g-2 align-items-end">
+            <div class="col-sm">
+              <label class="form-label" for="case-status"><span id="case-status-label">{{ 'Change case status' if en else 'Aktenstatus ändern' }}</span></label>
+              <select id="case-status" name="status" class="form-select" aria-labelledby="case-status-label" aria-describedby="case-status-help" required>
+                <option value="" disabled{% if not case_status %} selected{% endif %}>{{ 'Choose status' if en else 'Status auswählen' }}</option>
+                {% for value in case_statuses %}
+                <option value="{{ value }}"{% if value == case_status %} selected{% endif %}>{{ status_labels[value] }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-sm-auto d-grid">
+              <button type="submit" class="btn btn-outline-primary">{{ 'Save status' if en else 'Status speichern' }}</button>
+            </div>
+          </div>
+          <p class="form-text" id="case-status-help">{{ 'An unset case has no assigned status. Changing status does not change documents or access.' if en else 'Ohne Auswahl ist kein Aktenstatus festgelegt. Eine Statusänderung ändert weder Dokumente noch Zugriff.' }}</p>
+        </form>
         <p>{{ 'Visible documents in this case' if en else 'Sichtbare Dokumente in dieser Akte' }}</p>
         <form method="post" enctype="multipart/form-data" class="mb-3" action="{{ url_for('documents.upload_to_case', case_id=case_id) }}">
           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">

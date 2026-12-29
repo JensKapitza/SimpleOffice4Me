@@ -191,10 +191,8 @@ final class AndroidDownloadHandler {
 
     private void saveAcousticStream(PendingDownload download, Uri destination) {
         try {
-            try (OutputStream output = activity.getContentResolver().openOutputStream(destination, "wt")) {
-                if (output == null) throw new IOException("destination is not writable");
-                download.localStream.copyTo(output);
-            }
+            download.localStream.saveTo(() ->
+                    activity.getContentResolver().openOutputStream(destination, "wt"));
             mainHandler.post(() -> showCompleted(destination, download.mimeType));
         } catch (IOException | SecurityException error) {
             mainHandler.post(() -> Toast.makeText(activity,
