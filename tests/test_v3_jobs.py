@@ -54,6 +54,36 @@ class V3JobTests(unittest.TestCase):
         self.assertEqual(job.job_id,recovered.job_id)
         self.assertEqual(2,recovered.attempt)
 
+    def test_reserved_dispatch_is_not_reclaimed_and_expiry_records_unknown_outcome(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="reserved", max_attempts=1)
+        claimed = self.store.claim("worker", now=100, lease_seconds=5)
+        self.assertTrue(self.store.reserve_first_dispatch(claimed, now=101))
+        self.assertIsNone(self.store.claim("worker", now=104))
+        self.assertIsNone(self.store.claim("other", now=104))
+        self.assertEqual(claimed, self.store.get(job.job_id))
+
+        next_job = self.store.enqueue("test", {}, "alice", idempotency_key="next")
+        reopened = JobStore(self.root)
+        self.assertEqual(next_job.job_id, reopened.claim("other", now=105).job_id)
+        expired = reopened.get(job.job_id)
+        self.assertEqual("failed", expired.state)
+        self.assertEqual(1, expired.attempt)
+        self.assertEqual(105, expired.finished_at)
+        self.assertIn("dispatch outcome unknown", expired.last_error)
+        self.assertEqual(expired, self.store.succeed(job.job_id, now=106))
+        self.assertEqual(expired, self.store.fail(job.job_id, "late failure", retryable=True, now=107))
+        with self.assertRaisesRegex(ValueError, "dispatch already reserved"):
+            reopened.retry_failed(job.job_id, now=108)
+
+    def test_reserved_dispatch_can_complete_before_recovery(self):
+        job = self.store.enqueue("test", {}, "alice", idempotency_key="complete", max_attempts=1)
+        claimed = self.store.claim("worker", now=100, lease_seconds=5)
+        self.assertTrue(self.store.reserve_first_dispatch(claimed, now=101))
+        succeeded = self.store.succeed(job.job_id, now=102)
+        self.assertEqual("succeeded", succeeded.state)
+        self.assertEqual(succeeded, self.store.fail(job.job_id, "late failure", retryable=False, now=103))
+        self.assertIsNone(self.store.claim("other", now=105))
+
     def test_retry_backoff_and_terminal_failure(self):
         self.store.enqueue("test",{},"alice",idempotency_key="retry",max_attempts=2)
         first=self.store.claim("w",now=100)

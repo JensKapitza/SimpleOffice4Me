@@ -228,15 +228,24 @@ class JobStore:
         owner=str(worker).strip()
         if not owner:
             raise ValueError("worker id is required")
-        current=int(time.time()) if now is None else int(now)
-        lease_until=current+max(5,min(3600,int(lease_seconds)))
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            current=int(time.time()) if now is None else int(now)
+            lease_until=current+max(5,min(3600,int(lease_seconds)))
+            # A reserved dispatch may already have reached an external provider.
+            # Do not reclaim it, even with the same worker ID.
+            db.execute(
+                """UPDATE v3_job SET state='failed',lease_owner='',lease_until=0,
+                   finished_at=?,updated_at=?,last_error=?
+                   WHERE state='running' AND dispatch_reserved=1 AND lease_until<=?""",
+                (current,current,"dispatch outcome unknown after worker lease expired",current),
+            )
             row=db.execute(
                 """SELECT * FROM v3_job
                    WHERE state IN ('queued','retry_scheduled','running')
                      AND available_at<=?
                      AND (state!='running' OR lease_until<=? OR lease_owner=?)
+                     AND dispatch_reserved=0
                    ORDER BY priority DESC,created_at,job_id LIMIT 1""",
                 (current,current,owner),
             ).fetchone()
@@ -317,9 +326,14 @@ class JobStore:
             raise ValueError("invalid terminal state")
         current=int(time.time()) if now is None else int(now)
         with self._db() as db:
-            row=db.execute("SELECT job_id FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
             if not row:
                 raise LookupError("unknown job")
+            # Once recovery records an uncertain dispatch, a late worker must
+            # not overwrite the terminal record with a contradictory result.
+            if row["dispatch_reserved"] and row["state"]!="running":
+                return self._record(row)
             db.execute(
                 """UPDATE v3_job SET state=?,lease_owner='',lease_until=0,finished_at=?,
                    updated_at=?,last_error=? WHERE job_id=?""",
