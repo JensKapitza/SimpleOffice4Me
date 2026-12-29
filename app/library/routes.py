@@ -180,6 +180,7 @@ def _books_with_assignments(
     author: str = "",
     genre: str = "",
     location_id: str = "",
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
     needle = str(query or "").strip().casefold()
     query_isbn = optional_search_isbn(needle)
@@ -214,6 +215,9 @@ def _books_with_assignments(
         if needle and needle not in haystack and not (
             query_isbn and query_isbn in (optional_search_isbn(fields.get("isbn")), optional_search_isbn(item.get("identifier")))
         ):
+            continue
+        if offset > 0:
+            offset -= 1
             continue
         rows.append({
             **item,
@@ -260,12 +264,17 @@ def index():
     ).user_printer_context(_actor())
     from ..library_duplicates import suggest_library_duplicates
 
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = 80
     books = _books_with_assignments(
-        request.args.get("q", ""), 80,
+        request.args.get("q", ""), page_size + 1,
         author=request.args.get("author", ""),
         genre=request.args.get("genre", ""),
         location_id=selected_location,
+        offset=(page - 1) * page_size,
     )
+    has_next = len(books) > page_size
+    books = books[:page_size]
     return render_template(
         "library/index.html",
         locations=locations,
@@ -276,6 +285,8 @@ def index():
         genre_filter=request.args.get("genre", "").strip(),
         printer_context=printer_context,
         books=books,
+        book_page=page,
+        book_has_next=has_next,
         duplicate_suggestions=suggest_library_duplicates(books),
         events=_store().recent_events(25),
         ocr_available=(android_image_ocr.configured() if android_image_ocr.native_only()
