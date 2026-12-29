@@ -91,7 +91,8 @@ public class MainActivity extends Activity {
     private AlertDialog smsShareDialog;
     private final AndroidSmsImportController smsImport = new AndroidSmsImportController(this, mainHandler);
     private final AndroidIntakeBarcodeBridge intakeBarcode = new AndroidIntakeBarcodeBridge(this, mainHandler);
-    private AndroidDownloadHandler downloadHandler;
+    private volatile AndroidDownloadHandler downloadHandler;
+    private volatile boolean acousticPageReady;
     private AndroidGoogleAuthorization googleAuthorization;
     private AndroidOfflineWorksetStore offlineWorksetStore;
     private AndroidLocalFolderRegistry localFolderRegistry;
@@ -376,6 +377,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 super.onPageStarted(view, url, favicon);
+                retireAcousticPage();
                 pendingAudio = null;
                 broadcastAudioPageEpoch++;
                 if (broadcastAudioSetup != null) broadcastAudioSetup.cancel();
@@ -415,6 +417,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (replacementRetiring) return;
+                acousticPageReady = !mainFrameLoadFailed && isAcousticMediaUrl(url) && url.equals(view.getUrl());
                 deviceSourcePageReady = !mainFrameLoadFailed && AndroidDeviceSourcePreview.isPage(url);
                 currentWebViewUrl = url == null ? "" : url;
                 localPageVisible = isLocalUrl(url);
@@ -443,6 +446,7 @@ public class MainActivity extends Activity {
             @Override
             public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
                 super.doUpdateVisitedHistory(view, url, isReload);
+                if (isReload || !isAcousticMediaUrl(url)) retireAcousticPage();
                 intakeBarcode.onHistory(url, isReload);
                 if (isReload || !AndroidMotionPage.URL.equals(url)) motionPage.clear();
                 smsImport.onHistory(url);
@@ -466,6 +470,7 @@ public class MainActivity extends Activity {
                     if (deviceSourcePreview != null) deviceSourcePreview.onPageChanged();
                     if (managedSync != null) managedSync.onPageChanged();
                     mainFrameLoadFailed = true;
+                    retireAcousticPage();
                     localPageVisible = false;
                     stopNfcReader();
                     webPermissionFlow.denyPending();
@@ -486,6 +491,7 @@ public class MainActivity extends Activity {
                     offlineSpeechSettingsNonce = "";
                 }
                 if (request.isForMainFrame() && errorResponse.getStatusCode() >= 500) {
+                    retireAcousticPage();
                     mainFrameLoadFailed = true;
                     webPermissionFlow.denyPending();
                     showStatus(getString(R.string.webview_http_server_error, errorResponse.getStatusCode()), false);
@@ -675,7 +681,11 @@ public class MainActivity extends Activity {
         return "(function(){"
                 + "if(!window.SimpleOfficeAndroid)return;"
                 + "const bridgeToken=" + quotedToken + ";"
-                + "window.SimpleOfficeAcousticMedia={save:(mime,b64)=>window.SimpleOfficeAndroid.saveAcousticMedia(bridgeToken,String(mime),String(b64))};"
+                + "window.SimpleOfficeAcousticMedia={save:(mime,b64)=>window.SimpleOfficeAndroid.saveAcousticMedia(bridgeToken,String(mime),String(b64)),"
+                + "beginStream:(mime,size,hash)=>String(window.SimpleOfficeAndroid.beginAcousticStream(bridgeToken,String(mime),Number(size),String(hash))),"
+                + "appendStream:(id,offset,b64)=>window.SimpleOfficeAndroid.appendAcousticStream(bridgeToken,String(id),Number(offset),String(b64)),"
+                + "finishStream:id=>window.SimpleOfficeAndroid.finishAcousticStream(bridgeToken,String(id)),"
+                + "cancelStream:id=>window.SimpleOfficeAndroid.cancelAcousticStream(bridgeToken,String(id))};"
                  + "window.SimpleOfficeFolderImport={"
                   + "add:csrf=>String(window.SimpleOfficeAndroid.addFolderToImportQueue(bridgeToken,String(csrf||''))),"
                   + "count:()=>Number(window.SimpleOfficeAndroid.queuedFolderImportCount(bridgeToken)),"
@@ -1271,6 +1281,47 @@ public class MainActivity extends Activity {
                     downloadHandler.beginAcousticMedia(mime, encoded);
                 }
             });
+        }
+
+        @JavascriptInterface
+        public String beginAcousticStream(String token, String mime, int size, String hash) {
+            AndroidDownloadHandler handler = downloadHandler;
+            long epoch = broadcastAudioPageEpoch;
+            if (!acousticMediaPage(token) || handler == null) return "";
+            String id = handler.beginAcousticStream(mime, size, hash);
+            if (epoch != broadcastAudioPageEpoch || !acousticMediaPage(token)) {
+                handler.cancelAcousticStream(id);
+                return "";
+            }
+            return id;
+        }
+
+        @JavascriptInterface
+        public boolean appendAcousticStream(String token, String id, int offset, String encoded) {
+            AndroidDownloadHandler handler = downloadHandler;
+            return acousticMediaPage(token) && handler != null && handler.appendAcousticStream(id, offset, encoded);
+        }
+
+        @JavascriptInterface
+        public boolean finishAcousticStream(String token, String id) {
+            AndroidDownloadHandler handler = downloadHandler;
+            long epoch = broadcastAudioPageEpoch;
+            if (!acousticMediaPage(token) || handler == null || !handler.completeAcousticStream(id)) return false;
+            if (!mainHandler.post(() -> {
+                if (epoch == broadcastAudioPageEpoch && acousticMediaPage(token) && handler == downloadHandler) {
+                    handler.presentAcousticStream(id);
+                } else handler.cancelAcousticStream(id);
+            })) {
+                handler.cancelAcousticStream(id);
+                return false;
+            }
+            return true;
+        }
+
+        @JavascriptInterface
+        public void cancelAcousticStream(String token, String id) {
+            AndroidDownloadHandler handler = downloadHandler;
+            if (acousticMediaPage(token) && handler != null) handler.cancelAcousticStream(id);
         }
 
         @JavascriptInterface
@@ -2012,10 +2063,18 @@ public class MainActivity extends Activity {
     }
 
     private boolean acousticMediaPage(String token) {
-        String url = currentWebViewUrl;
-        if (!bridgeAllowed(token) || !isLocalUrl(url)) return false;
+        return acousticPageReady && bridgeAllowed(token) && isAcousticMediaUrl(currentWebViewUrl);
+    }
+
+    private static boolean isAcousticMediaUrl(String url) {
+        if (!isLocalUrl(url)) return false;
         String path = Uri.parse(url).getPath();
         return "/quick-share".equals(path) || "/quick-share/".equals(path);
+    }
+
+    private void retireAcousticPage() {
+        acousticPageReady = false;
+        if (downloadHandler != null) downloadHandler.cancelAcousticPage();
     }
 
     private boolean audioBridgeAllowed(String token) {
@@ -2034,6 +2093,7 @@ public class MainActivity extends Activity {
     protected final void prepareForSessionReplacement() {
         if (replacementRetiring) return;
         replacementRetiring = true;
+        retireAcousticPage();
         broadcastAudioPageEpoch++;
         localPageVisible = false;
         screenCapturePermissionGeneration = "";
