@@ -18,6 +18,11 @@ MAX_MEMBERS = 500
 MAX_BATCH = 50
 MAX_TITLE = 120
 MAX_TAG = 80
+CASE_STATUSES = ("open", "in_progress", "closed")
+
+
+class CaseStatusChanged(Exception):
+    """The submitted status no longer matches the current case status."""
 
 
 def candidate_tags(document: dict) -> tuple[str, ...]:
@@ -69,6 +74,7 @@ class DocumentCases:
             if (not _CASE_ID.fullmatch(key) or not isinstance(record, dict)
                     or not isinstance(record.get("title"), str)
                     or not 1 <= len(record["title"]) <= MAX_TITLE
+                    or record.get("status") not in (None, *CASE_STATUSES)
                     or not isinstance(record.get("members"), list)
                     or len(record["members"]) > MAX_MEMBERS
                     or any(not isinstance(member, str) or not SAFE_DOCUMENT_ID.fullmatch(member)
@@ -79,11 +85,14 @@ class DocumentCases:
     def _save(self, records: dict) -> None:
         atomic_json_write(self.path, records)
 
-    def summaries(self) -> list[dict]:
-        return sorted(
-            ({"id": case_id, "title": item["title"]} for case_id, item in self._load().items()),
-            key=lambda item: (item["title"].casefold(), item["id"]),
-        )
+    def summaries(self, *, include_status: bool = False) -> list[dict]:
+        rows = []
+        for case_id, item in self._load().items():
+            row = {"id": case_id, "title": item["title"]}
+            if include_status:
+                row["status"] = item.get("status")
+            rows.append(row)
+        return sorted(rows, key=lambda item: (item["title"].casefold(), item["id"]))
 
     @staticmethod
     def _find(records, case_id: str) -> dict:
@@ -107,6 +116,20 @@ class DocumentCases:
             records[case_id] = {"title": title, "members": []}
             self._save(records)
             return case_id
+
+    def set_status(self, case_id: str, expected: str | None, status: str) -> None:
+        """Compare and set only this case's status under the membership lock."""
+        if expected not in (None, *CASE_STATUSES) or status not in CASE_STATUSES:
+            raise ValueError("invalid case status")
+        self.get(case_id)
+        with exclusive_file_lock(self.path.with_suffix(".lock")):
+            records = self._load()
+            case = self._find(records, case_id)
+            if case.get("status") != expected:
+                raise CaseStatusChanged()
+            if status != expected:
+                case["status"] = status
+                self._save(records)
 
     def add(self, case_id: str, document_ids: list[str], visible) -> int:
         if not 1 <= len(document_ids) <= MAX_BATCH or any(
