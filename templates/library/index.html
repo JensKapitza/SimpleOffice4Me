@@ -246,6 +246,16 @@
             <td><div class="d-flex flex-wrap gap-1"><button class="btn btn-sm btn-outline-secondary create-book-copy" type="button" data-url="{{ url_for('library.create_book_copy', object_id=book.object_id) }}" data-title="{{ book.name }}" aria-label="{{ 'Add another copy' if g.language == 'en' else 'Weiteres Exemplar' }}: {{ book.name }}">{{ 'Add another copy' if g.language == 'en' else 'Weiteres Exemplar' }}</button><button class="btn btn-sm btn-outline-secondary create-book-edition" type="button" data-url="{{ url_for('library.create_book_edition', object_id=book.object_id) }}" data-title="{{ book.name }}" aria-label="{{ 'Add edition' if g.language == 'en' else 'Neue Ausgabe' }}: {{ book.name }}">{{ 'Add edition' if g.language == 'en' else 'Neue Ausgabe' }}</button></div></td>
           </tr>{% else %}<tr><td colspan="5" class="text-secondary">Noch keine Bücher gefunden.</td></tr>{% endfor %}</tbody>
         </table></div>
+        <nav class="p-2 d-flex flex-wrap align-items-center gap-2" aria-label="{{ 'Books pages' if en else 'Bücherseiten' }}" data-library-book-pages>
+          <span class="small text-secondary">{{ 'Page' if en else 'Seite' }} {{ book_page }}</span>
+          {% if book_page > 1 %}
+          <a class="btn btn-sm btn-outline-secondary" data-library-books-first href="{{ url_for('library.index', q=request.args.get('q', ''), author=author_filter, genre=genre_filter, location=selected_location) }}#books">{{ 'First page' if en else 'Erste Seite' }}</a>
+          <a class="btn btn-sm btn-outline-secondary" data-library-books-previous href="{{ url_for('library.index', q=request.args.get('q', ''), author=author_filter, genre=genre_filter, location=selected_location, page=book_page - 1) }}#books">{{ 'Previous page' if en else 'Vorherige Seite' }}</a>
+          {% endif %}
+          {% if book_has_next %}
+          <a class="btn btn-sm btn-outline-primary" data-library-books-next href="{{ url_for('library.index', q=request.args.get('q', ''), author=author_filter, genre=genre_filter, location=selected_location, page=book_page + 1) }}#books">{{ 'Next page' if en else 'Nächste Seite' }}</a>
+          {% endif %}
+        </nav>
         <div class="p-2 d-flex flex-wrap gap-2 align-items-center">
           <button class="btn btn-outline-primary" id="print-book-labels" type="button" data-url="{{ url_for('library.print_book_labels') }}">Etiketten für Auswahl drucken</button>
           <button class="btn btn-outline-secondary" id="preview-book-labels" type="button" data-url="{{ url_for('library.preview_book_labels') }}">Vorschau</button>
