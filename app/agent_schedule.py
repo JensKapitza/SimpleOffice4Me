@@ -185,7 +185,8 @@ def matches_current_job(rule: AutomationRule, job: Job, now: datetime, *, author
     generic worker can reclaim a running lease or manually retry a failed job;
     durable attempt/idempotency control is still needed before provider wiring.
     """
-    if job.kind != JOB_KIND or job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
+    if (job.dispatch_reserved or job.kind != JOB_KIND or job.state != "running"
+            or type(job.attempt) is not int or job.attempt != 1):
         return False
     if type(job.claim_generation) is not int or job.claim_generation <= 0:
         return False
@@ -215,7 +216,7 @@ def reserve_current_dispatch(
     be a current, read-only permission check. Provider budget, revocation at
     actual send, and ambiguous outcome handling remain mandatory before wiring.
     """
-    if job.kind != JOB_KIND or job.state != "running" or type(job.payload) is not dict:
+    if job.dispatch_reserved or job.kind != JOB_KIND or job.state != "running" or type(job.payload) is not dict:
         return False
     # Both stores must belong to the same application data directory.
     if rules.path.parent != queue.path.parent:

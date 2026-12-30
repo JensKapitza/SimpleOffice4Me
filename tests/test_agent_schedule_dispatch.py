@@ -2,12 +2,14 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from inspect import unwrap
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
 from unittest.mock import patch
 
 from flask import Flask
+from jinja2 import DictLoader, Environment, select_autoescape
 from werkzeug.exceptions import HTTPException
 
 from app.v3_jobs import JobStore
@@ -86,6 +88,36 @@ class AgentDispatchReservationTests(unittest.TestCase):
                     unwrap(retry)(job_id=identifier)
                 self.assertEqual(code, raised.exception.code)
         self.assertEqual(failed, self.queue.get(original.job_id))
+
+    def test_admin_view_blocks_reserved_restart_but_retains_normal_retry(self):
+        original = self.enqueue()
+        claimed = self.queue.claim("worker", now=1000, lease_seconds=5)
+        self.assertTrue(self.queue.reserve_first_dispatch(claimed, now=1001))
+        self.assertIsNone(self.queue.claim("other", now=1005))
+        normal = self.queue.enqueue("test", {}, "user:42", idempotency_key="normal")
+        self.queue.claim("worker", now=1006)
+        self.queue.fail(normal.job_id, "before dispatch", retryable=False, now=1007)
+        jobs = JobStore(self.root).list()
+        template = (Path(__file__).resolve().parents[1] / "templates/admin/v3_jobs.html").read_text(
+            encoding="utf-8",
+        )
+        env = Environment(loader=DictLoader({
+            "admin/v3_jobs.html": template,
+            "layout.html": "{% block header %}{% endblock %}{% block body %}{% endblock %}",
+            "documents/nav.html": "",
+        }), autoescape=select_autoescape(("html",)))
+        for language, label in (("en", "Dispatch reserved; restart blocked."),
+                                ("de", "Ausführung reserviert; Neustart gesperrt.")):
+            with self.subTest(language=language):
+                html = env.get_template("admin/v3_jobs.html").render(
+                    g={"language": language}, enabled=True, jobs=jobs, metrics=self.queue.metrics(),
+                    url_for=lambda endpoint, **kwargs: "/" + endpoint + "/" + kwargs.get("job_id", ""),
+                    csrf_token=lambda: "synthetic-token",
+                )
+                self.assertIn(label, html)
+                self.assertNotIn("/v3_jobs_admin.retry/" + original.job_id, html)
+                self.assertIn("/v3_jobs_admin.retry/" + normal.job_id, html)
+                self.assertEqual(1, html.count('name="_csrf_token"'))
 
     def test_database_lease_and_identity_are_checked(self):
         queued = self.enqueue()

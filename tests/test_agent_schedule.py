@@ -253,7 +253,14 @@ class AgentScheduleTests(unittest.TestCase):
                 self.assertFalse(reserve_current_dispatch(self.rules, queue, invalid, authorized=self.authorized))
             self.assertEqual([], self.calls)
             self.assertTrue(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+            self.assertEqual([(42, self.profile, self.prompt)], self.calls)
+            self.calls.clear()
             self.assertFalse(reserve_current_dispatch(self.rules, queue, claimed, authorized=self.authorized))
+            reserved = JobStore(self.root).get(claimed.job_id)
+            self.assertTrue(reserved.dispatch_reserved)
+            self.assertFalse(reserve_current_dispatch(self.rules, queue, reserved, authorized=self.authorized))
+            self.assertFalse(matches_current_job(rule, reserved, now, authorized=self.authorized))
+            self.assertEqual([], self.calls)
 
     def test_dispatch_reservation_denies_paused_rule_without_private_lookup(self):
         rule = self.create()

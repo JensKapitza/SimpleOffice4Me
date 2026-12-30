@@ -1,5 +1,6 @@
 from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from threading import Barrier
 import sqlite3
 import tempfile
@@ -147,13 +148,14 @@ class V3JobTests(unittest.TestCase):
         self.assertTrue(self.store.reserve_first_dispatch(claimed, now=101))
         self.assertIsNone(self.store.claim("worker", now=104))
         self.assertIsNone(self.store.claim("other", now=104))
-        self.assertEqual(claimed, self.store.get(job.job_id))
+        self.assertEqual(replace(claimed, dispatch_reserved=True), self.store.get(job.job_id))
 
         next_job = self.store.enqueue("test", {}, "alice", idempotency_key="next")
         reopened = JobStore(self.root)
         self.assertEqual(next_job.job_id, reopened.claim("other", now=105).job_id)
         expired = reopened.get(job.job_id)
         self.assertEqual("failed", expired.state)
+        self.assertTrue(expired.dispatch_reserved)
         self.assertEqual(1, expired.attempt)
         self.assertEqual(105, expired.finished_at)
         self.assertIn("dispatch outcome unknown", expired.last_error)
@@ -171,7 +173,7 @@ class V3JobTests(unittest.TestCase):
                             {"claim_generation": True}, {"claim_generation": 1 << 63}):
                 with self.subTest(options=options), self.assertRaises(ValueError):
                     self.store.update_progress(job.job_id, "worker", {"completed": 1}, **options)
-                self.assertEqual(claimed, self.store.get(job.job_id))
+                self.assertEqual(replace(claimed, dispatch_reserved=True), self.store.get(job.job_id))
             with self.assertRaisesRegex(ValueError, "active worker lease"):
                 self.store.update_progress(job.job_id, "other", {}, claim_generation=claimed.claim_generation)
             updated = self.store.update_progress(
@@ -280,13 +282,13 @@ class V3JobTests(unittest.TestCase):
                     self.store.succeed(job.job_id, now=104, **options)
                 with self.assertRaises(ValueError):
                     self.store.fail(job.job_id, "stale", retryable=True, now=104, **options)
-                self.assertEqual(claimed, self.store.get(job.job_id))
+                self.assertEqual(replace(claimed, dispatch_reserved=True), self.store.get(job.job_id))
         with patch("app.v3_jobs.time.time", return_value=105):
             with self.assertRaisesRegex(ValueError, "active worker lease"):
                 self.store.succeed(job.job_id, **valid)
             with self.assertRaisesRegex(ValueError, "active worker lease"):
                 self.store.fail(job.job_id, "expired", retryable=True, **valid)
-        self.assertEqual(claimed, self.store.get(job.job_id))
+        self.assertEqual(replace(claimed, dispatch_reserved=True), self.store.get(job.job_id))
         self.assertIsNone(self.store.claim("replacement", now=105))
         expired = self.store.get(job.job_id)
         self.assertIn("dispatch outcome unknown", expired.last_error)

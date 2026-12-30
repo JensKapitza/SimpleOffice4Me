@@ -49,6 +49,7 @@ class Job:
     updated_at: int
     last_error: str
     claim_generation: int = 0
+    dispatch_reserved: bool = False
 
 
 def _json(value: Mapping | None) -> str:
@@ -124,7 +125,7 @@ class JobStore:
             int(row["attempt"]),int(row["max_attempts"]),int(row["available_at"]),
             str(row["lease_owner"]),int(row["lease_until"]),int(row["created_at"]),
             int(row["started_at"]),int(row["finished_at"]),int(row["updated_at"]),str(row["last_error"]),
-            int(row["claim_generation"]),
+            int(row["claim_generation"]),bool(row["dispatch_reserved"]),
         )
 
     def enqueue(
@@ -295,7 +296,7 @@ class JobStore:
         This is not authorization or provider acknowledgment: callers must check
         permissions and must not retry an ambiguous external effect.
         """
-        if job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
+        if job.dispatch_reserved or job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
             return False
         if type(job.max_attempts) is not int or job.max_attempts != 1 or not job.lease_owner:
             return False
