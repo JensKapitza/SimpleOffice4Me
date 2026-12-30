@@ -87,6 +87,35 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
         self.assertEqual(404, self.client.get(edit).status_code)
         self.assertFalse(self.page().select("[data-schedule-draft]"))
 
+    def test_weekly_draft_roundtrip_and_validation_without_activation(self):
+        values = {**VALUES, "profile_id": self.profile, "recurrence": "weekly"}
+        for weekday in ("", "0", "8", "01", "1.0", "true"):
+            rejected = self.post(data={**values, "weekday": weekday}, status=400)
+            form = BeautifulSoup(rejected.data, "html.parser")
+            self.assertEqual("true", form.select_one("#schedule-weekday")["aria-invalid"])
+            self.assertEqual("weekly", form.select_one("#schedule-recurrence option[selected]")["value"])
+            self.assertFalse(self.page().select("[data-schedule-draft]"))
+        self.post(data=values, status=400)
+        for lang, day in (("de", "Mittwoch"), ("en", "Wednesday")):
+            with self.client.session_transaction() as state:
+                state["simpleoffice_language"] = lang
+            self.assertEqual(day, self.page().select_one("#schedule-weekday option[value='3']").get_text())
+        self.post(data={**values, "weekday": "3"})
+        row = self.page().select_one("[data-schedule-draft]")
+        self.assertIn("Wednesday 08:00 (Europe/Berlin)", row.select_one("[data-schedule-recurrence]").get_text())
+        self.assertIn("Next execution: none", row.get_text(" ", strip=True))
+        edit = PATH + "/" + row["data-schedule-draft"]
+        self.assertEqual("3", self.page(path=edit).select_one("#schedule-weekday option[selected]")["value"])
+        self.post(edit, {**values, "weekday": "7", "revision": "1"})
+        with app.app_context():
+            saved = dict(db.get_db().execute("SELECT * FROM private_agent_schedule_draft").fetchone())
+        self.assertEqual(7, json.loads(saved["trigger_json"])["weekday"])
+        self.assertEqual(("draft", 2), (saved["state"], saved["revision"]))
+        rejected = self.post(edit, {**values, "weekday": "7", "revision": "2", "local_time": "25:00"}, status=400)
+        form = BeautifulSoup(rejected.data, "html.parser")
+        self.assertEqual("true", form.select_one("#schedule-time")["aria-invalid"])
+        self.assertEqual("7", form.select_one("#schedule-weekday option[selected]")["value"])
+
     def test_localized_required_profile_and_polite_status_on_actual_form(self):
         for lang, hint in (("de", "Profil auswählen"), ("en", "Choose a profile")):
             with self.subTest(lang=lang):

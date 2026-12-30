@@ -121,3 +121,18 @@ class ProviderResponseFramingTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
         self.assertEqual(["/api/chat", "/chat/completions"], self.requests)
+
+    def test_json_float_overflow_is_rejected_without_retry(self):
+        for number in (b"1e309", b"-1e309", b"9.9e999"):
+            self.body = b'{"usage":{"value":' + number + b'}}'
+            for path in ("/api/chat", "/chat/completions"):
+                with self.subTest(number=number, path=path), self.assertRaises(VisionError):
+                    request_json(self.endpoint, "", path, {}, timeout=3)
+        self.assertEqual(["/api/chat", "/chat/completions"] * 3, self.requests)
+
+    def test_finite_exponents_remain_valid(self):
+        self.body = b'{"usage":{"large":1e308,"small":-1e-300,"zero":0e999}}'
+        for path in ("/api/chat", "/chat/completions"):
+            with self.subTest(path=path):
+                self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
+        self.assertEqual(["/api/chat", "/chat/completions"], self.requests)
