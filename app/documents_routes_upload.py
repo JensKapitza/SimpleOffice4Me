@@ -10,6 +10,7 @@ from .folder_import_batch_settings import FolderBatchSettings, bind_folder_batch
 from .folder_import_batch_paths import FolderBatchPathConflict, reserve_folder_batch_paths
 from .folder_import_recovery import (
     FolderImportProvenanceError,
+    FolderImportMetadataConflict,
     existing_matching_folder_import,
     folder_import_origin,
     confirm_new_folder_import,
@@ -70,6 +71,14 @@ def _parse_preview_overrides(form):
     if state and (len(state) > 80 or not PREVIEW_STATE_PATTERN.fullmatch(state)):
         return None, "Ungültiger Vorschau-Status."
     return {"tags": tags, "state": state}, ""
+
+
+def _folder_metadata_conflict_message(upload_name):
+    if g.language == "en":
+        return (f"{upload_name}: Original is already stored, but import metadata is incomplete. "
+                "Review the existing document before retrying; do not start a new import.")
+    return (f"{upload_name}: Original bereits gespeichert, Importmetadaten sind unvollständig. "
+            "Vor erneutem Versuch das vorhandene Dokument prüfen; keinen neuen Import starten.")
 
 
 def _library_content_hashes(document_store):
@@ -248,8 +257,13 @@ def upload(case_id=None):
                     document_store, storage,
                     import_root + "/" + relative_path, relative_path, import_id,
                     actor, source_identities[item_index], item.stream, current_app.logger,
-                    source_modified_ms=source_modified_times[item_index],
+                    source_modified_ms=source_modified_times[item_index], batch_settings=batch,
                 )
+            except FolderImportMetadataConflict:
+                message = _folder_metadata_conflict_message(upload_name)
+                errors.append(message)
+                flash(message)
+                continue
             except FolderImportProvenanceError:
                 message = f"{upload_name}: Herkunft konnte nicht bestätigt werden. Bitte erneut versuchen."
                 errors.append(message)
@@ -306,7 +320,7 @@ def upload(case_id=None):
                         document_store, storage,
                         import_root + "/" + relative_path, relative_path, import_id,
                         actor, source_identities[item_index], item.stream, current_app.logger,
-                        source_modified_ms=source_modified_times[item_index],
+                        source_modified_ms=source_modified_times[item_index], batch_settings=batch,
                     )
                     if existing is not None:
                         complete_web_inbox_upload(
@@ -347,6 +361,7 @@ def upload(case_id=None):
                 imported_metadata = confirm_new_folder_import(
                     document_store, imported_metadata, result.value,
                     import_root + "/" + relative_path, source_origin, actor, current_app.logger,
+                    batch_settings=batch,
                 )
             complete_web_inbox_upload(
                 current_app.config["DOCUMENT_ROOT"],
@@ -362,6 +377,13 @@ def upload(case_id=None):
             stored += 1
             if case_id is not None:
                 case_document = (document_id, imported_metadata.get("sha256"))
+        except FolderImportMetadataConflict:
+            fail_web_inbox_upload(
+                current_app.config["DOCUMENT_ROOT"], inbox["item"], "folder import metadata not confirmed",
+            )
+            message = _folder_metadata_conflict_message(upload_name)
+            errors.append(message)
+            flash(message)
         except FolderImportProvenanceError:
             fail_web_inbox_upload(
                 current_app.config["DOCUMENT_ROOT"], inbox["item"], "folder import provenance not confirmed",

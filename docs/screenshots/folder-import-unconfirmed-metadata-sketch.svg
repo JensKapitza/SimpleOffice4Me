@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="355" viewBox="0 0 840 355" role="img" aria-labelledby="title description">
+<title id="title">Ordnerimport: Metadatenprüfung vor Wiederaufnahme</title><desc id="description">Skizze einer Meldung bei gespeichertem Original und noch unvollständigen Importmetadaten. Keine automatische Änderung am Dokument.</desc>
+<rect width="840" height="355" rx="12" fill="#eef2f6"/><rect x="28" y="24" width="784" height="306" rx="10" fill="white" stroke="#b3bec9"/>
+<g font-family="system-ui,sans-serif" fill="#14324c"><text x="54" y="61" font-size="24" font-weight="bold">Ordnerimport · Wiederaufnahme</text><text x="54" y="89" font-size="14">Entwurf / sketch – keine echte CI-Ausgabe</text>
+<rect x="54" y="110" width="732" height="49" rx="7" fill="#e1f4e8"/><text x="73" y="140" font-size="17">✓ Original gespeichert · ID und Prüfsumme bleiben erhalten</text>
+<rect x="54" y="174" width="732" height="78" rx="7" fill="#fff2d6" stroke="#a57b2b"/><text x="73" y="201" font-size="17" font-weight="bold">Importmetadaten sind unvollständig.</text><text x="73" y="225" font-size="16">Vor erneutem Versuch das vorhandene Dokument prüfen;</text><text x="73" y="244" font-size="16">keinen neuen Import starten.</text>
+<text x="54" y="289" font-size="15">Bereits bestätigte Importe: spätere Änderungen bleiben erhalten.</text></g></svg>
