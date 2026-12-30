@@ -150,6 +150,39 @@ class OpenAIProviderTests(unittest.TestCase):
             ).complete_text("Wer?")
         self.assertEqual(out, answer)
 
+    def test_native_rejects_ambiguous_outer_and_inner_json(self) -> None:
+        inner = (
+            '{"title":"first","title":"second"}',
+            '{"nested":{"x":1,"\\u0078":2}}',
+            '{"value":NaN}', '{"value":Infinity}', '{"value":-Infinity}',
+            '{"value":1e309}',
+        )
+        payloads = [json.dumps({"choices": [{"message": {"content": value}}]}).encode()
+                    for value in inner]
+        payloads.extend((
+            b'{"choices":[],"choices":[{"message":{"content":"{}"}}]}',
+            b'{"usage":{"value":1e309},"choices":[{"message":{"content":"{}"}}]}',
+        ))
+        provider = OpenAIVisionProvider("synthetic-key", OPENAI_API_ENDPOINT, "synthetic-model")
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                transport = _transport(payload)
+                with mock.patch("app.contextflow.openai_provider.urllib.request.build_opener",
+                                return_value=transport):
+                    with self.assertRaises(VisionError) as raised:
+                        provider.complete_text("synthetic prompt")
+                self.assertEqual("OpenAI inference returned no suggestion JSON", str(raised.exception))
+                self.assertEqual(1, transport.open.call_count)
+
+    def test_native_accepts_distinct_nested_keys_and_finite_numbers(self) -> None:
+        suggestion = {"answer": "synthetic", "rate": 1e308, "nested": {"rate": 2}}
+        transport = _transport(_chat_payload(suggestion))
+        with mock.patch("app.contextflow.openai_provider.urllib.request.build_opener",
+                        return_value=transport):
+            provider = OpenAIVisionProvider("synthetic-key", OPENAI_API_ENDPOINT, "synthetic-model")
+            self.assertEqual(suggestion, provider.complete_text("synthetic prompt"))
+        self.assertEqual(1, transport.open.call_count)
+
     def test_error_payload_hides_key(self) -> None:
         payload = json.dumps(
             {"error": {"message": "bad key", "type": "invalid_request_error"}}

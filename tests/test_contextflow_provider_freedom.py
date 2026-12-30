@@ -55,6 +55,28 @@ class CompatibleProviderTests(unittest.TestCase):
         self.assertEqual("Vendor/MiMo-v2.6", body["model"])
         self.assertNotIn("response_format", body)
 
+    def test_structured_content_rejects_ambiguous_json_without_retry(self):
+        provider = select_provider(self.settings, False, None)
+        invalid = (
+            '{"answer":"first","answer":"second"}',
+            '{"nested":{"x":1,"\\u0078":2}}',
+            '{"value":NaN}', '{"value":Infinity}', '{"value":-Infinity}',
+            '{"value":1e309}',
+        )
+        for value in invalid:
+            with self.subTest(value=value):
+                self.response = {"choices": [{"message": {"content": value}}]}
+                before = len(self.requests)
+                with self.assertRaises(VisionError) as raised:
+                    provider.complete_text("synthetic prompt")
+                self.assertEqual("OpenAI inference returned no suggestion JSON", str(raised.exception))
+                self.assertEqual(before + 1, len(self.requests))
+        self.response = {"choices": [{"message": {
+            "content": '{"answer":"synthetic","rate":1e308,"nested":{"rate":2}}'}}]}
+        self.assertEqual({"answer": "synthetic", "rate": 1e308, "nested": {"rate": 2}},
+                         provider.complete_text("synthetic prompt"))
+        self.assertEqual(len(invalid) + 1, len(self.requests))
+
     def test_local_compatible_image_payload_reaches_selected_adapter(self):
         provider = select_provider(self.settings, False, None)
         self.assertEqual({"answer": "synthetic"}, provider.suggest(b"synthetic", "image/png", {}))

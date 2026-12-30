@@ -50,12 +50,12 @@ def _openai_content(payload: Any) -> dict[str, Any]:
     content = message.get("content") if isinstance(message, dict) else None
     if not isinstance(content, str) or not content.strip():
         raise VisionError("OpenAI inference returned no suggestion JSON")
+    from .provider_transport import decode_provider_json
+
     try:
-        parsed = json.loads(content)
-    except (ValueError, RecursionError) as exc:
-        raise VisionError(
-            f"OpenAI inference returned no suggestion JSON ({exc})"
-        ) from None
+        parsed = decode_provider_json(content)
+    except (ValueError, RecursionError):
+        raise VisionError("OpenAI inference returned no suggestion JSON") from None
     if not isinstance(parsed, dict):
         raise VisionError("OpenAI inference returned no suggestion JSON")
     return parsed
@@ -129,12 +129,12 @@ class OpenAIVisionProvider(VisionProvider):
             raise VisionError("OpenAI inference failed; endpoint, credentials and service status prüfen.") from None
         if len(raw) > OPENAI_MAX_RESPONSE_BYTES:
             raise VisionError("OpenAI inference returned too much data")
+        from .provider_transport import decode_provider_json
+
         try:
-            payload = json.loads(raw.decode("utf-8"))
-        except (ValueError, RecursionError) as exc:
-            raise VisionError(
-                f"OpenAI inference returned no suggestion JSON ({exc})"
-            ) from None
+            payload = decode_provider_json(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise VisionError("OpenAI inference returned no suggestion JSON") from None
         return _openai_content(payload)
 
     def suggest(self, image: bytes, mime: str, context: dict[str, str]) -> dict[str, Any]:

@@ -7,7 +7,7 @@ import re
 from flask import abort, current_app, flash, g, make_response, redirect, render_template, request, session, url_for
 
 from .agent_profile_drafts import list_drafts
-from .agent_schedule_drafts import (change_schedule, create_schedule, get_schedule,
+from .agent_schedule_drafts import (ExpiredSchedule, change_schedule, create_schedule, get_schedule,
                                     list_schedules, make_values, repeat_source, update_schedule)
 from .auth import login_required
 from .db import get_db
@@ -181,6 +181,9 @@ def agent_schedule_edit(draft_id):
             _deny(403)
         except LookupError:
             _deny(404)
+        except ExpiredSchedule:
+            return _render(db, owner, version, editing=editing, error=True, submitted=dict(zip(_FIELDS, fields)),
+                           invalid_field="run_at")
         except ValueError:
             # A concurrent change/stop cannot refresh an obsolete edit revision.
             _deny(409)

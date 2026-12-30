@@ -2,12 +2,14 @@
 import json
 import os
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
 from app import app, db
+from app.agent_schedule_drafts import make_values
 from tests.http_api_fixture import PublicHttpTestCase
 
 
@@ -75,6 +77,30 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
                               "recurrence": "once", "run_at": "2099-01-03T11:00:00+00:00"},
                              json.loads(saved["trigger_json"]))
             self.assertEqual(("draft", 2), (saved["state"], saved["revision"]))
+
+    def test_once_deadline_rechecked_before_create_and_edit_write(self):
+        # Model a validated form waiting for the owner write lock until its
+        # selected instant has elapsed. The actual SQLite write uses live UTC.
+        values = {**VALUES, "profile_id": self.profile, "recurrence": "once",
+                  "run_at": "2000-01-02T10:00"}
+        validated_at = datetime.fromisoformat("2000-01-02T09:59:59+00:00")
+
+        def validated(*fields):
+            return make_values(*fields, now=validated_at)
+
+        with patch("app.chat_agent_schedules.make_values", side_effect=validated):
+            response = self.post(data=values, status=400)
+        self.assertEqual("true", BeautifulSoup(response.data, "html.parser").select_one("#schedule-run-at")["aria-invalid"])
+        self.assertFalse(self.page().select("[data-schedule-draft]"))
+        edit = self.create()
+        with app.app_context():
+            before = dict(db.get_db().execute("SELECT * FROM private_agent_schedule_draft").fetchone())
+        with patch("app.chat_agent_schedules.make_values", side_effect=validated):
+            response = self.post(edit, {**values, "revision": "1"}, status=400)
+        self.assertEqual("true", BeautifulSoup(response.data, "html.parser").select_one("#schedule-run-at")["aria-invalid"])
+        with app.app_context():
+            self.assertEqual(before, dict(db.get_db().execute("SELECT * FROM private_agent_schedule_draft").fetchone()))
+        self.post(edit, {**values, "revision": "1", "run_at": "2099-01-03T11:00"})
 
     def test_schedule_draft_lifecycle_and_revision_no_execution(self):
         self.assertEqual(PATH, urlsplit(self.page(path=PROFILES).select_one(
