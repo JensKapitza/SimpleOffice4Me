@@ -97,7 +97,7 @@ public class AndroidGgufModelStoreTest {
             try {
                 result.set(stage(fixture(), root, 1000, 10000, 1024, () -> {
                     boolean stopped = canceled.get();
-                    if (checks.incrementAndGet() == 3) copied.countDown();
+                    if (checks.incrementAndGet() == 6) copied.countDown();
                     return stopped;
                 }));
             } catch (Throwable failure) {
@@ -304,7 +304,7 @@ public class AndroidGgufModelStoreTest {
         AndroidGgufModelStore.Result imported = stage(fixture(), root, 1000, 10000, 1024, () -> false);
         AtomicInteger checks = new AtomicInteger();
         AndroidGgufModelStore.Result canceled = stage(fixture(), root, 1000, 10000, 1024,
-                () -> checks.incrementAndGet() >= 6);
+                () -> checks.incrementAndGet() >= 10);
         assertEquals(AndroidGgufModelStore.Status.CANCELED, canceled.status);
         assertEquals(1, root.listFiles().length);
         org.junit.Assert.assertArrayEquals(fixture(),
@@ -364,6 +364,41 @@ public class AndroidGgufModelStoreTest {
             assertEquals(1, source.closes);
             assertFalse(target.exists());
         }
+    }
+
+    @Test public void cancellationDuringProviderReadDiscardsReturnedBytes() throws Exception {
+        File root = temporary.newFolder("models");
+        AndroidGgufModelStore.Result first = stage(fixture(), root, 1000, 10000, 1024, () -> false);
+        for (int kind = 0; kind < 3; kind++) {
+            final int response = kind;
+            AtomicBoolean canceled = new AtomicBoolean();
+            byte[] data = fixture();
+            if (response == 1) data[0] = 'X';
+            TrackingInput source = new TrackingInput(data) {
+                @Override public int read(byte[] buffer) throws IOException {
+                    canceled.set(true);
+                    return response == 2 ? 0 : super.read(buffer);
+                }
+            };
+            AndroidGgufModelStore.Result result = AndroidGgufModelStore.stage(
+                    source, root, 1000, 10000, 1024, canceled::get);
+            assertEquals(AndroidGgufModelStore.Status.CANCELED, result.status);
+            assertEquals(0, result.sizeBytes);
+            assertEquals(1, source.closes);
+            assertEquals(1, root.listFiles().length);
+            org.junit.Assert.assertArrayEquals(fixture(),
+                    Files.readAllBytes(root.toPath().resolve(first.modelId + ".gguf")));
+        }
+    }
+
+    @Test public void cancellationAtWriteLockDoesNotWriteChunk() throws Exception {
+        File root = temporary.newFolder("models");
+        AtomicInteger checks = new AtomicInteger();
+        AndroidGgufModelStore.Result result = stage(fixture(), root, 1000, 10000, 1024,
+                () -> checks.incrementAndGet() >= 3);
+        assertEquals(AndroidGgufModelStore.Status.CANCELED, result.status);
+        assertEquals(0, result.sizeBytes);
+        assertEquals(0, root.listFiles().length);
     }
 
     private static class TrackingInput extends ByteArrayInputStream {

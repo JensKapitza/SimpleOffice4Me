@@ -323,3 +323,8 @@ between the existence check and mkdirs; staging rechecks that it is the expected
 canonical directory rather than failing merely because mkdirs returned false.
 A real creation failure still closes the input without publishing anything.
 This does not defend against arbitrary concurrent same-UID path replacement.
+
+Cancellation is rechecked immediately after each provider read and inside the
+serialized storage-write section. A returned chunk after cancellation is not
+validated or written; an existing model remains intact. Blocking provider
+reads or filesystem operations are still cooperative, not deadline-bound.

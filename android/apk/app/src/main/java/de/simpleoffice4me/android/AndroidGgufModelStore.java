@@ -84,6 +84,8 @@ final class AndroidGgufModelStore {
                     while (true) {
                         if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                         int count = input.read(buffer);
+                        // A provider read may return only after cancellation was requested.
+                        if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                         if (count < 0) break;
                         if (count == 0) throw new IOException("GGUF input made no progress");
                         if (count > maximumBytes - total) return result(Status.TOO_LARGE, null, total, null);
@@ -101,6 +103,7 @@ final class AndroidGgufModelStore {
                             }
                         }
                         synchronized (STORAGE_WRITE_LOCK) {
+                            if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total - count, null);
                             if (!hasLiveStorage(root, storageReserveBytes, count)) {
                                 return result(Status.LOW_STORAGE, null, total - count, null);
                             }
