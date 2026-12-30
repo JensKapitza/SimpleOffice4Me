@@ -18,6 +18,7 @@ final class AndroidGgufModelStore {
     private static final int COPY_BUFFER_BYTES = 64 * 1024;
     private static final long MAX_TENSORS = 1_000_000;
     private static final long MAX_METADATA_ENTRIES = 1_000_000;
+    private static final Object STORAGE_WRITE_LOCK = new Object();
 
     enum Status { IMPORTED, ALREADY_PRESENT, CANCELED, TOO_LARGE, LOW_STORAGE, INVALID_GGUF }
 
@@ -68,6 +69,9 @@ final class AndroidGgufModelStore {
                 if (!root.isDirectory() || !privateDirectory.getAbsoluteFile().equals(root)) {
                     throw new IOException("Private model directory is invalid");
                 }
+                if (!hasLiveStorage(root, storageReserveBytes, HEADER_BYTES)) {
+                    return result(Status.LOW_STORAGE, null, 0, null);
+                }
                 temporary = File.createTempFile("import-", ".part", root);
                 try (FileOutputStream output = new FileOutputStream(temporary)) {
                     while (true) {
@@ -89,7 +93,12 @@ final class AndroidGgufModelStore {
                                 return result(Status.INVALID_GGUF, null, total, null);
                             }
                         }
-                        output.write(buffer, 0, count);
+                        synchronized (STORAGE_WRITE_LOCK) {
+                            if (!hasLiveStorage(root, storageReserveBytes, count)) {
+                                return result(Status.LOW_STORAGE, null, total - count, null);
+                            }
+                            output.write(buffer, 0, count);
+                        }
                     }
                     output.getFD().sync();
                 }
@@ -120,6 +129,13 @@ final class AndroidGgufModelStore {
                 throw new IOException("Could not remove incomplete model import");
             }
         }
+    }
+
+    // The caller snapshot is an upper bound; concurrent imports must also consult live space.
+    // This is a best-effort filesystem check, not an OS-level reservation.
+    private static boolean hasLiveStorage(File root, long reserve, int nextBytes) {
+        long usable = root.getUsableSpace();
+        return usable >= reserve && usable - reserve >= nextBytes;
     }
 
     private static boolean headerCandidate(byte[] header, long size) {

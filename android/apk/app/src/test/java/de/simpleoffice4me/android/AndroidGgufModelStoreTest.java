@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -187,6 +188,44 @@ public class AndroidGgufModelStoreTest {
             assertEquals(1, source.closes);
         }
         assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void staleAvailableSpaceDoesNotOverrideLiveFilesystemReserve() throws Exception {
+        File root = temporary.newFolder("models");
+        TrackingInput source = new TrackingInput(fixture());
+        assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE,
+                AndroidGgufModelStore.stage(source, root, 1000, Long.MAX_VALUE,
+                        Long.MAX_VALUE - 4096, () -> false).status);
+        assertEquals(1, source.closes);
+        assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void spaceLostDuringReadPreventsNextWrite() throws Exception {
+        File root = temporary.newFolder("models");
+        long initial = root.getUsableSpace();
+        org.junit.Assume.assumeTrue(initial > 16L * 1024 * 1024);
+        long reserve = initial - 1024 * 1024;
+        File competing = new File(root, "competing");
+        InputStream source = new ByteArrayInputStream(fixture()) {
+            private boolean first = true;
+            @Override public int read(byte[] buffer) throws IOException {
+                if (first) {
+                    first = false;
+                    try (FileOutputStream output = new FileOutputStream(competing)) {
+                        output.write(new byte[8 * 1024 * 1024]);
+                        output.getFD().sync();
+                    }
+                    // A shared CI filesystem can also free space concurrently.
+                    org.junit.Assume.assumeTrue(root.getUsableSpace() < reserve);
+                }
+                return super.read(buffer, 0, buffer.length);
+            }
+        };
+        assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE,
+                AndroidGgufModelStore.stage(source, root, 1000, Long.MAX_VALUE,
+                        reserve, () -> false).status);
+        assertTrue(competing.isFile());
+        assertEquals(1, root.listFiles().length);
     }
 
     private static class TrackingInput extends ByteArrayInputStream {

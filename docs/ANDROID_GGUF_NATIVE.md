@@ -251,3 +251,5 @@ fails, the new workflow fails; there is no mock or x86 JNI fallback. The
 actual hosted run, native compilation, inference and Android execution remain
 unverified locally. Shipping model import, engine lifecycle/cancellation,
 resource admission, signed APK and physical ARM64 checks remain separate.
+
+The caller's available-space snapshot remains a hard copy budget. The store also checks actual usable filesystem space before staging and before each write; same-process check/write operations are serialized. Falling below the reserve rejects the import and removes its partial file without modifying other models. This is best-effort admission, not an OS reservation against external writers, allocation rounding or filesystem failures.
