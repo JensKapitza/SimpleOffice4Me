@@ -60,6 +60,12 @@ def _finite_float(value):
     return number
 
 
+def decode_provider_json(value):
+    """Decode provider JSON with identical ambiguity and number checks at every layer."""
+    return json.loads(value, object_pairs_hook=_unique_object,
+                      parse_constant=_reject_constant, parse_float=_finite_float)
+
+
 def request_json(endpoint: str, key: str, path: str, body: dict | None, timeout: float = 60) -> dict:
     """Bounded request with pinned DNS, verified TLS, no redirects or POST retries."""
     parsed = urlsplit(validate_endpoint(endpoint))
@@ -121,8 +127,7 @@ def request_json(endpoint: str, key: str, path: str, body: dict | None, timeout:
             # Compare decimal strings to avoid unbounded integer conversion.
             if (declared.lstrip("0") or "0") != str(len(raw)):
                 raise VisionError("Anbieter-Antwort ist unvollständig.")
-        result = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
-                            parse_constant=_reject_constant, parse_float=_finite_float)
+        result = decode_provider_json(raw.decode("utf-8"))
         if not isinstance(result, dict):
             raise VisionError("Anbieter antwortete nicht mit einem JSON-Objekt.")
         return result
