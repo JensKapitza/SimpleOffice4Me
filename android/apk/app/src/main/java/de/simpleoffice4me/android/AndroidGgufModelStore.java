@@ -71,7 +71,7 @@ final class AndroidGgufModelStore {
                     if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                     int count = input.read(buffer);
                     if (count < 0) break;
-                    if (count == 0) continue;
+                    if (count == 0) throw new IOException("GGUF input made no progress");
                     if (count > maximumBytes - total) return result(Status.TOO_LARGE, null, total, null);
                     if (count > availableBytes - storageReserveBytes - total) {
                         return result(Status.LOW_STORAGE, null, total, null);
@@ -92,11 +92,13 @@ final class AndroidGgufModelStore {
             String hash = hex(digest.digest());
             File destination = new File(root, hash + ".gguf");
             synchronized (AndroidGgufModelStore.class) {
+                if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                 if (destination.exists()) {
-                    if (!destination.isFile() || !destination.getCanonicalFile().getParentFile().equals(root)
+                    if (!destination.isFile() || !destination.getCanonicalFile().equals(destination)
                             || destination.length() != total || !hash.equals(hashFile(destination))) {
                         throw new IOException("An existing model with this identity failed integrity checks");
                     }
+                    if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                     return result(Status.ALREADY_PRESENT, hash, total, hash);
                 }
                 if (!temporary.renameTo(destination)) throw new IOException("Could not publish staged model");

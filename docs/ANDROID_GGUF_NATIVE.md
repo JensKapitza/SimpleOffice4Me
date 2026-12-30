@@ -87,6 +87,10 @@ invalid headers and size/storage failures remove the temporary copy. This
 primitive does not own SAF picker/grant handling and is not yet connected to a
 screen, model list, native loader or agent provider. A header candidate is still
 not a validated model or evidence that inference will succeed.
+A zero-progress read fails instead of spinning. Cancellation is checked again
+inside the publication lock and after duplicate verification; an existing file
+must resolve to the exact content-addressed path, not a same-directory symlink.
+These are host-tested staging invariants, not a native Android inference proof.
 
 Compile the native contract checks on a trusted host compiler, without fetching
 any dependency:

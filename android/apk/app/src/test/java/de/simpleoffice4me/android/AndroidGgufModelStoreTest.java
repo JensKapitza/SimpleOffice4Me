@@ -7,9 +7,17 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -55,6 +63,78 @@ public class AndroidGgufModelStoreTest {
         AndroidGgufModelStore.Result lowStorage = stage(model, root, 1000, model.length + 1023, 1024, () -> false);
         assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE, lowStorage.status);
         assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void zeroProgressReadFailsAndCleansUp() throws Exception {
+        File root = temporary.newFolder("models");
+        AtomicInteger reads = new AtomicInteger();
+        InputStream stalled = new InputStream() {
+            @Override public int read() { return -1; }
+            @Override public int read(byte[] buffer) {
+                return reads.incrementAndGet() == 1 ? 0 : -1;
+            }
+        };
+        try {
+            AndroidGgufModelStore.stage(stalled, root, 1000, 10000, 1024, () -> false);
+            org.junit.Assert.fail("Expected no-progress failure");
+        } catch (IOException expected) {
+            assertEquals(1, reads.get());
+        }
+        assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void cancellationWhileWaitingForPublicationDoesNotPublish() throws Exception {
+        File root = temporary.newFolder("models");
+        AtomicBoolean canceled = new AtomicBoolean();
+        AtomicInteger checks = new AtomicInteger();
+        CountDownLatch copied = new CountDownLatch(1);
+        AtomicReference<AndroidGgufModelStore.Result> result = new AtomicReference<>();
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                result.set(stage(fixture(), root, 1000, 10000, 1024, () -> {
+                    boolean stopped = canceled.get();
+                    if (checks.incrementAndGet() == 3) copied.countDown();
+                    return stopped;
+                }));
+            } catch (Throwable failure) {
+                error.set(failure);
+            }
+        });
+        synchronized (AndroidGgufModelStore.class) {
+            worker.start();
+            try {
+                assertTrue(copied.await(5, TimeUnit.SECONDS));
+            } finally {
+                canceled.set(true);
+            }
+        }
+        worker.join(5000);
+        assertFalse(worker.isAlive());
+        org.junit.Assert.assertNull(error.get());
+        assertEquals(AndroidGgufModelStore.Status.CANCELED, result.get().status);
+        assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void duplicateCannotResolveThroughSameDirectorySymlink() throws Exception {
+        File root = temporary.newFolder("models");
+        AndroidGgufModelStore.Result first = stage(fixture(), root, 1000, 10000, 1024, () -> false);
+        Path expected = root.toPath().resolve(first.sha256 + ".gguf");
+        Path alias = root.toPath().resolve("other.gguf");
+        Files.move(expected, alias);
+        try {
+            Files.createSymbolicLink(expected, alias.getFileName());
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unsupported) {
+            org.junit.Assume.assumeNoException(unsupported);
+        }
+        try {
+            stage(fixture(), root, 1000, 10000, 1024, () -> false);
+            org.junit.Assert.fail("Expected existing symlink to be rejected");
+        } catch (IOException expectedFailure) {
+            assertTrue(Files.isSymbolicLink(expected));
+            assertTrue(java.util.Arrays.equals(fixture(), Files.readAllBytes(alias)));
+        }
+        assertEquals(2, root.listFiles().length);
     }
 
     private AndroidGgufModelStore.Result stage(byte[] data, File root, long maxBytes,
