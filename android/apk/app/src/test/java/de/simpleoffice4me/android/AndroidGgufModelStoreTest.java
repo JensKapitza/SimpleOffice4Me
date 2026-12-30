@@ -137,6 +137,64 @@ public class AndroidGgufModelStoreTest {
         assertEquals(2, root.listFiles().length);
     }
 
+    @Test public void earlyFailuresCloseSource() throws Exception {
+        File root = temporary.newFolder("models");
+        TrackingInput low = new TrackingInput(fixture());
+        assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE,
+                AndroidGgufModelStore.stage(low, root, 1000, 10, 1024, () -> false).status);
+        assertEquals(1, low.closes);
+        assertEquals(0, root.listFiles().length);
+
+        File invalidRoot = temporary.newFile("not-a-directory");
+        TrackingInput invalid = new TrackingInput(fixture());
+        try {
+            AndroidGgufModelStore.stage(invalid, invalidRoot, 1000, 10000, 1024, () -> false);
+            org.junit.Assert.fail("Expected directory failure");
+        } catch (IOException expected) {
+            assertEquals(1, invalid.closes);
+        }
+    }
+
+    @Test public void invalidHeaderDoesNotReadRestOfStream() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] invalid = fixture();
+        invalid[0] = 'X';
+        TrackingInput source = new TrackingInput(invalid) {
+            private int reads;
+            @Override public synchronized int read(byte[] buffer, int offset, int length) {
+                if (++reads > 1) throw new AssertionError("Read past invalid header");
+                return super.read(buffer, offset, length);
+            }
+        };
+        assertEquals(AndroidGgufModelStore.Status.INVALID_GGUF,
+                AndroidGgufModelStore.stage(source, root, 1000, 10000, 1024, () -> false).status);
+        assertEquals(1, source.closes);
+        assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void sourceCloseFailurePreventsPublication() throws Exception {
+        File root = temporary.newFolder("models");
+        TrackingInput source = new TrackingInput(fixture()) {
+            @Override public void close() throws IOException {
+                super.close();
+                throw new IOException("Close failed");
+            }
+        };
+        try {
+            AndroidGgufModelStore.stage(source, root, 1000, 10000, 1024, () -> false);
+            org.junit.Assert.fail("Expected source close failure");
+        } catch (IOException expected) {
+            assertEquals(1, source.closes);
+        }
+        assertEquals(0, root.listFiles().length);
+    }
+
+    private static class TrackingInput extends ByteArrayInputStream {
+        int closes;
+        TrackingInput(byte[] data) { super(data); }
+        @Override public void close() throws IOException { closes++; }
+    }
+
     private AndroidGgufModelStore.Result stage(byte[] data, File root, long maxBytes,
                                                 long available, long reserve,
                                                 java.util.function.BooleanSupplier canceled) throws Exception {

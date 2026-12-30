@@ -40,49 +40,59 @@ final class AndroidGgufModelStore {
     /**
      * Copies an already user-selected stream into the supplied app-private directory.
      * The caller owns URI permission handling and must pass a private app directory.
+     * This method closes the supplied stream on all exits, before publication.
      */
     static Result stage(InputStream source, File privateDirectory, long maximumBytes,
                         long availableBytes, long storageReserveBytes,
                         BooleanSupplier canceled) throws IOException {
-        if (source == null || privateDirectory == null || canceled == null || maximumBytes < HEADER_BYTES
-                || availableBytes < 0 || storageReserveBytes < 0) {
-            throw new IllegalArgumentException("Invalid GGUF import parameters");
-        }
-        if (availableBytes < storageReserveBytes || availableBytes - storageReserveBytes < HEADER_BYTES) {
-            return result(Status.LOW_STORAGE, null, 0, null);
-        }
-        if (!privateDirectory.isDirectory() && !privateDirectory.mkdirs()) {
-            throw new IOException("Private model directory is unavailable");
-        }
-        File root = privateDirectory.getCanonicalFile();
-        if (!root.isDirectory() || !privateDirectory.getAbsoluteFile().equals(root)) {
-            throw new IOException("Private model directory is invalid");
-        }
-
-        File temporary = File.createTempFile("import-", ".part", root);
+        File temporary = null;
         boolean published = false;
         try {
+            File root;
             MessageDigest digest = sha256();
             ByteArrayOutputStream header = new ByteArrayOutputStream(HEADER_BYTES);
             long total = 0;
             byte[] buffer = new byte[COPY_BUFFER_BYTES];
-            try (InputStream input = source; FileOutputStream output = new FileOutputStream(temporary)) {
-                while (true) {
-                    if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
-                    int count = input.read(buffer);
-                    if (count < 0) break;
-                    if (count == 0) throw new IOException("GGUF input made no progress");
-                    if (count > maximumBytes - total) return result(Status.TOO_LARGE, null, total, null);
-                    if (count > availableBytes - storageReserveBytes - total) {
-                        return result(Status.LOW_STORAGE, null, total, null);
-                    }
-                    total += count;
-                    digest.update(buffer, 0, count);
-                    int headerCount = Math.min(count, HEADER_BYTES - header.size());
-                    if (headerCount > 0) header.write(buffer, 0, headerCount);
-                    output.write(buffer, 0, count);
+            try (InputStream input = source) {
+                if (input == null || privateDirectory == null || canceled == null || maximumBytes < HEADER_BYTES
+                        || availableBytes < 0 || storageReserveBytes < 0) {
+                    throw new IllegalArgumentException("Invalid GGUF import parameters");
                 }
-                output.getFD().sync();
+                if (availableBytes < storageReserveBytes || availableBytes - storageReserveBytes < HEADER_BYTES) {
+                    return result(Status.LOW_STORAGE, null, 0, null);
+                }
+                if (!privateDirectory.isDirectory() && !privateDirectory.mkdirs()) {
+                    throw new IOException("Private model directory is unavailable");
+                }
+                root = privateDirectory.getCanonicalFile();
+                if (!root.isDirectory() || !privateDirectory.getAbsoluteFile().equals(root)) {
+                    throw new IOException("Private model directory is invalid");
+                }
+                temporary = File.createTempFile("import-", ".part", root);
+                try (FileOutputStream output = new FileOutputStream(temporary)) {
+                    while (true) {
+                        if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
+                        int count = input.read(buffer);
+                        if (count < 0) break;
+                        if (count == 0) throw new IOException("GGUF input made no progress");
+                        if (count > maximumBytes - total) return result(Status.TOO_LARGE, null, total, null);
+                        if (count > availableBytes - storageReserveBytes - total) {
+                            return result(Status.LOW_STORAGE, null, total, null);
+                        }
+                        total += count;
+                        digest.update(buffer, 0, count);
+                        int headerCount = Math.min(count, HEADER_BYTES - header.size());
+                        if (headerCount > 0) {
+                            header.write(buffer, 0, headerCount);
+                            if (header.size() == HEADER_BYTES
+                                    && !headerCandidate(header.toByteArray(), maximumBytes)) {
+                                return result(Status.INVALID_GGUF, null, total, null);
+                            }
+                        }
+                        output.write(buffer, 0, count);
+                    }
+                    output.getFD().sync();
+                }
             }
             if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
             byte[] headerBytes = header.toByteArray();
@@ -106,7 +116,7 @@ final class AndroidGgufModelStore {
             }
             return result(Status.IMPORTED, hash, total, hash);
         } finally {
-            if (!published && temporary.exists() && !temporary.delete()) {
+            if (!published && temporary != null && temporary.exists() && !temporary.delete()) {
                 throw new IOException("Could not remove incomplete model import");
             }
         }

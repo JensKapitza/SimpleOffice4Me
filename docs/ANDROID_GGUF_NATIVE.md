@@ -90,6 +90,10 @@ not a validated model or evidence that inference will succeed.
 A zero-progress read fails instead of spinning. Cancellation is checked again
 inside the publication lock and after duplicate verification; an existing file
 must resolve to the exact content-addressed path, not a same-directory symlink.
+The importer owns and closes its selected input stream even when storage or directory
+validation fails. It rejects impossible fixed headers as soon as the first 24 bytes
+are available, before reading or writing further chunks; the final actual-size
+check remains mandatory. A source close failure prevents publication.
 These are host-tested staging invariants, not a native Android inference proof.
 
 Compile the native contract checks on a trusted host compiler, without fetching
