@@ -64,11 +64,16 @@ final class AndroidGgufModelStore {
                 if (availableBytes < storageReserveBytes || availableBytes - storageReserveBytes < HEADER_BYTES) {
                     return result(Status.LOW_STORAGE, null, 0, null);
                 }
-                if (!privateDirectory.isDirectory() && !privateDirectory.mkdirs()) {
+                root = privateDirectory.getCanonicalFile();
+                if (!privateDirectory.getAbsoluteFile().equals(root)) {
+                    throw new IOException("Private model directory is invalid");
+                }
+                // Another import may create the directory between isDirectory and mkdirs.
+                if (!privateDirectory.isDirectory() && !privateDirectory.mkdirs()
+                        && !privateDirectory.isDirectory()) {
                     throw new IOException("Private model directory is unavailable");
                 }
-                root = privateDirectory.getCanonicalFile();
-                if (!root.isDirectory() || !privateDirectory.getAbsoluteFile().equals(root)) {
+                if (!root.isDirectory() || !privateDirectory.getCanonicalFile().equals(root)) {
                     throw new IOException("Private model directory is invalid");
                 }
                 if (!hasLiveStorage(root, storageReserveBytes, HEADER_BYTES)) {

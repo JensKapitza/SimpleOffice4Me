@@ -311,6 +311,61 @@ public class AndroidGgufModelStoreTest {
                 Files.readAllBytes(root.toPath().resolve(imported.modelId + ".gguf")));
     }
 
+    @Test public void concurrentFirstDirectoryCreationAllowsImport() throws Exception {
+        File target = new File(temporary.getRoot().getCanonicalFile(), "models");
+        File racing = new File(target.getPath()) {
+            @Override public boolean mkdirs() {
+                // Deterministically reproduce another writer creating the directory first.
+                assertTrue(target.mkdir());
+                return false;
+            }
+        };
+        TrackingInput source = new TrackingInput(fixture());
+        AndroidGgufModelStore.Result imported = AndroidGgufModelStore.stage(
+                source, racing, 1000, 10000, 1024, () -> false);
+        assertEquals(AndroidGgufModelStore.Status.IMPORTED, imported.status);
+        assertEquals(1, source.closes);
+        assertEquals(1, target.listFiles().length);
+        org.junit.Assert.assertArrayEquals(fixture(),
+                Files.readAllBytes(target.toPath().resolve(imported.modelId + ".gguf")));
+    }
+
+    @Test public void aliasedParentIsRejectedBeforeCreatingDirectory() throws Exception {
+        Path parent = temporary.getRoot().getCanonicalFile().toPath();
+        Path real = Files.createDirectory(parent.resolve("real"));
+        Path alias = parent.resolve("alias");
+        try {
+            Files.createSymbolicLink(alias, real);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unsupported) {
+            org.junit.Assume.assumeNoException(unsupported);
+        }
+        TrackingInput source = new TrackingInput(fixture());
+        try {
+            AndroidGgufModelStore.stage(source, alias.resolve("models").toFile(),
+                    1000, 10000, 1024, () -> false);
+            org.junit.Assert.fail("Expected aliased parent rejection");
+        } catch (IOException expected) {
+            assertEquals(1, source.closes);
+            assertFalse(Files.exists(real.resolve("models")));
+            assertTrue(Files.isSymbolicLink(alias));
+        }
+    }
+
+    @Test public void genuineDirectoryCreationFailureStillClosesSource() throws Exception {
+        File target = new File(temporary.getRoot().getCanonicalFile(), "missing");
+        File refused = new File(target.getPath()) {
+            @Override public boolean mkdirs() { return false; }
+        };
+        TrackingInput source = new TrackingInput(fixture());
+        try {
+            AndroidGgufModelStore.stage(source, refused, 1000, 10000, 1024, () -> false);
+            org.junit.Assert.fail("Expected directory creation failure");
+        } catch (IOException expected) {
+            assertEquals(1, source.closes);
+            assertFalse(target.exists());
+        }
+    }
+
     private static class TrackingInput extends ByteArrayInputStream {
         int closes;
         TrackingInput(byte[] data) { super(data); }

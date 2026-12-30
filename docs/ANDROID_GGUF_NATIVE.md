@@ -316,3 +316,10 @@ the existing inventory error state. This is not a cross-process locking protocol
 all current store writers and recovery run in the default Android app process.
 A future inference process must not write or recover these partial files.
 No model validation or inference is implied by recovery.
+
+Before creating the private model directory, staging rejects noncanonical paths,
+including an aliased parent. A competing first import may create that directory
+between the existence check and mkdirs; staging rechecks that it is the expected
+canonical directory rather than failing merely because mkdirs returned false.
+A real creation failure still closes the input without publishing anything.
+This does not defend against arbitrary concurrent same-UID path replacement.
