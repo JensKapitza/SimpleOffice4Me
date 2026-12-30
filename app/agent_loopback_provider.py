@@ -1,12 +1,11 @@
 """One anonymous native Ollama or compatible-loopback response; no keys, tools or fallback."""
 from dataclasses import dataclass
 import hashlib
-import json
 import os
 
 from . import vision_config
 from .contextflow.openai_provider import require_openai_model
-from .contextflow.provider_transport import is_local_endpoint, request_json, validate_endpoint
+from .contextflow.provider_transport import decode_provider_json, is_local_endpoint, request_json, validate_endpoint
 from .contextflow.vision import VisionError, require_meta_ollama_model
 
 MAX_PROMPT_BYTES = 4096
@@ -82,7 +81,11 @@ def configured_loopback(profile, app_config):
                 return None
         if signature != _signature(path.stat()):
             return None
-        settings = vision_config.validate(json.loads(raw.decode("utf-8")))
+        # Do not let permissive decoding or truthiness enable a malformed configuration.
+        decoded = decode_provider_json(raw.decode("utf-8"))
+        if not isinstance(decoded, dict) or type(decoded.get("enabled", True)) is not bool:
+            return None
+        settings = vision_config.validate(decoded)
         return _choice(settings, profile, app_config, hashlib.sha256(raw + repr(signature).encode("ascii")).hexdigest())
     except (OSError, ValueError, TypeError, RecursionError, VisionError):
         return None

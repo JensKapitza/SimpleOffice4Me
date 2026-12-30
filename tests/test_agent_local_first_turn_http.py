@@ -198,6 +198,34 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
         self.assertIsNone(BeautifulSoup(self.client.get(cloud).data,'html.parser').select_one('[data-agent-first-turn-form]'))
         self.assertEqual([],self.requests);self.assertEqual([],self.rows())
 
+    def test_both_protocols_reject_ambiguous_or_malformed_local_config(self):
+        for provider in ("compatible", "local"):
+            if provider == "local":
+                self.native_config()
+            target = self.profile(name=f"{provider} malformed configuration", provider=provider)
+            form = self.form(target)
+            valid = json.dumps(self.config)
+            cases = (
+                json.dumps({**self.config, "enabled": False})[:-1] + ', "enabled": true}',
+                json.dumps({**self.config, "enabled": "false"}),
+                json.dumps({**self.config, "enabled": 1}),
+                json.dumps({**self.config, "enabled": float("nan")}),
+                json.dumps({**self.config, "ollama_timeout": "overflow"}).replace('"overflow"', "1e309"),
+                "null", "[]",
+            )
+            for index, raw in enumerate(cases):
+                with self.subTest(provider=provider, case=index):
+                    self.path.write_text(raw, encoding="utf-8")
+                    response = self.client.get(target)
+                    self.assertEqual(200, response.status_code)
+                    self.assertIsNone(BeautifulSoup(response.data, "html.parser")
+                                      .select_one("[data-agent-first-turn-form]"))
+                    self.assertEqual(409, self.client.post(target, data=form).status_code)
+                    self.assertEqual([], self.requests)
+                    self.assertEqual([], self.rows())
+            self.path.write_text(valid, encoding="utf-8")
+            self.form(target)  # A corrected configuration remains usable.
+
     def test_failure_redirect_not_followed_no_retry(self):
         target=self.profile();form=self.form(target)
         self.response_status=302
