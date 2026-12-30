@@ -3,9 +3,11 @@ package de.simpleoffice4me.android;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.security.MessageDigest;
@@ -113,9 +115,13 @@ final class AndroidGgufModelStore {
             synchronized (AndroidGgufModelStore.class) {
                 if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                 if (destination.exists()) {
-                    if (!destination.isFile() || !destination.getCanonicalFile().equals(destination)
-                            || destination.length() != total || !hash.equals(hashFile(destination))) {
-                        throw new IOException("An existing model with this identity failed integrity checks");
+                    try (FileInputStream existing = openVerified(root, hash, total, canceled)) {
+                        if (existing.getChannel().size() != total) {
+                            throw new IOException("An existing model with this identity failed integrity checks");
+                        }
+                    } catch (InterruptedIOException interrupted) {
+                        if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
+                        throw interrupted;
                     }
                     if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                     return result(Status.ALREADY_PRESENT, hash, total, hash);
@@ -152,16 +158,74 @@ final class AndroidGgufModelStore {
         return tensors <= remaining / 24;
     }
 
-    private static String hashFile(File file) throws IOException {
-        MessageDigest digest = sha256();
-        byte[] buffer = new byte[COPY_BUFFER_BYTES];
-        try (InputStream input = new java.io.FileInputStream(file)) {
-            int count;
-            while ((count = input.read(buffer)) >= 0) {
-                if (count > 0) digest.update(buffer, 0, count);
-            }
+    /**
+     * Reopens a staged model by its content identity, not a caller-supplied path.
+     * The caller owns the returned read-only stream, rewound to byte zero. Use this
+     * descriptor for subsequent reads rather than reopening the filename. The private
+     * directory must remain app-owned and published files must not be modified in place.
+     * This verifies bytes and the header candidate, not native model compatibility.
+     */
+    static FileInputStream openVerified(File privateDirectory, String modelId, long maximumBytes,
+                                        BooleanSupplier canceled) throws IOException {
+        if (privateDirectory == null || modelId == null || !modelId.matches("[0-9a-f]{64}")
+                || maximumBytes < HEADER_BYTES || canceled == null) {
+            throw new IllegalArgumentException("Invalid GGUF model reference");
         }
-        return hex(digest.digest());
+        checkReadCanceled(canceled);
+        File root = privateDirectory.getCanonicalFile();
+        File model = new File(root, modelId + ".gguf");
+        if (!root.isDirectory() || !privateDirectory.getAbsoluteFile().equals(root)
+                || !model.isFile() || !model.getCanonicalFile().equals(model)) {
+            throw new IOException("Private GGUF model is unavailable");
+        }
+        FileInputStream input = new FileInputStream(model);
+        try {
+            verifyOpenedModel(input, modelId, maximumBytes, canceled);
+            input.getChannel().position(0);
+            checkReadCanceled(canceled);
+            return input;
+        } catch (IOException | RuntimeException | Error failure) {
+            try {
+                input.close();
+            } catch (IOException closing) {
+                failure.addSuppressed(closing);
+            }
+            throw failure;
+        }
+    }
+
+    private static void verifyOpenedModel(FileInputStream input, String modelId, long maximumBytes,
+                                           BooleanSupplier canceled) throws IOException {
+        long size = input.getChannel().size();
+        if (size < HEADER_BYTES || size > maximumBytes) throw new IOException("Invalid GGUF model size");
+        byte[] header = new byte[HEADER_BYTES];
+        int offset = 0;
+        while (offset < HEADER_BYTES) {
+            checkReadCanceled(canceled);
+            int count = input.read(header, offset, HEADER_BYTES - offset);
+            if (count <= 0) throw new IOException("Incomplete GGUF model header");
+            offset += count;
+        }
+        if (!headerCandidate(header, size)) throw new IOException("Invalid GGUF model header");
+        MessageDigest digest = sha256();
+        digest.update(header);
+        long total = HEADER_BYTES;
+        byte[] buffer = new byte[COPY_BUFFER_BYTES];
+        while (true) {
+            checkReadCanceled(canceled);
+            int count = input.read(buffer);
+            if (count < 0) break;
+            if (count == 0 || count > size - total) throw new IOException("GGUF model size changed");
+            total += count;
+            digest.update(buffer, 0, count);
+        }
+        if (total != size || input.getChannel().size() != size || !modelId.equals(hex(digest.digest()))) {
+            throw new IOException("GGUF model failed integrity checks");
+        }
+    }
+
+    private static void checkReadCanceled(BooleanSupplier canceled) throws InterruptedIOException {
+        if (canceled.getAsBoolean()) throw new InterruptedIOException("GGUF verification canceled");
     }
 
     private static MessageDigest sha256() {

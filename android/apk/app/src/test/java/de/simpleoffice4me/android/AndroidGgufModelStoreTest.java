@@ -7,9 +7,11 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
@@ -226,6 +228,87 @@ public class AndroidGgufModelStoreTest {
                         reserve, () -> false).status);
         assertTrue(competing.isFile());
         assertEquals(1, root.listFiles().length);
+    }
+
+    @Test public void opensVerifiedModelAtStartAndRejectsChangedBytes() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] bytes = fixture();
+        AndroidGgufModelStore.Result imported = stage(bytes, root, 1000, 10000, 1024, () -> false);
+        try (FileInputStream input = AndroidGgufModelStore.openVerified(root, imported.modelId, bytes.length, () -> false)) {
+            assertEquals(0, input.getChannel().position());
+            byte[] reopened = new byte[bytes.length];
+            new java.io.DataInputStream(input).readFully(reopened);
+            org.junit.Assert.assertArrayEquals(bytes, reopened);
+            assertEquals(-1, input.read());
+        }
+        try {
+            AndroidGgufModelStore.openVerified(root, imported.modelId, bytes.length - 1, () -> false).close();
+            org.junit.Assert.fail("Expected size rejection");
+        } catch (IOException expected) {
+            assertEquals(1, root.listFiles().length);
+        }
+        bytes[bytes.length - 1] = 1;
+        Path file = root.toPath().resolve(imported.modelId + ".gguf");
+        Files.write(file, bytes);
+        try {
+            AndroidGgufModelStore.openVerified(root, imported.modelId, bytes.length, () -> false).close();
+            org.junit.Assert.fail("Expected hash rejection");
+        } catch (IOException expected) {
+            org.junit.Assert.assertArrayEquals(bytes, Files.readAllBytes(file));
+        }
+    }
+
+    @Test public void reopenRejectsTraversalAndSymlink() throws Exception {
+        File root = temporary.newFolder("models");
+        AndroidGgufModelStore.Result imported = stage(fixture(), root, 1000, 10000, 1024, () -> false);
+        try {
+            AndroidGgufModelStore.openVerified(root, "../escape", 1000, () -> false).close();
+            org.junit.Assert.fail("Expected invalid identity");
+        } catch (IllegalArgumentException expected) {
+            assertEquals(1, root.listFiles().length);
+        }
+        Path path = root.toPath().resolve(imported.modelId + ".gguf");
+        Path alias = root.toPath().resolve("alias.gguf");
+        Files.move(path, alias);
+        try {
+            Files.createSymbolicLink(path, alias.getFileName());
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unsupported) {
+            org.junit.Assume.assumeNoException(unsupported);
+        }
+        try {
+            AndroidGgufModelStore.openVerified(root, imported.modelId, 1000, () -> false).close();
+            org.junit.Assert.fail("Expected symlink rejection");
+        } catch (IOException expected) {
+            assertTrue(Files.isSymbolicLink(path));
+            org.junit.Assert.assertArrayEquals(fixture(), Files.readAllBytes(alias));
+        }
+    }
+
+    @Test public void reopenCancellationPreservesPublishedModel() throws Exception {
+        File root = temporary.newFolder("models");
+        AndroidGgufModelStore.Result imported = stage(fixture(), root, 1000, 10000, 1024, () -> false);
+        AtomicInteger checks = new AtomicInteger();
+        try {
+            AndroidGgufModelStore.openVerified(root, imported.modelId, 1000,
+                    () -> checks.incrementAndGet() >= 3).close();
+            org.junit.Assert.fail("Expected canceled verification");
+        } catch (InterruptedIOException expected) {
+            assertEquals(1, root.listFiles().length);
+            org.junit.Assert.assertArrayEquals(fixture(),
+                    Files.readAllBytes(root.toPath().resolve(imported.modelId + ".gguf")));
+        }
+    }
+
+    @Test public void duplicateVerificationCanBeCanceledBeforeReturningExistingModel() throws Exception {
+        File root = temporary.newFolder("models");
+        AndroidGgufModelStore.Result imported = stage(fixture(), root, 1000, 10000, 1024, () -> false);
+        AtomicInteger checks = new AtomicInteger();
+        AndroidGgufModelStore.Result canceled = stage(fixture(), root, 1000, 10000, 1024,
+                () -> checks.incrementAndGet() >= 6);
+        assertEquals(AndroidGgufModelStore.Status.CANCELED, canceled.status);
+        assertEquals(1, root.listFiles().length);
+        org.junit.Assert.assertArrayEquals(fixture(),
+                Files.readAllBytes(root.toPath().resolve(imported.modelId + ".gguf")));
     }
 
     private static class TrackingInput extends ByteArrayInputStream {
