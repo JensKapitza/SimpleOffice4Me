@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package de.simpleoffice4me.android;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+public class AndroidGgufModelStoreTest {
+    @Rule public final TemporaryFolder temporary = new TemporaryFolder();
+
+    @Test public void importsByContentHashAndIsIdempotent() throws Exception {
+        byte[] model = fixture();
+        File root = temporary.newFolder("models");
+        AndroidGgufModelStore.Result first = stage(model, root, model.length, model.length + 4096, 1024, () -> false);
+        assertEquals(AndroidGgufModelStore.Status.IMPORTED, first.status);
+        assertEquals(model.length, first.sizeBytes);
+        File stored = new File(root, first.modelId + ".gguf");
+        assertTrue(stored.isFile());
+        assertTrue(java.util.Arrays.equals(model, Files.readAllBytes(stored.toPath())));
+
+        AndroidGgufModelStore.Result second = stage(model, root, model.length, model.length + 4096, 1024, () -> false);
+        assertEquals(AndroidGgufModelStore.Status.ALREADY_PRESENT, second.status);
+        assertEquals(first.sha256, second.sha256);
+    }
+
+    @Test public void rejectsOversizeAndInvalidHeaderWithoutPublishing() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] model = fixture();
+        AndroidGgufModelStore.Result tooLarge = stage(model, root, model.length - 1, 10000, 1024, () -> false);
+        assertEquals(AndroidGgufModelStore.Status.TOO_LARGE, tooLarge.status);
+        assertFalse(hasPublishedModel(root));
+
+        byte[] invalid = model.clone();
+        invalid[0] = 'X';
+        AndroidGgufModelStore.Result invalidResult = stage(invalid, root, 1000, 10000, 1024, () -> false);
+        assertEquals(AndroidGgufModelStore.Status.INVALID_GGUF, invalidResult.status);
+        assertFalse(hasPublishedModel(root));
+        assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void cancellationAndStorageLimitRemovePartialCopy() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] model = fixture();
+        AndroidGgufModelStore.Result canceled = stage(model, root, 1000, 10000, 1024, () -> true);
+        assertEquals(AndroidGgufModelStore.Status.CANCELED, canceled.status);
+        AndroidGgufModelStore.Result lowStorage = stage(model, root, 1000, model.length + 1023, 1024, () -> false);
+        assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE, lowStorage.status);
+        assertEquals(0, root.listFiles().length);
+    }
+
+    private AndroidGgufModelStore.Result stage(byte[] data, File root, long maxBytes,
+                                                long available, long reserve,
+                                                java.util.function.BooleanSupplier canceled) throws Exception {
+        return AndroidGgufModelStore.stage(new ByteArrayInputStream(data), root, maxBytes, available, reserve, canceled);
+    }
+
+    private static boolean hasPublishedModel(File root) {
+        File[] children = root.listFiles((dir, name) -> name.endsWith(".gguf"));
+        return children != null && children.length > 0;
+    }
+
+    private static byte[] fixture() {
+        byte[] model = new byte[48];
+        model[0] = 'G'; model[1] = 'G'; model[2] = 'U'; model[3] = 'F';
+        ByteBuffer.wrap(model).order(ByteOrder.LITTLE_ENDIAN).putInt(4, 3).putLong(8, 1).putLong(16, 0);
+        return model;
+    }
+}

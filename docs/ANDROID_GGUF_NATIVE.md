@@ -77,6 +77,17 @@ Files that pass still need bounded streaming/hash/atomic store and pinned-engine
 validation, and loading requires separate RAM admission including tensors, KV
 cache/context and working memory. Disk space does not imply RAM fit.
 
+`AndroidGgufModelStore` now provides the first Android-side bounded staging
+primitive for a file already selected by the user. It streams into the app's
+private model directory, enforces both the configured file limit and a storage
+reserve, checks the fixed GGUF header lower bound, computes SHA-256 while
+copying, syncs before publication, and names the final file by content hash.
+Repeated imports verify the existing file before reusing it; cancellation,
+invalid headers and size/storage failures remove the temporary copy. This
+primitive does not own SAF picker/grant handling and is not yet connected to a
+screen, model list, native loader or agent provider. A header candidate is still
+not a validated model or evidence that inference will succeed.
+
 Compile the native contract checks on a trusted host compiler, without fetching
 any dependency:
 
