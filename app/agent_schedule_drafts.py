@@ -47,7 +47,7 @@ def ensure_agent_schedule_drafts(db):
               WHERE draft_id=NEW.draft_id; END""")
 
 
-def make_values(profile, title, prompt, recurrence, every_minutes, local_time, zone, *, now=None):
+def make_values(profile, title, prompt, recurrence, every_minutes, local_time, zone, weekday="", *, now=None):
     _uuid(profile)
     title = title.strip()
     if not 1 <= len(title) <= 120 or any(ord(char) < 32 or ord(char) == 127 for char in title):
@@ -61,10 +61,14 @@ def make_values(profile, title, prompt, recurrence, every_minutes, local_time, z
             raise ValueError("invalid interval")
         anchor = now.astimezone(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=1)
         trigger = {**common, "every_minutes": int(every_minutes), "anchor_at": anchor.isoformat()}
-    elif recurrence == "daily":
+    elif recurrence in {"daily", "weekly"}:
         if zone not in available_timezones():
             raise ValueError("invalid timezone")
         trigger = {**common, "timezone": zone, "local_time": local_time}
+        if recurrence == "weekly":
+            if not isinstance(weekday, str) or not re.fullmatch(r"[1-7]", weekday):
+                raise ValueError("invalid weekly ISO weekday")
+            trigger["weekday"] = int(weekday)
     else:
         raise ValueError("invalid recurrence")
     _latest_slot(trigger, now)  # same validated recurrence contract as future queue

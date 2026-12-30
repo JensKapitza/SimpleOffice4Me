@@ -120,6 +120,26 @@ class AgentScheduleRepeatHttpTests(PublicHttpTestCase):
                 for private_value in (PROMPT, ANSWER, self.thread, original["draft_id"], form["binding"]):
                     self.assertNotIn(private_value, json.dumps(event))
 
+    def test_weekly_repeat_copies_exact_prompt_and_weekday_without_activation(self):
+        form = {**self.form(self.repeat), "recurrence": "weekly", "weekday": "5"}
+        invalid = self.client.post(self.repeat, data={**form, "weekday": "8"})
+        self.assertEqual(400, invalid.status_code)
+        self.assertEqual("true", BeautifulSoup(invalid.data, "html.parser").select_one("#schedule-weekday")["aria-invalid"])
+        self.assertEqual([], self.rows())
+        self.assertEqual(303, self.client.post(self.repeat, data=form).status_code)
+        original, = self.rows()
+        self.assertEqual(5, json.loads(original["trigger_json"])["weekday"])
+        copy = PATH + "/repeat/draft/" + original["draft_id"]
+        page = BeautifulSoup(self.client.get(copy).data, "html.parser")
+        self.assertEqual("5", page.select_one("#schedule-weekday option[selected]")["value"])
+        self.assertEqual("weekly", page.select_one("#schedule-recurrence option[selected]")["value"])
+        self.assertEqual(303, self.client.post(copy, data={**self.form(copy), "recurrence": "weekly",
+                                                          "weekday": "5", "title": "Weekly copy"}).status_code)
+        self.assertIn(original, self.rows())
+        copied, = [row for row in self.rows() if row["draft_id"] != original["draft_id"]]
+        self.assertEqual((PROMPT, self.profile, "draft"), (copied["prompt"], copied["profile_id"], copied["state"]))
+        self.assertEqual(json.loads(original["trigger_json"]), json.loads(copied["trigger_json"]))
+
     def test_repeat_validation_recovery_keeps_time_and_binding_without_mutation(self):
         for lang in ("de", "en"):
             with self.client.session_transaction() as state:

@@ -24,6 +24,10 @@ class PermanentJobError(RuntimeError):
     pass
 
 
+class JobClaimLostError(ValueError):
+    """The job is no longer owned by this live claim."""
+
+
 @dataclass(frozen=True)
 class Job:
     job_id: str
@@ -44,6 +48,8 @@ class Job:
     finished_at: int
     updated_at: int
     last_error: str
+    claim_generation: int = 0
+    dispatch_reserved: bool = False
 
 
 def _json(value: Mapping | None) -> str:
@@ -89,7 +95,9 @@ class JobStore:
                 finished_at INTEGER NOT NULL DEFAULT 0,
                 updated_at INTEGER NOT NULL,
                 last_error TEXT NOT NULL DEFAULT '',
-                progress_json TEXT NOT NULL DEFAULT '{}'
+                progress_json TEXT NOT NULL DEFAULT '{}',
+                dispatch_reserved INTEGER NOT NULL DEFAULT 0,
+                claim_generation INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS ix_v3_job_claim
               ON v3_job(state,available_at,priority DESC,created_at);
@@ -99,9 +107,14 @@ class JobStore:
               ON v3_job(principal COLLATE BINARY,kind,updated_at);
             DROP INDEX IF EXISTS ix_v3_job_principal_kind;
             """)
+            db.execute("BEGIN IMMEDIATE")
             columns = {str(row[1]) for row in db.execute("PRAGMA table_info(v3_job)")}
             if "progress_json" not in columns:
                 db.execute("ALTER TABLE v3_job ADD COLUMN progress_json TEXT NOT NULL DEFAULT '{}'")
+            if "dispatch_reserved" not in columns:
+                db.execute("ALTER TABLE v3_job ADD COLUMN dispatch_reserved INTEGER NOT NULL DEFAULT 0")
+            if "claim_generation" not in columns:
+                db.execute("ALTER TABLE v3_job ADD COLUMN claim_generation INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _record(row: sqlite3.Row) -> Job:
@@ -112,6 +125,7 @@ class JobStore:
             int(row["attempt"]),int(row["max_attempts"]),int(row["available_at"]),
             str(row["lease_owner"]),int(row["lease_until"]),int(row["created_at"]),
             int(row["started_at"]),int(row["finished_at"]),int(row["updated_at"]),str(row["last_error"]),
+            int(row["claim_generation"]),bool(row["dispatch_reserved"]),
         )
 
     def enqueue(
@@ -141,6 +155,10 @@ class JobStore:
             db.execute("BEGIN IMMEDIATE")
             existing=db.execute("SELECT * FROM v3_job WHERE idempotency_key=?",(key,)).fetchone()
             if existing:
+                # A global key collision must not expose another owner's payload
+                # or silently substitute a job of a different kind.
+                if existing["principal"] != principal or existing["kind"] != kind:
+                    raise ValueError("job idempotency key conflict")
                 return self._record(existing)
             if max_open_total:
                 db.execute(
@@ -198,15 +216,27 @@ class JobStore:
         progress: Mapping | None,
         *,
         lease_seconds: int = 900,
+        claim_generation: int | None = None,
     ) -> Job:
-        """Atomically update bounded progress only for the current lease owner."""
+        """Update progress; reserved dispatches require a live, matching claim generation.
+
+        Legacy callers for non-reserved jobs retain their existing lease-owner contract.
+        A supplied generation always requires a live lease.
+        """
         encoded = _json(progress)
-        current = int(time.time())
+        if claim_generation is not None and (type(claim_generation) is not int or not 0 < claim_generation <= (1 << 63) - 1):
+            raise ValueError("invalid claim generation")
+        generation = claim_generation or 0
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = int(time.time())
             cursor = db.execute(
                 """UPDATE v3_job SET progress_json=?,updated_at=?,lease_until=?
-                   WHERE job_id=? AND state='running' AND lease_owner=?""",
-                (encoded,current,current+max(5,min(3600,int(lease_seconds))),str(job_id),str(worker)),
+                   WHERE job_id=? AND state='running' AND lease_owner=?
+                     AND ((dispatch_reserved=0 AND ?=0)
+                          OR (claim_generation=? AND claim_generation>0 AND lease_until>?))""",
+                (encoded,current,current+max(5,min(3600,int(lease_seconds))),str(job_id),str(worker),
+                 generation,generation,current),
             )
             if cursor.rowcount != 1:
                 raise ValueError("job progress update requires the active worker lease")
@@ -219,15 +249,24 @@ class JobStore:
         owner=str(worker).strip()
         if not owner:
             raise ValueError("worker id is required")
-        current=int(time.time()) if now is None else int(now)
-        lease_until=current+max(5,min(3600,int(lease_seconds)))
         with self._db() as db:
             db.execute("BEGIN IMMEDIATE")
+            current=int(time.time()) if now is None else int(now)
+            lease_until=current+max(5,min(3600,int(lease_seconds)))
+            # A reserved dispatch may already have reached an external provider.
+            # Do not reclaim it, even with the same worker ID.
+            db.execute(
+                """UPDATE v3_job SET state='failed',lease_owner='',lease_until=0,
+                   finished_at=?,updated_at=?,last_error=?
+                   WHERE state='running' AND dispatch_reserved=1 AND lease_until<=?""",
+                (current,current,"dispatch outcome unknown after worker lease expired",current),
+            )
             row=db.execute(
                 """SELECT * FROM v3_job
                    WHERE state IN ('queued','retry_scheduled','running')
                      AND available_at<=?
                      AND (state!='running' OR lease_until<=? OR lease_owner=?)
+                     AND dispatch_reserved=0
                    ORDER BY priority DESC,created_at,job_id LIMIT 1""",
                 (current,current,owner),
             ).fetchone()
@@ -237,71 +276,135 @@ class JobStore:
             started=int(row["started_at"]) or current
             db.execute(
                 """UPDATE v3_job SET state='running',attempt=?,lease_owner=?,lease_until=?,
+                   claim_generation=claim_generation+1,
                    started_at=?,updated_at=?,last_error='' WHERE job_id=?""",
                 (attempt,owner,lease_until,started,current,row["job_id"]),
             )
             updated=db.execute("SELECT * FROM v3_job WHERE job_id=?",(row["job_id"],)).fetchone()
         return self._record(updated)
 
-    def succeed(self, job_id: str, *, now: int | None=None) -> Job:
-        return self._terminal(job_id,"succeeded","",now)
+    def reserve_first_dispatch(
+        self, job: Job, *, now: int | None = None, expires_at: int | None = None,
+    ) -> bool:
+        """Consume a one-shot dispatch reservation against the current database lease.
 
-    def fail(self, job_id: str, error: str, *, retryable: bool, now: int | None=None) -> Job:
-        current=int(time.time()) if now is None else int(now)
-        job=self.get(job_id)
-        if job is None:
-            raise LookupError("unknown job")
+        The flag is not reset by progress, failure or reclaim; manual retry
+        is rejected after reservation because the external outcome may be unknown.
+        Claim generations distinguish retries even with identical lease timestamps.
+        An optional exclusive deadline is checked after the database write lock
+        is acquired, using the live clock unless a test time is supplied.
+        This is not authorization or provider acknowledgment: callers must check
+        permissions and must not retry an ambiguous external effect.
+        """
+        if job.dispatch_reserved or job.state != "running" or type(job.attempt) is not int or job.attempt != 1:
+            return False
+        if type(job.max_attempts) is not int or job.max_attempts != 1 or not job.lease_owner:
+            return False
+        if type(job.claim_generation) is not int or job.claim_generation <= 0:
+            return False
+        if expires_at is not None and (type(expires_at) is not int or not 0 < expires_at <= (1 << 63) - 1):
+            return False
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = int(time.time()) if now is None else int(now)
+            if expires_at is not None and current >= expires_at:
+                return False
+            cursor = db.execute(
+                """UPDATE v3_job SET dispatch_reserved=1
+                   WHERE job_id=? AND kind=? AND principal=? AND idempotency_key=?
+                     AND payload_json=? AND state='running' AND attempt=1 AND max_attempts=1
+                     AND available_at=? AND available_at<=? AND lease_owner=?
+                     AND lease_until=? AND lease_until>? AND started_at=? AND started_at<=?
+                     AND claim_generation=? AND dispatch_reserved=0""",
+                (job.job_id, job.kind, job.principal, job.idempotency_key, _json(job.payload),
+                 job.available_at, current, job.lease_owner, job.lease_until, current, job.started_at, current,
+                 job.claim_generation),
+            )
+            return cursor.rowcount == 1
+
+    def succeed(
+        self, job_id: str, *, now: int | None=None, worker: str | None=None,
+        claim_generation: int | None=None,
+    ) -> Job:
+        return self._terminal(job_id,"succeeded","",now,worker=worker,claim_generation=claim_generation)
+
+    def fail(
+        self, job_id: str, error: str, *, retryable: bool, now: int | None=None,
+        worker: str | None=None, claim_generation: int | None=None,
+    ) -> Job:
         message=" ".join(str(error).replace("\x00"," ").split())[:1000]
-        if retryable and job.attempt < job.max_attempts:
-            delay=min(3600, max(5, 5*(2 ** max(0,job.attempt-1))))
-            with self._db() as db:
+        return self._terminal(job_id,"failed",message,now,worker=worker,
+                              claim_generation=claim_generation,retryable=retryable)
+
+    def _terminal(
+        self, job_id: str, state: str, error: str="", now: int | None=None, *,
+        worker: str | None=None, claim_generation: int | None=None, retryable: bool=False,
+    ) -> Job:
+        if state not in TERMINAL_STATES:
+            raise ValueError("invalid terminal state")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current=int(time.time()) if now is None else int(now)
+            row=db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
+            if not row:
+                raise LookupError("unknown job")
+            if state=="cancelled":
+                # Decide under the same write lock as claim/completion.
+                if row["state"]=="running":
+                    raise ValueError("running jobs require cooperative cancellation")
+                if row["state"] in TERMINAL_STATES:
+                    return self._record(row)
+            if row["dispatch_reserved"]:
+                # Preserve a terminal result already recorded by completion or recovery.
+                if row["state"]!="running":
+                    return self._record(row)
+                if (state=="cancelled" or not worker or worker!=row["lease_owner"]
+                        or type(claim_generation) is not int or claim_generation<=0
+                        or claim_generation!=row["claim_generation"] or current>=row["lease_until"]):
+                    raise JobClaimLostError("job completion requires the active worker lease")
+            elif worker is not None or claim_generation is not None:
+                # Explicit worker claims must also be fenced before dispatch reservation.
+                if (row["state"]!="running" or state=="cancelled" or not worker
+                        or worker!=row["lease_owner"] or type(claim_generation) is not int
+                        or claim_generation<=0 or claim_generation!=row["claim_generation"]
+                        or current>=row["lease_until"]):
+                    raise JobClaimLostError("job completion requires the active worker lease")
+            if state=="failed" and retryable and not row["dispatch_reserved"] and row["attempt"]<row["max_attempts"]:
+                delay=min(3600,max(5,5*(2 ** max(0,row["attempt"]-1))))
                 db.execute(
                     """UPDATE v3_job SET state='retry_scheduled',available_at=?,lease_owner='',
                        lease_until=0,last_error=?,updated_at=? WHERE job_id=?""",
-                    (current+delay,message,current,job_id),
+                    (current+delay,error,current,job_id),
                 )
-            return self.get(job_id)
-        return self._terminal(job_id,"failed",message,current)
-
-    def _terminal(self, job_id: str, state: str, error: str="", now: int | None=None) -> Job:
-        if state not in TERMINAL_STATES:
-            raise ValueError("invalid terminal state")
-        current=int(time.time()) if now is None else int(now)
-        with self._db() as db:
-            row=db.execute("SELECT job_id FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
-            if not row:
-                raise LookupError("unknown job")
-            db.execute(
-                """UPDATE v3_job SET state=?,lease_owner='',lease_until=0,finished_at=?,
-                   updated_at=?,last_error=? WHERE job_id=?""",
-                (state,current,current,str(error)[:1000],job_id),
-            )
-        return self.get(job_id)
+            else:
+                db.execute(
+                    """UPDATE v3_job SET state=?,lease_owner='',lease_until=0,finished_at=?,
+                       updated_at=?,last_error=? WHERE job_id=?""",
+                    (state,current,current,str(error)[:1000],job_id),
+                )
+            return self._record(db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone())
 
     def cancel(self, job_id: str, *, now: int | None=None) -> Job:
-        job=self.get(job_id)
-        if job is None:
-            raise LookupError("unknown job")
-        if job.state=="running":
-            raise ValueError("running jobs require cooperative cancellation")
-        if job.state in TERMINAL_STATES:
-            return job
         return self._terminal(job_id,"cancelled","",now)
 
     def retry_failed(self, job_id: str, *, now: int | None=None) -> Job:
+        """Retry only a failed job with no reserved external dispatch."""
         current=int(time.time()) if now is None else int(now)
-        job=self.get(job_id)
-        if job is None:
-            raise LookupError("unknown job")
-        if job.state!="failed":
-            raise ValueError("only failed jobs can be retried")
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone()
+            if row is None:
+                raise LookupError("unknown job")
+            if row["state"]!="failed":
+                raise ValueError("only failed jobs can be retried")
+            if row["dispatch_reserved"]:
+                raise ValueError("dispatch already reserved; external outcome may be unknown")
             db.execute(
                 """UPDATE v3_job SET state='queued',attempt=0,available_at=?,finished_at=0,
                    lease_owner='',lease_until=0,last_error='',updated_at=? WHERE job_id=?""",
                 (current,current,job_id),
             )
-        return self.get(job_id)
+            return self._record(db.execute("SELECT * FROM v3_job WHERE job_id=?",(job_id,)).fetchone())
 
     def list(self, *, state: str="", kind: str="", limit: int=100) -> list[Job]:
         size=max(1,min(500,int(limit)))
@@ -357,18 +460,27 @@ class JobWorker:
         job=self.store.claim(self.worker_id,lease_seconds=self.lease_seconds)
         if job is None:
             return None
+        try:
+            return self._run_claimed(job)
+        except JobClaimLostError:
+            # Do not publish a result for a lost claim. Queue recovery owns
+            # any expired reservation and will record the uncertain outcome.
+            return self.store.get(job.job_id)
+
+    def _run_claimed(self, job: Job) -> Job:
+        claim={"worker":job.lease_owner,"claim_generation":job.claim_generation}
         handler=self.handlers.get(job.kind)
         if handler is None:
-            return self.store.fail(job.job_id,f"no handler registered for {job.kind}",retryable=False)
+            return self.store.fail(job.job_id,f"no handler registered for {job.kind}",retryable=False,**claim)
         try:
             handler(job)
         except RetryableJobError as exc:
-            return self.store.fail(job.job_id,str(exc),retryable=True)
+            return self.store.fail(job.job_id,str(exc),retryable=True,**claim)
         except PermanentJobError as exc:
-            return self.store.fail(job.job_id,str(exc),retryable=False)
+            return self.store.fail(job.job_id,str(exc),retryable=False,**claim)
         except Exception:
-            return self.store.fail(job.job_id,"job handler failed",retryable=True)
-        return self.store.succeed(job.job_id)
+            return self.store.fail(job.job_id,"job handler failed",retryable=True,**claim)
+        return self.store.succeed(job.job_id,**claim)
 
 
 def document_reindex_handler(root: str | Path) -> Handler:
