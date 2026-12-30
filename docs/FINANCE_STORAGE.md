@@ -65,7 +65,8 @@ Saldoantwort wird mit `no-store` ausgeliefert und nicht als Buchung persistiert.
 gebuchte Saldo wird angezeigt; ein verfügbarer Saldo erscheint nur, wenn die Bank bzw.
 die FinTS-Bibliothek ihn separat liefert.
 
-Die optionale FinTS-Bibliothek wird über das Extra `banking` installiert. python-fints
+Die optionale FinTS-Bibliothek wird über das Extra `banking` mit dem mitgelieferten,
+verifizierten PyFinTS-Wheel installiert (siehe [Installation](FINTS_BANKING.md#installation-aus-dem-projekt-checkout)). python-fints
 ab Version 4 verlangt eine bei der Deutschen Kreditwirtschaft registrierte Produkt-ID;
 diese wird in der Administration unter FinTS hinterlegt (persistente Einstellung
 `finance.fints_product_id`, keine Umgebungsvariable). Sie ist eine Produktkennung,

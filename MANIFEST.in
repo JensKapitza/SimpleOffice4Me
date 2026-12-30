@@ -9,3 +9,6 @@ include examples/intercom/run_station.py
 include examples/intercom/standalone_chime.py
 include examples/intercom/station_config_file.py
 include examples/intercom/station_receiver.py
+
+# Separately licensed corresponding source and wheel for the optional FinTS extra.
+recursive-include libs/python-fints *.whl *.tar.gz *.patch.gz *.txt *.md

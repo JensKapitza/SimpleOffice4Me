@@ -111,7 +111,7 @@ def _library():
         from fints.client import FinTS3PinTanClient
     except ImportError as exc:
         raise FinTSUnavailable(
-            "FinTS-Unterstützung ist nicht installiert. Installiere SimpleOffice mit dem Extra 'banking'."
+            "FinTS-Unterstützung ist nicht installiert. Installiere das Extra 'banking' mit dem mitgelieferten PyFinTS-Wheel (siehe docs/FINTS_BANKING.md)."
         ) from exc
     return FinTS3PinTanClient
 

@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="560" viewBox="0 0 1100 560" role="img" aria-labelledby="title desc">
+  <title id="title">Entwurf: FinTS-Quell- und Audit-Kette</title>
+  <desc id="desc">Geprüfte LGPL-Quellen führen zum gepinnten lokalen Wheel und der sauberen Offline-Umgebung; der normale Audit bleibt aktiv, der exakte Upstream wird getrennt geprüft. Kein Bleach in der sauber neu installierten Umgebung.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#526575"/></marker>
+  </defs>
+  <rect width="1100" height="560" fill="#f3f6f9" rx="20"/>
+  <g font-family="system-ui, sans-serif" fill="#1f3345">
+    <text x="40" y="54" font-size="30" font-weight="700">FinTS: nachvollziehbare Installation</text>
+    <rect x="870" y="28" width="190" height="38" rx="19" fill="#ffe8ae"/><text x="965" y="53" text-anchor="middle" font-size="17" font-weight="650">ENTWURF · kein Testbild</text>
+    <g fill="white" stroke="#b4c6d6" stroke-width="2">
+      <rect x="40" y="102" width="290" height="130" rx="13"/>
+      <rect x="405" y="102" width="290" height="130" rx="13"/>
+      <rect x="770" y="102" width="290" height="130" rx="13"/>
+      <rect x="40" y="318" width="490" height="132" rx="13"/>
+      <rect x="570" y="318" width="490" height="132" rx="13"/>
+    </g>
+    <g stroke="#526575" stroke-width="3" marker-end="url(#arrow)" fill="none">
+      <path d="M 337 167 H 394"/><path d="M 702 167 H 759"/>
+      <path d="M 915 238 V 270 H 285 V 307"/><path d="M 915 238 V 307"/>
+    </g>
+    <g font-size="19" font-weight="700">
+      <text x="60" y="137">1 · Upstream-Quelle</text><text x="425" y="137">2 · Gepinntes Wheel</text><text x="790" y="137">3 · Offline-Umgebung</text>
+      <text x="60" y="357">4a · Normaler Paket-Audit</text><text x="590" y="357">4b · Exakter Upstream-Audit</text>
+    </g>
+    <g font-size="16">
+      <text x="60" y="168">v5.0.1 · LGPL</text><text x="60" y="192">Vollständiger Quellcode, Patch</text><text x="60" y="216">und SHA-256</text>
+      <text x="425" y="168">5.0.1+simpleoffice.1</text><text x="425" y="192">SHA-256 · expliziter Pfad</text><text x="425" y="216">Wheel bleibt austauschbar</text>
+      <text x="790" y="168">Server-Wheelhouse / --no-index</text><text x="790" y="192">Paketdateien, pip check</text><text x="790" y="216">Ein FinTS · kein Bleach*</text>
+      <text x="60" y="390">Vollständige installierte Umgebung prüfen.</text><text x="60" y="415">Keine zusätzliche Ausnahme.</text>
+      <text x="590" y="390">5.0.1 separat gegen Advisory-Dienst prüfen.</text><text x="590" y="415">Lokale PyPI-404 nur mit sauberer Herkunftskette.</text>
+    </g>
+    <rect x="40" y="474" width="1020" height="46" rx="8" fill="#e3f2ea"/><text x="60" y="503" font-size="16">* Neue Installationen; bestehende Umgebungen können alte Pakete enthalten. Keine stille Deinstallation.</text>
+  </g>
+</svg>

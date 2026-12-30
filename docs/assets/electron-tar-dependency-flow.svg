@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="470" viewBox="0 0 1100 470" role="img" aria-labelledby="title desc">
+  <title id="title">Entwurf: Electron-Build-Abhängigkeit node-tar</title>
+  <desc id="desc">Die identische Electron-Builder- und node-gyp-Kette verwendet statt des betroffenen node-tar 8.0.2 die exakt gepinnte Version 8.2.3. Unveränderte Audit- und SBOM-Gates prüfen den neuen Lockstand.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10z" fill="#526575"/></marker>
+  </defs>
+  <rect width="1100" height="470" fill="#f3f6f9" rx="20"/>
+  <g font-family="system-ui, sans-serif" fill="#183044">
+    <text x="40" y="54" font-size="30" font-weight="700">Electron: node-tar Build-Abhängigkeit</text>
+    <rect x="868" y="26" width="192" height="39" rx="19" fill="#ffe8ae"/><text x="964" y="51" text-anchor="middle" font-size="16" font-weight="650">ENTWURF · kein Testbild</text>
+    <rect x="40" y="97" width="320" height="117" rx="12" fill="#fff" stroke="#b4c6d6" stroke-width="2"/>
+    <text x="61" y="128" font-size="18" font-weight="700">Unveränderte Verbraucher</text>
+    <text x="61" y="160" font-size="16">app-builder-lib 26.18.0</text>
+    <text x="61" y="186" font-size="16">node-gyp 12.4.0</text>
+    <path d="M369 156 H411" fill="none" stroke="#526575" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="421" y="97" width="280" height="117" rx="12" fill="#fff2ed" stroke="#d49280" stroke-width="2"/>
+    <text x="439" y="128" font-size="18" font-weight="700">Vorher · tar 8.0.2</text>
+    <text x="439" y="160" font-size="16">Betroffener Lockstand</text>
+    <text x="439" y="186" font-size="16">Advisories bis 8.1.5</text>
+    <path d="M710 156 H751" fill="none" stroke="#526575" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="761" y="97" width="298" height="117" rx="12" fill="#e6f4ec" stroke="#7aa889" stroke-width="2"/>
+    <text x="779" y="128" font-size="18" font-weight="700">Nachher · tar 8.2.3</text>
+    <text x="779" y="160" font-size="16">Ein gepinnter Lockeintrag</text>
+    <text x="779" y="186" font-size="16">SHA-512 aus npm-Registry</text>
+    <path d="M910 224 V249 H550 V279" fill="none" stroke="#526575" stroke-width="3" marker-end="url(#arrow)"/>
+    <rect x="40" y="287" width="1020" height="123" rx="12" fill="#fff" stroke="#b4c6d6" stroke-width="2"/>
+    <text x="62" y="320" font-size="19" font-weight="700">Unveränderte Prüfstrecke</text>
+    <text x="62" y="351" font-size="17">npm ci · vollständiger npm audit · SBOM · bestehende Desktop-Tests</text>
+    <text x="62" y="379" font-size="17">Echte Archiv-Erstellung und -Extraktion · node-gyp lokale Header-Installation</text>
+  </g>
+</svg>
