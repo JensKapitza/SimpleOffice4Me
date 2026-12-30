@@ -39,6 +39,19 @@ def is_local_endpoint(endpoint: str) -> bool:
     return urlsplit(validate_endpoint(endpoint)).hostname in LOCAL_ENDPOINTS
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate provider JSON member")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_value):
+    raise ValueError("invalid provider JSON constant")
+
+
 def request_json(endpoint: str, key: str, path: str, body: dict | None, timeout: float = 60) -> dict:
     """Bounded request with pinned DNS, verified TLS, no redirects or POST retries."""
     parsed = urlsplit(validate_endpoint(endpoint))
@@ -100,7 +113,8 @@ def request_json(endpoint: str, key: str, path: str, body: dict | None, timeout:
             # Compare decimal strings to avoid unbounded integer conversion.
             if (declared.lstrip("0") or "0") != str(len(raw)):
                 raise VisionError("Anbieter-Antwort ist unvollständig.")
-        result = json.loads(raw.decode("utf-8"))
+        result = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_object,
+                            parse_constant=_reject_constant)
         if not isinstance(result, dict):
             raise VisionError("Anbieter antwortete nicht mit einem JSON-Objekt.")
         return result
