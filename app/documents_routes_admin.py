@@ -382,7 +382,9 @@ def update_calendar_event(event_id: str):
         video_chat_users = _requested_video_chat_users(actor, previous.get("owner", "")) if create_video_chat else []
         if create_video_chat and len(metadata.get("conferences") or []) >= 8:
             raise ValueError("Für diesen Termin sind bereits acht Konferenzzugänge hinterlegt.")
-        event = _calendar().update(event_id, request.form.get("title", ""), request.form.get("reason", ""), request.form.get("start", ""), request.form.get("end", ""), request.form.get("contact_id", ""), actor, request.form.get("visibility", "private"), request.form.get("public_notice", ""), _calendar_tags(), calendar_id, metadata)
+        tags = (_calendar_tags() if any(f"{visibility}_tags" in request.form
+                                       for visibility in ("private", "family", "external")) else None)
+        event = _calendar().update(event_id, request.form.get("title", ""), request.form.get("reason", ""), request.form.get("start", ""), request.form.get("end", ""), request.form.get("contact_id", ""), actor, request.form.get("visibility", "private"), request.form.get("public_notice", ""), tags, calendar_id, metadata)
         if create_video_chat:
             event = _attach_simpleoffice_video_chat(event, actor, video_chat_users)
         _calendars().record_event_move(event, source_calendar_id, actor)
