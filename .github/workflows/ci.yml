@@ -411,6 +411,18 @@ jobs:
           tests.test_pwa_navigation_browser
           tests.test_library_presence_browser
           tests.test_sms_archive_browser tests.test_android_sms_device_import_browser -v
+      - name: Verify virtual Kids reaction course timers and keyboard in Chromium
+        timeout-minutes: 5
+        env:
+          SIMPLEOFFICE_KIDS_REACTION_KEYBOARD_BROWSER: '1'
+        run: |
+          python - <<'PYREACTION'
+          import unittest
+          name = 'tests.test_kids_reaction_keyboard_browser.KidsReactionKeyboardBrowserTests.test_virtual_round_active_focus_repeat_retry_and_explicit_stop'
+          result = unittest.TextTestRunner(verbosity=2).run(unittest.defaultTestLoader.loadTestsFromName(name))
+          if not result.wasSuccessful() or result.testsRun != 1 or result.skipped:
+              raise SystemExit('Required virtual reaction keyboard and timer acceptance did not pass')
+          PYREACTION
       - name: Verify slideshow frame geometry in mobile and desktop Chromium
         env:
           SIMPLEOFFICE_SLIDESHOW_FRAME_BROWSER: '1'
