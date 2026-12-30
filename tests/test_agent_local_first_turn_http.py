@@ -235,6 +235,32 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
             self.form(target)  # Omitted fields still use their documented defaults.
             self.path.write_text(valid, encoding="utf-8")
 
+    def test_private_loopback_overrides_must_match_value_and_type(self):
+        for provider in ("compatible", "local"):
+            if provider == "local":
+                self.native_config()
+            target = self.profile(name=f"{provider} typed overrides", provider=provider)
+            form = self.form(target)
+            cases = [("CONTEXTFLOW_ML_ENABLED", value) for value in (1, 1.0, False, "true")]
+            if provider == "local":
+                cases.extend(("CONTEXTFLOW_OLLAMA_TIMEOUT", value) for value in (15.0, "15", True, 16))
+            for key, value in cases:
+                with self.subTest(provider=provider, key=key, value=value), patch.dict(app.config, {key: value}):
+                    response = self.client.get(target)
+                    self.assertEqual(200, response.status_code)
+                    self.assertIsNone(BeautifulSoup(response.data, "html.parser")
+                                      .select_one("[data-agent-first-turn-form]"))
+                    self.assertEqual(409, self.client.post(target, data=form).status_code)
+                    self.assertEqual([], self.requests)
+                    self.assertEqual([], self.rows())
+            matching = {"CONTEXTFLOW_ML_ENABLED": True, "CONTEXTFLOW_VISION_PROVIDER": provider}
+            if provider == "local":
+                matching["CONTEXTFLOW_OLLAMA_TIMEOUT"] = 15
+            with patch.dict(app.config, matching):
+                self.form(target)
+            with patch.dict(app.config, {"CONTEXTFLOW_ML_ENABLED": None}):
+                self.form(target)
+
     def test_failure_redirect_not_followed_no_retry(self):
         target=self.profile();form=self.form(target)
         self.response_status=302

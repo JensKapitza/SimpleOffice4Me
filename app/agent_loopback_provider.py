@@ -27,7 +27,11 @@ def _signature(stat):
 
 
 def _matching_overrides(settings, app_config, pairs):
-    return all(app_config.get(key) is None or app_config[key] == settings[field] for key, field in pairs)
+    for key, field in pairs:
+        override = app_config.get(key)
+        if override is not None and (type(override) is not type(settings[field]) or override != settings[field]):
+            return False
+    return True
 
 
 def _choice(settings, profile, app_config, revision):
