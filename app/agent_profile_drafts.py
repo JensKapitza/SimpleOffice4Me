@@ -1,6 +1,8 @@
 """Owner-bound profile metadata; no provider credentials, grants or execution."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sqlite3
 import unicodedata
@@ -98,9 +100,26 @@ def create_draft(db, owner_id: int, auth_version: int, values: tuple[str, str, s
     return profile_id
 
 
-def update_draft(db, owner_id: int, auth_version: int, profile_id: str, values: tuple[str, str, str, str]) -> bool:
+class ProfileChangedError(ValueError):
+    """The submitted edit no longer describes the current profile."""
+
+
+def draft_fingerprint(profile) -> str:
+    """Optimistic edit precondition, not an authorization credential."""
+    fields = [profile[key] for key in ("profile_id", "name", "role", "provider", "model")]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def update_draft(db, owner_id: int, auth_version: int, profile_id: str,
+                 values: tuple[str, str, str, str], *, expected_revision: str | None = None) -> bool:
     name, role, provider, model = profile_values(*values)
     with _current_owner_write(db, owner_id, auth_version):
+        if expected_revision is not None:
+            current = get_draft(db, owner_id, profile_id)
+            if current is None:
+                return False
+            if expected_revision != draft_fingerprint(current):
+                raise ProfileChangedError("profile draft changed")
         updated = db.execute("UPDATE agent_profile_draft SET name=?,role=?,provider=?,model=? WHERE profile_id=? AND owner_id=?",
                              (name, role, provider, model, profile_id, owner_id)).rowcount
     return updated == 1

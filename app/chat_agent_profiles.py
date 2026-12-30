@@ -2,8 +2,8 @@
 from flask import abort, flash, g, make_response, redirect, render_template, request, session, url_for
 
 from .access_control import is_admin
-from .agent_profile_drafts import (PROVIDERS, ROLES, create_draft, get_draft, list_drafts,
-                                   remove_draft, update_draft)
+from .agent_profile_drafts import (PROVIDERS, ROLES, ProfileChangedError, create_draft, draft_fingerprint,
+                                   get_draft, list_drafts, remove_draft, update_draft)
 from .auth import login_required
 from .db import get_db
 
@@ -38,11 +38,12 @@ def _owner():
     return db, owner, version
 
 
-def _render(db, owner, *, editing=None, error=False):
+def _render(db, owner, *, editing=None, error=False, conflict=False):
     response = _private(make_response(render_template(
         "chat/agent_profiles.html", profiles=list_drafts(db, owner), editing=editing,
-        providers=PROVIDERS, roles=ROLES, setup_allowed=is_admin(g.user), error=error,
-    ), 400 if error else 200))
+        providers=PROVIDERS, roles=ROLES, setup_allowed=is_admin(g.user), error=error, conflict=conflict,
+        edit_revision=draft_fingerprint(editing) if editing is not None else None,
+    ), 409 if conflict else 400 if error else 200))
     _owner()
     return response
 
@@ -74,11 +75,16 @@ def agent_profile_edit(profile_id):
     if profile is None:
         _deny(404)
     if request.method == "POST":
-        values = _form(_FIELDS)
+        *values, revision = _form((*_FIELDS, "revision"))
         try:
-            changed = update_draft(db, owner, version, profile_id, values)
+            changed = update_draft(db, owner, version, profile_id, tuple(values), expected_revision=revision)
         except PermissionError:
             _deny(403)
+        except ProfileChangedError:
+            current = get_draft(db, owner, profile_id)
+            if current is None:
+                _deny(404)
+            return _render(db, owner, editing=current, conflict=True)
         except ValueError:
             return _render(db, owner, editing=profile, error=True)
         if not changed:

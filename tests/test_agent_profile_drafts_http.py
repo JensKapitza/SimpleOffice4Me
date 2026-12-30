@@ -68,7 +68,7 @@ class AgentProfileDraftTests(PublicHttpTestCase):
         self.assertNotIn("<synthetic>", str(row))
         edit_form = self.page(path=edit).select_one("[data-agent-profile-form]")
         self.assertEqual(PROFILE["name"], edit_form.select_one("input[name=name]")["value"])
-        update = self.client.post(edit, data={**PROFILE, "provider": "meta", "role": "qa", "name": "Muse fixture", "model": ""}, headers=self.csrf())
+        update = self.client.post(edit, data={**PROFILE, "revision": edit_form.select_one("input[name=revision]")["value"], "provider": "meta", "role": "qa", "name": "Muse fixture", "model": ""}, headers=self.csrf())
         self.assertEqual(303, update.status_code)
         self.assertEqual(edit, self.page().select_one("[data-agent-edit]")["href"])
         with self.client.session_transaction() as state:
@@ -112,15 +112,43 @@ class AgentProfileDraftTests(PublicHttpTestCase):
             with self.client.session_transaction() as state:
                 state["simpleoffice_language"] = lang
             for field in ("role", "provider"):
-                select = self.page(path=edit).select_one(f"select[name={field}]")
+                form = self.page(path=edit)
+                select = form.select_one(f"select[name={field}]")
                 first = select.find("option", recursive=False)
                 self.assertEqual("", first["value"])
                 self.assertTrue(first.has_attr("disabled"))
                 self.assertFalse(first.has_attr("selected"))
                 self.assertEqual([PROFILE[field]], [option["value"] for option in select.select("option[selected]")])
-                self.assertEqual(400, self.client.post(edit, data={**PROFILE, field: ""},
+                self.assertEqual(400, self.client.post(edit, data={**PROFILE, field: "", "revision": form.select_one("input[name=revision]")["value"]},
                                                        headers=self.csrf()).status_code)
         self.assertEqual(1, len(self.page().select("[data-agent-profile]")))
+
+    def test_stale_profile_edit_cannot_overwrite_newer_model_or_provider(self):
+        edit = self.create()
+        for lang in ("de", "en"):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                first = self.page(path=edit).select_one("input[name=revision]")["value"]
+                second = self.page(path=edit).select_one("input[name=revision]")["value"]
+                self.assertEqual(first, second)
+                newer = {**PROFILE, "name": f"Newer {lang}", "provider": "compatible",
+                         "model": f"model-{lang}", "revision": first}
+                self.assertEqual(303, self.client.post(edit, data=newer, headers=self.csrf()).status_code)
+                self.assertEqual(400, self.client.post(edit, data=PROFILE, headers=self.csrf()).status_code)
+                response = self.client.post(edit, data={**PROFILE, "revision": second}, headers=self.csrf())
+                self.assertEqual(409, response.status_code)
+                self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                page = BeautifulSoup(response.data, "html.parser")
+                self.assertIn("changed since" if lang == "en" else "seit dem Öffnen geändert",
+                              page.select_one("main [role=alert]").get_text(" ", strip=True))
+                self.assertEqual(newer["model"], page.select_one("input[name=model]")["value"])
+                self.assertEqual("compatible", page.select_one("select[name=provider] option[selected]")["value"])
+                current = page.select_one("input[name=revision]")["value"]
+                self.assertNotEqual(second, current)
+                self.assertIn(newer["model"], self.page().select_one("[data-agent-profile]").get_text(" ", strip=True))
+                self.assertEqual(303, self.client.post(edit, data={**PROFILE, "revision": current},
+                                                       headers=self.csrf()).status_code)
 
     def test_foreign_admin_and_ordinary_user_denied_and_identity_survives_rename(self):
         own = self.create()

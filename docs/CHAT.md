@@ -72,3 +72,7 @@ Der eigentliche Event-Endpunkt prüft dieselbe Aktionsregel erneut. Ein Peer kan
 - `system` – lokale, nicht vom Benutzer erzeugte Status- und Policy-Hinweise.
 
 Damit können spätere Stufen Formulare und Aktionen ergänzen, ohne Textnachrichten oder die Grundtabellen umzubauen.
+
+## Private Agentenprofile: paralleles Bearbeiten
+
+Beim Bearbeiten eines eigenen Agentenentwurfs wird der angezeigte Metadatenstand an das Formular gebunden. Hat ein anderer Tab Name, Rolle, Anbieter oder Modell inzwischen geändert, verweigert der Server das veraltete Speichern (HTTP 409) und zeigt die aktuellen Felder. Prüfe sie und speichere bewusst erneut. Die Prüfung erfolgt in derselben SQLite-Schreibtransaktion wie das Speichern. Es handelt sich um einen Vergleich des Metadatenstands, nicht um eine zusätzliche Zugriffsberechtigung oder Modellfreigabe. Kein Schemawechsel, keine automatische Verbindung oder Ausführung.
