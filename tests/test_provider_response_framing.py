@@ -97,3 +97,42 @@ class ProviderResponseFramingTests(unittest.TestCase):
             self.length_headers = None
             self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
         self.assertEqual(["/api/chat"] * 2 + ["/chat/completions"] * 2, self.requests)
+
+    def test_ambiguous_json_members_and_nonstandard_constants_are_rejected(self):
+        cases = (
+            b'{"model":"other","model":"synthetic"}',
+            b'{"message":{"content":"first","content":"second"}}',
+            b'{"message":{"role":"assistant","r\\u006fle":"user"}}',
+            b'{"usage":{"value":NaN}}',
+            b'{"usage":{"value":Infinity}}',
+            b'{"usage":{"value":-Infinity}}',
+        )
+        for body in cases:
+            self.body = body
+            for path in ("/api/chat", "/chat/completions"):
+                with self.subTest(body=body, path=path), self.assertRaises(VisionError):
+                    request_json(self.endpoint, "", path, {}, timeout=3)
+        self.assertEqual(["/api/chat", "/chat/completions"] * len(cases), self.requests)
+
+    def test_distinct_nested_objects_and_standard_numbers_remain_valid(self):
+        self.body = (b'{"model":"synthetic","choices":[{"message":{"content":"first"}},'
+                     b'{"message":{"content":"second"}}],"usage":{"rate":1.25,"total":5}}')
+        for path in ("/api/chat", "/chat/completions"):
+            with self.subTest(path=path):
+                self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
+        self.assertEqual(["/api/chat", "/chat/completions"], self.requests)
+
+    def test_json_float_overflow_is_rejected_without_retry(self):
+        for number in (b"1e309", b"-1e309", b"9.9e999"):
+            self.body = b'{"usage":{"value":' + number + b'}}'
+            for path in ("/api/chat", "/chat/completions"):
+                with self.subTest(number=number, path=path), self.assertRaises(VisionError):
+                    request_json(self.endpoint, "", path, {}, timeout=3)
+        self.assertEqual(["/api/chat", "/chat/completions"] * 3, self.requests)
+
+    def test_finite_exponents_remain_valid(self):
+        self.body = b'{"usage":{"large":1e308,"small":-1e-300,"zero":0e999}}'
+        for path in ("/api/chat", "/chat/completions"):
+            with self.subTest(path=path):
+                self.assertEqual(json.loads(self.body), request_json(self.endpoint, "", path, {}, timeout=3))
+        self.assertEqual(["/api/chat", "/chat/completions"], self.requests)
