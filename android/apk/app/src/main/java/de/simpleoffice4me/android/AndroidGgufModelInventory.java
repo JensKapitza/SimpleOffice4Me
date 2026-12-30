@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package de.simpleoffice4me.android;
+
+import java.io.File;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.regex.Pattern;
+
+/** Read-only inventory of staged files; no claim of model integrity or runtime readiness. */
+final class AndroidGgufModelInventory {
+    private static final Pattern NAME = Pattern.compile("[0-9a-f]{64}\\.gguf");
+    private static final int MAX_DIRECTORY_ENTRIES = 4096;
+
+    static final class Candidate {
+        final String modelId;
+        final long sizeBytes;
+
+        private Candidate(String modelId, long sizeBytes) {
+            this.modelId = modelId;
+            this.sizeBytes = sizeBytes;
+        }
+    }
+
+    private AndroidGgufModelInventory() { }
+
+    /**
+     * Reads only a dedicated app-private model directory. Results are ordered by identity.
+     * The filename is an unverified claimed identity: openVerified is still required before use.
+     * A missing directory is an empty inventory, not an instruction to create it.
+     */
+    static List<Candidate> listStored(File privateDirectory, long maximumBytes) throws IOException {
+        if (privateDirectory == null || maximumBytes < 24) {
+            throw new IllegalArgumentException("Invalid GGUF inventory parameters");
+        }
+        File root = privateDirectory.getCanonicalFile();
+        if (!privateDirectory.getAbsoluteFile().equals(root)) {
+            throw new IOException("Private model directory is invalid");
+        }
+        if (!root.exists()) return Collections.emptyList();
+        if (!root.isDirectory()) throw new IOException("Private model directory is unavailable");
+        String[] names = root.list();
+        if (names == null) throw new IOException("Private model directory could not be listed");
+        if (names.length > MAX_DIRECTORY_ENTRIES) {
+            throw new IOException("Private model directory contains too many entries");
+        }
+        Arrays.sort(names);
+        List<Candidate> candidates = new ArrayList<>();
+        for (String name : names) {
+            if (!NAME.matcher(name).matches()) continue;
+            File file = new File(root, name);
+            if (!file.isFile() || !file.getCanonicalFile().equals(file)) continue;
+            long size = file.length();
+            if (size < 24 || size > maximumBytes) continue;
+            candidates.add(new Candidate(name.substring(0, 64), size));
+        }
+        return Collections.unmodifiableList(candidates);
+    }
+}
