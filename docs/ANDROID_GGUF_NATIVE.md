@@ -338,3 +338,10 @@ SHA-256 against the content identity using the existing verified-open path.
 It runs off the UI thread, shares the publication/removal lock and is cancellable
 between reads. The result names the checked identity; no persistent readiness
 flag, automatic repair, deletion, model loading or inference is implied.
+
+When returning to the native manager while a canceled worker operation is still
+finishing, an inventory refresh remains pending until the visible screen is idle.
+An import/removal completion that already starts a refresh consumes that request;
+no extra refresh is queued while the picker or confirmation dialog is open.
+This prevents a stale model list or resource display after a rapid background/resume.
+The worker and storage boundaries are unchanged.

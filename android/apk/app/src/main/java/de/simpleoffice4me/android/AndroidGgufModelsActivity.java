@@ -45,6 +45,7 @@ public final class AndroidGgufModelsActivity extends Activity {
     }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final AndroidGgufRefreshRequest inventoryRefresh = new AndroidGgufRefreshRequest();
     private Operation active;
     private AlertDialog confirmation;
     private boolean pickerPending;
@@ -110,7 +111,10 @@ public final class AndroidGgufModelsActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         stopped = false;
-        if (!pickerPending) refreshInventory();
+        if (!pickerPending) {
+            inventoryRefresh.request();
+            refreshIfDue();
+        }
     }
 
     @Override protected void onStop() {
@@ -162,6 +166,7 @@ public final class AndroidGgufModelsActivity extends Activity {
             if (!stopped) present.run();
             else status.setText(R.string.gguf_models_canceled);
             updateControls();
+            refreshIfDue();
         });
     }
 
@@ -173,9 +178,16 @@ public final class AndroidGgufModelsActivity extends Activity {
         }
     }
 
+    private void refreshIfDue() {
+        if (inventoryRefresh.isDue(!stopped, active == null && !pickerPending && confirmation == null)) {
+            refreshInventory();
+        }
+    }
+
     private void refreshInventory() {
         Operation operation = begin();
         if (operation == null) return;
+        inventoryRefresh.started();
         inventoryStatus.setText(R.string.gguf_models_checking);
         worker.execute(() -> {
             try {
@@ -295,6 +307,7 @@ public final class AndroidGgufModelsActivity extends Activity {
         confirmation.setOnDismissListener(dialog -> {
             confirmation = null;
             updateControls();
+            refreshIfDue();
         });
         confirmation.show();
         updateControls();
@@ -355,6 +368,7 @@ public final class AndroidGgufModelsActivity extends Activity {
         confirmation.setOnDismissListener(dialog -> {
             confirmation = null;
             updateControls();
+            refreshIfDue();
         });
         confirmation.show();
         updateControls();
