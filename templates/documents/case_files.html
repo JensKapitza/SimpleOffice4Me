@@ -6,7 +6,12 @@
 {% set member_sort_arg = 'name-desc' if member_sort == 'name-desc' else none %}
 {% set status_labels = {'unset': 'Not set', 'open': 'Open', 'in_progress': 'In progress', 'closed': 'Closed'} if en else {'unset': 'Nicht festgelegt', 'open': 'Offen', 'in_progress': 'In Bearbeitung', 'closed': 'Abgeschlossen'} %}
 <main class="container-xl py-4" id="main-content">
-  <a href="{{ url_for('documents.index') }}">{{ 'Documents' if en else 'Dokumente' }}</a>
+  <nav class="d-flex flex-wrap gap-2 mb-2" aria-label="{{ 'Case navigation' if en else 'Aktennavigation' }}">
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.index') }}">{{ 'Documents' if en else 'Dokumente' }}</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.case_files') }}">{{ 'Case overview' if en else 'Aktenübersicht' }}</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.case_files', _anchor='case-tag-heading') }}">{{ 'Tag cloud' if en else 'Tag-Wolke' }}</a>
+    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('feature_index.index') }}">{{ 'All features' if en else 'Alle Funktionen' }}</a>
+  </nav>
   <h1 class="h2">{{ 'Document cases' if en else 'Dokumentenakten' }}</h1>
   <p>{{ 'Cases link to documents. One original can belong to multiple cases, without being moved or copied.' if en else 'Akten verknüpfen Dokumente. Ein Original kann in mehreren Akten liegen, ohne verschoben oder kopiert zu werden.' }}</p>
   {% for message in get_flashed_messages() %}
@@ -109,14 +114,14 @@
       </section>
       {% endif %}
       <section aria-labelledby="case-tag-heading">
-        <h2 class="h5" id="case-tag-heading">{{ 'Tag cloud' if en else 'Tag-Wolke' }}</h2>
+        <h2 class="h5" id="case-tag-heading" tabindex="-1" style="scroll-margin-top: 6rem">{{ 'Tag cloud' if en else 'Tag-Wolke' }}</h2>
         <p class="small">{{ 'Tags filter the document list. They do not change case memberships.' if en else 'Tags filtern die Dokumentliste. Sie ändern keine Zuordnung zu einer Akte.' }}</p>
         <p class="small">{{ 'The tag cloud shows a selection of recent documents. Open an older document directly to add it.' if en else 'Die Tag-Wolke zeigt eine Auswahl neuerer Dokumente. Ältere Dokumente kannst du über ihre Detailseite hinzufügen.' }}</p>
         <div class="d-flex flex-wrap gap-2 mb-3">
           <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.case_file', case_id=case_id, document=pinned_id or None, member_sort=member_sort_arg) if case_id else url_for('documents.case_files', document=pinned_id or None) }}">{{ 'Clear tag filter' if en else 'Tag-Filter aufheben' }}</a>
           {% for title, count, key in cloud %}
           <a class="btn btn-sm {% if key == selected_tag %}btn-primary{% else %}btn-outline-primary{% endif %} text-break"
-             href="{{ url_for('documents.case_file', case_id=case_id, tag=key, document=pinned_id or None, member_sort=member_sort_arg) if case_id else url_for('documents.case_files', tag=key, document=pinned_id or None) }}"
+             href="{{ url_for('documents.case_file', case_id=case_id, tag=key, document=pinned_id or None, member_sort=member_sort_arg) if case_id else url_for('documents.case_files', tag=key, document=pinned_id or None, _anchor='case-matching-documents') }}"
              {% if key == selected_tag %}aria-current="true"{% endif %} translate="no" data-case-tag>{{ title }} · {{ count }}</a>
           {% endfor %}
         </div>
@@ -148,7 +153,11 @@
         </fieldset>
       </form>
       {% elif not case_id %}
-      <ul class="list-group" aria-label="{{ 'Matching documents' if en else 'Passende Dokumente' }}">
+      <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+        <h2 class="h5 mb-0" id="case-matching-documents" tabindex="-1" style="scroll-margin-top: 6rem">{{ 'Matching documents' if en else 'Passende Dokumente' }}</h2>
+        <a class="btn btn-sm btn-outline-secondary" href="#case-tag-heading">{{ 'Tag cloud' if en else 'Tag-Wolke' }}</a>
+      </div>
+      <ul class="list-group" id="case-matching-document-list" aria-labelledby="case-matching-documents">
         {% for item in candidates %}
         <li class="list-group-item"><a translate="no" class="text-break" href="{{ url_for('documents.detail', document_id=item.document_id) }}">{{ item.last_path }}</a></li>
         {% else %}

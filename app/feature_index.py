@@ -28,6 +28,7 @@ class Link:
 SECTIONS = (
     ("Dokumente & Bibliothek", "Documents & library", (
         Link("Dokumente", "Documents", "documents.index", "documents"),
+        Link("Aktenübersicht", "Case overview", "documents.case_files", "documents"),
         Link("Übersicht", "Overview", "documents.dashboard", "documents", ()),
         Link("Inbox 3.0", "Inbox 3.0", "v3_inbox.index", "withheld", (), "v3.inbox"),
         Link("Dokument erfassen", "Capture a document", "documents.index", "documents", (("_anchor", "capture-first"),)),
@@ -109,6 +110,7 @@ SECTIONS = (
     )),
     ("Konto & Verwaltung", "Account & administration", (
         Link("Mein Profil", "My profile", "auth.profile", ""),
+        Link("Tag-Wolke", "Tag cloud", "documents.case_files", "documents", (("_anchor", "case-tag-heading"),)),
         Link("Sicherheit", "Security", "documents.security_center", ""),
         Link("Einstellungen", "Settings", "documents.settings", ""),
         Link("Einrichtung", "Setup", "documents.first_run_setup", ""),

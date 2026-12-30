@@ -59,6 +59,7 @@
           <ul class="dropdown-menu" aria-labelledby="nav-documents">
             <li><a class="dropdown-item fw-semibold" href="{{ url_for('documents.images', _anchor='capture-first') }}">{{ 'Capture' if g.language == 'en' else 'Erfassen' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('documents.index') }}">{{ tr('documents') }}</a></li>
+            {% if feature_enabled('documents') %}<li><a class="dropdown-item" href="{{ url_for('documents.case_files') }}">{{ 'Case overview' if g.language == 'en' else 'Aktenübersicht' }}</a></li>{% endif %}
             {% if v3_inbox_enabled %}<li><a class="dropdown-item" href="{{ url_for('v3_inbox.index') }}">Inbox 3.0</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.document_search') }}">{{ 'Search' if g.language == 'en' else 'Suchen' }}</a></li>
             <li><a class="dropdown-item" href="{{ url_for('documents.replication') }}">{{ 'Storage' if g.language == 'en' else 'Speicher' }}</a></li>
@@ -94,6 +95,7 @@
         <div class="nav-item dropdown">
           <button class="nav-link dropdown-toggle w-100 text-start" type="button" id="nav-admin" data-bs-toggle="dropdown" aria-expanded="false">{{ 'Administration' if g.language == 'en' else 'Verwaltung' }}</button>
           <ul class="dropdown-menu" aria-labelledby="nav-admin">
+            {% if feature_enabled('documents') %}<li><a class="dropdown-item" href="{{ url_for('documents.case_files', _anchor='case-tag-heading') }}">{{ 'Tag cloud' if g.language == 'en' else 'Tag-Wolke' }}</a></li>{% endif %}
             {% if simpleoffice_usage_mode not in ('solo', 'solo_projects') %}<li><a class="dropdown-item" href="{{ url_for('personnel.index') }}">{{ 'Staff' if g.language == 'en' else 'Personal' }}</a></li>{% endif %}
             <li><a class="dropdown-item" href="{{ url_for('documents.security_center') }}">{{ 'Security' if g.language == 'en' else 'Sicherheit' }}</a></li>
             {% if g.user['is_admin'] %}
@@ -103,10 +105,8 @@
               <li><a class="dropdown-item" href="{{ url_for('chat_policy_admin.index') }}">{{ 'Chat rules' if g.language == 'en' else 'Chat-Regeln' }}</a></li>
               <li><a class="dropdown-item" href="{{ url_for('software_admin.index') }}">Updates</a></li>
               <li><a class="dropdown-item" href="{{ url_for('licensing_admin.index') }}">{{ 'Licensing' if g.language == 'en' else 'Lizenzierung' }}</a></li>
-              <li><a class="dropdown-item" href="{{ url_for('admin.users') }}">Administration</a></li>
-            {% else %}
-              <li><a class="dropdown-item" href="{{ url_for('federation_status.shared_diagnostics') }}">{{ 'Federation status' if g.language == 'en' else 'Federation-Status' }}</a></li>
             {% endif %}
+            <li>{% if g.user['is_admin'] %}<a class="dropdown-item" href="{{ url_for('admin.users') }}">Administration</a>{% else %}<a class="dropdown-item" href="{{ url_for('federation_status.shared_diagnostics') }}">{{ 'Federation status' if g.language == 'en' else 'Federation-Status' }}</a>{% endif %}</li>
           </ul>
         </div>
 
