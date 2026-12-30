@@ -570,6 +570,14 @@ public class MainActivity extends Activity {
         view.evaluateJavascript("(function(token,nonce){"
                 + "const button=document.querySelector('[data-android-offline-speech-settings]');"
                 + "const note=document.querySelector('[data-android-offline-speech-settings-status]');"
+                + "const panel=document.querySelector('[data-android-gguf-models-panel]');"
+                + "const models=document.querySelector('[data-android-gguf-models]');"
+                + "const modelNote=document.querySelector('[data-android-gguf-status]');"
+                + "if(panel&&models&&modelNote){panel.hidden=false;modelNote.textContent='';"
+                + "models.onclick=event=>{if(!event.isTrusted)return;"
+                + "const en=document.documentElement.lang==='en';"
+                + "const state=window.SimpleOfficeAndroid.openGgufModels(token,nonce);"
+                + "if(state!=='pending')modelNote.textContent=en?'Reopen this page to try again.':'Öffne diese Seite erneut und versuche es noch einmal.';};}"
                 + "if(!button||!note)return;button.hidden=false;button.disabled=false;"
                 + "button.onclick=event=>{if(!event.isTrusted)return;"
                 + "const en=document.documentElement.lang==='en';"
@@ -583,6 +591,21 @@ public class MainActivity extends Activity {
     private boolean offlineSpeechSettingsAllowed(String token, String nonce) {
         return bridgeAllowed(token) && offlineSpeechResumed && nonce != null && !nonce.isEmpty()
                 && nonce.equals(offlineSpeechSettingsNonce) && isOfflineSpeechSettingsPage(currentWebViewUrl);
+    }
+
+    private void openGgufModelsUi(String token, String nonce) {
+        if (!offlineSpeechSettingsAllowed(token, nonce) || webView == null
+                || !isOfflineSpeechSettingsPage(webView.getUrl()) || !bundledBackendReady
+                || mainFrameLoadFailed || !hasWindowFocus() || isFinishing() || isDestroyed()) return;
+        // Consume this page binding; the native screen requires its own explicit file selection.
+        offlineSpeechSettingsNonce = "";
+        try {
+            startActivity(new Intent(this, AndroidGgufModelsActivity.class));
+        } catch (ActivityNotFoundException | SecurityException error) {
+            bindOfflineSpeechSettings(webView, webView.getUrl());
+            webView.evaluateJavascript("(function(){const n=document.querySelector('[data-android-gguf-status]');"
+                    + "if(n)n.textContent=document.documentElement.lang==='en'?'Model manager unavailable.':'Modellverwaltung nicht verfügbar.';})();", null);
+        }
     }
 
     private void openOfflineSpeechSettingsUi(String token, String nonce) {
@@ -1363,6 +1386,13 @@ public class MainActivity extends Activity {
                 return "unavailable";
             }
             return "ok";
+        }
+
+        @JavascriptInterface
+        public String openGgufModels(String token, String nonce) {
+            if (!offlineSpeechSettingsAllowed(token, nonce)) return "blocked";
+            mainHandler.post(() -> openGgufModelsUi(token, nonce));
+            return "pending";
         }
 
         @JavascriptInterface

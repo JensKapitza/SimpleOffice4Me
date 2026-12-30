@@ -68,6 +68,10 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".AndroidGgufModelsActivity"
+            android:exported="false"
+            android:configChanges="keyboardHidden|orientation|screenSize" />
+        <activity
             android:name=".NavigationActivity"
             android:exported="false"
             android:launchMode="singleTop"

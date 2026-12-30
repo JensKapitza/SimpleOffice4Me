@@ -1,8 +1,8 @@
 # Native Android GGUF: initial import boundary (#1912)
 
-**Status:** header preflight and executed synthetic Linux host checks; no inference library or model in the
-APK yet. No UI, provider, background task or Android manifest change is activated.
-An accepted file header must never be shown as an installed/loaded working model.
+**Status:** header preflight and a draft native Android storage UI; no inference library or model in the
+ordinary APK yet. No provider or background task is activated. The isolated fixture inference is not
+proof of normal APK inference. An accepted file header must never be shown as an installed/loaded working model.
 
 ## Proposed immutable engine input
 
@@ -84,8 +84,8 @@ reserve, checks the fixed GGUF header lower bound, computes SHA-256 while
 copying, syncs before publication, and names the final file by content hash.
 Repeated imports verify the existing file before reusing it; cancellation,
 invalid headers and size/storage failures remove the temporary copy. This
-primitive does not own SAF picker/grant handling and is not yet connected to a
-screen, model list, native loader or agent provider. A header candidate is still
+primitive does not own SAF picker/grant handling; the dedicated native screen
+described below uses it. No native loader or agent provider is connected. A header candidate is still
 not a validated model or evidence that inference will succeed.
 A zero-progress read fails instead of spinning. Cancellation is checked again
 inside the publication lock and after duplicate verification; an existing file
@@ -259,3 +259,38 @@ The private store can reopen a staged model by its lowercase SHA-256 identity, n
 ### Private staged-model inventory
 
 `AndroidGgufModelInventory.listStored` rediscovers hash-named regular files in the dedicated app-private directory after restart, ordered by claimed identity. It exposes only that identity and the observed byte length, not paths, original names, model architecture, verified hashes or runtime readiness. Partial imports, unrelated names, symbolic links and files outside the caller's size bounds are excluded without deletion. Missing storage is empty; invalid roots and more than 4096 directory entries fail explicitly instead of returning a misleading partial inventory. The Java File listing materializes names before checking this limit; this is not a bound on enumeration memory for an attacker controlling the private directory. No model content is read by this listing; use openVerified on actual selection and separately check engine compatibility. The inventory is an internal building block, not yet a user-visible model list or an inference provider.
+
+
+## Device model manager: explicit local import (draft)
+
+From the Android embedded backend's local extras component manager, an administrator's
+page exposes a native-only button. The existing page-bound bridge nonce and live
+local URL/foreground checks guard opening the non-exported Activity. No path,
+URI, file bytes, model list or model identifier crosses the JavaScript bridge.
+The native Activity requests one readable document through Android SAF, with
+`EXTRA_LOCAL_ONLY` (a provider hint, not a guarantee of provider behavior), no
+persistent grant and no automatic download. A second native confirmation shows
+the selected byte count and asks the user to confirm their model-use rights.
+The app does not verify model licensing or distribute any model.
+
+The storage library is device-wide app-private and excluded from Android backup
+(`getNoBackupFilesDir()/gguf-models`), not a per-agent or server model store.
+The first screen accepts a known-size selection only, at most 8 GiB, with
+256 MiB free-storage reserve. These are conservative import limits, not model
+RAM admission or an OS-level reservation. The actual copy must match the
+provider-declared size exactly; a shortened or growing stream is rejected before
+publication. The original source is read-only. Work is off the UI thread;
+cancellation is cooperative and the SAF cancellation signal is sent on leaving
+the screen. A provider blocked inside a read may not return immediately; no
+persistent background service or exact cancellation deadline is promised.
+A successfully published model remains stored on cancellation after publication.
+Existing candidates, observed size, available disk/RAM and hash identity are
+shown without claiming quantization, engine support or load/inference readiness.
+The screen does not grant model access to agents, make network requests, or
+load/unload any model. Future native loading still needs openVerified, actual
+engine compatibility, memory admission and normal APK offline acceptance.
+
+Local verification in this change: real Linux JDK 21 host checks for the exact
+length and admission policy; repository JUnit cases exercise the storage
+boundary and preserve an existing model on changed input. Android SAF/UI, Gradle,
+the actual APK and native inference are not locally verified.
