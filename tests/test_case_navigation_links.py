@@ -158,6 +158,19 @@ class CaseNavigationLinksTests(PublicHttpTestCase):
                             posts = []
                             page.on("request", lambda req: posts.append(req.url) if req.method == "POST" else None)
                             self._browser_walk(page, expect, origin, lang, case)
+                            # Force the native fragment change and the subsequent focus
+                            # move into the same task, before hashchange is dispatched.
+                            self.assertEqual(200, page.goto(origin + OVERVIEW).status)
+                            tag = page.locator("[data-case-tag]").filter(has_text="ScopedTag")
+                            expect(tag).to_be_visible()
+                            page.evaluate("""() => new Promise(resolve => {
+                                window.addEventListener("hashchange", () => resolve(), {once: true});
+                                window.location.hash = "case-tag-heading";
+                                document.querySelector('[data-case-tag][href*="tag=scopedtag"]').focus();
+                            })""")
+                            expect(tag).to_be_focused()
+                            page.keyboard.press("Enter")
+                            expect(page).to_have_url(origin + OVERVIEW + "?tag=scopedtag#case-matching-documents")
                             self.assertEqual([], posts)
                             self.assertEqual(404, page.goto(origin + foreign).status)
                             expect(page.locator("body")).not_to_contain_text("Foreign synthetic case")
