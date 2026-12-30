@@ -243,6 +243,81 @@ class AndroidFolderImportBatchTests(unittest.TestCase):
         document = DocumentStore(self.root).get_document(files[0])
         self.assertEqual(identities[0], document["attributes"]["folder_import_origin"]["source_identity"])
 
+    def test_unconfirmed_replay_requires_original_batch_metadata_without_overwriting(self):
+        import hashlib
+
+        payload = b"synthetic original"
+        store = DocumentStore(self.root)
+        for index, writer in enumerate(("set_tags", "set_state"), 1):
+            with self.subTest(writer=writer):
+                token = str(index) * 32
+                relative = f"root/metadata-{index}.txt"
+                filename = Path(relative).name
+
+                def send(tags, state):
+                    return self.client.post("/documents/upload", data={
+                        "folder_import": "1", "import_id": token,
+                        "relative_paths": json.dumps([relative]),
+                        "preview_tags": tags, "preview_state": state,
+                        "files": [(io.BytesIO(payload), filename)],
+                    })
+
+                with patch.object(DocumentStore, writer, side_effect=OSError("synthetic metadata failure")):
+                    interrupted = send("original-tag", "reviewed")
+                self.assertEqual(409, interrupted.status_code)
+                self.assertTrue(interrupted.get_json()["retryable"])
+                files = list(self.root.rglob(filename))
+                self.assertEqual(1, len(files))
+                document = store.get_document(files[0])
+                identifier = document["document_id"]
+                self.assertEqual(hashlib.sha256(payload).hexdigest(), document["sha256"])
+                self.assertNotIn("folder_import_origin", document.get("attributes", {}))
+                for language, text in (("de", "keinen neuen Import starten"),
+                                       ("en", "do not start a new import")):
+                    with self.client.session_transaction() as state:
+                        state["simpleoffice_language"] = language
+                    repeated = send("changed-tag", "new")
+                    self.assertEqual(409, repeated.status_code, repeated.get_json())
+                    self.assertEqual(0, repeated.get_json()["stored"])
+                    self.assertTrue(repeated.get_json()["retryable"])
+                    self.assertIn(text, " ".join(repeated.get_json()["errors"]))
+                    self.assertEqual(document, store.get_document(identifier))
+                self.assertEqual(payload, files[0].read_bytes())
+                # The existing editor can explicitly restore the expected defaults.
+                # A retry must not silently overwrite an intervening user edit.
+                store.set_tags(identifier, ["original-tag"], "android-batch-tester")
+                store.set_state(identifier, "reviewed", "android-batch-tester")
+                self.assertEqual(200, send("changed-tag", "new").status_code)
+                confirmed = store.get_document(identifier)
+                origin = confirmed["attributes"]["folder_import_origin"]
+                self.assertEqual(relative, origin["source_file_path"])
+                self.assertEqual(confirmed["first_seen_at"], origin["imported_at"])
+                self.assertEqual(document["sha256"], confirmed["sha256"])
+                self.assertEqual(1, len(list(self.root.rglob(filename))))
+                store.set_tags(identifier, ["later-user-tag"], "android-batch-tester")
+                store.set_state(identifier, "processed", "android-batch-tester")
+                edited = store.get_document(identifier)
+                self.assertEqual(200, send("changed-tag", "new").status_code)
+                self.assertEqual(edited, store.get_document(identifier))
+                self.assertEqual(payload, files[0].read_bytes())
+
+    def test_unpersisted_initial_metadata_not_acknowledged_as_confirmed_origin(self):
+        token, filename = "e" * 32, "unconfirmed-metadata.txt"
+        with patch.object(DocumentStore, "set_tags", return_value={"tags": ["expected-tag"]}):
+            response = self.client.post("/documents/upload", data={
+                "folder_import": "1", "import_id": token,
+                "relative_paths": json.dumps([filename]), "preview_tags": "expected-tag",
+                "files": [(io.BytesIO(b"synthetic immutable original"), filename)],
+            })
+        self.assertEqual(409, response.status_code)
+        self.assertTrue(response.get_json()["retryable"])
+        self.assertEqual(0, response.get_json()["stored"])
+        original, = list(self.root.rglob(filename))
+        self.assertEqual(b"synthetic immutable original", original.read_bytes())
+        metadata = DocumentStore(self.root).get_document(original)
+        self.assertNotIn("folder_import_origin", metadata.get("attributes", {}))
+        self.assertNotIn("expected-tag", metadata.get("tags", []))
+
     def test_new_import_rejects_mismatched_storage_version_and_can_retry(self):
         from dataclasses import replace
         from unittest.mock import Mock

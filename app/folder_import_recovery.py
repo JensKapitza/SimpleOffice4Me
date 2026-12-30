@@ -8,12 +8,37 @@ from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
 from uuid import UUID, uuid5
 
+from .folder_import_batch_settings import FolderBatchSettings
 from .folder_import_validation import parse_imported_at, valid_source_modified_ms
 from .v2.contracts import LogicalObjectId
 
 
 class FolderImportProvenanceError(OSError):
     """The file may exist, but its required provenance is not confirmed."""
+
+
+class FolderImportMetadataConflict(FolderImportProvenanceError):
+    """An incomplete import has not retained its originally selected metadata."""
+
+
+def _check_unconfirmed_batch_metadata(metadata: dict, settings: FolderBatchSettings | None) -> None:
+    """Never acknowledge missing defaults or reapply them over possible user edits.
+
+    Only incomplete origins require this check. Once the origin is persisted,
+    a replay must preserve subsequent deliberate metadata edits as before.
+    """
+    if settings is None or _origin(metadata) is not None:
+        return
+    tags = {tag.strip() for tag in settings.tags if tag.strip()}
+    observed_tags = metadata.get("tags", [])
+    if tags and (
+        not isinstance(observed_tags, list)
+        or not all(isinstance(tag, str) for tag in observed_tags)
+        or not tags.issubset(observed_tags)
+    ):
+        raise FolderImportMetadataConflict("unconfirmed folder import tags")
+    if settings.state != "new" and metadata.get("state") != settings.state.strip():
+        raise FolderImportMetadataConflict("unconfirmed folder import state")
 
 
 def _origin(metadata: dict):
@@ -137,9 +162,11 @@ def _check_new_import_snapshot(metadata: dict, stored, destination: str) -> None
 
 
 def confirm_new_folder_import(store, metadata: dict, stored, destination: str,
-                              expected: dict, actor: str, logger) -> dict:
+                              expected: dict, actor: str, logger, *,
+                              batch_settings: FolderBatchSettings | None = None) -> dict:
     """Bind first-time provenance to the exact successful storage result."""
     _check_new_import_snapshot(metadata, stored, destination)
+    _check_unconfirmed_batch_metadata(metadata, batch_settings)
     confirmed = persist_folder_import_origin(store, metadata, expected, actor, logger)
     _check_new_import_snapshot(confirmed, stored, destination)
     return confirmed
@@ -205,6 +232,7 @@ def existing_matching_folder_import(
     logger,
     *,
     source_modified_ms: int | None = None,
+    batch_settings: FolderBatchSettings | None = None,
 ) -> dict | None:
     """Return existing metadata only when a replay matches the committed file.
 
@@ -263,6 +291,7 @@ def existing_matching_folder_import(
     except (OSError, RuntimeError, ValueError) as exc:
         raise FolderImportProvenanceError("folder import document could not be rechecked") from exc
     _check_replay_snapshot(metadata, current, stored_size)
+    _check_unconfirmed_batch_metadata(current, batch_settings)
     confirmed = persist_folder_import_origin(store, current, source_origin, actor, logger)
     _check_replay_snapshot(current, confirmed, stored_size)
     # V1 document metadata has no size field; the verified StoragePort copy does.
