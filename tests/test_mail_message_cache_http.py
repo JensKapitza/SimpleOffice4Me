@@ -33,6 +33,8 @@ class FakeCacheImap:
     def __init__(self):
         self.calls = []
         self.seen_now = False
+        self.keywords = b''
+        self.standalone_flags = False
 
     def list(self):
         self.calls.append(("list",))
@@ -50,7 +52,14 @@ class FakeCacheImap:
             uid = str(args[0].decode() if isinstance(args[0], bytes) else args[0])
             spec = str(args[1])
             flags = b"\\Seen" if self.seen_now else b""
+            flags = b" ".join(part for part in (flags, self.keywords) if part)
             if spec == "(FLAGS)":
+                if self.standalone_flags:
+                    # UID FETCH can return non-literal metadata as bytes, and unsolicited
+                    # FLAGS updates for other UIDs can precede the requested message.
+                    return "OK", [b"1 (UID 8 FLAGS (\\Seen $Foreign))",
+                                  b"2 (FLAGS (UID 7 $Foreign))",
+                                  f"5 (FLAGS ({flags.decode()}) UID {uid})".encode()]
                 return "OK", [(f"{uid} (UID {uid} FLAGS ({flags.decode()}))".encode(), b""), b")"]
             if "HEADER.FIELDS" in spec:
                 meta = f"{uid} (UID {uid} FLAGS ({flags.decode()}) RFC822.SIZE {len(MAIL)} BODY[HEADER] {{{len(HEADER)}}}".encode()
@@ -91,6 +100,7 @@ class MailMessageCacheHttpTests(unittest.TestCase):
         secret = app.config["SECRET_KEY"]
         raw = secret.encode("utf-8") if isinstance(secret, str) else bytes(secret)
         store = MailStore(self.root, raw)
+        self.store = store
         self.account = store.save_account(
             "cacher",
             {"host": "imap.example.test", "port": 993, "security": "tls",
@@ -127,6 +137,7 @@ class MailMessageCacheHttpTests(unittest.TestCase):
             "account": self.account["id"], "folder": "INBOX", "uid": "7"})
         self.assertEqual(200, response.status_code)
         self.assertIn("Cacheprobe", response.get_data(as_text=True))
+        return response
 
     def test_repeated_open_downloads_body_once(self):
         self.open_message()
@@ -145,6 +156,41 @@ class MailMessageCacheHttpTests(unittest.TestCase):
         flag_fetches = [call for call in self.fake.calls
                         if call[0] == "uid" and call[1] == "fetch" and str(call[2][1]) == "(FLAGS)"]
         self.assertTrue(flag_fetches)
+
+    def test_cached_standalone_flags_preserve_requested_seen_and_keywords(self):
+        from bs4 import BeautifulSoup
+
+        self.fake.standalone_flags = True
+        self.fake.keywords = b"$Initial"
+
+        def preview():
+            pane = BeautifulSoup(self.open_message().data, "html.parser").select_one(
+                '[data-mail-has-preview="1"]')
+            self.assertIsNotNone(pane)
+            self.assertEqual("0", pane["data-mail-autoseen"])
+            return [badge.get_text(strip=True) for badge in pane.select(".badge.text-bg-info")]
+
+        self.assertEqual(["$Initial"], preview())
+        self.fake.keywords = b"$Current"
+        self.fake.seen_now = True
+        self.assertEqual(["$Current"], preview())
+        self.fake.keywords = b""
+        self.fake.seen_now = False
+        self.assertEqual([], preview())
+        self.assertEqual(1, len(self.fake.body_fetches()))
+        self.assertEqual([], self.fake.mutations())
+
+        # Check the native parsed flag set too: preview's readonly autoseen
+        # indicator must not hide an incorrectly cleared server Seen flag.
+        from app.mail_webclient import ImapWebClient
+        client = ImapWebClient(self.store, cache=self.cache_holder["cache"])
+        self.fake.seen_now = True
+        self.fake.keywords = b"$Final"
+        raw, flags, _ = client._raw_message(self.account, "INBOX", "7", actor="cacher")
+        self.assertEqual(MAIL, raw)
+        self.assertEqual({"\\Seen", "$Final"}, flags)
+        self.assertEqual(1, len(self.fake.body_fetches()))
+        self.assertEqual([], self.fake.mutations())
 
     def test_cache_is_isolated_per_user(self):
         self.open_message()

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="330" viewBox="0 0 800 330" role="img" aria-labelledby="title desc">
+  <title id="title">Draft: cached mail flags remain current</title>
+  <desc id="desc">The same message is reopened without downloading its body again. The current server keyword and read state remain visible. No mailbox write or automatic Seen is introduced.</desc>
+  <rect x="1" y="1" width="798" height="328" rx="14" fill="#f3f6fa" stroke="#607080"/>
+  <text x="30" y="36" font-family="sans-serif" font-size="18" fill="#142b44">Entwurf / Draft · #1136</text>
+  <g font-family="sans-serif" fill="#132a43">
+    <rect x="30" y="60" width="350" height="200" rx="10" fill="white" stroke="#97a9ba"/>
+    <text x="50" y="92" font-size="16">1 · Nachricht öffnen / Open</text>
+    <text x="50" y="125" font-size="20" font-weight="bold">Cacheprobe</text>
+    <rect x="50" y="141" width="110" height="30" rx="8" fill="#b9e2f2"/><text x="62" y="161" font-size="15">$Initial</text>
+    <text x="50" y="200" font-size="15">Ungelesen / Unread</text>
+    <text x="50" y="232" font-size="13">Body: PEEK</text>
+    <rect x="420" y="60" width="350" height="200" rx="10" fill="white" stroke="#97a9ba"/>
+    <text x="440" y="92" font-size="16">2 · Erneut öffnen / Reopen</text>
+    <text x="440" y="125" font-size="20" font-weight="bold">Cacheprobe</text>
+    <rect x="440" y="141" width="110" height="30" rx="8" fill="#b9e2f2"/><text x="452" y="161" font-size="15">$Current</text>
+    <text x="440" y="200" font-size="15">Gelesen / Read (server)</text>
+    <text x="440" y="232" font-size="13">Body: cached · FLAGS refreshed</text>
+    <text x="30" y="294" font-size="14">Schreibgeschützt / Read-only · no STORE, no automatic Seen</text>
+  </g>
+</svg>
