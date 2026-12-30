@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="530" viewBox="0 0 1000 530" role="img" aria-labelledby="title description">
+  <title id="title">Gestaltungsskizze – Akten und Tag-Wolke / Case and tag cloud navigation</title>
+  <desc id="description">Existing overview, document navigation and administration link to the same protected case route. Selecting a tag shows only currently readable documents and offers a return link.</desc>
+  <rect width="1000" height="530" fill="#eef2f6"/>
+  <g font-family="system-ui,sans-serif" fill="#1e293b">
+    <text x="35" y="35" font-size="17" font-weight="bold">Gestaltungsskizze / Design draft — keine Bildschirmaufnahme / not a screenshot</text>
+    <rect x="35" y="55" width="930" height="132" rx="12" fill="white" stroke="#64748b"/>
+    <text x="55" y="84" font-size="18" font-weight="bold">Übersicht / Dokumente / Verwaltung</text>
+    <text x="55" y="109" font-size="14">Overview / Documents / Administration</text>
+    <rect x="55" y="130" width="195" height="38" rx="5" fill="#175cd3"/>
+    <text x="72" y="154" fill="white" font-size="15">Aktenübersicht</text>
+    <rect x="270" y="130" width="195" height="38" rx="5" fill="white" stroke="#175cd3"/>
+    <text x="287" y="154" font-size="15" fill="#175cd3">Tag-Wolke</text>
+    <text x="485" y="154" font-size="14">Alle Funktionen: getrennte, direkte Einträge</text>
+    <path d="M152,188 V213 H240 V238 M367,188 V213 H730 V238" fill="none" stroke="#475569" stroke-width="2"/>
+    <rect x="35" y="238" width="450" height="250" rx="12" fill="white" stroke="#64748b"/>
+    <text x="55" y="266" font-size="17" font-weight="bold">Aktenübersicht / Case overview</text>
+    <text x="55" y="292" font-size="14">Meine Akten / My cases</text>
+    <rect x="55" y="307" width="409" height="38" rx="5" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="70" y="331" font-size="14">Akte öffnen / Open case</text>
+    <rect x="55" y="358" width="195" height="36" rx="5" fill="white" stroke="#175cd3"/>
+    <text x="70" y="381" font-size="14">Tag-Wolke / Tag cloud</text>
+    <text x="55" y="423" font-size="14">Alle Funktionen / All features</text>
+    <text x="55" y="452" font-size="13" fill="#475569">Unveränderte Akten und Zuordnungen.</text>
+    <rect x="515" y="238" width="450" height="250" rx="12" fill="white" stroke="#64748b"/>
+    <text x="535" y="266" font-size="17" font-weight="bold">Tag-Wolke / Tag cloud</text>
+    <rect x="535" y="281" width="163" height="35" rx="5" fill="#175cd3"/>
+    <text x="551" y="303" fill="white" font-size="14">Projekt · 1</text>
+    <path d="M617,318 V337" stroke="#475569" stroke-width="2"/>
+    <text x="535" y="360" font-size="16" font-weight="bold">Passende Dokumente</text>
+    <text x="535" y="385" font-size="14">Matching documents (visible only)</text>
+    <text x="535" y="408" font-size="14">Original.txt</text>
+    <text x="535" y="445" font-size="14" fill="#175cd3">Tag-Wolke ↑ / Case overview / All features</text>
+    <text x="35" y="515" font-size="13" fill="#475569">Dieselbe geschützte Seite / Same protected page — no new rights or data store.</text>
+  </g>
+</svg>

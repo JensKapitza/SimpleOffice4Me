@@ -85,6 +85,12 @@ def configured_loopback(profile, app_config):
         decoded = decode_provider_json(raw.decode("utf-8"))
         if not isinstance(decoded, dict) or type(decoded.get("enabled", True)) is not bool:
             return None
+        # Only the supported persisted schema and integer timeouts can authorize this path.
+        version = decoded.get("version", 1)
+        if type(version) is not int or version != 1:
+            return None
+        if type(decoded.get("ollama_timeout", vision_config.DEFAULTS["ollama_timeout"])) is not int:
+            return None
         settings = vision_config.validate(decoded)
         return _choice(settings, profile, app_config, hashlib.sha256(raw + repr(signature).encode("ascii")).hexdigest())
     except (OSError, ValueError, TypeError, RecursionError, VisionError):

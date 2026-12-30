@@ -213,6 +213,10 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
                 json.dumps({**self.config, "ollama_timeout": "overflow"}).replace('"overflow"', "1e309"),
                 "null", "[]",
             )
+            cases += tuple(json.dumps({**self.config, "version": version})
+                           for version in (2, 0, -1, None, "1", 1.0, True))
+            cases += tuple(json.dumps({**self.config, "ollama_timeout": timeout})
+                           for timeout in (15.5, 15.0, "15", None, True))
             for index, raw in enumerate(cases):
                 with self.subTest(provider=provider, case=index):
                     self.path.write_text(raw, encoding="utf-8")
@@ -225,6 +229,11 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
                     self.assertEqual([], self.rows())
             self.path.write_text(valid, encoding="utf-8")
             self.form(target)  # A corrected configuration remains usable.
+            legacy = {key: value for key, value in self.config.items()
+                      if key not in {"version", "ollama_timeout"}}
+            self.path.write_text(json.dumps(legacy), encoding="utf-8")
+            self.form(target)  # Omitted fields still use their documented defaults.
+            self.path.write_text(valid, encoding="utf-8")
 
     def test_failure_redirect_not_followed_no_retry(self):
         target=self.profile();form=self.form(target)
