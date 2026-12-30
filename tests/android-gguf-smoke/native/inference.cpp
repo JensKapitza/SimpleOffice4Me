@@ -2,6 +2,7 @@
 // Deliberately test-only: known fixture, fixed local prompt, one CPU thread,
 // no user data, provider/internet/tool path, no shipping JNI entry point.
 #include "llama.h"
+#include "../../../android/apk/app/src/main/cpp/gguf/gguf_readonly_file.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -30,12 +31,18 @@ void load_batch(llama_batch_ext* batch, const llama_token* tokens, int n, llama_
     }
 }
 
-std::string infer_fixture(const char* fixture) {
+constexpr std::uint64_t fixture_max = 16 * 1024 * 1024;
+
+std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
+    auto file = simpleoffice::gguf::borrow_model_file(descriptor, expected_bytes, fixture_max);
+    require(file != nullptr);
     Backend backend;
     auto model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
+    // The tiny acceptance fixture exercises descriptor loading, not mmap alignment.
+    model_params.use_mmap = false;
     std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
-        llama_model_load_from_file(fixture, model_params), llama_model_free);
+        llama_model_load_from_file_ptr(file.get(), model_params), llama_model_free);
     require(model && !llama_model_has_encoder(model.get()) && llama_model_has_decoder(model.get()));
     const auto* vocab = llama_model_get_vocab(model.get());
     require(vocab && llama_vocab_n_tokens(vocab) == 512);
@@ -94,25 +101,26 @@ std::string infer_fixture(const char* fixture) {
 #error Android GGUF test must compile actual AArch64 code
 #endif
 extern "C" JNIEXPORT jstring JNICALL
-Java_de_simpleoffice4me_ggufsmoke_GgufAcceptance_nativeInfer(JNIEnv* env, jclass, jstring path) {
-    if (!path) return nullptr;
-    const char* raw = env->GetStringUTFChars(path, nullptr);
-    if (!raw) return nullptr;
-    jstring result = nullptr;
+Java_de_simpleoffice4me_ggufsmoke_GgufAcceptance_nativeInfer(JNIEnv* env, jclass, jint descriptor, jlong bytes) {
+    if (bytes <= 0) return nullptr;
     try {
-        const auto output = infer_fixture(raw);
-        result = env->NewStringUTF(output.c_str());
+        const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(bytes));
+        return env->NewStringUTF(output.c_str());
     } catch (...) {
-        // Fixed failure only; the fixture path and model logs are not returned.
+        // Fixed failure only; no path or model logs are returned.
+        return nullptr;
     }
-    env->ReleaseStringUTFChars(path, raw);
-    return result;
 }
 #else
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     try {
-        const auto output = infer_fixture(argv[1]);
+        simpleoffice::gguf::ReadonlyFile source(std::fopen(argv[1], "rb"));
+        require(source != nullptr);
+        struct stat info{};
+        const int descriptor = fileno(source.get());
+        require(fstat(descriptor, &info) == 0 && info.st_size > 0);
+        const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(info.st_size));
         std::printf("%s\n", output.c_str());
         return 0;
     } catch (...) {

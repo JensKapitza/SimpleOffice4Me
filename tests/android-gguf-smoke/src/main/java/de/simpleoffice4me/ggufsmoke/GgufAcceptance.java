@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
+import android.os.ParcelFileDescriptor;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -17,7 +18,7 @@ import java.util.Locale;
 public final class GgufAcceptance extends Instrumentation {
     private static final long FIXTURE_MAX = 16L * 1024 * 1024;
     private String expected;
-    private static native String nativeInfer(String fixture);
+    private static native String nativeInfer(int descriptor, long expectedBytes);
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -54,7 +55,15 @@ public final class GgufAcceptance extends Instrumentation {
             for (byte value : digest.digest()) hash.append(String.format(Locale.ROOT, "%02x", value & 0xff));
             if (count == 0 || !expected.equals(hash.toString())) throw new IllegalStateException("Fixture hash mismatch");
             System.loadLibrary("gguf_smoke");
-            String actual = nativeInfer(fixture.getAbsolutePath());
+            String actual;
+            try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(fixture, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                if (descriptor.getStatSize() != count || nativeInfer(-1, count) != null
+                        || nativeInfer(descriptor.getFd(), count - 1) != null) {
+                    throw new IllegalStateException("Invalid model descriptor accepted");
+                }
+                actual = nativeInfer(descriptor.getFd(), count);
+                if (descriptor.getStatSize() != count) throw new IllegalStateException("Caller descriptor closed");
+            }
             if (actual == null || !actual.matches("tokens=[0-9]+(?:,[0-9]+){0,7};hex=(?:[0-9a-f]{2}){1,1024}")) {
                 throw new IllegalStateException("No generated tokens");
             }

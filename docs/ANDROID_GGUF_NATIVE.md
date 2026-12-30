@@ -345,3 +345,30 @@ An import/removal completion that already starts a refresh consumes that request
 no extra refresh is queued while the picker or confirmation dialog is open.
 This prevents a stale model list or resource display after a rapid background/resume.
 The worker and storage boundaries are unchanged.
+
+### Descriptor-based native acceptance
+
+The test-only host and ARM64 JNI inference now use the pinned engine's
+`llama_model_load_from_file_ptr` API instead of reopening the selected filename.
+The reusable native adapter duplicates an exclusively borrowed read-only
+descriptor with close-on-exec, requires a regular file, exact positive bounded
+size and offset zero, and owns only its duplicate. The caller retains its
+descriptor; its shared offset is consumed, so it must not be used concurrently.
+The pinned upstream FILE-pointer loader does not own the stream. The smoke keeps
+the stream alive until after model and backend teardown and disables mmap for
+this tiny fixture; mmap behavior is not covered.
+
+The Android fixture still verifies its SHA-256 before opening its private copy,
+then tests rejection of invalid descriptor and wrong size before actual inference.
+A Linux host regression exercises writable/invalid/pipe descriptors, size and
+offset mismatches, truncation, pathname replacement (original open inode wins),
+close-on-exec and caller descriptor ownership. This adapter does not validate
+the GGUF contents, protect against same-UID in-place writes, enforce a RAM
+budget or integrate the normal APK. Future production use must pass the
+verified immutable model descriptor, not reopen its path or accept arbitrary
+descriptors across an untrusted interface.
+
+The previous dedicated hosted fixture run 52851207379 completed all steps
+successfully (actual host and translated ARM64 offline inference). The new
+descriptor-based native end-to-end CI must run again; the local C++17
+descriptor regression passed, not the new engine/NDK build.
