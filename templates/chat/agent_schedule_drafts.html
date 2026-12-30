@@ -10,7 +10,8 @@
   'profile_id': ('Choose one of your available profiles.' if en else 'Wähle eines deiner verfügbaren Profile.'),
   'title': ('Invalid title. Enter up to 120 characters.' if en else 'Ungültiger Titel. Gib höchstens 120 Zeichen ein.'),
   'prompt': ('Invalid request. Enter up to 4096 UTF-8 bytes.' if en else 'Ungültige Anfrage. Gib höchstens 4096 UTF-8-Bytes ein.'),
-  'recurrence': ('Invalid recurrence. Choose daily, weekly or interval.' if en else 'Ungültige Wiederholung. Wähle täglich, wöchentlich oder Intervall.'),
+  'recurrence': ('Invalid recurrence. Choose once, daily, weekly or interval.' if en else 'Ungültige Wiederholung. Wähle einmalig, täglich, wöchentlich oder Intervall.'),
+  'run_at': ('Choose a future date and time in UTC.' if en else 'Wähle ein zukünftiges Datum mit Uhrzeit in UTC.'),
   'weekday': ('Choose a weekday for weekly recurrence.' if en else 'Wähle einen Wochentag für die wöchentliche Wiederholung.'),
   'local_time': ('Invalid local time. Choose a valid time.' if en else 'Ungültige Ortszeit. Wähle eine gültige Uhrzeit.'),
   'timezone': ('Invalid time zone. Use an IANA zone such as Europe/Berlin.' if en else 'Ungültige Zeitzone. Nutze eine IANA-Zeitzone wie Europe/Berlin.'),
@@ -69,6 +70,7 @@
             <option value="daily" {% if trigger.get('recurrence','daily') == 'daily' %}selected{% endif %}>{{ 'Daily at local time' if en else 'Täglich zur Ortszeit' }}</option>
             <option value="interval" {% if trigger.get('recurrence') == 'interval' %}selected{% endif %}>{{ 'Every N minutes (UTC)' if en else 'Alle N Minuten (UTC)' }}</option>
             <option value="weekly" {% if trigger.get('recurrence') == 'weekly' %}selected{% endif %}>{{ 'Weekly at local time' if en else 'Wöchentlich zur Ortszeit' }}</option>
+            <option value="once" {% if trigger.get('recurrence') == 'once' %}selected{% endif %}>{{ 'Once at a UTC date and time' if en else 'Einmalig zu Datum und Uhrzeit (UTC)' }}</option>
           </select>
         </div>
         <div class="col-12 col-md-4"><label class="form-label" for="schedule-time">{{ 'Local time (daily/weekly)' if en else 'Ortszeit (täglich/wöchentlich)' }}</label>
@@ -87,7 +89,10 @@
             {% for day in weekdays %}<option value="{{ loop.index }}"{% if selected_weekday == loop.index %} selected{% endif %}>{{ day }}</option>{% endfor %}
           </select>
         </div>
-        <p class="form-text col-12">{{ 'Only the chosen recurrence is applied. Daily and weekly time zones handle daylight saving; nonexistent spring times are skipped and repeated autumn times occur once. Intervals use UTC elapsed time.' if en else 'Nur die gewählte Wiederholung gilt. Tägliche und wöchentliche Ortszeiten berücksichtigen die Zeitumstellung: fehlende Frühjahrszeiten entfallen, doppelte Herbstzeiten gelten einmal. Intervalle nutzen verstrichene UTC-Zeit.' }}</p>
+        <div class="col-12 col-md-4"><label class="form-label" for="schedule-run-at">{{ 'Date and time (UTC, once only)' if en else 'Datum und Uhrzeit (UTC, nur einmalig)' }}</label>
+          <input class="form-control" type="datetime-local" id="schedule-run-at" name="run_at" step="60" value="{{ trigger.get('run_at','')[:16] }}"{% if invalid_field == 'run_at' %} aria-invalid="true" aria-describedby="schedule-validation-error"{% endif %}>
+        </div>
+        <p class="form-text col-12">{{ 'Only the chosen recurrence is applied. Daily and weekly time zones handle daylight saving; nonexistent spring times are skipped and repeated autumn times occur once. Intervals use UTC elapsed time. One-time drafts use an explicit future UTC instant.' if en else 'Nur die gewählte Wiederholung gilt. Tägliche und wöchentliche Ortszeiten berücksichtigen die Zeitumstellung: fehlende Frühjahrszeiten entfallen, doppelte Herbstzeiten gelten einmal. Intervalle nutzen verstrichene UTC-Zeit. Einmalige Entwürfe verwenden einen ausdrücklich gewählten zukünftigen UTC-Zeitpunkt.' }}</p>
         <div class="col-12"><button class="btn btn-primary" type="submit">{{ 'Save inactive draft' if en else 'Inaktiven Entwurf speichern' }}</button></div>
       </form>
     {% else %}
@@ -103,7 +108,7 @@
       <article class="list-group-item" data-schedule-draft="{{ draft.draft_id }}">
         <h3 class="h6 text-break" translate="no">{{ draft.title }}</h3>
         <p class="small mb-1"><span translate="no" data-schedule-profile>{{ draft.profile_name or ('Profile removed' if en else 'Profil entfernt') }}</span> · <strong data-schedule-state>{{ labels[draft.state] }}</strong></p>
-        <p class="small mb-1" data-schedule-recurrence>{% if draft.trigger.recurrence == 'daily' %}{{ 'Daily' if en else 'Täglich' }} {{ draft.trigger.local_time }} ({{ draft.trigger.timezone }}){% elif draft.trigger.recurrence == 'weekly' %}{{ 'Weekly' if en else 'Wöchentlich' }}: {{ weekdays[draft.trigger.weekday - 1] }} {{ draft.trigger.local_time }} ({{ draft.trigger.timezone }}){% else %}{{ 'Every' if en else 'Alle' }} {{ draft.trigger.every_minutes }} {{ 'minutes (UTC)' if en else 'Minuten (UTC)' }}{% endif %}</p>
+        <p class="small mb-1" data-schedule-recurrence>{% if draft.trigger.recurrence == 'daily' %}{{ 'Daily' if en else 'Täglich' }} {{ draft.trigger.local_time }} ({{ draft.trigger.timezone }}){% elif draft.trigger.recurrence == 'weekly' %}{{ 'Weekly' if en else 'Wöchentlich' }}: {{ weekdays[draft.trigger.weekday - 1] }} {{ draft.trigger.local_time }} ({{ draft.trigger.timezone }}){% elif draft.trigger.recurrence == 'once' %}{{ 'Once' if en else 'Einmalig' }}: {{ draft.trigger.run_at[:16]|replace('T', ' ') }} UTC{% else %}{{ 'Every' if en else 'Alle' }} {{ draft.trigger.every_minutes }} {{ 'minutes (UTC)' if en else 'Minuten (UTC)' }}{% endif %}</p>
         <p class="small text-secondary" data-schedule-next>{{ 'Next execution: none. No result yet.' if en else 'Nächste Ausführung: keine. Noch kein Ergebnis.' }}</p>
         <div class="d-flex flex-wrap gap-2">
           <a class="btn btn-sm btn-outline-secondary" data-schedule-edit href="{{ url_for('chat.agent_schedule_edit', draft_id=draft.draft_id) }}">{{ 'View / edit' if en else 'Ansehen / bearbeiten' }}</a>

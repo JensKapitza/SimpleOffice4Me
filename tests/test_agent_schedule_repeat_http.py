@@ -120,6 +120,24 @@ class AgentScheduleRepeatHttpTests(PublicHttpTestCase):
                 for private_value in (PROMPT, ANSWER, self.thread, original["draft_id"], form["binding"]):
                     self.assertNotIn(private_value, json.dumps(event))
 
+    def test_once_repeat_copies_exact_prompt_and_utc_instant_without_activation(self):
+        form = {**self.form(self.repeat), "recurrence": "once", "run_at": "2099-01-02T10:00"}
+        rejected = self.client.post(self.repeat, data={**form, "run_at": "2000-01-01T00:00"})
+        self.assertEqual(400, rejected.status_code)
+        self.assertEqual([], self.rows())
+        self.assertEqual(303, self.client.post(self.repeat, data=form).status_code)
+        original, = self.rows()
+        copy = PATH + "/repeat/draft/" + original["draft_id"]
+        page = BeautifulSoup(self.client.get(copy).data, "html.parser")
+        self.assertEqual("2099-01-02T10:00", page.select_one("#schedule-run-at")["value"])
+        self.assertEqual("once", page.select_one("#schedule-recurrence option[selected]")["value"])
+        self.assertEqual(303, self.client.post(copy, data={**self.form(copy), "recurrence": "once",
+                                                          "run_at": "2099-01-03T11:00"}).status_code)
+        copied, = [row for row in self.rows() if row["draft_id"] != original["draft_id"]]
+        self.assertEqual((PROMPT, self.profile, "draft"), (copied["prompt"], copied["profile_id"], copied["state"]))
+        self.assertEqual("2099-01-03T11:00:00+00:00", json.loads(copied["trigger_json"])["run_at"])
+        self.assertIn(original, self.rows())
+
     def test_weekly_repeat_copies_exact_prompt_and_weekday_without_activation(self):
         form = {**self.form(self.repeat), "recurrence": "weekly", "weekday": "5"}
         invalid = self.client.post(self.repeat, data={**form, "weekday": "8"})

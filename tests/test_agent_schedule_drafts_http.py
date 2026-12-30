@@ -56,6 +56,26 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
         row = self.page(client).select_one("[data-schedule-draft]")
         return PATH + "/" + row["data-schedule-draft"]
 
+    def test_once_draft_validates_future_utc_and_roundtrips_edit(self):
+        values = {**VALUES, "profile_id": self.profile, "recurrence": "once"}
+        for invalid in ("", "2000-01-01T10:00", "2099-02-30T10:00", "2099-01-02T10:00Z"):
+            response = self.post(data={**values, "run_at": invalid}, status=400)
+            form = BeautifulSoup(response.data, "html.parser")
+            self.assertEqual("true", form.select_one("#schedule-run-at")["aria-invalid"])
+            self.assertIsNone(self.page().select_one("[data-schedule-draft]"))
+        self.post(data={**values, "run_at": "2099-01-02T10:00"})
+        row = self.page().select_one("[data-schedule-draft]")
+        self.assertIn("2099-01-02 10:00 UTC", row.select_one("[data-schedule-recurrence]").get_text())
+        edit = PATH + "/" + row["data-schedule-draft"]
+        self.assertEqual("2099-01-02T10:00", self.page(path=edit).select_one("#schedule-run-at")["value"])
+        self.post(edit, {**values, "run_at": "2099-01-03T11:00", "revision": "1"})
+        with app.app_context():
+            saved = db.get_db().execute("SELECT trigger_json,state,revision FROM private_agent_schedule_draft").fetchone()
+            self.assertEqual({"type": "schedule", "name": "agents.recurring_request",
+                              "recurrence": "once", "run_at": "2099-01-03T11:00:00+00:00"},
+                             json.loads(saved["trigger_json"]))
+            self.assertEqual(("draft", 2), (saved["state"], saved["revision"]))
+
     def test_schedule_draft_lifecycle_and_revision_no_execution(self):
         self.assertEqual(PATH, urlsplit(self.page(path=PROFILES).select_one(
             "[data-agent-schedules-link]")["href"]).path)

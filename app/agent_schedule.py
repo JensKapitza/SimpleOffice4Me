@@ -55,11 +55,28 @@ def _zone(value: object) -> ZoneInfo:
         raise ValueError("invalid schedule timezone") from exc
 
 
+def _once_instant(value: object) -> datetime:
+    """One fixed, minute-aligned UTC instant, with room for its grace window."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:00\+00:00", value):
+        raise ValueError("invalid one-time schedule UTC instant")
+    try:
+        due = utc_instant(value)
+        due + timedelta(seconds=GRACE_SECONDS)
+    except (ValueError, OverflowError) as exc:
+        raise ValueError("invalid one-time schedule UTC instant") from exc
+    return due
+
+
 def _latest_slot(trigger: dict, checked: datetime) -> tuple[datetime | None, int]:
     """Resolve one latest occurrence, never an unbounded catch-up backlog."""
     common = {"type", "name", "recurrence"}
     if trigger.get("type") != "schedule" or trigger.get("name") != JOB_KIND:
         raise ValueError("not an agent recurrence")
+    if trigger.get("recurrence") == "once":
+        if set(trigger) != common | {"run_at"}:
+            raise ValueError("invalid one-time schedule")
+        due = _once_instant(trigger["run_at"])
+        return (None if checked < due else due), GRACE_SECONDS
     if trigger.get("recurrence") == "interval":
         if set(trigger) != common | {"every_minutes", "anchor_at"}:
             raise ValueError("invalid elapsed recurrence")

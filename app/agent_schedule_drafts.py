@@ -8,7 +8,7 @@ from uuid import uuid4
 from zoneinfo import available_timezones
 
 from .agent_profile_drafts import get_draft
-from .agent_schedule import JOB_KIND, _latest_slot, _uuid
+from .agent_schedule import JOB_KIND, _latest_slot, _once_instant, _uuid
 from .private_agent_transcripts import _owner_write, _thread, require_current_owner
 
 
@@ -47,7 +47,7 @@ def ensure_agent_schedule_drafts(db):
               WHERE draft_id=NEW.draft_id; END""")
 
 
-def make_values(profile, title, prompt, recurrence, every_minutes, local_time, zone, weekday="", *, now=None):
+def make_values(profile, title, prompt, recurrence, every_minutes, local_time, zone, weekday="", run_at="", *, now=None):
     _uuid(profile)
     title = title.strip()
     if not 1 <= len(title) <= 120 or any(ord(char) < 32 or ord(char) == 127 for char in title):
@@ -56,7 +56,14 @@ def make_values(profile, title, prompt, recurrence, every_minutes, local_time, z
         raise ValueError("invalid prompt")
     now = now or datetime.now(timezone.utc)
     common = {"type": "schedule", "name": JOB_KIND, "recurrence": recurrence}
-    if recurrence == "interval":
+    if recurrence == "once":
+        if not isinstance(run_at, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}", run_at):
+            raise ValueError("invalid one-time schedule UTC instant")
+        due = _once_instant(run_at + ":00+00:00")
+        if due <= now:
+            raise ValueError("one-time schedule must be in the future")
+        trigger = {**common, "run_at": due.isoformat()}
+    elif recurrence == "interval":
         if not re.fullmatch(r"[0-9]{1,5}", every_minutes):
             raise ValueError("invalid interval")
         anchor = now.astimezone(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=1)

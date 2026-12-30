@@ -54,6 +54,35 @@ class AgentScheduleTests(unittest.TestCase):
         with patch.object(self, "authorized", side_effect=LookupError("revoked")):
             self.assertIsNone(self.plan(rule, now))
 
+    def test_once_has_one_fixed_slot_no_catchup_and_stable_queue_identity(self):
+        trigger = {"type": "schedule", "name": JOB_KIND, "recurrence": "once",
+                   "run_at": "2026-01-02T10:00:00+00:00"}
+        rule = self.create(trigger)
+        self.assertIsNone(self.plan(rule, "2026-01-02T09:59:59Z"))
+        first = self.plan(rule, "2026-01-02T10:00:00Z")
+        self.assertEqual(instant("2026-01-02T10:00:00Z"), first.due)
+        self.assertEqual(first.key, self.plan(rule, "2026-01-02T10:04:59Z").key)
+        self.assertEqual(first.key, self.plan(replace(rule, version=2), "2026-01-02T10:01:00Z").key)
+        self.calls.clear()
+        for value in ("2026-01-02T10:05:00Z", "2026-01-03T10:00:00Z"):
+            self.assertIsNone(self.plan(rule, value))
+        self.assertIsNone(self.plan(replace(rule, updated_at="2026-01-02T10:00:01Z"), "2026-01-02T10:01:00Z"))
+        self.assertEqual([], self.calls)
+        queue = JobStore(self.root)
+        with patch("app.v3_jobs.time.time", return_value=first.due.timestamp()):
+            queued = queue.enqueue(**first.queue_arguments())
+            self.assertEqual(queued.job_id, JobStore(self.root).enqueue(**first.queue_arguments()).job_id)
+
+    def test_once_invalid_instant_never_authorizes(self):
+        common = {"type": "schedule", "name": JOB_KIND, "recurrence": "once"}
+        for extra in ({}, {"run_at": True}, {"run_at": "2026-01-02T10:00"},
+                      {"run_at": "2026-01-02T10:00:01+00:00"}, {"run_at": "2026-02-30T10:00:00+00:00"},
+                      {"run_at": "2026-01-02T10:00:00+01:00"}, {"run_at": "9999-12-31T23:59:00+00:00"},
+                      {"run_at": "2026-01-02T10:00:00+00:00", "extra": 1}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.plan(self.create({**common, **extra}), "2026-01-02T10:00:00Z")
+        self.assertEqual([], self.calls)
+
     def test_fixed_interval_latest_grace_and_no_backlog(self):
         rule = self.create()
         first = self.plan(rule, "2026-01-01T00:10:01Z")

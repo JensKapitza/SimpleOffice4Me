@@ -72,3 +72,7 @@ Der eigentliche Event-Endpunkt prüft dieselbe Aktionsregel erneut. Ein Peer kan
 - `system` – lokale, nicht vom Benutzer erzeugte Status- und Policy-Hinweise.
 
 Damit können spätere Stufen Formulare und Aktionen ergänzen, ohne Textnachrichten oder die Grundtabellen umzubauen.
+
+## Private Agenten-Zeitplanentwürfe: einmaliger Zeitpunkt
+
+Einmalige Entwürfe verwenden ein ausdrücklich ausgewähltes zukünftiges Datum mit Uhrzeit in **UTC**, auf Minuten genau (kein impliziter Browser-Zeitzonenwechsel). Tägliche und wöchentliche Entwürfe behalten ihre IANA-Zeitzone, Intervalle ihre UTC-Laufzeit. Der inaktive Entwurf kann bearbeitet oder kopiert werden; abgelaufene Entwürfe bleiben lesbar, beim Speichern muss ein neuer zukünftiger Zeitpunkt gewählt werden. Der interne Planer verwendet genau einen unveränderlichen UTC-Slot mit exklusivem fünfminütigem Fenster, ohne nachträgliche Ausführung. Alle bestehenden Rechte-, Versions-, Budget- und Queue-Grenzen bleiben bestehen. Speichern aktiviert keinen Scheduler und kontaktiert keinen Anbieter.
