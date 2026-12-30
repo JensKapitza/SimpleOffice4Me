@@ -53,6 +53,7 @@ LICENSE_MASTER_PEER_ID="${SIMPLEOFFICE_BUILD_LICENSE_MASTER_PEER_ID:-license-mas
 LICENSE_MASTER_MODE="${SIMPLEOFFICE_BUILD_LICENSE_MASTER_MODE:-0}"
 PYTHON_EXTRAS=""
 WHEEL_TARGET="$ROOT"
+WHEEL_ARGS=()
 
 if [ "$BUILD_ROLE" = "server" ]; then
   case "${LICENSE_MASTER_MODE,,}" in
@@ -63,6 +64,7 @@ if [ "$BUILD_ROLE" = "server" ]; then
   # Bundle all supported Python feature dependencies into its offline wheelhouse.
   PYTHON_EXTRAS="ocr,sftp,banking,erasure"
   WHEEL_TARGET="$ROOT[$PYTHON_EXTRAS]"
+  WHEEL_ARGS=(--find-links "$ROOT/libs/python-fints" "$ROOT/libs/python-fints/fints-5.0.1+simpleoffice.1-py3-none-any.whl")
 else
   case "${LICENSE_MASTER_MODE,,}" in
     0|false|no|off) ;;
@@ -140,10 +142,18 @@ path.write_text(
 )
 PY
 
+if [ "$BUILD_ROLE" = "server" ]; then
+  python3 "$ROOT/tools/verify_fints_vendor.py"
+fi
+
 python3 -m pip wheel \
   --wheel-dir "$WHEELHOUSE" \
   --disable-pip-version-check \
-  "$WHEEL_TARGET"
+  "$WHEEL_TARGET" "${WHEEL_ARGS[@]}"
+
+if [ "$BUILD_ROLE" = "server" ]; then
+  python3 "$APP_DIR/tools/verify_fints_vendor.py" --wheelhouse "$WHEELHOUSE"
+fi
 
 if [ -n "$PYTHON_EXTRAS" ]; then
   printf '%s\n' "$PYTHON_EXTRAS" > "$APP_DIR/.install-extras"

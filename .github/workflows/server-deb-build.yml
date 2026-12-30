@@ -123,10 +123,15 @@ jobs:
           mkdir -p /tmp/root
           dpkg-deb -x "$DEB" /tmp/root
           python3 -m venv /tmp/venv
+          APP_DIR=/tmp/root/opt/simpleoffice4me
+          /tmp/venv/bin/python "$APP_DIR/tools/verify_fints_vendor.py" --wheelhouse "$APP_DIR/wheelhouse"
           /tmp/venv/bin/python -m pip install \
             --no-index \
             --find-links /tmp/root/opt/simpleoffice4me/wheelhouse \
-            "simpleoffice4me[ocr,sftp,banking,erasure]"
+            "simpleoffice4me[ocr,sftp,banking,erasure]" \
+            "$APP_DIR/wheelhouse/fints-5.0.1+simpleoffice.1-py3-none-any.whl"
+          /tmp/venv/bin/python "$APP_DIR/tools/verify_fints_vendor.py" --wheelhouse "$APP_DIR/wheelhouse" --installed
+          /tmp/venv/bin/python -m pip check
           /tmp/venv/bin/python - <<'PY'
           import importlib.metadata
           import fints

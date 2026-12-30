@@ -35,6 +35,7 @@ fi
 "$VENV/bin/python" "$APP_DIR/simpleoffice_runtime_support.py"
 
 INSTALL_SPEC=simpleoffice4me
+set --
 EXTRAS_FILE="$APP_DIR/.install-extras"
 if [ -f "$EXTRAS_FILE" ]; then
     INSTALL_EXTRAS="$(tr -d '[:space:]' < "$EXTRAS_FILE")"
@@ -46,6 +47,12 @@ if [ -f "$EXTRAS_FILE" ]; then
     esac
     if [ -n "$INSTALL_EXTRAS" ]; then
         INSTALL_SPEC="simpleoffice4me[$INSTALL_EXTRAS]"
+        case ",$INSTALL_EXTRAS," in
+            *,banking,*)
+                "$VENV/bin/python" "$APP_DIR/tools/verify_fints_vendor.py" --wheelhouse "$APP_DIR/wheelhouse"
+                set -- "$APP_DIR/wheelhouse/fints-5.0.1+simpleoffice.1-py3-none-any.whl"
+                ;;
+        esac
     fi
 fi
 
@@ -54,7 +61,13 @@ fi
     --find-links "$APP_DIR/wheelhouse" \
     --disable-pip-version-check \
     --upgrade \
-    "$INSTALL_SPEC"
+    "$INSTALL_SPEC" "$@"
+
+if [ "$#" -gt 0 ]; then
+    # pip may reuse an installed equal-version wheel; check the actual library.
+    # A previous unrelated Bleach installation is reported, not silently deleted.
+    "$VENV/bin/python" "$APP_DIR/tools/verify_fints_vendor.py" --wheelhouse "$APP_DIR/wheelhouse" --installed-upgrade
+fi
 
 chown -R root:root "$APP_DIR"
 chown -R simpleoffice:simpleoffice "$STATE_DIR"

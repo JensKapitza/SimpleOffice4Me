@@ -50,7 +50,7 @@ sftp = [
   "paramiko>=3.5,<6",
 ]
 banking = [
-  "fints>=4.2,<6",
+  "fints==5.0.1+simpleoffice.1",
 ]
 erasure = [
   "zfec>=1.6.0.0,<2",
