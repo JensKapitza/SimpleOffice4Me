@@ -386,7 +386,7 @@ class CalendarStore:
             self.history.record("calendar_event_created", actor, "calendar", event["event_id"], event)
         return event
 
-    def update(self, event_id: str, title: str, reason: str, start: str, end: str, contact_id: str, actor: str, visibility: str, public_notice: str, tags: list[dict[str, str]], calendar_id: str = "", metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    def update(self, event_id: str, title: str, reason: str, start: str, end: str, contact_id: str, actor: str, visibility: str, public_notice: str, tags: list[dict[str, str]] | None, calendar_id: str = "", metadata: dict[str, Any] | None = None) -> dict[str, Any]:
         with exclusive_file_lock(self.path.parent / ".calendar-write.lock"):
             data = self._read()
             existing = next((item for item in data.get("events", []) if item.get("event_id") == event_id), None)
@@ -887,14 +887,19 @@ class CalendarStore:
         return "\r\n".join(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//SimpleOffice4Me//EN", "METHOD:REQUEST", "BEGIN:VEVENT", f"UID:{event['event_id']}@simpleoffice.local", f"DTSTAMP:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}", f"DTSTART:{start}", f"DTEND:{end}", f"SUMMARY:{summary}", "STATUS:CONFIRMED", "END:VEVENT", "END:VCALENDAR", ""])
 
     @staticmethod
-    def _event(event_id: str, title: str, reason: str, start: str, end: str, contact_id: str, actor: str, visibility: str, public_notice: str, tags: list[dict[str, str]], existing: dict[str, Any] | None = None, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _event(event_id: str, title: str, reason: str, start: str, end: str, contact_id: str, actor: str, visibility: str, public_notice: str, tags: list[dict[str, str]] | None, existing: dict[str, Any] | None = None, metadata: dict[str, Any] | None = None) -> dict[str, Any]:
         if not actor.strip() or not title.strip() or not reason.strip() or not start.strip():
             raise ValueError("title, reason, start and named user are required")
         if visibility not in ("private", "family", "external"):
             raise ValueError("invalid calendar visibility")
-        valid_tags = [{"name": str(tag.get("name", "")).strip(), "visibility": str(tag.get("visibility", "private"))} for tag in tags if str(tag.get("name", "")).strip()]
-        if any(tag["visibility"] not in ("private", "family", "external") for tag in valid_tags):
-            raise ValueError("invalid tag visibility")
+        if tags is None:
+            # Omitted fields retain the latest existing categories read under
+            # the update lock; an explicitly empty list still clears them.
+            valid_tags = list((existing or {}).get("tags") or [])
+        else:
+            valid_tags = [{"name": str(tag.get("name", "")).strip(), "visibility": str(tag.get("visibility", "private"))} for tag in tags if str(tag.get("name", "")).strip()]
+            if any(tag["visibility"] not in ("private", "family", "external") for tag in valid_tags):
+                raise ValueError("invalid tag visibility")
         changed_at = utc_now()
         metadata_values = metadata or {}
         project_id = str(metadata_values.get("project_id", (existing or {}).get("project_id", "")) or "").strip()
