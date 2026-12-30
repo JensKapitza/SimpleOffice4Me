@@ -258,7 +258,7 @@ The private store can reopen a staged model by its lowercase SHA-256 identity, n
 
 ### Private staged-model inventory
 
-`AndroidGgufModelInventory.listStored` rediscovers hash-named regular files in the dedicated app-private directory after restart, ordered by claimed identity. It exposes only that identity and the observed byte length, not paths, original names, model architecture, verified hashes or runtime readiness. Partial imports, unrelated names, symbolic links and files outside the caller's size bounds are excluded without deletion. Missing storage is empty; invalid roots and more than 4096 directory entries fail explicitly instead of returning a misleading partial inventory. The Java File listing materializes names before checking this limit; this is not a bound on enumeration memory for an attacker controlling the private directory. No model content is read by this listing; use openVerified on actual selection and separately check engine compatibility. The inventory is an internal building block, not yet a user-visible model list or an inference provider.
+`AndroidGgufModelInventory.listStored` rediscovers hash-named regular files in the dedicated app-private directory after restart, ordered by claimed identity. It exposes only that identity and the observed byte length, not paths, original names, model architecture, verified hashes or runtime readiness. Partial imports, unrelated names, symbolic links and files outside the caller's size bounds are excluded without deletion. Missing storage is empty; invalid roots and more than 4096 directory entries fail explicitly instead of returning a misleading partial inventory. The Java File listing materializes names before checking this limit; this is not a bound on enumeration memory for an attacker controlling the private directory. No model content is read by this listing; use openVerified on actual selection and separately check engine compatibility. The inventory is displayed by the native model manager; it is not an inference provider.
 
 
 ## Device model manager: explicit local import (draft)
@@ -284,6 +284,15 @@ cancellation is cooperative and the SAF cancellation signal is sent on leaving
 the screen. A provider blocked inside a read may not return immediately; no
 persistent background service or exact cancellation deadline is promised.
 A successfully published model remains stored on cancellation after publication.
+Tap a stored row to review its claimed identity and observed size, then explicitly
+confirm removal of that device-wide private copy. The original SAF document,
+other models and partial imports are untouched. The removal rechecks the exact
+canonical private path and the displayed size and serializes with publication in
+this process. A changed or missing file is rejected and the list is refreshed.
+Cancellation before deletion preserves the copy; a completed deletion is not
+reversible (the original may be imported again). Same-UID concurrent in-place
+replacement is outside this private immutable-file boundary. This does not
+introduce any loading or inference action.
 Existing candidates, observed size, available disk/RAM and hash identity are
 shown without claiming quantization, engine support or load/inference readiness.
 The screen does not grant model access to agents, make network requests, or

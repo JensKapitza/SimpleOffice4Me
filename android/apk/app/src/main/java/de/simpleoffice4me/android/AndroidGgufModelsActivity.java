@@ -23,6 +23,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -55,6 +56,7 @@ public final class AndroidGgufModelsActivity extends Activity {
     private Button cancel;
     private Button refresh;
     private ArrayAdapter<String> rows;
+    private List<AndroidGgufModelInventory.Candidate> storedCandidates = Collections.emptyList();
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -79,6 +81,12 @@ public final class AndroidGgufModelsActivity extends Activity {
         list.addHeaderView(header, null, false);
         rows = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new ArrayList<>());
         list.setAdapter(rows);
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            int index = position - list.getHeaderViewsCount();
+            if (stopped || active != null || pickerPending || confirmation != null
+                    || index < 0 || index >= storedCandidates.size()) return;
+            confirmRemoval(storedCandidates.get(index));
+        });
         setContentView(list);
         updateControls();
     }
@@ -188,6 +196,7 @@ public final class AndroidGgufModelsActivity extends Activity {
                                     : fileSize(memory.availMem),
                             fileSize(AndroidGgufImportPolicy.MAXIMUM_BYTES),
                             fileSize(AndroidGgufImportPolicy.RESERVE_BYTES)));
+                    storedCandidates = candidates;
                     rows.clear();
                     for (AndroidGgufModelInventory.Candidate candidate : candidates) {
                         rows.add(getString(R.string.gguf_models_row,
@@ -327,6 +336,49 @@ public final class AndroidGgufModelsActivity extends Activity {
             } catch (IOException | RuntimeException error) {
                 reportError(operation);
                 logFailure(error);
+            }
+        });
+    }
+
+    private void confirmRemoval(AndroidGgufModelInventory.Candidate candidate) {
+        confirmation = new AlertDialog.Builder(this)
+                .setTitle(R.string.gguf_models_remove_title)
+                .setMessage(getString(R.string.gguf_models_remove_confirm,
+                        candidate.modelId, fileSize(candidate.sizeBytes)))
+                .setNegativeButton(android.R.string.cancel, (dialog, which) ->
+                        status.setText(R.string.gguf_models_canceled))
+                .setPositiveButton(R.string.gguf_models_remove, (dialog, which) -> removeSelection(candidate))
+                .create();
+        confirmation.setOnDismissListener(dialog -> {
+            confirmation = null;
+            updateControls();
+        });
+        confirmation.show();
+        updateControls();
+    }
+
+    private void removeSelection(AndroidGgufModelInventory.Candidate candidate) {
+        Operation operation = begin();
+        if (operation == null) return;
+        status.setText(R.string.gguf_models_removing);
+        worker.execute(() -> {
+            try {
+                boolean removed;
+                // Serialize with the existing publication/duplicate check in this process.
+                synchronized (AndroidGgufModelStore.class) {
+                    removed = AndroidGgufModelInventory.removeStored(modelDirectory(),
+                            candidate, operation.canceled::get);
+                }
+                finish(operation, () -> {
+                    status.setText(removed ? R.string.gguf_models_removed : R.string.gguf_models_canceled);
+                    refreshInventory();
+                });
+            } catch (IOException | RuntimeException error) {
+                logFailure(error);
+                finish(operation, () -> {
+                    status.setText(R.string.gguf_models_remove_error);
+                    refreshInventory();
+                });
             }
         });
     }

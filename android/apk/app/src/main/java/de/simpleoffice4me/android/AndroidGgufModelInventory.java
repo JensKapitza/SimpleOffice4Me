@@ -8,8 +8,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.regex.Pattern;
+import java.util.function.BooleanSupplier;
 
-/** Read-only inventory of staged files; no claim of model integrity or runtime readiness. */
+/** Inventory and explicit removal of staged files; no claim of model integrity or runtime readiness. */
 final class AndroidGgufModelInventory {
     private static final Pattern NAME = Pattern.compile("[0-9a-f]{64}\\.gguf");
     private static final int MAX_DIRECTORY_ENTRIES = 4096;
@@ -57,5 +58,23 @@ final class AndroidGgufModelInventory {
             candidates.add(new Candidate(name.substring(0, 64), size));
         }
         return Collections.unmodifiableList(candidates);
+    }
+    /** Remove only the confirmed private candidate, never the source document or a partial import. */
+    static boolean removeStored(File privateDirectory, Candidate candidate, BooleanSupplier canceled)
+            throws IOException {
+        if (privateDirectory == null || candidate == null || canceled == null) {
+            throw new IllegalArgumentException("Invalid GGUF removal parameters");
+        }
+        if (canceled.getAsBoolean()) return false;
+        File root = privateDirectory.getCanonicalFile();
+        File model = new File(root, candidate.modelId + ".gguf");
+        if (!root.isDirectory() || !privateDirectory.getAbsoluteFile().equals(root)
+                || !model.isFile() || !model.getCanonicalFile().equals(model)
+                || model.length() != candidate.sizeBytes) {
+            throw new IOException("Stored model changed; refresh the inventory");
+        }
+        if (canceled.getAsBoolean()) return false;
+        if (!model.delete()) throw new IOException("Stored model could not be removed");
+        return true;
     }
 }

@@ -99,6 +99,76 @@ public class AndroidGgufModelInventoryTest {
         }
     }
 
+    @Test public void explicitRemovalPreservesOtherFilesAndSource() throws Exception {
+        File root = temporary.newFolder("models");
+        Path selected = Files.write(root.toPath().resolve(id('a') + ".gguf"), new byte[48]);
+        Path other = Files.write(root.toPath().resolve(id('b') + ".gguf"), new byte[49]);
+        Path partial = Files.write(root.toPath().resolve("import-test.part"), new byte[24]);
+        Path original = Files.write(temporary.getRoot().toPath().resolve("original.gguf"), new byte[48]);
+        AndroidGgufModelInventory.Candidate candidate =
+                AndroidGgufModelInventory.listStored(root, 100).get(0);
+        assertFalse(AndroidGgufModelInventory.removeStored(root, candidate, () -> true));
+        assertTrue(Files.exists(selected));
+        assertTrue(AndroidGgufModelInventory.removeStored(root, candidate, () -> false));
+        assertFalse(Files.exists(selected));
+        assertTrue(Files.exists(other));
+        assertTrue(Files.exists(partial));
+        assertTrue(Files.exists(original));
+        assertEquals(1, AndroidGgufModelInventory.listStored(root, 100).size());
+    }
+
+    @Test public void changedOrMissingSelectionCannotRemoveAnotherFile() throws Exception {
+        File root = temporary.newFolder("models");
+        Path selected = Files.write(root.toPath().resolve(id('a') + ".gguf"), new byte[48]);
+        AndroidGgufModelInventory.Candidate candidate =
+                AndroidGgufModelInventory.listStored(root, 100).get(0);
+        Files.write(selected, new byte[50]);
+        try {
+            AndroidGgufModelInventory.removeStored(root, candidate, () -> false);
+            fail("Expected stale selection rejection");
+        } catch (IOException expected) {
+            assertEquals(50, Files.size(selected));
+        }
+        Files.delete(selected);
+        try {
+            AndroidGgufModelInventory.removeStored(root, candidate, () -> false);
+            fail("Expected missing selection rejection");
+        } catch (IOException expected) {
+            assertFalse(Files.exists(selected));
+        }
+    }
+
+    @Test public void replacedSymlinkOrAliasedRootCannotRemoveOriginal() throws Exception {
+        File root = temporary.newFolder("models");
+        Path selected = Files.write(root.toPath().resolve(id('a') + ".gguf"), new byte[48]);
+        Path original = Files.write(temporary.getRoot().toPath().resolve("original.gguf"), new byte[48]);
+        AndroidGgufModelInventory.Candidate candidate =
+                AndroidGgufModelInventory.listStored(root, 100).get(0);
+        Path alias = temporary.getRoot().toPath().resolve("alias");
+        try {
+            Files.createSymbolicLink(alias, root.toPath());
+            Files.delete(selected);
+            Files.createSymbolicLink(selected, original);
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unsupported) {
+            org.junit.Assume.assumeNoException(unsupported);
+        }
+        try {
+            AndroidGgufModelInventory.removeStored(root, candidate, () -> false);
+            fail("Expected symlink rejection");
+        } catch (IOException expected) {
+            assertTrue(Files.isSymbolicLink(selected));
+            assertTrue(Files.exists(original));
+        }
+        Files.delete(selected);
+        Files.write(selected, new byte[48]);
+        try {
+            AndroidGgufModelInventory.removeStored(alias.toFile(), candidate, () -> false);
+            fail("Expected aliased root rejection");
+        } catch (IOException expected) {
+            assertTrue(Files.exists(selected));
+        }
+    }
+
     private static String id(char character) {
         char[] chars = new char[64];
         java.util.Arrays.fill(chars, character);

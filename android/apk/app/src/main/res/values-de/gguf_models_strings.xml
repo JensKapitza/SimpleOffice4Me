@@ -10,7 +10,7 @@
     <string name="gguf_models_unknown">Unbekannt</string>
     <string name="gguf_models_resources">Freier Speicher: %1$s · Verfügbarer RAM: %2$s\nDateilimit: %3$s · Speicherreserve: %4$s</string>
     <string name="gguf_models_count">Gespeicherte Dateien (Laden nicht geprüft): %1$d</string>
-    <string name="gguf_models_row">GGUF · %2$s\nSHA-256-Identität: %1$s\nLaden nicht geprüft</string>
+    <string name="gguf_models_row">GGUF · %2$s\nSHA-256-Identität: %1$s\nLaden nicht geprüft · Antippen, um die lokale Kopie zu entfernen</string>
     <string name="gguf_models_inventory_error">Gespeicherte Dateien konnten nicht geprüft werden. Erneut aktualisieren.</string>
     <string name="gguf_models_picker_error">Keine einzelne lokale Datei auswählbar. Erneut versuchen.</string>
     <string name="gguf_models_confirm_title">Ausgewähltes Modell importieren?</string>
@@ -26,4 +26,10 @@
     <string name="gguf_models_imported">Datei gespeichert und gehasht. Noch kein funktionsfähiges oder geladenes Modell.</string>
     <string name="gguf_models_duplicate">Die gleiche geprüfte Datei ist bereits gespeichert.</string>
     <string name="gguf_models_import_error">Import fehlgeschlagen oder ausgewählte Datei verändert. Wähle die Datei erneut.</string>
+    <string name="gguf_models_remove_title">Gespeicherte Kopie entfernen?</string>
+    <string name="gguf_models_remove_confirm">SHA-256-Identität: %1$s\nGröße: %2$s\nEntferne nur diese geräteweite app-private Kopie. Das Originaldokument bleibt unverändert. Du kannst die Datei später erneut importieren.</string>
+    <string name="gguf_models_remove">Lokale Kopie entfernen</string>
+    <string name="gguf_models_removing">Ausgewählte gespeicherte Kopie wird entfernt…</string>
+    <string name="gguf_models_removed">Lokale Kopie entfernt.</string>
+    <string name="gguf_models_remove_error">Die gespeicherte Datei wurde verändert oder konnte nicht entfernt werden. Prüfe die aktualisierte Liste und versuche es erneut.</string>
 </resources>
