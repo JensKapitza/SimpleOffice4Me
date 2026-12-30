@@ -328,3 +328,13 @@ Cancellation is rechecked immediately after each provider read and inside the
 serialized storage-write section. A returned chunk after cancellation is not
 validated or written; an existing model remains intact. Blocking provider
 reads or filesystem operations are still cooperative, not deadline-bound.
+
+### Explicit stored-file integrity check
+
+Tap a stored model row and choose Verify file (Datei prüfen) to re-read the
+selected private copy without modifying it. The check compares the actual size
+with the displayed inventory snapshot, validates the fixed header and recomputes
+SHA-256 against the content identity using the existing verified-open path.
+It runs off the UI thread, shares the publication/removal lock and is cancellable
+between reads. The result names the checked identity; no persistent readiness
+flag, automatic repair, deletion, model loading or inference is implied.

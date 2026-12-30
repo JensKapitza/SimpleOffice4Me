@@ -401,6 +401,49 @@ public class AndroidGgufModelStoreTest {
         assertEquals(0, root.listFiles().length);
     }
 
+    @Test public void verifiesSelectedStoredCopyWithoutChangingBytes() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] bytes = fixture();
+        AndroidGgufModelStore.Result imported = stage(bytes, root, 1000, 10000, 1024, () -> false);
+        AndroidGgufModelStore.verifyStored(root, imported.modelId, bytes.length, () -> false);
+        org.junit.Assert.assertArrayEquals(bytes, Files.readAllBytes(
+                root.toPath().resolve(imported.modelId + ".gguf")));
+        assertEquals(1, root.listFiles().length);
+    }
+
+    @Test public void selectedVerificationRejectsStaleSizeAndTampering() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] bytes = fixture();
+        AndroidGgufModelStore.Result imported = stage(bytes, root, 1000, 10000, 1024, () -> false);
+        try {
+            AndroidGgufModelStore.verifyStored(root, imported.modelId, bytes.length + 1, () -> false);
+            org.junit.Assert.fail("Expected stale inventory size rejection");
+        } catch (IOException expected) {
+            assertEquals(1, root.listFiles().length);
+        }
+        Path path = root.toPath().resolve(imported.modelId + ".gguf");
+        bytes[bytes.length - 1] = 1;
+        Files.write(path, bytes);
+        try {
+            AndroidGgufModelStore.verifyStored(root, imported.modelId, bytes.length, () -> false);
+            org.junit.Assert.fail("Expected changed bytes to be rejected");
+        } catch (IOException expected) {
+            org.junit.Assert.assertArrayEquals(bytes, Files.readAllBytes(path));
+        }
+    }
+
+    @Test public void selectedVerificationCancellationPreservesCopy() throws Exception {
+        File root = temporary.newFolder("models");
+        AndroidGgufModelStore.Result imported = stage(fixture(), root, 1000, 10000, 1024, () -> false);
+        try {
+            AndroidGgufModelStore.verifyStored(root, imported.modelId, imported.sizeBytes, () -> true);
+            org.junit.Assert.fail("Expected cancellation");
+        } catch (InterruptedIOException expected) {
+            org.junit.Assert.assertArrayEquals(fixture(), Files.readAllBytes(
+                    root.toPath().resolve(imported.modelId + ".gguf")));
+        }
+    }
+
     private static class TrackingInput extends ByteArrayInputStream {
         int closes;
         TrackingInput(byte[] data) { super(data); }

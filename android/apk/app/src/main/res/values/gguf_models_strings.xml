@@ -10,7 +10,7 @@
     <string name="gguf_models_unknown">Unknown</string>
     <string name="gguf_models_resources">Available storage: %1$s · Available RAM: %2$s\nFile limit: %3$s · Storage reserve: %4$s</string>
     <string name="gguf_models_count">Stored files (not load-verified): %1$d</string>
-    <string name="gguf_models_row">GGUF · %2$s\nSHA-256 identity: %1$s\nNot load-verified · Tap to remove the local copy</string>
+    <string name="gguf_models_row">GGUF · %2$s\nSHA-256 identity: %1$s\nNot load-verified · Tap for file actions</string>
     <string name="gguf_models_inventory_error">Stored files could not be checked. Refresh to try again.</string>
     <string name="gguf_models_picker_error">A single local document could not be selected. Try again.</string>
     <string name="gguf_models_confirm_title">Import the selected model?</string>
@@ -26,10 +26,14 @@
     <string name="gguf_models_imported">File stored and hashed. It is not yet a working or loaded model.</string>
     <string name="gguf_models_duplicate">The same verified file is already stored.</string>
     <string name="gguf_models_import_error">Import failed or the selected file changed. Choose the file again.</string>
-    <string name="gguf_models_remove_title">Remove the stored copy?</string>
-    <string name="gguf_models_remove_confirm">SHA-256 identity: %1$s\nSize: %2$s\nRemove only this device-wide app-private copy. The original document is not changed. You can import the file again later.</string>
+    <string name="gguf_models_remove_title">Stored model copy</string>
+    <string name="gguf_models_remove_confirm">SHA-256 identity: %1$s\nSize: %2$s\nVerify the stored bytes or remove only this device-wide app-private copy. The original document is not changed. You can import the file again later.</string>
     <string name="gguf_models_remove">Remove local copy</string>
     <string name="gguf_models_removing">Removing the selected stored copy…</string>
     <string name="gguf_models_removed">Local copy removed.</string>
     <string name="gguf_models_remove_error">The stored file changed or could not be removed. Check the refreshed list and try again.</string>
+    <string name="gguf_models_verify">Verify file</string>
+    <string name="gguf_models_verifying">Checking stored file integrity…</string>
+    <string name="gguf_models_verified">SHA-256 and header checked: %1$s. Engine compatibility and inference are not verified.</string>
+    <string name="gguf_models_verify_error">Stored file could not be verified. No file was removed. Refresh the list or reimport after removing the invalid copy.</string>
 </resources>

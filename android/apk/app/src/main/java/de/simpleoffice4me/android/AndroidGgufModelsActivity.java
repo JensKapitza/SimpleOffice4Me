@@ -349,6 +349,7 @@ public final class AndroidGgufModelsActivity extends Activity {
                         candidate.modelId, fileSize(candidate.sizeBytes)))
                 .setNegativeButton(android.R.string.cancel, (dialog, which) ->
                         status.setText(R.string.gguf_models_canceled))
+                .setNeutralButton(R.string.gguf_models_verify, (dialog, which) -> verifySelection(candidate))
                 .setPositiveButton(R.string.gguf_models_remove, (dialog, which) -> removeSelection(candidate))
                 .create();
         confirmation.setOnDismissListener(dialog -> {
@@ -357,6 +358,26 @@ public final class AndroidGgufModelsActivity extends Activity {
         });
         confirmation.show();
         updateControls();
+    }
+
+    private void verifySelection(AndroidGgufModelInventory.Candidate candidate) {
+        Operation operation = begin();
+        if (operation == null) return;
+        status.setText(R.string.gguf_models_verifying);
+        worker.execute(() -> {
+            try {
+                AndroidGgufModelStore.verifyStored(modelDirectory(), candidate.modelId,
+                        candidate.sizeBytes, operation.canceled::get);
+                finish(operation, () -> {
+                    if (operation.canceled.get()) status.setText(R.string.gguf_models_canceled);
+                    else status.setText(getString(R.string.gguf_models_verified, candidate.modelId));
+                });
+            } catch (IOException | RuntimeException error) {
+                logFailure(error);
+                finish(operation, () -> status.setText(operation.canceled.get()
+                        ? R.string.gguf_models_canceled : R.string.gguf_models_verify_error));
+            }
+        });
     }
 
     private void removeSelection(AndroidGgufModelInventory.Candidate candidate) {

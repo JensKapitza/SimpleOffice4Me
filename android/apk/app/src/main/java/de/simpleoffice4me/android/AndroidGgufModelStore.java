@@ -200,6 +200,19 @@ final class AndroidGgufModelStore {
         }
     }
 
+    /** Read-only user-requested check of the exact inventory snapshot, not an engine load. */
+    static void verifyStored(File privateDirectory, String modelId, long expectedBytes,
+                             BooleanSupplier canceled) throws IOException {
+        synchronized (AndroidGgufModelStore.class) {
+            try (FileInputStream input = openVerified(privateDirectory, modelId, expectedBytes, canceled)) {
+                if (input.getChannel().size() != expectedBytes) {
+                    throw new IOException("Stored model changed; refresh the inventory");
+                }
+            }
+            checkReadCanceled(canceled);
+        }
+    }
+
     private static void verifyOpenedModel(FileInputStream input, String modelId, long maximumBytes,
                                            BooleanSupplier canceled) throws IOException {
         long size = input.getChannel().size();
