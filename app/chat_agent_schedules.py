@@ -14,8 +14,8 @@ from .db import get_db
 from .private_agent_transcripts import require_current_owner
 
 
-_FIELDS = ("profile_id", "title", "prompt", "recurrence", "every_minutes", "local_time", "timezone")
-_REPEAT_FIELDS = ("title", "recurrence", "every_minutes", "local_time", "timezone", "binding")
+_FIELDS = ("profile_id", "title", "prompt", "recurrence", "every_minutes", "local_time", "timezone", "weekday")
+_REPEAT_FIELDS = ("title", "recurrence", "every_minutes", "local_time", "timezone", "weekday", "binding")
 _ACTIONS = {"pause", "resume", "stop", "delete"}
 
 
@@ -41,11 +41,11 @@ def _identity():
     return db, owner, version
 
 
-def _form(fields):
-    if (not set(fields) <= set(request.form) <= {*fields, "_csrf_token"}
+def _form(fields, *, optional=()):
+    if (not set(fields).difference(optional) <= set(request.form) <= {*fields, "_csrf_token"}
             or any(len(request.form.getlist(key)) != 1 for key in request.form)):
         _deny(400)
-    return tuple(request.form[key] for key in fields)
+    return tuple(request.form.get(key, "") for key in fields)
 
 
 def _revision(value):
@@ -81,7 +81,8 @@ def _repeat_get(db, owner, version, kind, source_id):
 _INVALID_FIELDS = {
     "invalid agent schedule reference": "profile_id", "invalid title": "title", "invalid prompt": "prompt",
     "invalid recurrence": "recurrence", "invalid interval": "every_minutes", "invalid elapsed recurrence": "every_minutes",
-    "invalid daily wall time": "local_time", "invalid timezone": "timezone", "invalid schedule timezone": "timezone",
+    "invalid daily wall time": "local_time", "invalid recurrence wall time": "local_time",
+    "invalid timezone": "timezone", "invalid schedule timezone": "timezone", "invalid weekly ISO weekday": "weekday",
 }
 
 
@@ -101,7 +102,8 @@ def _recover_form(submitted, profiles, repeat, invalid_field):
         return None, invalid_field
     data = {
         "title": _bounded_text(submitted["title"], 120, 480),
-        "recurrence": submitted["recurrence"] if submitted["recurrence"] in {"daily", "interval"} else "",
+        "recurrence": submitted["recurrence"] if submitted["recurrence"] in {"daily", "interval", "weekly"} else "",
+        "weekday": submitted["weekday"] if re.fullmatch(r"[1-7]", submitted["weekday"]) else "",
         "every_minutes": submitted["every_minutes"] if re.fullmatch(r"-?[0-9]{1,5}", submitted["every_minutes"]) else "",
         "local_time": submitted["local_time"] if re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", submitted["local_time"]) else "",
         "timezone": _bounded_text(submitted["timezone"], 80, 320),
@@ -143,7 +145,7 @@ def _saved():
 def agent_schedule_drafts():
     db, owner, version = _identity()
     if request.method == "POST":
-        fields = _form(_FIELDS)
+        fields = _form(_FIELDS, optional=("weekday",))
         try:
             create_schedule(db, owner, version, make_values(*fields))
         except PermissionError:
@@ -162,7 +164,7 @@ def agent_schedule_edit(draft_id):
     db, owner, version = _identity()
     editing = _get(db, owner, version, draft_id)
     if request.method == "POST":
-        *fields, raw_revision = _form((*_FIELDS, "revision"))
+        *fields, raw_revision = _form((*_FIELDS, "revision"), optional=("weekday",))
         revision = _revision(raw_revision)
         if editing["revision"] != revision or editing["state"] == "stopped":
             _deny(409)
@@ -215,11 +217,11 @@ def agent_schedule_repeat(kind, source_id):
     context = {"kind": kind, "source_id": source_id, "source": source, "binding": binding,
                "title": source["title"] or ("Repeat request" if g.language == "en" else "Anfrage wiederholen")}
     if request.method == "POST":
-        title, recurrence, minutes, local_time, zone, submitted = _form(_REPEAT_FIELDS)
+        title, recurrence, minutes, local_time, zone, weekday, submitted = _form(_REPEAT_FIELDS, optional=("weekday",))
         if len(submitted) != 64 or not submitted.isascii() or not hmac.compare_digest(binding, submitted):
             _deny(409)
         try:
-            values = make_values(source["profile"]["profile_id"], title, source["prompt"], recurrence, minutes, local_time, zone)
+            values = make_values(source["profile"]["profile_id"], title, source["prompt"], recurrence, minutes, local_time, zone, weekday)
             create_schedule(db, owner, version, values, repeat=(kind, source_id, source))
         except PermissionError:
             _deny(403)
@@ -227,7 +229,7 @@ def agent_schedule_repeat(kind, source_id):
             _deny(409)
         except ValueError as exc:
             return _render(db, owner, version, repeat=context, error=True,
-                           submitted=dict(zip(_REPEAT_FIELDS[:-1], (title, recurrence, minutes, local_time, zone))),
+                           submitted=dict(zip(_REPEAT_FIELDS[:-1], (title, recurrence, minutes, local_time, zone, weekday))),
                            invalid_field=_INVALID_FIELDS.get(str(exc)))
         return _saved()
     return _render(db, owner, version, repeat=context)
