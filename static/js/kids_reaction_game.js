@@ -139,7 +139,10 @@
   }
 
   class VirtualStations {
-    constructor(emit, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout) {
+    // Browser timer methods require the window receiver; the game stores these callbacks.
+    constructor(emit, now = () => performance.now(),
+                schedule = (callback, delay) => root.setTimeout(callback, delay),
+                cancel = (timer) => root.clearTimeout(timer)) {
       Object.assign(this, { emit, now, schedule, cancel });
       this.active = null;
       this.timer = null;
