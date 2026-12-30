@@ -179,8 +179,10 @@ public final class AndroidGgufModelsActivity extends Activity {
         inventoryStatus.setText(R.string.gguf_models_checking);
         worker.execute(() -> {
             try {
+                File directory = modelDirectory();
+                AndroidGgufPartialImports.recoverAbandoned(directory, operation.canceled::get);
                 List<AndroidGgufModelInventory.Candidate> candidates = AndroidGgufModelInventory.listStored(
-                        modelDirectory(), AndroidGgufImportPolicy.MAXIMUM_BYTES);
+                        directory, AndroidGgufImportPolicy.MAXIMUM_BYTES);
                 ActivityManager manager = getSystemService(ActivityManager.class);
                 ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
                 if (manager != null) manager.getMemoryInfo(memory);

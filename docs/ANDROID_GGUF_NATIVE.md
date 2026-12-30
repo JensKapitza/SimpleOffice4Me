@@ -303,3 +303,16 @@ Local verification in this change: real Linux JDK 21 host checks for the exact
 length and admission policy; repository JUnit cases exercise the storage
 boundary and preserve an existing model on changed input. Android SAF/UI, Gradle,
 the actual APK and native inference are not locally verified.
+
+### Recovery after interrupted import
+
+Opening or refreshing the native model manager removes abandoned, unpublished
+`import-*.part` copies only when their names match the store's reserved numeric
+or UUID format and they are regular canonical files in the private directory.
+Creation, registration, recovery and release are serialized in the app process;
+active imports, published models, aliases and unrelated files remain untouched.
+Recovery stops on cancellation and reports enumeration or deletion failure via
+the existing inventory error state. This is not a cross-process locking protocol:
+all current store writers and recovery run in the default Android app process.
+A future inference process must not write or recover these partial files.
+No model validation or inference is implied by recovery.

@@ -74,7 +74,7 @@ final class AndroidGgufModelStore {
                 if (!hasLiveStorage(root, storageReserveBytes, HEADER_BYTES)) {
                     return result(Status.LOW_STORAGE, null, 0, null);
                 }
-                temporary = File.createTempFile("import-", ".part", root);
+                temporary = AndroidGgufPartialImports.create(root);
                 try (FileOutputStream output = new FileOutputStream(temporary)) {
                     while (true) {
                         if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
@@ -131,9 +131,7 @@ final class AndroidGgufModelStore {
             }
             return result(Status.IMPORTED, hash, total, hash);
         } finally {
-            if (!published && temporary != null && temporary.exists() && !temporary.delete()) {
-                throw new IOException("Could not remove incomplete model import");
-            }
+            if (temporary != null) AndroidGgufPartialImports.release(temporary, published);
         }
     }
 
