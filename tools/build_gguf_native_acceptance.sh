@@ -80,20 +80,10 @@ for library in libgguf_smoke.so libsimpleoffice_gguf.so; do
 done
 product_symbols=$("$readelf" --dyn-syms --wide "$stage/jni/arm64-v8a/libsimpleoffice_gguf.so")
 smoke_symbols=$("$readelf" --dyn-syms --wide "$stage/jni/arm64-v8a/libgguf_smoke.so")
-grep 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_infer
-install -m 0644 "$source/LICENSE" "$stage/receipt/llama-MIT-LICENSE.txt"
-python3 "$root/tools/gguf_inference_receipt.py" build "$stage" "$work/host/bin/gguf_host_acceptance" \
-    "$work/host/bin/llama-convert-llama2c-to-ggml" "$(git -C "$source" rev-parse HEAD^{tree})" \
-    "$host_model_before" "$host_model_after"
- <<<"$product_symbols"
-grep 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_cancel
-install -m 0644 "$source/LICENSE" "$stage/receipt/llama-MIT-LICENSE.txt"
-python3 "$root/tools/gguf_inference_receipt.py" build "$stage" "$work/host/bin/gguf_host_acceptance" \
-    "$work/host/bin/llama-convert-llama2c-to-ggml" "$(git -C "$source" rev-parse HEAD^{tree})" \
-    "$host_model_before" "$host_model_after"
- <<<"$product_symbols"
-if grep 'Java_de_simpleoffice4me_ggufsmoke_' <<<"$product_symbols" ||
-        grep 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_' <<<"$smoke_symbols"; then
+grep -E '[[:space:]]Java_de_simpleoffice4me_android_gguf_GgufNativeInference_infer$' <<<"$product_symbols"
+grep -E '[[:space:]]Java_de_simpleoffice4me_android_gguf_GgufNativeInference_cancel$' <<<"$product_symbols"
+if grep -F 'Java_de_simpleoffice4me_ggufsmoke_' <<<"$product_symbols" ||
+        grep -F 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_' <<<"$smoke_symbols"; then
     echo 'Product and fixture JNI symbols must be separate' >&2; exit 1
 fi
 install -m 0644 "$source/LICENSE" "$stage/receipt/llama-MIT-LICENSE.txt"

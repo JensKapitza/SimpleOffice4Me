@@ -2,6 +2,7 @@
 from pathlib import Path
 import hashlib
 import json
+import subprocess
 import tempfile
 import unittest
 import warnings
@@ -240,3 +241,33 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         self.assertIn("add_library(gguf_smoke SHARED inference.cpp)", smoke)
         self.assertNotIn("gguf_native_inference.cpp", smoke)
         self.assertIn('System.loadLibrary("simpleoffice_gguf")', service)
+
+    def test_native_symbol_gate(self):
+        stage = (Path(__file__).resolve().parents[1] / "tools/build_gguf_native_acceptance.sh").read_text()
+        # Exercise the actual shell checks without an NDK or model download.
+        block = stage.split('smoke_symbols=$(', 1)[1].split("\n", 1)[1]
+        block = block.rsplit('\ninstall -m 0644 "$source/LICENSE"', 1)[0]
+        prefix = "Java_de_simpleoffice4me_android_gguf_GgufNativeInference_"
+        infer, cancel = prefix + "infer", prefix + "cancel"
+        fixture = "Java_de_simpleoffice4me_ggufsmoke_fixture"
+
+        def table(*names):
+            return "\n".join("  1: 0000000000001100  16 FUNC GLOBAL DEFAULT  9 " + name for name in names)
+
+        cases = (
+            (table(infer, cancel), table(fixture), 0),
+            (table(cancel), table(fixture), 1),
+            (table(infer), table(fixture), 1),
+            (table(infer + "_extra", cancel), table(fixture), 1),
+            (table(infer, cancel, fixture), table(fixture), 1),
+            (table(infer, cancel), table(fixture, infer), 1),
+        )
+        for product_symbols, smoke_symbols, expected in cases:
+            with self.subTest(product=product_symbols, fixture=smoke_symbols):
+                result = subprocess.run(
+                    ["bash", "-eu", "-o", "pipefail", "-c",
+                     "product_symbols=$1; smoke_symbols=$2\n" + block,
+                     "jni-test", product_symbols, smoke_symbols],
+                    capture_output=True, text=True, timeout=5,
+                )
+                self.assertEqual(expected, result.returncode, result.stderr)
