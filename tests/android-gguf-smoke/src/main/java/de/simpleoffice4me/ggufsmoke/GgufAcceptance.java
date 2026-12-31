@@ -45,6 +45,27 @@ public final class GgufAcceptance extends Instrumentation {
         }
     }
 
+    private static void verifyDeadClient(GgufIsolatedClient client, long count, long available, long reserve)
+            throws Exception {
+        try {
+            client.infer(null, count, available, reserve);
+        } catch (IllegalStateException expected) {
+            return;
+        }
+        throw new IllegalStateException("Dead session accepted another request");
+    }
+
+    private static void verifyFreshClient(Context context, File fixture, long count, long available,
+                                          long reserve, String expected) throws Exception {
+        try (GgufIsolatedClient fresh = new GgufIsolatedClient(context);
+             ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(fixture, ParcelFileDescriptor.MODE_READ_ONLY)) {
+            String recovered = fresh.infer(descriptor, count, available, reserve);
+            if (!expected.equals(recovered) || descriptor.getStatSize() != count) {
+                throw new IllegalStateException("Fresh isolated worker did not reproduce the result");
+            }
+        }
+    }
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         expected = arguments == null ? null : arguments.getString("fixture_sha256");
@@ -107,7 +128,9 @@ public final class GgufAcceptance extends Instrumentation {
                 }
                 // Real isolated process death after successful native inference, not a mock exception.
                 client.verifyProcessDeath();
+                verifyDeadClient(client, count, memory.availMem, reserve);
             }
+            verifyFreshClient(context, fixture, count, memory.availMem, reserve, actual);
             report.putString("gguf_tokens", actual);
             report.putString("gguf_model_sha256", hash.toString());
             report.putString("stream", "GGUF_NATIVE_OFFLINE_ACCEPTANCE_OK");

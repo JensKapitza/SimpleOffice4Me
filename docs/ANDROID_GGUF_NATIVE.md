@@ -469,3 +469,17 @@ host/Android token comparison is unchanged. Android SDK/NDK are unavailable
 locally; the actual IPC, isolation and crash test require the new hosted run.
 No production service, arbitrary prompt, model lifecycle or hard RAM guarantee
 is claimed.
+
+### Explicit recovery of the isolated fixture session
+
+Binder death, disconnection, null binding, send failure and reply timeout
+invalidate the fixture session. The single-request gate rejects unsolicited,
+late and duplicate replies and wakes a pending wait on failure instead of
+waiting for its 310-second deadline. It does not retry or silently rebind a
+request. The Android regression closes the dead client, opens a new explicit
+binding and a fresh read-only descriptor, and requires identical actual token
+output; the old session must reject further requests. Host JVM regression
+covers correlation, duplicate/late replies, death wakeup, timeout and fresh
+session creation. It passed locally on JDK 21 targeting Java 17; the new
+Android recovery test still requires hosted CI. This remains a disposable
+fixture, not automatic production recovery or a normal APK inference service.

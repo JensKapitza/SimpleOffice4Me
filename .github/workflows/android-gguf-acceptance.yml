@@ -41,6 +41,13 @@ jobs:
           python3 -m unittest -v tests.test_gguf_inference_receipt
           timeout 480 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
+      - name: Verify isolated reply lifecycle on host JVM
+        run: |
+          classes="$(mktemp -d)"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            tests/android-gguf-smoke/src/main/java/de/simpleoffice4me/ggufsmoke/GgufReplyGate.java \
+            tests/android-gguf-smoke/host/GgufReplyGateAcceptance.java
+          java -cp "$classes" de.simpleoffice4me.ggufsmoke.GgufReplyGateAcceptance
       - name: Verify exact upstream source and tiny fixture then build and infer offline
         run: bash tools/build_gguf_native_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"
       - name: Build isolated debug ARM64 acceptance fixture APK, never the product APK

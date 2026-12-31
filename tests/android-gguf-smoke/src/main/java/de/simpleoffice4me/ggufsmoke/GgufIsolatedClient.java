@@ -14,7 +14,6 @@ import android.os.Messenger;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.RemoteException;
-import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -23,35 +22,49 @@ final class GgufIsolatedClient implements AutoCloseable {
     private final Context context;
     private final CountDownLatch connected = new CountDownLatch(1);
     private final CountDownLatch died = new CountDownLatch(1);
-    private final ArrayBlockingQueue<Message> replies = new ArrayBlockingQueue<>(1);
+    private final GgufReplyGate<Message> replies = new GgufReplyGate<>();
     private final Messenger receiver = new Messenger(new Handler(Looper.getMainLooper(), message -> {
-        Message copy = Message.obtain();
-        copy.copyFrom(message);
-        return replies.offer(copy);
+        if (message.what == GgufIsolatedService.INFER) {
+            Message copy = Message.obtain();
+            copy.copyFrom(message);
+            if (!replies.offer(message.arg1, copy)) copy.recycle();
+        }
+        return true;
     }));
     private volatile IBinder binder;
     private int sequence;
     private int workerUid = -1;
     private int workerPid = -1;
 
+    private void markDead() {
+        replies.fail();
+        died.countDown();
+    }
+
     private final ServiceConnection connection = new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, IBinder service) {
-            if (binder != null) return; // Do not silently reconnect a failed request.
+            if (binder != null || died.getCount() == 0) return; // Never reuse a failed session.
             try {
-                service.linkToDeath(died::countDown, 0);
+                service.linkToDeath(GgufIsolatedClient.this::markDead, 0);
                 binder = service;
             } catch (RemoteException failure) {
-                died.countDown();
+                markDead();
             } finally {
                 connected.countDown();
             }
         }
 
         @Override public void onServiceDisconnected(ComponentName name) {
-            died.countDown();
+            markDead();
+        }
+
+        @Override public void onBindingDied(ComponentName name) {
+            markDead();
+            connected.countDown();
         }
 
         @Override public void onNullBinding(ComponentName name) {
+            markDead();
             connected.countDown();
         }
     };
@@ -82,16 +95,33 @@ final class GgufIsolatedClient implements AutoCloseable {
         request.arg1 = ++sequence;
         request.replyTo = receiver;
         request.setData(data);
-        new Messenger(binder).send(request);
-        Message reply = replies.poll(310, TimeUnit.SECONDS);
-        if (reply == null || reply.what != GgufIsolatedService.INFER || reply.arg1 != sequence
-                || died.getCount() == 0) throw new IllegalStateException("Missing isolated GGUF reply");
+        replies.begin(sequence);
+        try {
+            new Messenger(binder).send(request);
+        } catch (RemoteException | RuntimeException failure) {
+            replies.fail();
+            throw failure;
+        }
+        Message reply = replies.await(310, TimeUnit.SECONDS);
+        try {
+            return validateReply(reply);
+        } finally {
+            reply.recycle();
+        }
+    }
+
+    private String validateReply(Message reply) {
+        if (died.getCount() == 0 || !binder.isBinderAlive()) {
+            replies.fail();
+            throw new IllegalStateException("Isolated GGUF worker died");
+        }
         Bundle result = reply.getData();
         int uid = result.getInt("uid", -1);
         int pid = result.getInt("pid", -1);
         if (!result.getBoolean("isolated") || result.getBoolean("error") || uid < 0 || pid <= 0
                 || uid == Process.myUid() || pid == Process.myPid()
                 || (workerUid >= 0 && (workerUid != uid || workerPid != pid))) {
+            replies.fail();
             throw new IllegalStateException("GGUF process isolation or execution failed");
         }
         workerUid = uid;
@@ -110,6 +140,7 @@ final class GgufIsolatedClient implements AutoCloseable {
     }
 
     @Override public void close() {
+        replies.fail();
         context.unbindService(connection);
     }
 }
