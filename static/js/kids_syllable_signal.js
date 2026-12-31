@@ -52,30 +52,47 @@
       if (!Number.isFinite(rms)) return {state, hit: false};
       if (state === 'calibrating') {
         calibration ??= now;
-        if (interval > 0 && interval <= 100) {
-          calibrationMs += interval;
-          measured += rms * interval;
+        // Only a continuous quiet window estimates the floor. A clap or
+        // spoken prompt during microphone start must not poison sensitivity.
+        if (rms < .022) {
+          if (quietSince === null) quietSince = now;
+          else if (interval > 0 && interval <= 100) {
+            calibrationMs += interval;
+            measured += rms * interval;
+          }
+        } else {
+          quietSince = null;
+          calibrationMs = measured = 0;
         }
-        if (rms < .022) quietSince ??= now;
-        else quietSince = null;
-        if (calibrationMs >= 320 && quietSince !== null && now - quietSince >= 240) {
+        if (calibrationMs >= 320 && quietSince !== null && now - quietSince >= 320) {
           floor = Math.max(FLOOR, Math.min(.012, measured / calibrationMs));
           state = 'listening';
         } else if (now - calibration >= 2200) state = 'noisy';
         return {state, hit: false};
       }
       if (state !== 'listening' || total >= LIMIT) return {state, hit: false};
-      const enter = Math.max(mode === 'voice' ? .006 : .017, floor * 3.4);
-      const exit = Math.max(mode === 'voice' ? .0035 : .010, floor * 2.15);
-      const quiet = rms < exit;
+      // Weak phone/WebView signals need a lower absolute gate. The measured
+      // background, periodicity and transient checks still reject ambient noise.
+      const enter = Math.max(mode === 'voice' ? .004 : .0065, floor * 2.8);
+      const exit = Math.max(mode === 'voice' ? .0025 : .004, floor * 1.8);
+      // A loud clap's decay can be much longer than a weak clap's. Use
+      // its observed energy for the release gate, capped at the old gate,
+      // so a nearby echo doesn't turn a single clap into a long noise block.
+      const clapExit = mode === 'clap' && segment
+        ? Math.max(exit, Math.min(.010, segment.maxRms * .3)) : exit;
+      const quiet = rms < clapExit;
       if (quiet && !segment) floor = Math.max(FLOOR, Math.min(.012, floor * .992 + rms * .008));
 
       if (mode === 'clap') {
+        const impulse = peak > Math.max(.028, floor * 7) && peak / rms > 2.35;
         if (!segment && rms >= enter) {
-          segment = {start: now, impulse: peak > .085 && peak / rms > 2.35, lastLoud: now};
+          segment = {start: now, impulse, lastLoud: now, maxRms: rms};
         } else if (segment && !quiet) {
           segment.lastLoud = now;
+          segment.maxRms = Math.max(segment.maxRms, rms);
+          // The first window can contain only the leading edge of a clap.
           if (now - segment.start > 130) segment.impulse = false;
+          else segment.impulse ||= impulse;
         }
         if (!segment || !quiet || now - segment.lastLoud < 32) return {state, hit: false};
         const accepted = segment.impulse && segment.start >= cooldown;
