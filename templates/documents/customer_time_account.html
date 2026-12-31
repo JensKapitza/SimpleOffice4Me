@@ -16,7 +16,7 @@
       <select class="form-select w-auto" id="period-select" name="period">
         {% for period in periods|reverse %}<option value="{{ period.month }}" {% if selected == period %}selected{% endif %}>{{ period.month }} · {{ l('geschlossen', 'closed') if period.closed else l('offen', 'open') }}</option>{% endfor %}
       </select>
-      <button class="btn btn-outline-secondary">{{ l('Anzeigen', 'Show') }}</button>
+      <button type="submit" class="btn btn-outline-secondary">{{ l('Anzeigen', 'Show') }}</button>
     </form>
     <section class="card mb-4">
       <div class="card-header"><h2 class="h5 mb-0">{{ selected.month }} · {{ l('geschlossen', 'closed') if selected.closed else l('offen', 'open') }}</h2></div>
@@ -44,7 +44,7 @@
           <div class="col-md-4"><label for="kind" class="form-label">{{ l('Art', 'Type') }}</label><select required class="form-select" id="kind" name="kind"><option value="work">{{ l('Leistung (aufgerundet)', 'Service (rounded up)') }}</option><option value="travel" {% if form.get('kind') == 'travel' %}selected{% endif %}>{{ l('Fahrtzeit (Ist-Zeit)', 'Travel time (actual)') }}</option></select></div>
           <div class="col-12"><label for="reference" class="form-label">{{ l('Eindeutiger Belegbezug', 'Unique source reference') }}</label><input id="reference" class="form-control" required name="reference" maxlength="200" value="{{ form.get('reference', '') }}" aria-describedby="reference-help"><div id="reference-help" class="form-text">{{ l('Manueller Bezug, z. B. Kalendertermin oder Zeiterfassungs-ID. Nicht automatisch aus Work übernommen.', 'Manual reference, e.g. calendar event or time entry ID. Not imported from Work automatically.') }}</div></div>
           <div class="col-12"><label for="description" class="form-label">{{ l('Tätigkeitsbeschreibung', 'Service description') }}</label><textarea id="description" class="form-control" rows="3" required name="description" maxlength="1000">{{ form.get('description', '') }}</textarea></div>
-          <div class="col-12"><button class="btn btn-primary">{{ l('Zeit speichern', 'Save time') }}</button></div>
+          <div class="col-12"><button type="submit" class="btn btn-primary">{{ l('Zeit speichern', 'Save time') }}</button></div>
         </form>
       </div>
     </section>
@@ -60,7 +60,7 @@
           {% if not selected.closed and not entry.reversed and not entry.reverses %}
           <details class="mt-2"><summary>{{ l('Buchung stornieren', 'Reverse booking') }}</summary><form method="post" class="mt-2">
             {{ csrf() }}<input type="hidden" name="action" value="reverse"><input type="hidden" name="month" value="{{ selected.month }}"><input type="hidden" name="entry_id" value="{{ entry.entry_id }}">
-            <label for="reason-{{ entry.entry_id }}" class="form-label">{{ l('Korrekturgrund', 'Correction reason') }}</label><input id="reason-{{ entry.entry_id }}" class="form-control mb-2" required maxlength="1000" name="reason" value="{{ form.get('reason', '') if form.get('entry_id') == entry.entry_id else '' }}"><button class="btn btn-outline-danger">{{ l('Storno speichern', 'Save reversal') }}</button>
+            <label for="reason-{{ entry.entry_id }}" class="form-label">{{ l('Korrekturgrund', 'Correction reason') }}</label><input id="reason-{{ entry.entry_id }}" class="form-control mb-2" required maxlength="1000" name="reason" value="{{ form.get('reason', '') if form.get('entry_id') == entry.entry_id else '' }}"><button type="submit" class="btn btn-outline-danger">{{ l('Storno speichern', 'Save reversal') }}</button>
           </form></details>
           {% endif %}
         </article>
@@ -79,7 +79,7 @@
           <div class="col-md-4"><label for="allocation" class="form-label">{{ l('Neues Kontingent (h:mm)', 'New allocation (h:mm)') }}</label><input id="allocation" required class="form-control" name="allocation" maxlength="7" pattern="[0-9]{1,4}:[0-5][0-9]" placeholder="6:00" value="{{ form.get('allocation', fmt(active.allocation_minutes) if active else '') }}"></div>
           <div class="col-md-4"><label for="cadence" class="form-label">{{ l('Zeittakt', 'Time increment') }}</label><select id="cadence" name="cadence" class="form-select">{% for cadence in cadence_options %}<option value="{{ cadence }}" {% if cadence|string == form.get('cadence', (active.cadence if active else 15)|string) %}selected{% endif %}>{{ cadence }} min</option>{% endfor %}</select></div>
           {% if active %}<div class="col-12"><label for="rollover" class="form-label">{{ l('Restzeitregel für diesen Abschluss', 'Remaining-time rule for this closing') }}</label><select required id="rollover" class="form-select" name="rollover"><option value="">{{ l('Bitte wählen', 'Please select') }}</option><option value="carry">{{ l('Positive Restzeit übertragen', 'Carry positive remainder') }}</option><option value="expire">{{ l('Positive Restzeit verfallen lassen', 'Expire positive remainder') }}</option></select></div>{% else %}<input type="hidden" name="rollover" value="initial">{% endif %}
-          <div class="col-12"><button class="btn {{ 'btn-outline-danger' if active else 'btn-primary' }}">{{ l('Periode schließen und Folgemonat eröffnen', 'Close period and open next month') if active else l('Kontingent speichern', 'Save allocation') }}</button></div>
+          <div class="col-12"><button type="submit" class="btn {{ 'btn-outline-danger' if active else 'btn-primary' }}">{{ l('Periode schließen und Folgemonat eröffnen', 'Close period and open next month') if active else l('Kontingent speichern', 'Save allocation') }}</button></div>
         </form>
       </div>
     </section>
