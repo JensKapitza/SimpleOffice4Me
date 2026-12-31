@@ -48,6 +48,16 @@ jobs:
             tests/android-gguf-smoke/src/main/java/de/simpleoffice4me/ggufsmoke/GgufReplyGate.java \
             tests/android-gguf-smoke/host/GgufReplyGateAcceptance.java
           java -cp "$classes" de.simpleoffice4me.ggufsmoke.GgufReplyGateAcceptance
+      - name: Verify standard UTF-8 byte transport on real host JNI
+        run: |
+          classes="$(mktemp -d)"
+          c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fPIC -shared \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            -Iandroid/apk/app/src/main/cpp/gguf \
+            tests/android-gguf-smoke/host/gguf_jni_host.cpp -o "$classes/libgguf_jni_host.so"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            tests/android-gguf-smoke/host/GgufJniTextAcceptance.java
+          java -Xcheck:jni -cp "$classes" GgufJniTextAcceptance "$classes/libgguf_jni_host.so"
       - name: Verify exact upstream source and tiny fixture then build and infer offline
         run: bash tools/build_gguf_native_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"
       - name: Build isolated debug ARM64 acceptance fixture APK, never the product APK

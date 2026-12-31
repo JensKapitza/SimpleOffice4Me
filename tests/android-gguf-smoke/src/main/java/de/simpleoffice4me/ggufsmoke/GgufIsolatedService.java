@@ -14,6 +14,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.RemoteException;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 
 /** Test APK only: one serial native engine entry in an OS-isolated process. */
 public final class GgufIsolatedService extends Service {
@@ -57,9 +58,11 @@ public final class GgufIsolatedService extends Service {
             try (ParcelFileDescriptor model = data.getParcelable("descriptor")) {
                 if (!isolated) throw new IllegalStateException("Isolation required");
                 System.loadLibrary("gguf_smoke");
-                String output = GgufAcceptance.nativeInfer(model == null ? -1 : model.getFd(),
-                        data.getLong("bytes"), data.getLong("available"), data.getLong("reserve"));
-                result.putString("output", output);
+                byte[] output = GgufAcceptance.nativeInfer(model == null ? -1 : model.getFd(),
+                        data.getLong("bytes"), data.getLong("available"), data.getLong("reserve"),
+                        "One day, Lily".getBytes(StandardCharsets.UTF_8));
+                // The fixture returns an ASCII token/hex receipt, not user-facing text.
+                result.putString("output", output == null ? null : new String(output, StandardCharsets.US_ASCII));
             }
         } catch (IOException | RuntimeException | LinkageError failure) {
             // A transport/loader failure must not look like a successful negative test.

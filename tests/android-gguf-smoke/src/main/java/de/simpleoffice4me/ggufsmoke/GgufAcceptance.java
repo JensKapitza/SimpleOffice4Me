@@ -19,7 +19,8 @@ import java.util.Locale;
 public final class GgufAcceptance extends Instrumentation {
     private static final long FIXTURE_MAX = 16L * 1024 * 1024;
     private String expected;
-    static native String nativeInfer(int descriptor, long expectedBytes, long availableBytes, long reserveBytes);
+    static native byte[] nativeInfer(int descriptor, long expectedBytes, long availableBytes,
+                                     long reserveBytes, byte[] prompt);
 
     private static void verifyRejectedHeader(Context context, GgufIsolatedClient client, long available, long reserve) throws Exception {
         File malformed = File.createTempFile("gguf-invalid-", ".gguf", context.getNoBackupFilesDir());

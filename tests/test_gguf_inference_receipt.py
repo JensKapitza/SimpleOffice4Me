@@ -174,7 +174,12 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         self.assertIn("#if !defined(__aarch64__)", native)
         self.assertIn("llama_process", native)  # real cancellation probe
         self.assertIn('/gguf/gguf_text_decode.hpp"', native)
-        self.assertIn('simpleoffice::gguf::tokenize_text(vocab, "One day, Lily"', native)
+        self.assertIn("simpleoffice::gguf::tokenize_text(vocab, prompt, request, stop)", native)
+        self.assertIn('minimum_reserve, "One day, Lily"', native)
+        self.assertIn("simpleoffice::gguf::read_jni_prompt", native)
+        self.assertIn("simpleoffice::gguf::write_jni_text", native)
+        self.assertNotIn("NewStringUTF", native)
+        self.assertIn("GgufJniTextAcceptance", workflow)
         self.assertIn("simpleoffice::gguf::decode_text(model.get(), prompt_tokens, request, stop)", native)
         self.assertIn("simpleoffice::gguf::decode_text(model.get(), long_prompt, request, stop)", native)
         for expected in ("llama_process", "llama_sampler_sample", "llama_token_to_piece",

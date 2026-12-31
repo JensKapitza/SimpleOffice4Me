@@ -548,3 +548,18 @@ modified UTF-8: a future product transport still needs explicit UTF-16 or a
 length-delimited byte-array conversion, not NewStringUTF on arbitrary model text.
 Local C++17 boundary regression reproduced malformed prompt admission and passed
 with the corrected policy; hosted engine and ARM64 verification remains pending.
+
+### Bounded JNI byte transport
+
+The reusable native JNI boundary transfers standard UTF-8 as Java byte arrays,
+not JNI modified UTF-8 strings. The request size is checked before copying
+(16 KiB maximum), malformed sequences and NUL are rejected, and output is
+limited to 64 KiB before allocating a Java array. An empty output is valid.
+The isolated smoke APK now passes its fixed synthetic prompt through this
+boundary and receives its ASCII token/hex receipt through the same byte-array
+transport. This does not yet expose a user-facing provider or ship an engine in
+the ordinary APK. A future Java text caller must use strict UTF-8 encoding and
+decoding, not silent replacement of malformed UTF-16 or UTF-8.
+The independent host JNI test exercises the actual JVM array calls with
+supplementary Unicode, malformed input, NUL and exact size limits; the Android
+fixture still needs fresh hosted inference verification.

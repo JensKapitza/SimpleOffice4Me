@@ -67,7 +67,7 @@ void verify_decode_cancel(llama_model* model, llama_context_params params,
 }
 
 std::string infer_fixture(int descriptor, std::uint64_t expected_bytes,
-                          std::uint64_t available_bytes, std::uint64_t reserve_bytes) {
+                          std::uint64_t available_bytes, std::uint64_t reserve_bytes, std::string_view prompt) {
     require(reserve_bytes >= minimum_reserve && simpleoffice::gguf::admits_model_memory(
         expected_bytes, available_bytes, reserve_bytes, fixture_working_bytes));
     auto file = simpleoffice::gguf::borrow_model_file(descriptor, expected_bytes, fixture_max);
@@ -88,7 +88,7 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes,
     const auto* vocab = llama_model_get_vocab(model.get());
     require(vocab && llama_vocab_n_tokens(vocab) == 512);
     constexpr TextRequest request{64, 8, 1};
-    const auto prompt_tokens = simpleoffice::gguf::tokenize_text(vocab, "One day, Lily", request, stop);
+    const auto prompt_tokens = simpleoffice::gguf::tokenize_text(vocab, prompt, request, stop);
     require(!prompt_tokens.empty() && prompt_tokens.size() <= 24);
     verify_decode_cancel(model.get(), simpleoffice::gguf::text_context_params(request), prompt_tokens);
     // Exercise multiple native prompt batches in the same shared generation path.
@@ -125,18 +125,20 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes,
 } // namespace
 
 #if defined(__ANDROID__)
-#include <jni.h>
+#include "../../../android/apk/app/src/main/cpp/gguf/gguf_jni_text.hpp"
 #if !defined(__aarch64__)
 #error Android GGUF test must compile actual AArch64 code
 #endif
-extern "C" JNIEXPORT jstring JNICALL
+extern "C" JNIEXPORT jbyteArray JNICALL
 Java_de_simpleoffice4me_ggufsmoke_GgufAcceptance_nativeInfer(JNIEnv* env, jclass, jint descriptor, jlong bytes,
-                                                           jlong available, jlong reserve) {
+                                                           jlong available, jlong reserve, jbyteArray prompt_bytes) {
     if (bytes <= 0 || available <= 0 || reserve <= 0) return nullptr;
     try {
+        std::string prompt;
+        if (!simpleoffice::gguf::read_jni_prompt(env, prompt_bytes, {64, 8, 1}, prompt)) return nullptr;
         const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(bytes),
-                                          static_cast<std::uint64_t>(available), static_cast<std::uint64_t>(reserve));
-        return env->NewStringUTF(output.c_str());
+                                          static_cast<std::uint64_t>(available), static_cast<std::uint64_t>(reserve), prompt);
+        return simpleoffice::gguf::write_jni_text(env, output);
     } catch (...) {
         // Fixed failure only; no path or model logs are returned.
         return nullptr;
@@ -153,7 +155,7 @@ int main(int argc, char** argv) {
         require(fstat(descriptor, &info) == 0 && info.st_size > 0);
         // The host fixture exercises a fixed synthetic admission budget, not host RAM detection.
         const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(info.st_size),
-                                          512ULL * 1024 * 1024, minimum_reserve);
+                                          512ULL * 1024 * 1024, minimum_reserve, "One day, Lily");
         std::printf("%s\n", output.c_str());
         return 0;
     } catch (...) {
