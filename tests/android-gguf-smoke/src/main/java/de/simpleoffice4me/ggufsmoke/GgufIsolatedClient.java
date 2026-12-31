@@ -14,6 +14,7 @@ import android.os.Messenger;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.RemoteException;
+import de.simpleoffice4me.android.gguf.GgufReplyGate;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -22,7 +23,7 @@ final class GgufIsolatedClient implements AutoCloseable {
     private final Context context;
     private final CountDownLatch connected = new CountDownLatch(1);
     private final CountDownLatch died = new CountDownLatch(1);
-    private final GgufReplyGate<Message> replies = new GgufReplyGate<>();
+    private final GgufReplyGate<Message> replies = new GgufReplyGate<>(Message::recycle);
     private final Messenger receiver = new Messenger(new Handler(Looper.getMainLooper(), message -> {
         if (message.what == GgufIsolatedService.INFER) {
             Message copy = Message.obtain();

@@ -576,3 +576,19 @@ than substituting characters. Invalid text is a transport error, not an
 inference result. The host Java 17-targeted acceptance covers 28 cases.
 The fixture consumes the same source; the normal APK still has no engine or
 user-facing provider. Fresh hosted fixture verification remains required.
+
+### Shared isolated reply gate
+
+The fixture uses the same pure-Java reply gate as the normal APK source tree.
+Within a connection, request IDs must increase strictly and remain positive;
+repeated IDs or integer wraparound cannot accept stale replies. Only one
+caller can await a pending reply. A successful offer transfers ownership to
+the gate, a successful await transfers it to the caller, and connection
+failure discards a queued reply exactly once (the Android client recycles the
+Message). Rejected offers remain the sender's responsibility. The disposal
+callback must not block, throw or reenter the gate. This prevents a second
+waiter from consuming or invalidating the first request. The old gate
+reproduced stale reply acceptance after reuse of an ID; the new Java 17 host
+acceptance passed 30 correlation, ownership and lifecycle assertions.
+The ordinary APK still does not ship native inference; fresh Android
+instrumentation and full policy checks remain required.
