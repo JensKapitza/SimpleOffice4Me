@@ -393,6 +393,9 @@ _register_contact_extensions(bp)
 from .business_documents import bp as _business_documents_bp
 bp.register_blueprint(_business_documents_bp)
 
+from .customer_time_routes import bp as _customer_time_bp
+bp.register_blueprint(_customer_time_bp)
+
 from .einvoice_release_routes import bp as _einvoice_release_bp
 bp.register_blueprint(_einvoice_release_bp)
 
