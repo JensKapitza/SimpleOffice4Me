@@ -2,6 +2,7 @@
 // Deliberately test-only: known fixture, fixed local prompt, one CPU thread,
 // no user data, provider/internet/tool path, no shipping JNI entry point.
 #include "llama.h"
+#include "../../../android/apk/app/src/main/cpp/gguf/gguf_descriptor_preflight.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_inference_stop.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_memory_admission.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_readonly_file.hpp"
@@ -78,7 +79,8 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes,
     require(reserve_bytes >= minimum_reserve && simpleoffice::gguf::admits_model_memory(
         expected_bytes, available_bytes, reserve_bytes, fixture_working_bytes));
     auto file = simpleoffice::gguf::borrow_model_file(descriptor, expected_bytes, fixture_max);
-    require(file != nullptr);
+    require(file && simpleoffice::gguf::admits_descriptor_header(
+        fileno(file.get()), expected_bytes, fixture_max));
     Backend backend;
     auto model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;

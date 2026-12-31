@@ -438,3 +438,18 @@ a power-loss durability guarantee. Local JDK filesystem harness: 3/4 old
 (the dangling alias was overwritten), 6/6 new, including competing entry,
 link failure, duplicate and abandoned linked-name recovery. The Android
 `Os.link` runtime and ordinary APK build require separate hosted verification.
+
+### Native descriptor header recheck
+
+The isolated engine entry point rechecks the exact borrowed regular descriptor
+before backend initialization, using the existing bounded GGUF v3 header policy
+and the same one-million entry ceilings as Java import. It uses positional reads
+of only the fixed 24 bytes so the shared file offset stays zero for llama.cpp.
+Wrong length, short reads, invalid magic/version, zero/excessive counts and
+impossible descriptor lower bounds are rejected before native parsing.
+The host filesystem regression verifies these failures, re-admission of restored
+bytes and unchanged caller offset. The Android instrumentation additionally
+passes a synthetic zero-tensor file of the correct declared length before the
+normal offline inference. This is not a full parser, an integrity rehash, a
+protection against arbitrary concurrent same-UID writes, or ordinary APK
+integration. The host regression passed; new native/Android CI remains pending.

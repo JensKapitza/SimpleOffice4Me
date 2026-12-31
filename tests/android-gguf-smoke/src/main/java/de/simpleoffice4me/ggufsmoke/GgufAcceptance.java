@@ -21,6 +21,30 @@ public final class GgufAcceptance extends Instrumentation {
     private String expected;
     private static native String nativeInfer(int descriptor, long expectedBytes, long availableBytes, long reserveBytes);
 
+    private static void verifyRejectedHeader(Context context, long available, long reserve) throws Exception {
+        File malformed = File.createTempFile("gguf-invalid-", ".gguf", context.getNoBackupFilesDir());
+        try {
+            byte[] header = new byte[64];
+            header[0] = 'G';
+            header[1] = 'G';
+            header[2] = 'U';
+            header[3] = 'F';
+            header[4] = 3;
+            // Impossible zero tensor count despite matching descriptor length.
+            try (FileOutputStream stream = new FileOutputStream(malformed)) {
+                stream.write(header);
+            }
+            try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(malformed, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                if (descriptor.getStatSize() != header.length
+                        || nativeInfer(descriptor.getFd(), header.length, available, reserve) != null) {
+                    throw new IllegalStateException("Invalid GGUF header accepted");
+                }
+            }
+        } finally {
+            if (!malformed.delete()) throw new IllegalStateException("Fixture cleanup failed");
+        }
+    }
+
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         expected = arguments == null ? null : arguments.getString("fixture_sha256");
@@ -64,6 +88,7 @@ public final class GgufAcceptance extends Instrumentation {
             }
             long reserve = Math.max(memory.threshold, 256L * 1024 * 1024);
             System.loadLibrary("gguf_smoke");
+            verifyRejectedHeader(context, memory.availMem, reserve);
             String actual;
             try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(fixture, ParcelFileDescriptor.MODE_READ_ONLY)) {
                 if (descriptor.getStatSize() != count || nativeInfer(-1, count, memory.availMem, reserve) != null

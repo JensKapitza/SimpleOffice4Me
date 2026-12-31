@@ -50,6 +50,10 @@ def run():
         descriptor_binary = temp / "descriptor"
         subprocess.run([*flags, str(CPP / "gguf_readonly_file_acceptance.cpp"), "-o", str(descriptor_binary)], check=True, timeout=30)
         subprocess.run([str(descriptor_binary)], check=True, timeout=5)
+        header_binary = temp / "descriptor-header"
+        subprocess.run([*flags, str(CPP / "gguf_descriptor_preflight_acceptance.cpp"),
+                        "-o", str(header_binary)], check=True, timeout=30)
+        subprocess.run([str(header_binary)], check=True, timeout=5)
         stop_binary = temp / "stop"
         subprocess.run([*flags, "-pthread", str(CPP / "gguf_inference_stop_acceptance.cpp"),
                         "-o", str(stop_binary)], check=True, timeout=30)
