@@ -78,10 +78,10 @@ SYNTHETIC_INPUT = r"""(() => {
     for (let i = 0; i < pcm.length; ++i) {
       const t = i * 1000 / rate;
       let v = noise() * .0008;
-      for (const [start, duration, kind, hz = 200, amplitude = .25] of sounds) {
+      for (const [start, duration, kind, hz = 200, amplitude = kind === 'clap' ? .8 : .25] of sounds) {
         const n = t - start;
         if (n < 0 || n >= duration) continue;
-        if (kind === 'clap') v += noise() * .8 * Math.exp(-n / 10);
+        if (kind === 'clap') v += noise() * amplitude * Math.exp(-n / 10);
         if (kind === 'noise') v += noise() * .24;
         if (kind === 'loud-noise') v += noise() * .6;
         if (kind === 'voice') {
@@ -127,7 +127,10 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
         if engine == "firefox":
             return playwright.firefox.launch()
         if engine == "chromium":
-            return playwright.chromium.launch(args=["--use-fake-device-for-media-stream"])
+            return playwright.chromium.launch(
+                args=["--use-fake-device-for-media-stream"],
+                executable_path=os.getenv("SIMPLEOFFICE_SYLLABLE_CHROMIUM_EXECUTABLE") or None,
+            )
         raise ValueError(f"Unknown test browser: {engine}")
 
     def _game(self, browser, viewport=None):
@@ -201,6 +204,38 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
                 self.assertEqual(outside, [])
             finally:
                 context.close()
+
+    def test_attenuated_real_webaudio_voice_and_claps_count_at_phone_and_desktop_widths(self):
+        with sync_playwright() as pw, self._launch(pw) as browser:
+            for width in (390, 1280):
+                with self.subTest(width=width):
+                    context, page, outside = self._game(browser, viewport={"width": width, "height": 844})
+                    try:
+                        count = page.locator("[data-syll-mic-count]")
+                        status = page.locator("[data-syll-mic-status]")
+                        voice = page.locator('[data-syll-mic-mode="voice"]')
+                        clap = page.locator('[data-syll-mic-mode="clap"]')
+                        voice.click()
+                        expect(status).to_contain_text("Jetzt bist du dran")
+                        page.evaluate("micFixture.feed([[220,260,'voice',240,.009],"
+                                      "[710,260,'voice',320,.009],[1180,260,'voice',300,.009]], 1850)")
+                        expect(page.locator("[data-syll-mic-level]")).not_to_have_attribute("value", "0")
+                        expect(count).to_have_text("3", timeout=6500)
+                        expect(page.locator("[data-syll-next]")).to_be_hidden()
+                        clap.click()
+                        expect(status).to_contain_text("Jetzt bist du dran")
+                        expect(count).to_have_text("0")
+                        page.evaluate("micFixture.feed([[220,52,'clap',180,.07],[310,42,'clap',180,.056],"
+                                      "[720,52,'clap',180,.07],[1180,52,'clap',180,.07]], 1700)")
+                        expect(page.locator("[data-syll-mic-level]")).not_to_have_attribute("value", "0")
+                        expect(count).to_have_text("3", timeout=6500)
+                        expect(page.locator("[data-syll-next]")).to_be_hidden()
+                        page.locator("[data-syll-mic-use]").click()
+                        expect(page.locator("[data-syll-next]")).to_be_visible()
+                        self.assertEqual(page.evaluate("micFixture.current.track.readyState"), "ended")
+                        self.assertEqual(outside, [])
+                    finally:
+                        context.close()
 
     def test_audible_uncounted_voice_hint_clears_after_count(self):
         with sync_playwright() as pw, self._launch(pw) as browser:
@@ -277,7 +312,7 @@ class SyllableMicrophoneBrowserTests(PublicHttpTestCase):
                             clap.focus()
                             page.keyboard.press("Enter")
                         expect(page.locator("[data-syll-mic-status]")).to_contain_text("Jetzt bist du dran")
-                        quiet = "Noch ganz leise hier. Sprich oder klatsche etwas lauter – dann bewegt sich der Balken."
+                        quiet = "Noch kein nutzbares Mikrofonsignal. Sprich oder klatsche etwas lauter. Bleibt der Balken bei 0, prüfe das Mikrofon."
                         loud = "Hier ist es gerade sehr laut. Versuch es in einem ruhigeren Moment – oder tippe einfach auf die Hände."
                         expect(hint).to_have_text(quiet, timeout=10000)
                         expect(hint).to_be_visible()

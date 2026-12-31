@@ -43,6 +43,11 @@ class SyllableMicrophoneRouteTests(PublicHttpTestCase):
                 self.assertIn("data-syll-mic-target", page.text)
                 self.assertIn("kids_syllable_signal.js", page.text)
                 self.assertIn("kids_syllable_mic.js", page.text)
+                # The two changed scripts must leave the previous stale-while-
+                # revalidate cache key together, even on equal build versions.
+                for name in ("kids_syllable_signal.js", "kids_syllable_mic.js"):
+                    script = soup.select_one(f'script[src*="{name}"]')
+                    self.assertTrue(script["src"].endswith("-mic2"))
 
     def test_anonymous_and_every_other_kids_route_get_no_new_microphone_grant(self):
         anon = app.test_client().get(GAME)
