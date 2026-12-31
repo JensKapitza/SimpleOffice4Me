@@ -559,13 +559,29 @@ class ImapWebClient:
         return result
 
     @staticmethod
-    def _response_flags(response: Any) -> set[str]:
-        metadata = b""
+    def _response_flags(response: Any, *, flags_only_uid: str | None = None) -> set[str]:
         for item in response or []:
             if isinstance(item, tuple) and item and isinstance(item[0], bytes):
                 metadata = item[0]
-                break
-        return _flag_names(metadata)
+            elif flags_only_uid is not None and isinstance(item, bytes):
+                # imaplib returns a FLAGS-only FETCH without a literal as bytes.
+                metadata = item
+            else:
+                continue
+            if flags_only_uid is not None:
+                # A UID FETCH includes UID even when not requested explicitly.
+                # Ignore unrelated unsolicited FETCH updates and framing bytes.
+                if not re.match(rb"^[0-9]+\s+\(", metadata):
+                    continue
+                flags = re.search(rb"(?:^|[ (])FLAGS\s*\([^)]*\)", metadata)
+                if flags is None:
+                    continue
+                attributes = metadata[:flags.start()] + b" " + metadata[flags.end():]
+                found = re.search(rb"(?:^|[ (])UID\s+([0-9]+)(?=[ )])", attributes)
+                if found is None or found.group(1).decode("ascii") != flags_only_uid:
+                    continue
+            return _flag_names(metadata)
+        return set()
 
     def _raw_message(
         self, account: dict[str, Any], folder: str, uid: str, *, actor: str = ""
@@ -579,7 +595,7 @@ class ImapWebClient:
             _, permanent = self._select_detailed(connection, folder, readonly=True)
             if cached is not None:
                 status, response = connection.uid("fetch", uid_value, "(FLAGS)")
-                flags = self._response_flags(response) if status == "OK" else set()
+                flags = self._response_flags(response, flags_only_uid=uid_value) if status == "OK" else set()
                 return cached, flags, permanent
             status, response = connection.uid("fetch", uid_value, "(FLAGS RFC822.SIZE BODY.PEEK[])")
             if status != "OK":
