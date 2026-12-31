@@ -240,7 +240,7 @@ def _invoice_table(lines: list[dict[str, Any]], row: dict[str, Any], width: floa
     currency = _currency(row)
     data: list[list[Any]] = [["Pos.", "Bezeichnung", "Menge", "Einzelpreis", "MwSt.", "Gesamt"]]
     for item in lines:
-        description = html.escape(str(item.get("description", "")))
+        description = "<br/>".join(html.escape(part) for part in str(item.get("description", "")).splitlines())
         if item.get("category"):
             description = f"<b>{html.escape(str(item['category']))}</b><br/>{description}"
         data.append([

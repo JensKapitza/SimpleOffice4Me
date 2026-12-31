@@ -65,6 +65,7 @@ from .einvoice_snapshot import VAT_CATEGORIES
 from .file_lock import exclusive_file_lock
 from .object_store import ObjectStore
 from .project_store import ProjectStore
+from .project_invoice_billing import billed_sources
 from .safe_paths import resolve_for_write_under, safe_filename
 from .settings_store import translate
 
@@ -704,7 +705,7 @@ def _build_invoice_lines(root: Path, form) -> list[dict[str, Any]]:
     store = ObjectStore(root); object_ids = form.getlist("line_object_id"); descriptions = form.getlist("line_description"); quantities = form.getlist("line_quantity"); nets = form.getlist("line_net_price"); vats = form.getlist("line_vat_rate"); categories=form.getlist("line_category"); units=form.getlist("line_unit"); project_ids=form.getlist("line_project_id"); source_types=form.getlist("line_source_type"); source_ids=form.getlist("line_source_id"); discounts = form.getlist("line_discount_percent"); vat_categories = form.getlist("line_vat_category"); exemptions = form.getlist("line_exemption_reason")
     count = max(len(object_ids), len(descriptions), len(quantities), len(nets), len(vats),len(categories),len(units),len(project_ids),len(source_types),len(source_ids),len(discounts),len(vat_categories),len(exemptions)); lines: list[dict[str, Any]] = []
     for index in range(count):
-        object_id = object_ids[index].strip() if index < len(object_ids) else ""; description = descriptions[index].strip() if index < len(descriptions) else ""; qty_text = quantities[index] if index < len(quantities) else "1"; net_text = nets[index] if index < len(nets) else "0"; vat_text = vats[index] if index < len(vats) else "0"; category=categories[index].strip() if index<len(categories) else ""; unit=units[index].strip().upper() if index<len(units) else "C62"; project_id=project_ids[index].strip() if index<len(project_ids) else ""; source_type=source_types[index].strip() if index<len(source_types) else ""; source_id=source_ids[index].strip() if index<len(source_ids) else ""; discount_text = discounts[index] if index < len(discounts) else ""; vat_category = vat_categories[index].strip().upper() if index < len(vat_categories) else ""; exemption = exemptions[index].strip() if index < len(exemptions) else ""
+        object_id = object_ids[index].strip() if index < len(object_ids) else ""; description = descriptions[index].replace("\r\n", "\n").replace("\r", "\n").strip() if index < len(descriptions) else ""; qty_text = quantities[index] if index < len(quantities) else "1"; net_text = nets[index] if index < len(nets) else "0"; vat_text = vats[index] if index < len(vats) else "0"; category=categories[index].strip() if index<len(categories) else ""; unit=units[index].strip().upper() if index<len(units) else "C62"; project_id=project_ids[index].strip() if index<len(project_ids) else ""; source_type=source_types[index].strip() if index<len(source_types) else ""; source_id=source_ids[index].strip() if index<len(source_ids) else ""; discount_text = discounts[index] if index < len(discounts) else ""; vat_category = vat_categories[index].strip().upper() if index < len(vat_categories) else ""; exemption = exemptions[index].strip() if index < len(exemptions) else ""
         if not object_id and not description: continue
         if unit not in INVOICE_UNITS: raise ValueError(f"invoice line {index + 1}: invalid unit")
         snapshot: dict[str, Any] = {"category":category}
@@ -742,7 +743,7 @@ def _project_source_refs(row: dict[str, Any]) -> set[tuple[str,str,str]]:
 
 
 def _billed_project_sources(root: Path, exclude_invoice_id: str = "") -> set[tuple[str,str,str]]:
-    return {ref for item in invoices(root) if item.get("invoice_id") != exclude_invoice_id and item.get("status") != "draft" and item.get("document_id") for ref in _project_source_refs(item)}
+    return billed_sources(root, invoices(root), exclude_invoice_id)
 
 
 def _appointment_source_refs(row: dict[str, Any]) -> set[str]:
@@ -804,7 +805,7 @@ def _invoice_content_pdf(row: dict[str, Any], *, review: bool = False) -> bytes:
         ]
     rows = [["Pos.", "Beschreibung", "Menge", "Einheit", "Netto", "MwSt.", "Gesamt"]]
     for line in row["lines"]:
-        description=(f"<b>{html.escape(line['category'])}</b><br/>" if line.get("category") else "")+html.escape(line["description"])
+        description=(f"<b>{html.escape(line['category'])}</b><br/>" if line.get("category") else "")+"<br/>".join(html.escape(part) for part in line["description"].splitlines())
         rows.append([str(line["line_id"]), Paragraph(description, small), line["quantity"], INVOICE_UNITS.get(line.get("unit", "C62"), INVOICE_UNITS["C62"])["de"], f"{line['net_unit_price']} {currency}", f"{line['vat_rate']} %", f"{line['net_total']} {currency}"])
     positions = Table(rows, repeatRows=1, colWidths=[9*mm, 75*mm, 15*mm, 20*mm, 22*mm, 17*mm, 22*mm]); positions.setStyle(TableStyle([("FONT", (0,0), (-1,0), "Helvetica-Bold", 8), ("FONT", (0,1), (-1,-1), "Helvetica", 8), ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#eeeeee")), ("GRID", (0,0), (-1,-1), .25, colors.HexColor("#bbbbbb")), ("VALIGN", (0,0), (-1,-1), "TOP"), ("ALIGN", (2,1), (-1,-1), "RIGHT"), ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4)])); flow += [positions, Spacer(1, 5 * mm)]
     totals = row["totals"]; settlement = row.get("settlement", {}); credit = Decimal(str(settlement.get("customer_credit", "0"))); bank_due = Decimal(str(settlement.get("bank_due", totals["gross"])))

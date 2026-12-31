@@ -104,13 +104,22 @@ class ProjectStore:
 
     def create_time_group(self, project_id: str, values: dict[str, Any], actor: str, tasks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Combine time entries into one billable line without losing evidence."""
+        with exclusive_file_lock(self.control / ".project-billing.lock"):
+            return self._create_time_group(project_id, values, actor, tasks)
+
+    def _create_time_group(self, project_id: str, values: dict[str, Any], actor: str, tasks: list[dict[str, Any]] | None) -> dict[str, Any]:
+        from .business_document_generation import _billed_project_sources
+
         project = self.project(project_id)
         self._require(actor, values.get("title", ""), "group title")
         self._require(actor, values.get("invoice_text", ""), "invoice text")
         entry_ids = self._values(values.get("entry_ids"))
+        if tasks is None:
+            from .todo_store import TodoStore
+            tasks = TodoStore(self.root).project_billing_tasks(project, actor)
         entries = {
             entry["entry_id"]: (task, entry)
-            for task in (tasks if tasks is not None else project.get("tasks", []))
+            for task in tasks
             for entry in task.get("time_entries", [])
         }
         if not entry_ids or not set(entry_ids) <= set(entries):
@@ -125,6 +134,9 @@ class ProjectStore:
         }
         if set(entry_ids) & already_grouped:
             raise ValueError("a time entry can only belong to one active billing group")
+        billed = _billed_project_sources(self.root)
+        if any((project_id, "time_entry", entry_id) in billed for entry_id in entry_ids):
+            raise ValueError("an already invoiced time entry cannot be grouped")
         minutes = self._duration_minutes(values.get("hours", ""), values.get("minutes"))
         if not 1 <= minutes <= 24 * 60:
             raise ValueError("billable duration must be between one minute and 24 hours")
@@ -167,9 +179,13 @@ class ProjectStore:
         """Return invoice-safe lines and creator-only group evidence separately."""
         self._require(actor, project_id, "project")
         project = self.project(project_id)
+        if tasks is None:
+            from .todo_store import TodoStore
+            tasks = TodoStore(self.root).project_billing_tasks(project, actor)
         entries = {
-            entry["entry_id"]: {**entry, "task_id": task["task_id"], "task_title": task["title"]}
-            for task in (tasks if tasks is not None else project.get("tasks", []))
+            entry["entry_id"]: {**entry, "task_id": task["task_id"], "task_title": task["title"],
+                                "task_status": task.get("status")}
+            for task in tasks
             for entry in task.get("time_entries", [])
         }
         grouped: set[str] = set()
@@ -178,20 +194,27 @@ class ProjectStore:
         for group in project.get("time_groups", []):
             if group.get("status", "open") == "cancelled":
                 continue
-            grouped.update(group.get("entry_ids", []))
-            lines.append({
-                "source_type": "time_group", "source_id": group["group_id"],
-                "description": group["invoice_text"], "minutes": int(group["billable_minutes"]),
-            })
+            group_entries = set(group.get("entry_ids", []))
+            grouped.update(group_entries)
+            # Do not publish a group when the actor cannot read every constituent.
+            if not group_entries or not group_entries <= entries.keys():
+                continue
+            if all(entries[entry_id]["task_status"] == "completed" for entry_id in group_entries):
+                lines.append({
+                    "source_type": "time_group", "source_id": group["group_id"],
+                    "description": group["invoice_text"], "minutes": int(group["billable_minutes"]),
+                })
             if group.get("created_by") == actor:
                 private_groups.append({**group, "entries": [entries[item] for item in group.get("entry_ids", []) if item in entries]})
         for entry_id, entry in entries.items():
-            if entry_id not in grouped:
+            if entry_id not in grouped and entry["task_status"] == "completed":
+                description = f'{entry["task_title"]} ({entry["date"]})'
                 lines.append({
                     "source_type": "time_entry", "source_id": entry_id,
-                    "description": entry.get("note") or entry["task_title"], "minutes": int(entry["minutes"]),
+                    "description": description, "minutes": int(entry["minutes"]),
                 })
-        return {"project_id": project_id, "project_title": project["title"], "lines": lines, "private_groups": private_groups}
+        return {"project_id": project_id, "project_title": project["title"],
+                "lines": [] if project.get("status") == "cancelled" else lines, "private_groups": private_groups}
 
     @staticmethod
     def _duration_minutes(hours: Any, minute_part: Any = None) -> int:
