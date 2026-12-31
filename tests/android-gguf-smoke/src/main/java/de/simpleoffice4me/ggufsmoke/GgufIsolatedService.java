@@ -14,7 +14,7 @@ import android.os.ParcelFileDescriptor;
 import android.os.Process;
 import android.os.RemoteException;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import de.simpleoffice4me.android.gguf.GgufTextCodec;
 
 /** Test APK only: one serial native engine entry in an OS-isolated process. */
 public final class GgufIsolatedService extends Service {
@@ -60,9 +60,9 @@ public final class GgufIsolatedService extends Service {
                 System.loadLibrary("gguf_smoke");
                 byte[] output = GgufAcceptance.nativeInfer(model == null ? -1 : model.getFd(),
                         data.getLong("bytes"), data.getLong("available"), data.getLong("reserve"),
-                        "One day, Lily".getBytes(StandardCharsets.UTF_8));
+                        GgufTextCodec.encodePrompt("One day, Lily"));
                 // The fixture returns an ASCII token/hex receipt, not user-facing text.
-                result.putString("output", output == null ? null : new String(output, StandardCharsets.US_ASCII));
+                result.putString("output", output == null ? null : GgufTextCodec.decodeOutput(output));
             }
         } catch (IOException | RuntimeException | LinkageError failure) {
             // A transport/loader failure must not look like a successful negative test.

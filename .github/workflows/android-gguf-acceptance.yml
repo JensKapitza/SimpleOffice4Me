@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/android-gguf-acceptance.yml'
       - 'android/apk/app/src/main/cpp/gguf/**'
+      - 'android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/**'
       - 'tests/android-gguf-smoke/**'
       - 'tools/*gguf*acceptance*'
       - 'tools/gguf_inference_receipt.py'
@@ -48,6 +49,13 @@ jobs:
             tests/android-gguf-smoke/src/main/java/de/simpleoffice4me/ggufsmoke/GgufReplyGate.java \
             tests/android-gguf-smoke/host/GgufReplyGateAcceptance.java
           java -cp "$classes" de.simpleoffice4me.ggufsmoke.GgufReplyGateAcceptance
+      - name: Verify strict Java text boundary
+        run: |
+          classes="$(mktemp -d)"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/GgufTextCodec.java \
+            tests/android-gguf-smoke/host/GgufTextCodecAcceptance.java
+          java -cp "$classes" GgufTextCodecAcceptance
       - name: Verify standard UTF-8 byte transport on real host JNI
         run: |
           classes="$(mktemp -d)"

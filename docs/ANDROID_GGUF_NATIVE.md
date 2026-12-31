@@ -563,3 +563,16 @@ decoding, not silent replacement of malformed UTF-16 or UTF-8.
 The independent host JNI test exercises the actual JVM array calls with
 supplementary Unicode, malformed input, NUL and exact size limits; the Android
 fixture still needs fresh hosted inference verification.
+
+### Strict Java text codec
+
+The shared APK source now includes a pure-Java codec used by the isolated
+fixture before and after the JNI byte-array boundary. It rejects null, empty
+or oversized prompts, embedded NUL and malformed UTF-16 (including lone
+surrogates); the encoded byte count, not the Java character count, determines
+the 16 KiB limit. It rejects null, malformed UTF-8, NUL and outputs exceeding
+64 KiB; an empty output is valid. Charset conversion reports errors rather
+than substituting characters. Invalid text is a transport error, not an
+inference result. The host Java 17-targeted acceptance covers 28 cases.
+The fixture consumes the same source; the normal APK still has no engine or
+user-facing provider. Fresh hosted fixture verification remains required.
