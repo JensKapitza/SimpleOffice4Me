@@ -382,3 +382,18 @@ the partial file. Duplicate imports still verify the existing published copy.
 This adds a full sequential read for a new model, with the same bounded buffer
 and cooperative cancellation. It is not a physical-media durability guarantee,
 protection against arbitrary same-UID modification, or engine validation.
+
+### Cooperative native inference stop
+
+A per-request atomic stop flag and monotonic deadline are connected to the pinned
+engine's model-load progress and CPU-decode abort callbacks in the isolated
+fixture. The fixture cancels on an actual load callback, requires rejection,
+rewinds the same borrowed stream, then loads successfully. It also cancels a real
+CPU decode, requires the documented abort code 2, destroys the affected context,
+and runs normal token generation with a fresh context. The normal fixture has a
+five-minute cooperative deadline, checks stop state before/after decode and
+rejects output after a stop. The host-only C++ regression covers explicit
+cross-thread stop, expired deadline, missing callback state and request isolation.
+No hard timeout, RAM guarantee, normal APK service or user-facing cancel action
+is provided yet; a blocked parser/allocation can still require process isolation.
+The host helper passed locally; full pinned-engine and ARM64 tests require hosted CI.

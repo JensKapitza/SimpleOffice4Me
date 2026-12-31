@@ -2,6 +2,7 @@
 // Deliberately test-only: known fixture, fixed local prompt, one CPU thread,
 // no user data, provider/internet/tool path, no shipping JNI entry point.
 #include "llama.h"
+#include "../../../android/apk/app/src/main/cpp/gguf/gguf_inference_stop.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_readonly_file.hpp"
 
 #include <cmath>
@@ -32,6 +33,41 @@ void load_batch(llama_batch_ext* batch, const llama_token* tokens, int n, llama_
 }
 
 constexpr std::uint64_t fixture_max = 16 * 1024 * 1024;
+using simpleoffice::gguf::InferenceStop;
+using namespace std::chrono_literals;
+
+// Deterministic cancellation at a real engine callback, not a mock result.
+void verify_load_cancel(std::FILE* file, llama_model_params params) {
+    InferenceStop stop(InferenceStop::Clock::now() + 5min);
+    params.progress_callback = [](float progress, void* data) {
+        static_cast<InferenceStop*>(data)->request();
+        return InferenceStop::continue_loading(progress, data);
+    };
+    params.progress_callback_user_data = &stop;
+    std::unique_ptr<llama_model, decltype(&llama_model_free)> rejected(
+        llama_model_load_from_file_ptr(file, params), llama_model_free);
+    require(stop.stopped() && !rejected);
+    require(std::fseek(file, 0, SEEK_SET) == 0);
+}
+
+void verify_decode_cancel(llama_model* model, llama_context_params params,
+                          const std::vector<llama_token>& prompt) {
+    InferenceStop stop(InferenceStop::Clock::now() + 5min);
+    params.abort_callback = [](void* data) {
+        static_cast<InferenceStop*>(data)->request();
+        return InferenceStop::abort_decode(data);
+    };
+    params.abort_callback_data = &stop;
+    std::unique_ptr<llama_context, decltype(&llama_free)> ctx(
+        llama_init_from_model(model, params), llama_free);
+    require(ctx != nullptr);
+    std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
+        llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
+    require(batch != nullptr);
+    load_batch(batch.get(), prompt.data(), static_cast<int>(prompt.size()), 0);
+    require(llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 2 && stop.stopped());
+    // Discard the aborted context; do not reuse potentially partial KV state.
+}
 
 std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
     auto file = simpleoffice::gguf::borrow_model_file(descriptor, expected_bytes, fixture_max);
@@ -41,9 +77,13 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
     model_params.n_gpu_layers = 0;
     // The tiny acceptance fixture exercises descriptor loading, not mmap alignment.
     model_params.load_mode = LLAMA_LOAD_MODE_NONE;
+    verify_load_cancel(file.get(), model_params);
+    InferenceStop stop(InferenceStop::Clock::now() + 5min);
+    model_params.progress_callback = InferenceStop::continue_loading;
+    model_params.progress_callback_user_data = &stop;
     std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
         llama_model_load_from_file_ptr(file.get(), model_params), llama_model_free);
-    require(model && !llama_model_has_encoder(model.get()) && llama_model_has_decoder(model.get()));
+    require(!stop.stopped() && model && !llama_model_has_encoder(model.get()) && llama_model_has_decoder(model.get()));
     const auto* vocab = llama_model_get_vocab(model.get());
     require(vocab && llama_vocab_n_tokens(vocab) == 512);
     constexpr char prompt[] = "One day, Lily";
@@ -61,6 +101,9 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
     params.offload_kqv = false;
     params.op_offload = false;
     params.no_perf = true;
+    verify_decode_cancel(model.get(), params, prompt_tokens);
+    params.abort_callback = InferenceStop::abort_decode;
+    params.abort_callback_data = &stop;
     std::unique_ptr<llama_context, decltype(&llama_free)> ctx(llama_init_from_model(model.get(), params), llama_free);
     require(ctx != nullptr);
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
@@ -72,7 +115,8 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
     std::string hex;
     constexpr char alphabet[] = "0123456789abcdef";
     for (int i = 0; i < 8; ++i) {
-        require(llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0);
+        require(!stop.stopped());
+        require(llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0 && !stop.stopped());
         const auto token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
         require(token >= 0 && token < 512);
         const auto* logits = llama_get_logits_ith(ctx.get(), -1);
@@ -90,7 +134,7 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
         }
         load_batch(batch.get(), &token, 1, position++);
     }
-    require(!ids.empty() && !hex.empty()); // No echoed prompt or fake empty output.
+    require(!stop.stopped() && !ids.empty() && !hex.empty()); // No echoed prompt or fake empty output.
     return "tokens=" + ids + ";hex=" + hex;
 }
 } // namespace
