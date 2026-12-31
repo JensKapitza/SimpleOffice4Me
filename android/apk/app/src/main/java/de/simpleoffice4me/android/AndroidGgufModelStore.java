@@ -38,6 +38,11 @@ final class AndroidGgufModelStore {
         }
     }
 
+    /** Atomically create the final name without replacing any existing directory entry. */
+    interface PublishWithoutReplace {
+        void publish(File temporary, File destination) throws IOException;
+    }
+
     private AndroidGgufModelStore() { }
 
     /**
@@ -47,9 +52,8 @@ final class AndroidGgufModelStore {
      */
     static Result stage(InputStream source, File privateDirectory, long maximumBytes,
                         long availableBytes, long storageReserveBytes,
-                        BooleanSupplier canceled) throws IOException {
+                        BooleanSupplier canceled, PublishWithoutReplace publisher) throws IOException {
         File temporary = null;
-        boolean published = false;
         try {
             File root;
             MessageDigest digest = sha256();
@@ -58,7 +62,7 @@ final class AndroidGgufModelStore {
             byte[] buffer = new byte[COPY_BUFFER_BYTES];
             try (InputStream input = source) {
                 if (input == null || privateDirectory == null || canceled == null || maximumBytes < HEADER_BYTES
-                        || availableBytes < 0 || storageReserveBytes < 0) {
+                        || availableBytes < 0 || storageReserveBytes < 0 || publisher == null) {
                     throw new IllegalArgumentException("Invalid GGUF import parameters");
                 }
                 if (availableBytes < storageReserveBytes || availableBytes - storageReserveBytes < HEADER_BYTES) {
@@ -148,12 +152,12 @@ final class AndroidGgufModelStore {
                     throw interrupted;
                 }
                 if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
-                if (!temporary.renameTo(destination)) throw new IOException("Could not publish staged model");
-                published = true;
+                // A dangling alias or a competing final name must never be replaced.
+                publisher.publish(temporary, destination);
             }
             return result(Status.IMPORTED, hash, total, hash);
         } finally {
-            if (temporary != null) AndroidGgufPartialImports.release(temporary, published);
+            if (temporary != null) AndroidGgufPartialImports.release(temporary);
         }
     }
 

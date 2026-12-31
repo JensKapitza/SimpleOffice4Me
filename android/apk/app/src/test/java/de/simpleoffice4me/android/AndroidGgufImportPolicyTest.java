@@ -72,7 +72,7 @@ public class AndroidGgufImportPolicyTest {
     }
 
     private static AndroidGgufModelStore.Result stage(File root, byte[] bytes, long declared) throws IOException {
-        return AndroidGgufModelStore.stage(exactLength(new ByteArrayInputStream(bytes), declared),
+        return AndroidGgufTestFiles.stage(exactLength(new ByteArrayInputStream(bytes), declared),
                 root, MAXIMUM_BYTES, 10000, 0, () -> false);
     }
 

@@ -32,7 +32,7 @@ public class AndroidGgufModelInventoryTest {
         byte[] fixture = new byte[48];
         ByteBuffer.wrap(fixture).order(ByteOrder.LITTLE_ENDIAN)
                 .put(new byte[] {'G', 'G', 'U', 'F'}).putInt(3).putLong(1).putLong(0);
-        AndroidGgufModelStore.Result imported = AndroidGgufModelStore.stage(
+        AndroidGgufModelStore.Result imported = AndroidGgufTestFiles.stage(
                 new ByteArrayInputStream(fixture), root, 1000, 10000, 0, () -> false);
         assertEquals(AndroidGgufModelStore.Status.IMPORTED, imported.status);
         List<AndroidGgufModelInventory.Candidate> candidates =

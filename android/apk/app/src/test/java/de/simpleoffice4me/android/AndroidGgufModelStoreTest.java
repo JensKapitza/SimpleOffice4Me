@@ -78,7 +78,7 @@ public class AndroidGgufModelStoreTest {
             }
         };
         try {
-            AndroidGgufModelStore.stage(stalled, root, 1000, 10000, 1024, () -> false);
+            AndroidGgufTestFiles.stage(stalled, root, 1000, 10000, 1024, () -> false);
             org.junit.Assert.fail("Expected no-progress failure");
         } catch (IOException expected) {
             assertEquals(1, reads.get());
@@ -144,14 +144,14 @@ public class AndroidGgufModelStoreTest {
         File root = temporary.newFolder("models");
         TrackingInput low = new TrackingInput(fixture());
         assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE,
-                AndroidGgufModelStore.stage(low, root, 1000, 10, 1024, () -> false).status);
+                AndroidGgufTestFiles.stage(low, root, 1000, 10, 1024, () -> false).status);
         assertEquals(1, low.closes);
         assertEquals(0, root.listFiles().length);
 
         File invalidRoot = temporary.newFile("not-a-directory");
         TrackingInput invalid = new TrackingInput(fixture());
         try {
-            AndroidGgufModelStore.stage(invalid, invalidRoot, 1000, 10000, 1024, () -> false);
+            AndroidGgufTestFiles.stage(invalid, invalidRoot, 1000, 10000, 1024, () -> false);
             org.junit.Assert.fail("Expected directory failure");
         } catch (IOException expected) {
             assertEquals(1, invalid.closes);
@@ -170,7 +170,7 @@ public class AndroidGgufModelStoreTest {
             }
         };
         assertEquals(AndroidGgufModelStore.Status.INVALID_GGUF,
-                AndroidGgufModelStore.stage(source, root, 1000, 10000, 1024, () -> false).status);
+                AndroidGgufTestFiles.stage(source, root, 1000, 10000, 1024, () -> false).status);
         assertEquals(1, source.closes);
         assertEquals(0, root.listFiles().length);
     }
@@ -184,7 +184,7 @@ public class AndroidGgufModelStoreTest {
             }
         };
         try {
-            AndroidGgufModelStore.stage(source, root, 1000, 10000, 1024, () -> false);
+            AndroidGgufTestFiles.stage(source, root, 1000, 10000, 1024, () -> false);
             org.junit.Assert.fail("Expected source close failure");
         } catch (IOException expected) {
             assertEquals(1, source.closes);
@@ -196,7 +196,7 @@ public class AndroidGgufModelStoreTest {
         File root = temporary.newFolder("models");
         TrackingInput source = new TrackingInput(fixture());
         assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE,
-                AndroidGgufModelStore.stage(source, root, 1000, Long.MAX_VALUE,
+                AndroidGgufTestFiles.stage(source, root, 1000, Long.MAX_VALUE,
                         Long.MAX_VALUE - 4096, () -> false).status);
         assertEquals(1, source.closes);
         assertEquals(0, root.listFiles().length);
@@ -224,7 +224,7 @@ public class AndroidGgufModelStoreTest {
             }
         };
         assertEquals(AndroidGgufModelStore.Status.LOW_STORAGE,
-                AndroidGgufModelStore.stage(source, root, 1000, Long.MAX_VALUE,
+                AndroidGgufTestFiles.stage(source, root, 1000, Long.MAX_VALUE,
                         reserve, () -> false).status);
         assertTrue(competing.isFile());
         assertEquals(1, root.listFiles().length);
@@ -321,7 +321,7 @@ public class AndroidGgufModelStoreTest {
             }
         };
         TrackingInput source = new TrackingInput(fixture());
-        AndroidGgufModelStore.Result imported = AndroidGgufModelStore.stage(
+        AndroidGgufModelStore.Result imported = AndroidGgufTestFiles.stage(
                 source, racing, 1000, 10000, 1024, () -> false);
         assertEquals(AndroidGgufModelStore.Status.IMPORTED, imported.status);
         assertEquals(1, source.closes);
@@ -341,7 +341,7 @@ public class AndroidGgufModelStoreTest {
         }
         TrackingInput source = new TrackingInput(fixture());
         try {
-            AndroidGgufModelStore.stage(source, alias.resolve("models").toFile(),
+            AndroidGgufTestFiles.stage(source, alias.resolve("models").toFile(),
                     1000, 10000, 1024, () -> false);
             org.junit.Assert.fail("Expected aliased parent rejection");
         } catch (IOException expected) {
@@ -358,7 +358,7 @@ public class AndroidGgufModelStoreTest {
         };
         TrackingInput source = new TrackingInput(fixture());
         try {
-            AndroidGgufModelStore.stage(source, refused, 1000, 10000, 1024, () -> false);
+            AndroidGgufTestFiles.stage(source, refused, 1000, 10000, 1024, () -> false);
             org.junit.Assert.fail("Expected directory creation failure");
         } catch (IOException expected) {
             assertEquals(1, source.closes);
@@ -380,7 +380,7 @@ public class AndroidGgufModelStoreTest {
                     return response == 2 ? 0 : super.read(buffer);
                 }
             };
-            AndroidGgufModelStore.Result result = AndroidGgufModelStore.stage(
+            AndroidGgufModelStore.Result result = AndroidGgufTestFiles.stage(
                     source, root, 1000, 10000, 1024, canceled::get);
             assertEquals(AndroidGgufModelStore.Status.CANCELED, result.status);
             assertEquals(0, result.sizeBytes);
@@ -462,7 +462,7 @@ public class AndroidGgufModelStoreTest {
                 }
             };
             try {
-                AndroidGgufModelStore.stage(source, root, 1000, 10000, 0, () -> false);
+                AndroidGgufTestFiles.stage(source, root, 1000, 10000, 0, () -> false);
                 org.junit.Assert.fail("Expected staged-copy integrity failure");
             } catch (IOException expected) {
                 assertEquals(1, source.closes);
@@ -483,11 +483,71 @@ public class AndroidGgufModelStoreTest {
                 closed.set(true);
             }
         };
-        AndroidGgufModelStore.Result result = AndroidGgufModelStore.stage(source, root,
+        AndroidGgufModelStore.Result result = AndroidGgufTestFiles.stage(source, root,
                 1000, 10000, 0, () -> closed.get() && checks.incrementAndGet() >= 3);
         assertEquals(AndroidGgufModelStore.Status.CANCELED, result.status);
         assertEquals(1, source.closes);
         assertEquals(0, root.listFiles().length);
+    }
+
+    @Test public void danglingDestinationSymlinkCannotBeReplaced() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] data = fixture();
+        String id = sha256ForTest(data);
+        Path target = root.toPath().resolve(id + ".gguf");
+        Path missing = root.toPath().resolve("missing");
+        try {
+            Files.createSymbolicLink(target, missing.getFileName());
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException unsupported) {
+            org.junit.Assume.assumeNoException(unsupported);
+        }
+        try {
+            stage(data, root, 1000, 10000, 0, () -> false);
+            org.junit.Assert.fail("Expected dangling destination rejection");
+        } catch (IOException expected) {
+            assertTrue(Files.isSymbolicLink(target));
+            assertEquals(missing.getFileName(), Files.readSymbolicLink(target));
+            assertFalse(Files.exists(missing));
+            assertEquals(1, root.listFiles().length);
+        }
+    }
+
+    @Test public void competingDestinationAtPublicationIsNeverOverwritten() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] data = fixture();
+        byte[] competing = {7};
+        try {
+            AndroidGgufModelStore.stage(new ByteArrayInputStream(data), root, 1000, 10000, 0,
+                    () -> false, (partial, destination) -> {
+                        Files.write(destination.toPath(), competing, java.nio.file.StandardOpenOption.CREATE_NEW);
+                        AndroidGgufTestFiles.publish(partial, destination);
+                    });
+            org.junit.Assert.fail("Expected competing entry rejection");
+        } catch (IOException expected) {
+            Path target = root.toPath().resolve(sha256ForTest(data) + ".gguf");
+            org.junit.Assert.assertArrayEquals(competing, Files.readAllBytes(target));
+            assertEquals(1, root.listFiles().length);
+        }
+    }
+
+    @Test public void unavailableNoReplaceOperationNeverFallsBackToRename() throws Exception {
+        File root = temporary.newFolder("models");
+        TrackingInput source = new TrackingInput(fixture());
+        try {
+            AndroidGgufModelStore.stage(source, root, 1000, 10000, 0, () -> false,
+                    (partial, destination) -> { throw new IOException("No link support"); });
+            org.junit.Assert.fail("Expected publication failure");
+        } catch (IOException expected) {
+            assertEquals(1, source.closes);
+            assertEquals(0, root.listFiles().length);
+        }
+    }
+
+    private static String sha256ForTest(byte[] bytes) throws Exception {
+        byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes);
+        StringBuilder text = new StringBuilder();
+        for (byte value : digest) text.append(String.format(java.util.Locale.ROOT, "%02x", value & 0xff));
+        return text.toString();
     }
 
     private static class TrackingInput extends ByteArrayInputStream {
@@ -499,7 +559,7 @@ public class AndroidGgufModelStoreTest {
     private AndroidGgufModelStore.Result stage(byte[] data, File root, long maxBytes,
                                                 long available, long reserve,
                                                 java.util.function.BooleanSupplier canceled) throws Exception {
-        return AndroidGgufModelStore.stage(new ByteArrayInputStream(data), root, maxBytes, available, reserve, canceled);
+        return AndroidGgufTestFiles.stage(new ByteArrayInputStream(data), root, maxBytes, available, reserve, canceled);
     }
 
     private static boolean hasPublishedModel(File root) {

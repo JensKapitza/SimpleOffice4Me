@@ -34,9 +34,21 @@ public class AndroidGgufPartialImportsTest {
             assertTrue(Files.exists(unrelated));
             assertTrue(Files.isDirectory(directory));
         } finally {
-            AndroidGgufPartialImports.release(live, false);
+            AndroidGgufPartialImports.release(live);
         }
         assertFalse(live.exists());
+    }
+
+    @Test public void recoveryAfterPublicationUnlinksOnlyTemporaryName() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] bytes = {1, 2, 3};
+        Path partial = Files.write(root.toPath().resolve("import-123.part"), bytes);
+        Path model = root.toPath().resolve(new String(new char[64]).replace('\0', 'a') + ".gguf");
+        Files.createLink(model, partial);
+        AndroidGgufPartialImports.recoverAbandoned(root, () -> false);
+        assertFalse(Files.exists(partial));
+        org.junit.Assert.assertArrayEquals(bytes, Files.readAllBytes(model));
+        assertEquals(1, root.listFiles().length);
     }
 
     @Test public void cancellationAndMissingRootAreNonDestructive() throws Exception {

@@ -12,6 +12,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.provider.OpenableColumns;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.text.format.Formatter;
 import android.util.Log;
 import android.widget.ArrayAdapter;
@@ -343,7 +345,8 @@ public final class AndroidGgufModelsActivity extends Activity {
                 AndroidGgufModelStore.Result imported = AndroidGgufModelStore.stage(
                         AndroidGgufImportPolicy.exactLength(source, size), directory,
                         AndroidGgufImportPolicy.MAXIMUM_BYTES, available,
-                        AndroidGgufImportPolicy.RESERVE_BYTES, operation.canceled::get);
+                        AndroidGgufImportPolicy.RESERVE_BYTES, operation.canceled::get,
+                        AndroidGgufModelsActivity::publishWithoutReplace);
                 finish(operation, () -> {
                     showResult(imported.status);
                     refreshInventory();
@@ -353,6 +356,16 @@ public final class AndroidGgufModelsActivity extends Activity {
                 logFailure(error);
             }
         });
+    }
+
+    // Android API 21+: link creates the final name atomically, or fails if any entry exists.
+    // The store then removes its temporary name; never fall back to an overwriting rename.
+    private static void publishWithoutReplace(File temporary, File destination) throws IOException {
+        try {
+            Os.link(temporary.getAbsolutePath(), destination.getAbsolutePath());
+        } catch (ErrnoException error) {
+            throw new IOException("Could not publish staged model without replacing an entry", error);
+        }
     }
 
     private void confirmRemoval(AndroidGgufModelInventory.Candidate candidate) {

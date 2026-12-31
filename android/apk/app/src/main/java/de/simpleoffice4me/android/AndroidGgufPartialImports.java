@@ -9,7 +9,7 @@ import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
-/** Recovery of private, unpublished import copies; all current writers run in the app process. */
+/** Recovery of private temporary import names; all current writers run in the app process. */
 final class AndroidGgufPartialImports {
     private static final Pattern NAME = Pattern.compile("import-(?:-?[0-9]{1,20}|[0-9a-f]{32})\\.part");
     private static final int MAX_DIRECTORY_ENTRIES = 4096;
@@ -27,11 +27,11 @@ final class AndroidGgufPartialImports {
         return partial;
     }
 
-    static synchronized void release(File partial, boolean published) throws IOException {
+    static synchronized void release(File partial) throws IOException {
         File path = partial.getAbsoluteFile();
         try {
-            if (!published && path.exists() && !path.delete()) {
-                throw new IOException("Could not remove incomplete model import");
+            if (path.exists() && !path.delete()) {
+                throw new IOException("Could not remove temporary model import name");
             }
         } finally {
             ACTIVE.remove(path);

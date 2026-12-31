@@ -416,3 +416,25 @@ ordinary APK still needs architecture-aware tensor/KV/workspace estimates,
 process isolation and controlled lifecycle before accepting arbitrary models.
 The 12 host boundary assertions passed; the new engine/Android acceptance is
 pending hosted CI.
+
+### No-replace publication of verified private copies
+
+A first import now creates its hash-named final directory entry through
+Android's `Os.link` (API 21, below the app's minSdk 24) only after the staged
+copy is closed, synchronized and verified. Existing entries, including
+dangling symbolic links or a competing entry arriving after the duplicate
+check, cannot be overwritten. There is no fallback to an overwriting rename.
+An unsupported filesystem or link failure rejects publication and cleans up
+the temporary copy. An existing regular verified duplicate still follows the
+previous read-only duplicate path.
+
+The temporary name is always removed after the attempt; if the process dies
+between linking and cleanup, recovery removes only the abandoned temporary
+name, leaving the published bytes under their hash name. A cleanup error is
+reported, not silently swallowed; a completed link may already exist and a
+later retry will verify it as a duplicate. This is a private same-filesystem
+operation, not a general defense against arbitrary same-UID modification or
+a power-loss durability guarantee. Local JDK filesystem harness: 3/4 old
+(the dangling alias was overwritten), 6/6 new, including competing entry,
+link failure, duplicate and abandoned linked-name recovery. The Android
+`Os.link` runtime and ordinary APK build require separate hosted verification.
