@@ -10,7 +10,12 @@
     <string name="gguf_models_unknown">Unbekannt</string>
     <string name="gguf_models_resources">Freier Speicher: %1$s · Verfügbarer RAM: %2$s\nDateilimit: %3$s · Speicherreserve: %4$s</string>
     <string name="gguf_models_count">Gespeicherte Dateien (Laden nicht geprüft): %1$d</string>
-    <string name="gguf_models_row">GGUF · %2$s\nSHA-256-Identität: %1$s\nLaden nicht geprüft · Antippen für Dateiaktionen</string>
+    <string name="gguf_models_row">GGUF · %2$s\nSHA-256-Identität: %1$s\nLaden nicht geprüft · Antippen für Dateiaktionen\n%3$s</string>
+    <string name="gguf_models_ram_scope">RAM-Momentaufnahme: Dateigröße plus 512 MiB Arbeitsbudget und der größere Wert aus 256 MiB oder der Android-Speichermangelschwelle. Grober Budgetvergleich, keine Engine-RAM-Abschätzung oder Ladegarantie.</string>
+    <string name="gguf_models_ram_low">RAM: Android meldet Speichermangel</string>
+    <string name="gguf_models_ram_insufficient">RAM: Beispielbudget reicht nicht</string>
+    <string name="gguf_models_ram_budget">RAM: Beispielbudget reicht; Laufzeit ungeprüft</string>
+    <string name="gguf_models_ram_unknown">RAM: Momentaufnahme fehlt oder ist ungültig</string>
     <string name="gguf_models_inventory_error">Gespeicherte Dateien konnten nicht geprüft werden. Erneut aktualisieren.</string>
     <string name="gguf_models_picker_error">Keine einzelne lokale Datei auswählbar. Erneut versuchen.</string>
     <string name="gguf_models_confirm_title">Ausgewähltes Modell importieren?</string>

@@ -21,6 +21,7 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
+import de.simpleoffice4me.android.gguf.GgufMemoryScreen;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -74,6 +75,7 @@ public final class AndroidGgufModelsActivity extends Activity {
         title.setTextSize(22);
         addText(header, R.string.gguf_models_scope);
         resources = addText(header, R.string.gguf_models_checking);
+        addText(header, R.string.gguf_models_ram_scope);
         pick = addButton(header, R.string.gguf_models_pick, this::pickDocument);
         cancel = addButton(header, R.string.gguf_models_cancel, this::cancelOperation);
         refresh = addButton(header, R.string.gguf_models_refresh, this::refreshInventory);
@@ -219,8 +221,12 @@ public final class AndroidGgufModelsActivity extends Activity {
                     storedCandidates = candidates;
                     rows.clear();
                     for (AndroidGgufModelInventory.Candidate candidate : candidates) {
-                        rows.add(getString(R.string.gguf_models_row,
-                                candidate.modelId, fileSize(candidate.sizeBytes)));
+                        GgufMemoryScreen.Result screen = manager == null
+                                ? GgufMemoryScreen.Result.UNKNOWN
+                                : GgufMemoryScreen.evaluate(candidate.sizeBytes, memory.availMem,
+                                        memory.totalMem, memory.threshold, memory.lowMemory);
+                        rows.add(getString(R.string.gguf_models_row, candidate.modelId,
+                                fileSize(candidate.sizeBytes), getString(memoryScreenMessage(screen))));
                     }
                     inventoryStatus.setText(getString(R.string.gguf_models_count, candidates.size()));
                 });
@@ -232,6 +238,15 @@ public final class AndroidGgufModelsActivity extends Activity {
                 });
             }
         });
+    }
+
+    private static int memoryScreenMessage(GgufMemoryScreen.Result result) {
+        switch (result) {
+            case LOW_MEMORY: return R.string.gguf_models_ram_low;
+            case INSUFFICIENT: return R.string.gguf_models_ram_insufficient;
+            case BUDGET_ONLY: return R.string.gguf_models_ram_budget;
+            default: return R.string.gguf_models_ram_unknown;
+        }
     }
 
     private String fileSize(long size) {

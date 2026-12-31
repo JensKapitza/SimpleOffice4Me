@@ -602,3 +602,17 @@ An interrupted waiter fails the session and discards any queued reply exactly
 once rather than delivering it. The caller retains ownership of rejected
 replies; reconnect explicitly after session failure. This is a shared Java IPC
 contract exercised by the fixture, not evidence of production APK inference.
+
+### Advisory model memory screening in the native manager
+
+Each inventory refresh now shows an advisory RAM status per stored model, using
+one Android MemoryInfo snapshot for the whole list. The file size plus a fixed
+512 MiB example working allowance must fit after protecting the larger of
+256 MiB and the OS low-memory threshold. Invalid snapshots are unknown, and an
+OS low-memory signal overrides an otherwise sufficient budget. Subtraction
+avoids integer overflow. This is only a conservative sample budget comparison,
+not an architecture-aware estimate of KV cache, runtime allocations, mapped
+pages or actual device fit. It neither blocks importing nor authorizes loading;
+no engine or provider has been activated. The same layout is used on phone and
+tablet. Local Java 17-targeted host acceptance passed 18 boundary checks;
+Android rendering and fresh hosted CI are not yet verified.

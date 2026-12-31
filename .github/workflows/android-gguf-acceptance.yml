@@ -49,6 +49,13 @@ jobs:
             android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/GgufReplyGate.java \
             tests/android-gguf-smoke/host/GgufReplyGateAcceptance.java
           java -cp "$classes" de.simpleoffice4me.ggufsmoke.GgufReplyGateAcceptance
+      - name: Verify advisory model memory screening
+        run: |
+          classes="$(mktemp -d)"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/GgufMemoryScreen.java \
+            tests/android-gguf-smoke/host/GgufMemoryScreenAcceptance.java
+          java -cp "$classes" GgufMemoryScreenAcceptance
       - name: Verify strict Java text boundary
         run: |
           classes="$(mktemp -d)"
