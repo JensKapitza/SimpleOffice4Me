@@ -19,9 +19,9 @@ import java.util.Locale;
 public final class GgufAcceptance extends Instrumentation {
     private static final long FIXTURE_MAX = 16L * 1024 * 1024;
     private String expected;
-    private static native String nativeInfer(int descriptor, long expectedBytes, long availableBytes, long reserveBytes);
+    static native String nativeInfer(int descriptor, long expectedBytes, long availableBytes, long reserveBytes);
 
-    private static void verifyRejectedHeader(Context context, long available, long reserve) throws Exception {
+    private static void verifyRejectedHeader(Context context, GgufIsolatedClient client, long available, long reserve) throws Exception {
         File malformed = File.createTempFile("gguf-invalid-", ".gguf", context.getNoBackupFilesDir());
         try {
             byte[] header = new byte[64];
@@ -36,7 +36,7 @@ public final class GgufAcceptance extends Instrumentation {
             }
             try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(malformed, ParcelFileDescriptor.MODE_READ_ONLY)) {
                 if (descriptor.getStatSize() != header.length
-                        || nativeInfer(descriptor.getFd(), header.length, available, reserve) != null) {
+                        || client.infer(descriptor, header.length, available, reserve) != null) {
                     throw new IllegalStateException("Invalid GGUF header accepted");
                 }
             }
@@ -87,23 +87,26 @@ public final class GgufAcceptance extends Instrumentation {
                 throw new IllegalStateException("Insufficient available RAM");
             }
             long reserve = Math.max(memory.threshold, 256L * 1024 * 1024);
-            System.loadLibrary("gguf_smoke");
-            verifyRejectedHeader(context, memory.availMem, reserve);
             String actual;
-            try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(fixture, ParcelFileDescriptor.MODE_READ_ONLY)) {
-                if (descriptor.getStatSize() != count || nativeInfer(-1, count, memory.availMem, reserve) != null
-                        || nativeInfer(descriptor.getFd(), count - 1, memory.availMem, reserve) != null) {
-                    throw new IllegalStateException("Invalid model descriptor accepted");
+            try (GgufIsolatedClient client = new GgufIsolatedClient(context)) {
+                verifyRejectedHeader(context, client, memory.availMem, reserve);
+                try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(fixture, ParcelFileDescriptor.MODE_READ_ONLY)) {
+                    if (descriptor.getStatSize() != count || client.infer(null, count, memory.availMem, reserve) != null
+                            || client.infer(descriptor, count - 1, memory.availMem, reserve) != null) {
+                        throw new IllegalStateException("Invalid model descriptor accepted");
+                    }
+                    if (client.infer(descriptor, count, reserve, reserve) != null
+                            || client.infer(descriptor, count, -1, reserve) != null) {
+                        throw new IllegalStateException("Insufficient RAM budget accepted");
+                    }
+                    actual = client.infer(descriptor, count, memory.availMem, reserve);
+                    if (descriptor.getStatSize() != count) throw new IllegalStateException("Caller descriptor closed");
                 }
-                if (nativeInfer(descriptor.getFd(), count, reserve, reserve) != null
-                        || nativeInfer(descriptor.getFd(), count, -1, reserve) != null) {
-                    throw new IllegalStateException("Insufficient RAM budget accepted");
+                if (actual == null || !actual.matches("tokens=[0-9]+(?:,[0-9]+){0,7};hex=(?:[0-9a-f]{2}){1,1024}")) {
+                    throw new IllegalStateException("No generated tokens");
                 }
-                actual = nativeInfer(descriptor.getFd(), count, memory.availMem, reserve);
-                if (descriptor.getStatSize() != count) throw new IllegalStateException("Caller descriptor closed");
-            }
-            if (actual == null || !actual.matches("tokens=[0-9]+(?:,[0-9]+){0,7};hex=(?:[0-9a-f]{2}){1,1024}")) {
-                throw new IllegalStateException("No generated tokens");
+                // Real isolated process death after successful native inference, not a mock exception.
+                client.verifyProcessDeath();
             }
             report.putString("gguf_tokens", actual);
             report.putString("gguf_model_sha256", hash.toString());

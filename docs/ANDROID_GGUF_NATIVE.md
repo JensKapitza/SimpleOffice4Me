@@ -453,3 +453,19 @@ passes a synthetic zero-tensor file of the correct declared length before the
 normal offline inference. This is not a full parser, an integrity rehash, a
 protection against arbitrary concurrent same-UID writes, or ordinary APK
 integration. The host regression passed; new native/Android CI remains pending.
+
+### Isolated-process descriptor transport acceptance
+
+The disposable Android fixture now binds a non-exported `isolatedProcess` service
+and transfers only a read-only ParcelFileDescriptor and the existing numeric
+admission limits over Binder. A serial worker invokes the same native engine;
+the instrumentation checks different UID/PID, denied INTERNET permission,
+correlated replies, malformed/missing descriptor and RAM rejection, actual
+output and caller descriptor ownership. After real inference it requests death
+of the isolated fixture process and checks Binder death while the caller remains
+alive. The termination probe is test-only and is not included in the product APK.
+Transport errors are not accepted as negative inference results. The existing
+host/Android token comparison is unchanged. Android SDK/NDK are unavailable
+locally; the actual IPC, isolation and crash test require the new hosted run.
+No production service, arbitrary prompt, model lifecycle or hard RAM guarantee
+is claimed.
