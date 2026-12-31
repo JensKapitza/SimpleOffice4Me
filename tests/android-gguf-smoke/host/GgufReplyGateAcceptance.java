@@ -32,62 +32,63 @@ public final class GgufReplyGateAcceptance {
         List<String> discarded = new ArrayList<>();
         GgufReplyGate<String> gate = new GgufReplyGate<>(discarded::add);
         require(!gate.offer(1, "unsolicited"));
-        reject(() -> gate.begin(0));
-        reject(() -> gate.begin(-1));
-        gate.begin(1);
-        reject(() -> gate.begin(2));
+        reject(() -> gate.begin(0, 1, TimeUnit.SECONDS));
+        reject(() -> gate.begin(-1, 1, TimeUnit.SECONDS));
+        gate.begin(1, 1, TimeUnit.SECONDS);
+        reject(() -> gate.begin(2, 1, TimeUnit.SECONDS));
         require(!gate.offer(0, "stale"));
         require(gate.offer(1, "first"));
         require(!gate.offer(1, "duplicate"));
-        require("first".equals(gate.await(1, TimeUnit.SECONDS)));
-        reject(() -> gate.begin(1));
-        gate.begin(2);
+        require("first".equals(gate.await()));
+        reject(() -> gate.begin(1, 1, TimeUnit.SECONDS));
+        gate.begin(2, 1, TimeUnit.SECONDS);
         require(!gate.offer(1, "late"));
         require(gate.offer(2, "second"));
-        require("second".equals(gate.await(1, TimeUnit.SECONDS)));
+        require("second".equals(gate.await()));
         require(discarded.isEmpty());
         verifyDeath(gate);
         require(discarded.isEmpty());
         GgufReplyGate<String> timeout = new GgufReplyGate<>(discarded::add);
-        timeout.begin(1);
+        timeout.begin(1, 5, TimeUnit.MILLISECONDS);
         try {
-            timeout.await(5, TimeUnit.MILLISECONDS);
+            timeout.await();
             throw new AssertionError("Missing timeout");
         } catch (IllegalStateException expected) {
-            reject(() -> timeout.begin(2));
+            reject(() -> timeout.begin(2, 1, TimeUnit.SECONDS));
             require(!timeout.offer(1, "late"));
         }
         GgufReplyGate<String> fresh = new GgufReplyGate<>(discarded::add);
-        fresh.begin(1);
+        fresh.begin(1, 1, TimeUnit.SECONDS);
         require(fresh.offer(1, "recovered"));
-        require("recovered".equals(fresh.await(1, TimeUnit.SECONDS)));
-        fresh.begin(Integer.MAX_VALUE);
+        require("recovered".equals(fresh.await()));
+        fresh.begin(Integer.MAX_VALUE, 1, TimeUnit.SECONDS);
         require(fresh.offer(Integer.MAX_VALUE, "abandoned"));
         fresh.fail();
         fresh.fail();
         require(discarded.equals(List.of("abandoned")));
         try {
-            fresh.await(1, TimeUnit.SECONDS);
+            fresh.await();
             throw new AssertionError("Failed gate returned abandoned reply");
         } catch (IllegalStateException expected) {
             checks++;
         }
-        reject(() -> fresh.begin(Integer.MIN_VALUE));
+        reject(() -> fresh.begin(Integer.MIN_VALUE, 1, TimeUnit.SECONDS));
         verifySingleWaiter();
         verifyLateReply();
         verifyInterruptedDelivery();
+        verifySendDeadline();
         System.out.println("PASS " + checks + " GGUF reply correlation, ownership and lifecycle checks");
     }
 
     private static void verifyDeath(GgufReplyGate<String> gate) throws Exception {
-        gate.begin(3);
+        gate.begin(3, 310, TimeUnit.SECONDS);
         ExecutorService worker = Executors.newSingleThreadExecutor();
         CountDownLatch entered = new CountDownLatch(1);
         try {
             Future<Boolean> failed = worker.submit(() -> {
                 entered.countDown();
                 try {
-                    gate.await(310, TimeUnit.SECONDS);
+                    gate.await();
                     return false;
                 } catch (IllegalStateException expected) {
                     return true;
@@ -97,7 +98,7 @@ public final class GgufReplyGateAcceptance {
             gate.fail();
             require(failed.get(1, TimeUnit.SECONDS));
             require(!gate.offer(3, "after death"));
-            reject(() -> gate.begin(4));
+            reject(() -> gate.begin(4, 1, TimeUnit.SECONDS));
         } finally {
             worker.shutdownNow();
         }
@@ -105,8 +106,8 @@ public final class GgufReplyGateAcceptance {
 
     private static void verifySingleWaiter() throws Exception {
         GgufReplyGate<String> gate = new GgufReplyGate<>(ignored -> { });
-        gate.begin(1);
-        var result = new java.util.concurrent.FutureTask<>(() -> gate.await(10, TimeUnit.SECONDS));
+        gate.begin(1, 10, TimeUnit.SECONDS);
+        var result = new java.util.concurrent.FutureTask<>(() -> gate.await());
         Thread waiter = new Thread(result);
         waiter.start();
         try {
@@ -116,7 +117,7 @@ public final class GgufReplyGateAcceptance {
             }
             require(waiter.getState() == Thread.State.TIMED_WAITING);
             try {
-                gate.await(1, TimeUnit.MILLISECONDS);
+                gate.await();
                 throw new AssertionError("Second waiter accepted");
             } catch (IllegalStateException expected) {
                 checks++;
@@ -132,10 +133,10 @@ public final class GgufReplyGateAcceptance {
     private static void verifyLateReply() throws Exception {
         List<String> discarded = new ArrayList<>();
         GgufReplyGate<String> gate = new GgufReplyGate<>(discarded::add);
-        gate.begin(1);
+        gate.begin(1, 1, TimeUnit.SECONDS);
         var result = new java.util.concurrent.FutureTask<>(() -> {
             try {
-                gate.await(200, TimeUnit.MILLISECONDS);
+                gate.await();
                 return false;
             } catch (IllegalStateException expected) {
                 return true;
@@ -151,26 +152,66 @@ public final class GgufReplyGateAcceptance {
             require(waiter.getState() == Thread.State.TIMED_WAITING);
             // Keep the expired waiter from reacquiring the monitor before offer().
             synchronized (gate) {
-                Thread.sleep(250);
+                Thread.sleep(1050);
                 require(!gate.offer(1, "late"));
             }
             require(result.get(1, TimeUnit.SECONDS));
             require(discarded.isEmpty()); // Rejected reply remains caller-owned.
-            reject(() -> gate.begin(2));
+            reject(() -> gate.begin(2, 1, TimeUnit.SECONDS));
         } finally {
             gate.fail();
             waiter.join(2000);
         }
     }
 
+    private static void verifySendDeadline() throws Exception {
+        List<String> discarded = new ArrayList<>();
+        GgufReplyGate<String> late = new GgufReplyGate<>(discarded::add);
+        late.begin(1, 1, TimeUnit.MILLISECONDS);
+        Thread.sleep(30);
+        require(!late.offer(1, "late before await"));
+        try {
+            late.await();
+            throw new AssertionError("Send delay restarted the deadline");
+        } catch (IllegalStateException expected) {
+            checks++;
+        }
+        require(discarded.isEmpty());
+        reject(() -> late.begin(2, 1, TimeUnit.SECONDS));
+
+        GgufReplyGate<String> buffered = new GgufReplyGate<>(discarded::add);
+        buffered.begin(1, 1, TimeUnit.SECONDS);
+        require(buffered.offer(1, "buffered"));
+        Thread.sleep(1050);
+        try {
+            buffered.await();
+            throw new AssertionError("Expired buffered reply delivered");
+        } catch (IllegalStateException expected) {
+            checks++;
+        }
+        buffered.fail();
+        require(discarded.equals(List.of("buffered")));
+
+        GgufReplyGate<String> fresh = new GgufReplyGate<>(ignored -> { });
+        try {
+            fresh.begin(1, 0, TimeUnit.SECONDS);
+            throw new AssertionError("Invalid deadline accepted");
+        } catch (IllegalArgumentException expected) {
+            checks++;
+        }
+        fresh.begin(1, 1, TimeUnit.SECONDS);
+        require(fresh.offer(1, "valid"));
+        require("valid".equals(fresh.await()));
+    }
+
     private static void verifyInterruptedDelivery() throws Exception {
         List<String> discarded = new ArrayList<>();
         GgufReplyGate<String> gate = new GgufReplyGate<>(discarded::add);
-        gate.begin(1);
+        gate.begin(1, 1, TimeUnit.SECONDS);
         require(gate.offer(1, "queued"));
         Thread.currentThread().interrupt();
         try {
-            gate.await(1, TimeUnit.SECONDS);
+            gate.await();
             throw new AssertionError("Interrupted caller received a queued reply");
         } catch (InterruptedException expected) {
             require(discarded.equals(List.of("queued")));
@@ -178,7 +219,7 @@ public final class GgufReplyGateAcceptance {
         } finally {
             Thread.interrupted();
         }
-        reject(() -> gate.begin(2));
+        reject(() -> gate.begin(2, 1, TimeUnit.SECONDS));
         gate.fail();
         require(discarded.size() == 1);
     }

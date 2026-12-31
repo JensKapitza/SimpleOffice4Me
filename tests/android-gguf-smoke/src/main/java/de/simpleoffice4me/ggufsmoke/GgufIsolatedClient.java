@@ -96,14 +96,14 @@ final class GgufIsolatedClient implements AutoCloseable {
         request.arg1 = ++sequence;
         request.replyTo = receiver;
         request.setData(data);
-        replies.begin(sequence);
+        replies.begin(sequence, 310, TimeUnit.SECONDS);
         try {
             new Messenger(binder).send(request);
         } catch (RemoteException | RuntimeException failure) {
             replies.fail();
             throw failure;
         }
-        Message reply = replies.await(310, TimeUnit.SECONDS);
+        Message reply = replies.await();
         try {
             return validateReply(reply);
         } finally {

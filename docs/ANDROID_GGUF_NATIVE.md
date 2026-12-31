@@ -655,3 +655,14 @@ export check. The existing fixture/product separation check remains in place.
 Seven locally compiled host ELF variants exercised the shell gate (three false
 accepts on the predecessor, all expected results after the fix); this is not
 an ARM64 or Android inference result.
+
+### End-to-end IPC reply deadline (2026-12-31)
+
+The shared reply gate now starts its monotonic timeout at request admission,
+before `Messenger.send`, rather than restarting the budget in `await`.
+A reply offered after that deadline is rejected without taking ownership;
+a buffered reply not consumed before expiry is discarded exactly once. An
+expired or interrupted connection remains permanently failed. This bounds
+reply acceptance, not the duration of a blocked Binder send or the native
+engine itself; the fixture still uses its separate native deadline. No
+shipping APK inference or provider activation is implied.
