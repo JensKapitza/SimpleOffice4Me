@@ -80,8 +80,17 @@ for library in libgguf_smoke.so libsimpleoffice_gguf.so; do
 done
 product_symbols=$("$readelf" --dyn-syms --wide "$stage/jni/arm64-v8a/libsimpleoffice_gguf.so")
 smoke_symbols=$("$readelf" --dyn-syms --wide "$stage/jni/arm64-v8a/libgguf_smoke.so")
-grep -E '[[:space:]]Java_de_simpleoffice4me_android_gguf_GgufNativeInference_infer$' <<<"$product_symbols"
-grep -E '[[:space:]]Java_de_simpleoffice4me_android_gguf_GgufNativeInference_cancel$' <<<"$product_symbols"
+require_jni_export() {
+    # readelf columns: Num Value Size Type Bind Vis Ndx Name.
+    # A name alone may be an undefined import or a data symbol, not JNI code.
+    awk -v name="$1" '
+        $8 == name { matches++; if ($4 == "FUNC" && $5 == "GLOBAL" &&
+            ($6 == "DEFAULT" || $6 == "PROTECTED") && $7 ~ /^[0-9]+$/ && $7 != 0) exports++ }
+        END { exit !(matches == 1 && exports == 1) }
+    ' <<<"$product_symbols"
+}
+require_jni_export Java_de_simpleoffice4me_android_gguf_GgufNativeInference_infer
+require_jni_export Java_de_simpleoffice4me_android_gguf_GgufNativeInference_cancel
 if grep -F 'Java_de_simpleoffice4me_ggufsmoke_' <<<"$product_symbols" ||
         grep -F 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_' <<<"$smoke_symbols"; then
     echo 'Product and fixture JNI symbols must be separate' >&2; exit 1

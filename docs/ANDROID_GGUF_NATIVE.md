@@ -647,3 +647,11 @@ loads the product library explicitly before calling its JNI entry. This tests th
 intended native product binary without packaging any fixture-only JNI in it.
 The ordinary APK Gradle staging, transitive license/SBOM review, product service
 and provider integration are still required; no shipping inference claim.
+
+The native staging gate requires exactly one defined, globally bound, default- or
+protected-visible function symbol for each product JNI entry. Undefined imports,
+data symbols, weak or hidden entries and duplicate entries cannot satisfy the
+export check. The existing fixture/product separation check remains in place.
+Seven locally compiled host ELF variants exercised the shell gate (three false
+accepts on the predecessor, all expected results after the fix); this is not
+an ARM64 or Android inference result.
