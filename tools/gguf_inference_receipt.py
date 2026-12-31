@@ -16,6 +16,9 @@ FIXTURE = {
 ASSET = "assets/fixture.gguf"
 LIB = "jni/arm64-v8a/libgguf_smoke.so"
 APK_LIB = "lib/arm64-v8a/libgguf_smoke.so"
+PRODUCT_LIB = "jni/arm64-v8a/libsimpleoffice_gguf.so"
+APK_PRODUCT_LIB = "lib/arm64-v8a/libsimpleoffice_gguf.so"
+LIB_LIMIT = 128 * 1024 * 1024
 HEX64 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 TOKEN_OUTPUT = re.compile(r"tokens=([0-9]+(?:,[0-9]+){0,7});hex=((?:[0-9a-f]{2}){1,1024})", re.ASCII)
 
@@ -76,14 +79,15 @@ def verified_host_model(stage, before, after):
 def build_receipt(stage, host, converter, source_tree, before, after):
     if not re.fullmatch(r"[0-9a-f]{40}", source_tree, re.ASCII):
         raise ValueError("invalid source tree")
-    result = {"schema": "simpleoffice-gguf-native-acceptance-v1", "source_commit": SOURCE,
+    result = {"schema": "simpleoffice-gguf-native-acceptance-v2", "source_commit": SOURCE,
               "source_tree": source_tree, "source_license": "MIT",
               "source_license_git_blob": "e7dca554bcb802f98408383a864404e3aa4eacca",
               "fixture_origin": "karpathy/tinyllamas", "fixture_revision": FIXTURE_REV,
               "fixture_license_metadata": "MIT", "fixture_input_sha256": FIXTURE,
               "fixture_gguf_sha256": verified_host_model(stage, before, after),
               "host_model_before_sha256": before, "host_model_after_sha256": after,
-              "android_arm64_elf_sha256": digest_file(stage / LIB, 128 * 1024 * 1024),
+              "android_arm64_elf_sha256": digest_file(stage / LIB, LIB_LIMIT),
+              "android_product_elf_sha256": digest_file(stage / PRODUCT_LIB, LIB_LIMIT),
               "host_binary_sha256": digest_file(host, 128 * 1024 * 1024),
               "converter_binary_sha256": digest_file(converter, 128 * 1024 * 1024),
               "host_generated": host_output(stage / "receipt/host-output.txt"),
@@ -95,7 +99,7 @@ def build_receipt(stage, host, converter, source_tree, before, after):
 
 def load_build(stage):
     receipt = json.loads(small_text(stage / "receipt/build.json"))
-    if (receipt.get("schema") != "simpleoffice-gguf-native-acceptance-v1"
+    if (receipt.get("schema") != "simpleoffice-gguf-native-acceptance-v2"
             or receipt.get("source_commit") != SOURCE or receipt.get("fixture_revision") != FIXTURE_REV
             or receipt.get("fixture_input_sha256") != FIXTURE or receipt.get("android_runtime") != "not-executed"
             or receipt.get("host_generated") != host_output(stage / "receipt/host-output.txt")):
@@ -110,14 +114,18 @@ def check_apk(stage, apk):
     apk_hash = digest_file(apk, 256 * 1024 * 1024)
     receipt = load_build(stage)
     actual = {ASSET: digest_file(stage / ASSET, 16 * 1024 * 1024),
-              APK_LIB: digest_file(stage / LIB, 128 * 1024 * 1024)}
-    if (receipt["fixture_gguf_sha256"], receipt["android_arm64_elf_sha256"]) != (actual[ASSET], actual[APK_LIB]):
+              APK_LIB: digest_file(stage / LIB, LIB_LIMIT),
+              APK_PRODUCT_LIB: digest_file(stage / PRODUCT_LIB, LIB_LIMIT)}
+    expected = (receipt.get("fixture_gguf_sha256"), receipt.get("android_arm64_elf_sha256"),
+                receipt.get("android_product_elf_sha256"))
+    if expected != (actual[ASSET], actual[APK_LIB], actual[APK_PRODUCT_LIB]):
         raise ValueError("staged fixture or native ELF changed")
     with zipfile.ZipFile(apk) as archive:
         names = archive.namelist()
-        if len(names) != len(set(names)) or [name for name in names if name.startswith("lib/")] != [APK_LIB]:
+        if (len(names) != len(set(names))
+                or {name for name in names if name.startswith("lib/")} != {APK_LIB, APK_PRODUCT_LIB}):
             raise ValueError("unexpected packaged native ABIs")
-        for name, maximum in ((ASSET, 16 * 1024 * 1024), (APK_LIB, 128 * 1024 * 1024)):
+        for name, maximum in ((ASSET, 16 * 1024 * 1024), (APK_LIB, LIB_LIMIT), (APK_PRODUCT_LIB, LIB_LIMIT)):
             info = archive.getinfo(name)
             if not 0 < info.file_size <= maximum:
                 raise ValueError("oversized or empty packaged fixture")

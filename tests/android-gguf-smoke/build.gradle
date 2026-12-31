@@ -23,6 +23,7 @@ android {
 }
 preBuild.doFirst {
     if (!new File(stage, 'jni/arm64-v8a/libgguf_smoke.so').isFile() ||
+            !new File(stage, 'jni/arm64-v8a/libsimpleoffice_gguf.so').isFile() ||
             !new File(stage, 'assets/fixture.gguf').isFile()) {
         throw new GradleException('Missing verified isolated GGUF fixture stage')
     }

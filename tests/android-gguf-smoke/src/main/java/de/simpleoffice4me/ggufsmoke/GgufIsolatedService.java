@@ -76,6 +76,7 @@ public final class GgufIsolatedService extends Service {
             try (ParcelFileDescriptor model = data.getParcelable("descriptor")) {
                 if (!isolated) throw new IllegalStateException("Isolation required");
                 System.loadLibrary("gguf_smoke");
+                System.loadLibrary("simpleoffice_gguf");
                 long id = GgufNativeInference.nextRequestId();
                 byte[] prompt = GgufTextCodec.encodePrompt("One day, Lily");
                 int fd = model == null ? -1 : model.getFd();

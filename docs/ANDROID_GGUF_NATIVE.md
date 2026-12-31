@@ -635,3 +635,15 @@ through the same loader, including a pre-canceled request.
 ### Shared native JNI request entry (fixture-wired, not shipped)
 
 `GgufNativeInference` and `gguf_native_inference.cpp` provide the ordinary APK source tree's internal one-shot CPU text interface. The isolated fixture links and calls the exact JNI entry, checks rejection paths and compares its actual UTF-8 output against the independently generated token/hex receipt. The process-local gate admits one request at a time, rejects nonpositive/reused IDs and timeouts beyond five minutes, and linearizes cancellation against final publication after the model/context/backend have been freed. Cancellation is cooperative and only applies to an active ID; a future service must separately handle queued/pre-start requests and process death. The native caller still owns the verified descriptor and trusted RAM budget. No model URI or path is accepted. The library is not yet included in the ordinary APK, and the provider and product service are not connected.
+
+### Separate product native target
+
+The ARM64 acceptance build now creates `libsimpleoffice_gguf.so` from the product JNI
+source only, independently of `libgguf_smoke.so`. Both consume the same CPU-only
+CMake options and verified staged upstream source. The build checks both ELF ABIs,
+16 KiB load alignment and distinct JNI exports; the disposable fixture APK must
+contain both exact hashed libraries (receipt schema v2). The isolated service
+loads the product library explicitly before calling its JNI entry. This tests the
+intended native product binary without packaging any fixture-only JNI in it.
+The ordinary APK Gradle staging, transitive license/SBOM review, product service
+and provider integration are still required; no shipping inference claim.

@@ -8,7 +8,8 @@ import warnings
 import zipfile
 
 from tools.gguf_inference_receipt import (
-    ASSET, APK_LIB, LIB, SOURCE, android_output, build_receipt, check_apk, finish, host_output, token_output,
+    ASSET, APK_LIB, APK_PRODUCT_LIB, LIB, PRODUCT_LIB, SOURCE,
+    android_output, build_receipt, check_apk, finish, host_output, token_output,
 )
 
 
@@ -19,6 +20,7 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.stage = self.root / "stage"
         for path, data in ((ASSET, b"synthetic-model-not-valid"), (LIB, b"synthetic-elf-not-valid"),
+                           (PRODUCT_LIB, b"synthetic-product-elf-not-valid"),
                            ("receipt/host-output.txt", b"tokens=1,20;hex=6162\n")):
             file = self.stage / path
             file.parent.mkdir(parents=True, exist_ok=True)
@@ -34,10 +36,12 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         self.make_apk()
         self.make_instrument()
 
-    def make_apk(self, *, lib=APK_LIB, model=None, duplicate=False):
+    def make_apk(self, *, lib=APK_LIB, model=None, duplicate=False, product=True):
         with zipfile.ZipFile(self.apk, "w") as archive:
             archive.writestr(ASSET, model if model is not None else (self.stage / ASSET).read_bytes())
             archive.writestr(lib, (self.stage / LIB).read_bytes())
+            if product:
+                archive.writestr(APK_PRODUCT_LIB, (self.stage / PRODUCT_LIB).read_bytes())
             if duplicate:
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore", UserWarning)
@@ -62,6 +66,29 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         self.assertEqual(self.model, result["fixture_gguf_sha256"])
         self.assertEqual(self.model, result["host_model_before_sha256"])
         self.assertEqual(self.model, result["host_model_after_sha256"])
+        self.assertEqual(hashlib.sha256((self.stage / PRODUCT_LIB).read_bytes()).hexdigest(),
+                         result["android_product_elf_sha256"])
+
+    def test_product_library_is_mandatory_and_hash_bound(self):
+        self.make_apk(product=False)
+        with self.assertRaises(ValueError):
+            check_apk(self.stage, self.apk)
+        self.make_apk()
+        product = self.stage / PRODUCT_LIB
+        original = product.read_bytes()
+        product.write_bytes(b"changed product ELF")
+        with self.assertRaises(ValueError):
+            check_apk(self.stage, self.apk)
+        self.make_apk()
+        product.write_bytes(original)
+        with self.assertRaises(ValueError):
+            check_apk(self.stage, self.apk)
+        self.make_apk()
+        receipt_file = self.stage / "receipt/build.json"
+        receipt_file.write_text(json.dumps({k: v for k, v in self.receipt.items()
+                                            if k != "android_product_elf_sha256"}))
+        with self.assertRaises(ValueError):
+            check_apk(self.stage, self.apk)
 
     def test_host_model_drift_before_after_or_later_refused(self):
         for before, after in ((self.model, "a" * 64), ("a" * 64, "a" * 64), ("bad", "bad")):
@@ -196,3 +223,20 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         self.assertIn("ro.dalvik.vm.native.bridge", runner)
         self.assertIn("Active default network", runner)
         self.assertIn("fixture_sha256", runner)
+
+    def test_product_native_target_is_separate_from_fixture(self):
+        root = Path(__file__).resolve().parents[1]
+        product = root / "android/apk/app/src/main/cpp/gguf"
+        cmake = (product / "CMakeLists.txt").read_text()
+        options = (product / "gguf_cpu_options.cmake").read_text()
+        smoke = (root / "tests/android-gguf-smoke/native/CMakeLists.txt").read_text()
+        service = (root / "tests/android-gguf-smoke/src/main/java/de/simpleoffice4me/ggufsmoke/GgufIsolatedService.java").read_text()
+        self.assertIn("add_library(simpleoffice_gguf SHARED gguf_native_inference.cpp)", cmake)
+        self.assertIn('ANDROID_ABI STREQUAL "arm64-v8a"', cmake)
+        self.assertIn("FETCHCONTENT_FULLY_DISCONNECTED ON", options)
+        self.assertIn("GGML_RPC", options)
+        self.assertIn("LLAMA_BUILD_SERVER", options)
+        self.assertIn("gguf_cpu_options.cmake", smoke)
+        self.assertIn("add_library(gguf_smoke SHARED inference.cpp)", smoke)
+        self.assertNotIn("gguf_native_inference.cpp", smoke)
+        self.assertIn('System.loadLibrary("simpleoffice_gguf")', service)

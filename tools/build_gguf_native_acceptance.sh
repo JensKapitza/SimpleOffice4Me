@@ -66,16 +66,36 @@ offline 90 "$cmake" -S "$project" -B "$work/android" -G Ninja \
     -DCMAKE_MAKE_PROGRAM="$ninja" -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DCMAKE_BUILD_TYPE=Release -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 \
     -DANDROID_STL=c++_static -DGGUF_LLAMA_SOURCE="$source"
-offline 1800 "$cmake" --build "$work/android" --parallel 2 --target gguf_smoke
-elf="$work/android/bin/libgguf_smoke.so"
-[[ -s "$elf" ]]
-"$readelf" -h "$elf" | grep 'Machine:.*AArch64'
-mapfile -t loads < <("$readelf" -lW "$elf" | awk '$1 == "LOAD" {print $NF}')
-(( ${#loads[@]} > 0 ))
-for alignment in "${loads[@]}"; do
-    [[ "$alignment" =~ ^0x[0-9a-f]+$ ]] && (( alignment >= 16384 ))
+offline 1800 "$cmake" --build "$work/android" --parallel 2 --target gguf_smoke simpleoffice_gguf
+for library in libgguf_smoke.so libsimpleoffice_gguf.so; do
+    elf="$work/android/bin/$library"
+    [[ -s "$elf" ]]
+    "$readelf" -h "$elf" | grep 'Machine:.*AArch64'
+    mapfile -t loads < <("$readelf" -lW "$elf" | awk '$1 == "LOAD" {print $NF}')
+    (( ${#loads[@]} > 0 ))
+    for alignment in "${loads[@]}"; do
+        [[ "$alignment" =~ ^0x[0-9a-f]+$ ]] && (( alignment >= 16384 ))
+    done
+    install -m 0644 "$elf" "$stage/jni/arm64-v8a/$library"
 done
-install -m 0644 "$elf" "$stage/jni/arm64-v8a/libgguf_smoke.so"
+product_symbols=$("$readelf" --dyn-syms --wide "$stage/jni/arm64-v8a/libsimpleoffice_gguf.so")
+smoke_symbols=$("$readelf" --dyn-syms --wide "$stage/jni/arm64-v8a/libgguf_smoke.so")
+grep 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_infer
+install -m 0644 "$source/LICENSE" "$stage/receipt/llama-MIT-LICENSE.txt"
+python3 "$root/tools/gguf_inference_receipt.py" build "$stage" "$work/host/bin/gguf_host_acceptance" \
+    "$work/host/bin/llama-convert-llama2c-to-ggml" "$(git -C "$source" rev-parse HEAD^{tree})" \
+    "$host_model_before" "$host_model_after"
+ <<<"$product_symbols"
+grep 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_cancel
+install -m 0644 "$source/LICENSE" "$stage/receipt/llama-MIT-LICENSE.txt"
+python3 "$root/tools/gguf_inference_receipt.py" build "$stage" "$work/host/bin/gguf_host_acceptance" \
+    "$work/host/bin/llama-convert-llama2c-to-ggml" "$(git -C "$source" rev-parse HEAD^{tree})" \
+    "$host_model_before" "$host_model_after"
+ <<<"$product_symbols"
+if grep 'Java_de_simpleoffice4me_ggufsmoke_' <<<"$product_symbols" ||
+        grep 'Java_de_simpleoffice4me_android_gguf_GgufNativeInference_' <<<"$smoke_symbols"; then
+    echo 'Product and fixture JNI symbols must be separate' >&2; exit 1
+fi
 install -m 0644 "$source/LICENSE" "$stage/receipt/llama-MIT-LICENSE.txt"
 python3 "$root/tools/gguf_inference_receipt.py" build "$stage" "$work/host/bin/gguf_host_acceptance" \
     "$work/host/bin/llama-convert-llama2c-to-ggml" "$(git -C "$source" rev-parse HEAD^{tree})" \
