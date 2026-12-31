@@ -152,6 +152,7 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         workflow = (root / ".github/workflows/android-gguf-acceptance.yml").read_text()
         native = (root / "tests/android-gguf-smoke/native/inference.cpp").read_text()
         decoder = (root / "android/apk/app/src/main/cpp/gguf/gguf_text_decode.hpp").read_text()
+        loader = (root / "android/apk/app/src/main/cpp/gguf/gguf_cpu_model.hpp").read_text()
         host_preflight = (root / "tools/gguf_preflight_host_acceptance.py").read_text()
         manifest = (root / "tests/android-gguf-smoke/src/main/AndroidManifest.xml").read_text()
         stage = (root / "tools/build_gguf_native_acceptance.sh").read_text()
@@ -186,6 +187,11 @@ class GgufInferenceReceiptTests(unittest.TestCase):
                          "request.admits_token_count", "TextRequest::admits_piece"):
             self.assertIn(expected, decoder)
         self.assertIn("gguf_text_request_acceptance.cpp", host_preflight)
+        self.assertIn("gguf_model_input_acceptance.cpp", host_preflight)
+        self.assertIn("simpleoffice::gguf::CpuTextModel::load", native)
+        for expected in ("open_model_input", "llama_model_load_from_file_ptr",
+                         "params.n_gpu_layers = 0", "LLAMA_LOAD_MODE_NONE"):
+            self.assertIn(expected, loader)
         self.assertNotIn("android.permission.INTERNET", manifest)
         self.assertIn("ro.dalvik.vm.native.bridge", runner)
         self.assertIn("Active default network", runner)

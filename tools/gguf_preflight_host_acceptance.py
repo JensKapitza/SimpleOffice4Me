@@ -62,6 +62,10 @@ def run():
         subprocess.run([*flags, str(CPP / "gguf_memory_admission_acceptance.cpp"),
                         "-o", str(memory_binary)], check=True, timeout=30)
         subprocess.run([str(memory_binary)], check=True, timeout=5)
+        input_binary = temp / "model-input"
+        subprocess.run([*flags, str(CPP / "gguf_model_input_acceptance.cpp"),
+                        "-o", str(input_binary)], check=True, timeout=30)
+        subprocess.run([str(input_binary)], check=True, timeout=5)
         text_binary = temp / "text-request"
         subprocess.run([*flags, str(CPP / "gguf_text_request_acceptance.cpp"),
                         "-o", str(text_binary)], check=True, timeout=30)

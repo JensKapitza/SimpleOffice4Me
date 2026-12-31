@@ -2,10 +2,7 @@
 // Deliberately test-only: known fixture, fixed local prompt, one CPU thread,
 // no user data, provider/internet/tool path, no shipping JNI entry point.
 #include "llama.h"
-#include "../../../android/apk/app/src/main/cpp/gguf/gguf_descriptor_preflight.hpp"
-#include "../../../android/apk/app/src/main/cpp/gguf/gguf_inference_stop.hpp"
-#include "../../../android/apk/app/src/main/cpp/gguf/gguf_memory_admission.hpp"
-#include "../../../android/apk/app/src/main/cpp/gguf/gguf_readonly_file.hpp"
+#include "../../../android/apk/app/src/main/cpp/gguf/gguf_cpu_model.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_text_decode.hpp"
 
 #include <cstdio>
@@ -27,7 +24,7 @@ void require(bool condition) {
 constexpr std::uint64_t fixture_max = 16 * 1024 * 1024;
 // Test-only allowance for this small, fixed fixture; not a general model estimate.
 constexpr std::uint64_t fixture_working_bytes = 128ULL * 1024 * 1024;
-constexpr std::uint64_t minimum_reserve = 256ULL * 1024 * 1024;
+constexpr auto minimum_reserve = simpleoffice::gguf::minimum_model_reserve;
 using simpleoffice::gguf::InferenceStop;
 using simpleoffice::gguf::TextRequest;
 using simpleoffice::gguf::load_text_batch;
@@ -68,23 +65,29 @@ void verify_decode_cancel(llama_model* model, llama_context_params params,
 
 std::string infer_fixture(int descriptor, std::uint64_t expected_bytes,
                           std::uint64_t available_bytes, std::uint64_t reserve_bytes, std::string_view prompt) {
-    require(reserve_bytes >= minimum_reserve && simpleoffice::gguf::admits_model_memory(
-        expected_bytes, available_bytes, reserve_bytes, fixture_working_bytes));
-    auto file = simpleoffice::gguf::borrow_model_file(descriptor, expected_bytes, fixture_max);
-    require(file && simpleoffice::gguf::admits_descriptor_header(
-        fileno(file.get()), expected_bytes, fixture_max));
-    Backend backend;
-    auto model_params = llama_model_default_params();
-    model_params.n_gpu_layers = 0;
-    // The tiny acceptance fixture exercises descriptor loading, not mmap alignment.
-    model_params.load_mode = LLAMA_LOAD_MODE_NONE;
-    verify_load_cancel(file.get(), model_params);
     InferenceStop stop(InferenceStop::Clock::now() + 5min);
-    model_params.progress_callback = InferenceStop::continue_loading;
-    model_params.progress_callback_user_data = &stop;
-    std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
-        llama_model_load_from_file_ptr(file.get(), model_params), llama_model_free);
-    require(!stop.stopped() && model && !llama_model_has_encoder(model.get()) && llama_model_has_decoder(model.get()));
+    Backend backend;
+    // A canceled request must not consume the caller's descriptor or load a model.
+    InferenceStop canceled(InferenceStop::Clock::now() + 5min);
+    canceled.request();
+    require(!simpleoffice::gguf::CpuTextModel::load(descriptor, expected_bytes, fixture_max,
+        available_bytes, reserve_bytes, fixture_working_bytes, canceled));
+    require(lseek(descriptor, 0, SEEK_CUR) == 0);
+    {
+        auto file = simpleoffice::gguf::open_model_input(descriptor, expected_bytes, fixture_max,
+            available_bytes, reserve_bytes, fixture_working_bytes, stop);
+        require(file != nullptr);
+        auto model_params = llama_model_default_params();
+        model_params.n_gpu_layers = 0;
+        model_params.load_mode = LLAMA_LOAD_MODE_NONE;
+        verify_load_cancel(file.get(), model_params);
+    }
+    // The test owns this offset; explicitly reset after closing the probe's stdio buffer.
+    require(lseek(descriptor, 0, SEEK_SET) == 0);
+    auto loaded = simpleoffice::gguf::CpuTextModel::load(descriptor, expected_bytes, fixture_max,
+        available_bytes, reserve_bytes, fixture_working_bytes, stop);
+    require(loaded != nullptr);
+    const auto& model = *loaded;
     const auto* vocab = llama_model_get_vocab(model.get());
     require(vocab && llama_vocab_n_tokens(vocab) == 512);
     constexpr TextRequest request{64, 8, 1};

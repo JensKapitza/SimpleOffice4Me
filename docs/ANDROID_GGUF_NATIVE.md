@@ -616,3 +616,18 @@ pages or actual device fit. It neither blocks importing nor authorizes loading;
 no engine or provider has been activated. The same layout is used on phone and
 tablet. Local Java 17-targeted host acceptance passed 18 boundary checks;
 Android rendering and fresh hosted CI are not yet verified.
+
+### Shared CPU model load and ownership boundary
+
+The shared `CpuTextModel` entry used by the isolated fixture first checks a
+trusted RAM budget (minimum 256 MiB protected reserve), regular read-only
+descriptor, exact size, bounded GGUF header, and cancellation/deadline. The
+engine is CPU-only, without mmap; it rejects encoder or non-decoder models.
+The RAII object holds the borrowed file until after model destruction. The
+caller owns the verified immutable source, initialized backend, stop state and
+exclusive descriptor offset for the lifetime of the model. This does not
+reserve RAM, guarantee architecture compatibility or interrupt arbitrary
+native allocations. The ordinary APK still does not activate the engine.
+The host admission regression uses real temporary descriptors; the isolated
+host and translated ARM64 fixture exercise actual engine loading and decoding
+through the same loader, including a pre-canceled request.
