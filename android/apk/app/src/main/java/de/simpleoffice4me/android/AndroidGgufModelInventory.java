@@ -3,6 +3,7 @@ package de.simpleoffice4me.android;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -32,16 +33,26 @@ final class AndroidGgufModelInventory {
      * A missing directory is an empty inventory, not an instruction to create it.
      */
     static List<Candidate> listStored(File privateDirectory, long maximumBytes) throws IOException {
-        if (privateDirectory == null || maximumBytes < 24) {
+        return listStored(privateDirectory, maximumBytes, () -> false);
+    }
+
+    static List<Candidate> listStored(File privateDirectory, long maximumBytes, BooleanSupplier canceled)
+            throws IOException {
+        if (privateDirectory == null || maximumBytes < 24 || canceled == null) {
             throw new IllegalArgumentException("Invalid GGUF inventory parameters");
         }
+        checkCanceled(canceled);
         File root = privateDirectory.getCanonicalFile();
         if (!privateDirectory.getAbsoluteFile().equals(root)) {
             throw new IOException("Private model directory is invalid");
         }
-        if (!root.exists()) return Collections.emptyList();
+        if (!root.exists()) {
+            checkCanceled(canceled);
+            return Collections.emptyList();
+        }
         if (!root.isDirectory()) throw new IOException("Private model directory is unavailable");
         String[] names = root.list();
+        checkCanceled(canceled);
         if (names == null) throw new IOException("Private model directory could not be listed");
         if (names.length > AndroidGgufPartialImports.MAX_DIRECTORY_ENTRIES) {
             throw new IOException("Private model directory contains too many entries");
@@ -49,6 +60,7 @@ final class AndroidGgufModelInventory {
         Arrays.sort(names);
         List<Candidate> candidates = new ArrayList<>();
         for (String name : names) {
+            checkCanceled(canceled);
             if (!NAME.matcher(name).matches()) continue;
             File file = new File(root, name);
             if (!file.isFile() || !file.getCanonicalFile().equals(file)) continue;
@@ -56,8 +68,14 @@ final class AndroidGgufModelInventory {
             if (size < 24 || size > maximumBytes) continue;
             candidates.add(new Candidate(name.substring(0, 64), size));
         }
+        checkCanceled(canceled);
         return Collections.unmodifiableList(candidates);
     }
+
+    private static void checkCanceled(BooleanSupplier canceled) throws InterruptedIOException {
+        if (canceled.getAsBoolean()) throw new InterruptedIOException("GGUF inventory canceled");
+    }
+
     /** Remove only the confirmed private candidate, never the source document or a partial import. */
     static boolean removeStored(File privateDirectory, Candidate candidate, BooleanSupplier canceled)
             throws IOException {

@@ -9,11 +9,14 @@ import static org.junit.Assert.fail;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -166,6 +169,35 @@ public class AndroidGgufModelInventoryTest {
             fail("Expected aliased root rejection");
         } catch (IOException expected) {
             assertTrue(Files.exists(selected));
+        }
+    }
+
+    @Test public void canceledInventoryNeverReturnsAPartialSnapshot() throws Exception {
+        File root = temporary.newFolder("models");
+        Path first = Files.write(root.toPath().resolve(id('a') + ".gguf"), new byte[48]);
+        Path second = Files.write(root.toPath().resolve(id('b') + ".gguf"), new byte[49]);
+        assertCanceled(root, () -> true);
+        AtomicInteger checks = new AtomicInteger();
+        assertCanceled(root, () -> checks.incrementAndGet() >= 4);
+        checks.set(0);
+        assertCanceled(root, () -> checks.incrementAndGet() >= 5);
+        assertEquals(2, AndroidGgufModelInventory.listStored(root, 100, () -> false).size());
+        assertEquals(48, Files.size(first));
+        assertEquals(49, Files.size(second));
+    }
+
+    @Test public void canceledMissingDirectoryIsNotReportedAsAnEmptyInventory() throws Exception {
+        File root = new File(temporary.getRoot(), "missing");
+        assertCanceled(root, () -> true);
+        assertFalse(root.exists());
+    }
+
+    private static void assertCanceled(File root, BooleanSupplier canceled) throws IOException {
+        try {
+            AndroidGgufModelInventory.listStored(root, 100, canceled);
+            fail("Canceled inventory returned a snapshot");
+        } catch (InterruptedIOException expected) {
+            assertTrue(canceled.getAsBoolean());
         }
     }
 

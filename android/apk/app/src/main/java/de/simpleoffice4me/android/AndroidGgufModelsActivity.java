@@ -190,13 +190,17 @@ public final class AndroidGgufModelsActivity extends Activity {
         Operation operation = begin();
         if (operation == null) return;
         inventoryRefresh.started();
+        // Do not leave an old actionable snapshot after a failed or canceled refresh.
+        storedCandidates = Collections.emptyList();
+        rows.clear();
+        resources.setText(R.string.gguf_models_checking);
         inventoryStatus.setText(R.string.gguf_models_checking);
         worker.execute(() -> {
             try {
                 File directory = modelDirectory();
                 AndroidGgufPartialImports.recoverAbandoned(directory, operation.canceled::get);
                 List<AndroidGgufModelInventory.Candidate> candidates = AndroidGgufModelInventory.listStored(
-                        directory, AndroidGgufImportPolicy.MAXIMUM_BYTES);
+                        directory, AndroidGgufImportPolicy.MAXIMUM_BYTES, operation.canceled::get);
                 ActivityManager manager = getSystemService(ActivityManager.class);
                 ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
                 if (manager != null) manager.getMemoryInfo(memory);
@@ -222,7 +226,10 @@ public final class AndroidGgufModelsActivity extends Activity {
                 });
             } catch (IOException | RuntimeException error) {
                 logFailure(error);
-                finish(operation, () -> inventoryStatus.setText(R.string.gguf_models_inventory_error));
+                finish(operation, () -> {
+                    inventoryStatus.setText(R.string.gguf_models_inventory_error);
+                    if (operation.canceled.get()) status.setText(R.string.gguf_models_canceled);
+                });
             }
         });
     }
@@ -352,8 +359,13 @@ public final class AndroidGgufModelsActivity extends Activity {
                     refreshInventory();
                 });
             } catch (IOException | RuntimeException error) {
-                reportError(operation);
                 logFailure(error);
+                finish(operation, () -> {
+                    status.setText(operation.canceled.get()
+                            ? R.string.gguf_models_canceled : R.string.gguf_models_import_error);
+                    // Publication may have completed before temporary-name cleanup failed.
+                    refreshInventory();
+                });
             }
         });
     }

@@ -499,3 +499,17 @@ external/same-UID writers or on the initial Java directory enumeration memory.
 Local JDK 21 filesystem regression targeting Java 17 reproduced the old failure
 and passed the new boundary, overlapping reservations, cleanup and independent
 root checks. Android JUnit and APK CI remain separate.
+
+### Cancellable inventory and refresh after import errors
+
+Inventory scans check cancellation before filesystem access, after the directory
+listing, between entries and before returning a snapshot. A canceled scan throws
+an explicit interruption rather than returning an empty or partial successful
+inventory. The native manager clears previously displayed model rows when a
+refresh starts, and leaves no actionable stale rows if refresh fails or is
+canceled. An import error triggers a new inventory/recovery scan: a final
+hardlink may already have been created before temporary-name cleanup failed.
+This does not turn an import error into success, or remove a published model.
+Filesystem calls themselves remain cooperative, not interruptible on demand.
+Local JDK 21 filesystem checks targeting Java 17 passed; Android UI and hosted
+JUnit/normal APK checks require CI.
