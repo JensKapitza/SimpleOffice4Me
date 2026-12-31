@@ -13,13 +13,13 @@ function render(mode, rate, sounds, end = 2600) {
   for (let i = 0; i < max; i += 1) {
     const t = i * 1000 / rate;
     let value = random() * .001;
-    for (const [begin, length, kind, hz = 180] of sounds) {
+    for (const [begin, length, kind, hz = 180, amplitude = kind === 'clap' ? .8 : .22] of sounds) {
       const elapsed = t - begin;
       if (elapsed < 0 || elapsed >= length) continue;
-      if (kind === 'clap') value += random() * .8 * Math.exp(-elapsed / 9);
+      if (kind === 'clap') value += random() * amplitude * Math.exp(-elapsed / 9);
       if (kind === 'voice') {
         const phase = elapsed * 2 * Math.PI * hz / 1000;
-        value += .22 * Math.min(1, elapsed / 12, (length - elapsed) / 12) *
+        value += amplitude * Math.min(1, elapsed / 12, (length - elapsed) / 12) *
           (.78 * Math.sin(phase) + .18 * Math.sin(phase * 2) + .1 * Math.sin(phase * 3));
       }
       if (kind === 'noise') value += random() * .23;
@@ -63,6 +63,29 @@ test('pitched generated blocks and short pauses: three; unbroken pitch counts on
   assert.equal(render('voice', 48000, [[450, 55, 'clap'], [810, 900, 'noise']]).hits.length, 0);
   assert.equal(render('voice', 48000, [[450, 120, 'voice'], [570, 202, 'noise'], [772, 120, 'voice']]).hits.length, 1);
   assert.equal(render('clap', 48000, [[450, 170, 'voice']]).hits.length, 0);
+});
+
+test('attenuated periodic syllables and transient claps still count without counting noise or echo', () => {
+  for (const rate of [16000, 44100, 48000]) {
+    const voice = render('voice', rate, [[450, 250, 'voice', 240, .009], [920, 260, 'voice', 320, .009],
+      [1500, 400, 'noise']]);
+    assert.equal(voice.hits.length, 2, `quiet voice rate ${rate}: ${voice.hits}`);
+    const claps = render('clap', rate, [[450, 52, 'clap', 180, .07], [540, 42, 'clap', 180, .056],
+      [920, 52, 'clap', 180, .07], [1500, 400, 'noise']]);
+    assert.equal(claps.hits.length, 2, `quiet claps rate ${rate}: ${claps.hits}`);
+  }
+});
+
+test('a loud startup transient does not poison the subsequent quiet calibration', () => {
+  for (const rate of [16000, 44100, 48000]) {
+    const voice = render('voice', rate, [[0, 180, 'noise'],
+      [650, 250, 'voice', 240, .009], [1120, 260, 'voice', 320, .009]]);
+    assert.equal(voice.hits.length, 2, `startup noise rate ${rate}: ${voice.hits}`);
+    assert.ok(voice.states.includes('listening'));
+    const claps = render('clap', rate, [[0, 180, 'noise'],
+      [650, 52, 'clap', 180, .07], [1120, 52, 'clap', 180, .07]]);
+    assert.equal(claps.hits.length, 2, `startup noise clap rate ${rate}: ${claps.hits}`);
+  }
 });
 
 test('existing synthetic Ba–na–ne game clips count as three separated voiced blocks', {
@@ -120,9 +143,17 @@ function samplerFixture(opts = {}, fillSamples = samples => samples.fill(.1)) {
   const events = [];
   const source = {connect: (node) => { assert.equal(node, analyser); events.push('connect'); },
     disconnect: () => events.push('source.off')};
+  const destination = {};
+  const silence = {gain: {value: 1}, connect: (node) => {
+    assert.equal(node, destination);
+    assert.equal(silence.gain.value, 0, 'must be silent before connecting to output');
+    events.push('silence.connect');
+  }, disconnect: () => events.push('silence.off')};
   const analyser = {fftSize: 0, getFloatTimeDomainData: fillSamples,
+    connect: (node) => { assert.equal(node, silence); events.push('analyser.connect'); },
     disconnect: () => events.push('analyser.off')};
   const context = {state: 'running', sampleRate: 48000, createAnalyser: () => analyser,
+    createGain: () => silence, destination,
     createMediaStreamSource: () => source, resume: async () => {}};
   const sampler = createSampler({
     openStream: async (constraints) => {
@@ -140,7 +171,7 @@ function samplerFixture(opts = {}, fillSamples = samples => samples.fill(.1)) {
   return {sampler, events, drive: (now) => { clock = now; scheduled?.(now); }};
 }
 
-test('explicit audio-only stream, no output, stop before output and discard old grant', async () => {
+test('explicit audio-only stream, silent graph, stop before playback and discard old grant', async () => {
   const oldPermission = pending(), old = audioStream(), latest = audioStream();
   let asks = 0;
   const f = samplerFixture({
@@ -165,7 +196,8 @@ test('explicit audio-only stream, no output, stop before output and discard old 
   const oldCount = f.events.filter(x => x === 'hit').length;
   f.drive(100);
   assert.equal(f.events.filter(x => x === 'hit').length, oldCount);
-  assert.ok(f.events.includes('context.off') && f.events.includes('analyser.off'));
+  assert.ok(f.events.includes('context.off') && f.events.includes('analyser.off') && f.events.includes('silence.off'));
+  assert.ok(f.events.includes('silence.connect'));
 });
 
 test('denial, inactive old panel, track disconnect and idle all release resources', async () => {
@@ -225,6 +257,7 @@ test('weak random noise, signal below the noise floor, and quiet voice in clap m
     assert.equal(renderQuietVoice('voice', rate, .014, 'noise'), 0);
     assert.equal(renderQuietVoice('voice', rate, .014, 'voice', .018), 0);
     assert.equal(renderQuietVoice('clap', rate, .014, 'voice'), 0);
+    assert.equal(renderQuietVoice('clap', rate, .014, 'noise'), 0);
     assert.equal(renderQuietVoice('voice', rate, .22, 'voice'), 2);
   }
 });
@@ -485,6 +518,25 @@ test('sustained level guidance arbitrates with voice guidance and clears on hit 
   assert.deepEqual(voiceHints, [true, false], 'voice-only classifier remains independent');
   f.drive(now + 16);
   assert.deepEqual(hints, ['quiet', null, 'voice', 'loud', null, 'quiet', null]);
+});
+
+test('level guidance tolerates bounded slow-WebView frame cadence but clears after an unobserved gap', async () => {
+  const hints = [];
+  const f = samplerFixture({measure: frameFeatures, onHint: hint => hints.push(hint),
+    detector: () => ({process: () => ({state: 'listening', hit: false})}),
+  }, samples => {
+    for (let i = 0; i < samples.length; i++) samples[i] = .3 * Math.sin(i / 8);
+  });
+  await f.sampler.start('clap');
+  let now = 16;
+  f.drive(now);
+  // A 15–16 fps render loop still supplies actual observations. Do not lose
+  // a clear continuous-level hint merely because one paint is over 48 ms.
+  while (now < 5100) f.drive(now += 64);
+  assert.deepEqual(hints, ['loud']);
+  f.drive(now += 150);
+  assert.deepEqual(hints, ['loud', null], 'unobserved gap is not continuous sound');
+  f.sampler.stop();
 });
 
 test('level guidance works in clap, not calibration, and clears on a brief sound', async () => {

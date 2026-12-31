@@ -64,7 +64,7 @@
 </main>
 <script src="{{ url_for('static', filename='js/kids_piper_voice.js', v=app_build.version) }}" defer></script>
 <script src="{{ url_for('static', filename='js/kids_shared.js', v=app_build.version) }}" defer></script>
-<script src="{{ url_for('static', filename='js/kids_syllable_signal.js', v=app_build.version) }}" defer></script>
-<script src="{{ url_for('static', filename='js/kids_syllable_mic.js', v=app_build.version) }}" defer></script>
+<script src="{{ url_for('static', filename='js/kids_syllable_signal.js', v=app_build.version ~ '-mic2') }}" defer></script>
+<script src="{{ url_for('static', filename='js/kids_syllable_mic.js', v=app_build.version ~ '-mic2') }}" defer></script>
 <script src="{{ url_for('static', filename='js/kids_syllables.js', v=app_build.version) }}" defer></script>
 {% endblock %}
