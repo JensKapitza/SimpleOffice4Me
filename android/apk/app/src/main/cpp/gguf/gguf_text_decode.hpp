@@ -62,7 +62,7 @@ inline void load_text_batch(llama_batch_ext* batch, const llama_token* tokens, i
 
 struct TextResult {
     std::vector<llama_token> tokens;
-    std::string bytes; // Raw token bytes; a future transport must handle UTF-8 boundaries.
+    std::string bytes; // Complete, validated standard UTF-8 (not JNI modified UTF-8).
 };
 
 // One bounded greedy request, one context. A canceled or failed request never
@@ -114,7 +114,8 @@ inline TextResult decode_text(llama_model* model, const std::vector<llama_token>
             require_text(llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0 && !stop.stopped());
         }
     }
-    require_text(!stop.stopped());
+    // Token pieces may split a code point; validate only the complete response.
+    require_text(!stop.stopped() && TextRequest::admits_output(result.bytes));
     return result;
 }
 } // namespace simpleoffice::gguf

@@ -534,3 +534,17 @@ entry point, model loading, chat template or provider is exposed. Host C++17
 policy tests passed (23 assertions); the real long-prompt/multi-batch and context
 rejection paths are added to the existing host/ARM64 fixture CI, not verified
 locally.
+
+### Strict UTF-8 text boundary
+
+The shared request policy now rejects malformed standard UTF-8 and embedded NUL
+before tokenization. The decoder validates the complete assembled output rather
+than individual token pieces, since a Unicode scalar can span multiple tokens.
+Overlong encodings, surrogate encodings, out-of-range scalars and incomplete
+trailing sequences fail the whole request; empty output remains allowed. No
+replacement or silent truncation is performed, so a token limit that cuts a
+multibyte character can cause an explicit failure. Standard UTF-8 is not JNI
+modified UTF-8: a future product transport still needs explicit UTF-16 or a
+length-delimited byte-array conversion, not NewStringUTF on arbitrary model text.
+Local C++17 boundary regression reproduced malformed prompt admission and passed
+with the corrected policy; hosted engine and ARM64 verification remains pending.
