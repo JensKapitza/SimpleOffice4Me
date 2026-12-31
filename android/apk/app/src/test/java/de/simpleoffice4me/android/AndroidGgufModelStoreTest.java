@@ -444,6 +444,52 @@ public class AndroidGgufModelStoreTest {
         }
     }
 
+    @Test public void changedStagedBytesAreNotPublishedAndExistingModelSurvives() throws Exception {
+        File root = temporary.newFolder("models");
+        byte[] previous = fixture();
+        AndroidGgufModelStore.Result first = stage(previous, root, 1000, 10000, 0, () -> false);
+        byte[] selected = fixture();
+        selected[selected.length - 1] = 2;
+        for (int length : new int[]{48, 47, 49}) {
+            TrackingInput source = new TrackingInput(selected) {
+                @Override public void close() throws IOException {
+                    super.close();
+                    File[] partials = root.listFiles((dir, name) -> name.endsWith(".part"));
+                    assertEquals(1, partials.length);
+                    byte[] changed = java.util.Arrays.copyOf(selected, length);
+                    if (length == selected.length) changed[length - 1] = 3;
+                    Files.write(partials[0].toPath(), changed);
+                }
+            };
+            try {
+                AndroidGgufModelStore.stage(source, root, 1000, 10000, 0, () -> false);
+                org.junit.Assert.fail("Expected staged-copy integrity failure");
+            } catch (IOException expected) {
+                assertEquals(1, source.closes);
+                assertEquals(1, root.listFiles().length);
+                org.junit.Assert.assertArrayEquals(previous, Files.readAllBytes(
+                        root.toPath().resolve(first.modelId + ".gguf")));
+            }
+        }
+    }
+
+    @Test public void cancellationDuringStagedReadbackPreventsPublication() throws Exception {
+        File root = temporary.newFolder("models");
+        AtomicBoolean closed = new AtomicBoolean();
+        AtomicInteger checks = new AtomicInteger();
+        TrackingInput source = new TrackingInput(fixture()) {
+            @Override public void close() throws IOException {
+                super.close();
+                closed.set(true);
+            }
+        };
+        AndroidGgufModelStore.Result result = AndroidGgufModelStore.stage(source, root,
+                1000, 10000, 0, () -> closed.get() && checks.incrementAndGet() >= 3);
+        assertEquals(AndroidGgufModelStore.Status.CANCELED, result.status);
+        assertEquals(1, source.closes);
+        assertEquals(0, root.listFiles().length);
+    }
+
     private static class TrackingInput extends ByteArrayInputStream {
         int closes;
         TrackingInput(byte[] data) { super(data); }

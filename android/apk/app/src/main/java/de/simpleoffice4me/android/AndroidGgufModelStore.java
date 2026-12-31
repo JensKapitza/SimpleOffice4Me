@@ -134,6 +134,20 @@ final class AndroidGgufModelStore {
                     if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                     return result(Status.ALREADY_PRESENT, hash, total, hash);
                 }
+                // Hash the synchronized private copy, not only the bytes read from the provider.
+                if (!temporary.isFile() || !temporary.getCanonicalFile().equals(temporary)) {
+                    throw new IOException("Staged model is unavailable");
+                }
+                try (FileInputStream staged = new FileInputStream(temporary)) {
+                    verifyOpenedModel(staged, hash, total, canceled);
+                    if (staged.getChannel().size() != total) {
+                        throw new IOException("Staged model size changed");
+                    }
+                } catch (InterruptedIOException interrupted) {
+                    if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
+                    throw interrupted;
+                }
+                if (canceled.getAsBoolean()) return result(Status.CANCELED, null, total, null);
                 if (!temporary.renameTo(destination)) throw new IOException("Could not publish staged model");
                 published = true;
             }

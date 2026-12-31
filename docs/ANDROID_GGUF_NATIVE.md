@@ -372,3 +372,13 @@ The previous dedicated hosted fixture run 52851207379 completed all steps
 successfully (actual host and translated ARM64 offline inference). The new
 descriptor-based native end-to-end CI must run again; the local C++17
 descriptor regression passed, not the new engine/NDK build.
+
+### Readback before first publication
+
+A newly staged private copy is read back after sync and source close, before
+atomic publication. The existing bounded header and SHA-256 verifier checks
+its exact size and content identity. A mismatch or cancellation discards only
+the partial file. Duplicate imports still verify the existing published copy.
+This adds a full sequential read for a new model, with the same bounded buffer
+and cooperative cancellation. It is not a physical-media durability guarantee,
+protection against arbitrary same-UID modification, or engine validation.
