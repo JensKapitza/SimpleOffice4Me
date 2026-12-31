@@ -40,7 +40,7 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
     auto model_params = llama_model_default_params();
     model_params.n_gpu_layers = 0;
     // The tiny acceptance fixture exercises descriptor loading, not mmap alignment.
-    model_params.use_mmap = false;
+    model_params.load_mode = LLAMA_LOAD_MODE_NONE;
     std::unique_ptr<llama_model, decltype(&llama_model_free)> model(
         llama_model_load_from_file_ptr(file.get(), model_params), llama_model_free);
     require(model && !llama_model_has_encoder(model.get()) && llama_model_has_decoder(model.get()));
