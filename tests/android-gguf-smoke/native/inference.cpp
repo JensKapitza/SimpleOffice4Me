@@ -3,6 +3,7 @@
 // no user data, provider/internet/tool path, no shipping JNI entry point.
 #include "llama.h"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_inference_stop.hpp"
+#include "../../../android/apk/app/src/main/cpp/gguf/gguf_memory_admission.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_readonly_file.hpp"
 
 #include <cmath>
@@ -33,6 +34,9 @@ void load_batch(llama_batch_ext* batch, const llama_token* tokens, int n, llama_
 }
 
 constexpr std::uint64_t fixture_max = 16 * 1024 * 1024;
+// Test-only allowance for this small, fixed fixture; not a general model estimate.
+constexpr std::uint64_t fixture_working_bytes = 128ULL * 1024 * 1024;
+constexpr std::uint64_t minimum_reserve = 256ULL * 1024 * 1024;
 using simpleoffice::gguf::InferenceStop;
 using namespace std::chrono_literals;
 
@@ -69,7 +73,10 @@ void verify_decode_cancel(llama_model* model, llama_context_params params,
     // Discard the aborted context; do not reuse potentially partial KV state.
 }
 
-std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
+std::string infer_fixture(int descriptor, std::uint64_t expected_bytes,
+                          std::uint64_t available_bytes, std::uint64_t reserve_bytes) {
+    require(reserve_bytes >= minimum_reserve && simpleoffice::gguf::admits_model_memory(
+        expected_bytes, available_bytes, reserve_bytes, fixture_working_bytes));
     auto file = simpleoffice::gguf::borrow_model_file(descriptor, expected_bytes, fixture_max);
     require(file != nullptr);
     Backend backend;
@@ -145,10 +152,12 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes) {
 #error Android GGUF test must compile actual AArch64 code
 #endif
 extern "C" JNIEXPORT jstring JNICALL
-Java_de_simpleoffice4me_ggufsmoke_GgufAcceptance_nativeInfer(JNIEnv* env, jclass, jint descriptor, jlong bytes) {
-    if (bytes <= 0) return nullptr;
+Java_de_simpleoffice4me_ggufsmoke_GgufAcceptance_nativeInfer(JNIEnv* env, jclass, jint descriptor, jlong bytes,
+                                                           jlong available, jlong reserve) {
+    if (bytes <= 0 || available <= 0 || reserve <= 0) return nullptr;
     try {
-        const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(bytes));
+        const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(bytes),
+                                          static_cast<std::uint64_t>(available), static_cast<std::uint64_t>(reserve));
         return env->NewStringUTF(output.c_str());
     } catch (...) {
         // Fixed failure only; no path or model logs are returned.
@@ -164,7 +173,9 @@ int main(int argc, char** argv) {
         struct stat info{};
         const int descriptor = fileno(source.get());
         require(fstat(descriptor, &info) == 0 && info.st_size > 0);
-        const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(info.st_size));
+        // The host fixture exercises a fixed synthetic admission budget, not host RAM detection.
+        const auto output = infer_fixture(descriptor, static_cast<std::uint64_t>(info.st_size),
+                                          512ULL * 1024 * 1024, minimum_reserve);
         std::printf("%s\n", output.c_str());
         return 0;
     } catch (...) {

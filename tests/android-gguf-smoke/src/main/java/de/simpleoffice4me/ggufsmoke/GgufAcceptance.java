@@ -2,6 +2,7 @@
 package de.simpleoffice4me.ggufsmoke;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -18,7 +19,7 @@ import java.util.Locale;
 public final class GgufAcceptance extends Instrumentation {
     private static final long FIXTURE_MAX = 16L * 1024 * 1024;
     private String expected;
-    private static native String nativeInfer(int descriptor, long expectedBytes);
+    private static native String nativeInfer(int descriptor, long expectedBytes, long availableBytes, long reserveBytes);
 
     @Override public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
@@ -54,14 +55,26 @@ public final class GgufAcceptance extends Instrumentation {
             StringBuilder hash = new StringBuilder();
             for (byte value : digest.digest()) hash.append(String.format(Locale.ROOT, "%02x", value & 0xff));
             if (count == 0 || !expected.equals(hash.toString())) throw new IllegalStateException("Fixture hash mismatch");
+            ActivityManager manager = context.getSystemService(ActivityManager.class);
+            if (manager == null) throw new IllegalStateException("RAM status unavailable");
+            ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(memory);
+            if (memory.lowMemory || memory.availMem <= 0 || memory.threshold < 0) {
+                throw new IllegalStateException("Insufficient available RAM");
+            }
+            long reserve = Math.max(memory.threshold, 256L * 1024 * 1024);
             System.loadLibrary("gguf_smoke");
             String actual;
             try (ParcelFileDescriptor descriptor = ParcelFileDescriptor.open(fixture, ParcelFileDescriptor.MODE_READ_ONLY)) {
-                if (descriptor.getStatSize() != count || nativeInfer(-1, count) != null
-                        || nativeInfer(descriptor.getFd(), count - 1) != null) {
+                if (descriptor.getStatSize() != count || nativeInfer(-1, count, memory.availMem, reserve) != null
+                        || nativeInfer(descriptor.getFd(), count - 1, memory.availMem, reserve) != null) {
                     throw new IllegalStateException("Invalid model descriptor accepted");
                 }
-                actual = nativeInfer(descriptor.getFd(), count);
+                if (nativeInfer(descriptor.getFd(), count, reserve, reserve) != null
+                        || nativeInfer(descriptor.getFd(), count, -1, reserve) != null) {
+                    throw new IllegalStateException("Insufficient RAM budget accepted");
+                }
+                actual = nativeInfer(descriptor.getFd(), count, memory.availMem, reserve);
                 if (descriptor.getStatSize() != count) throw new IllegalStateException("Caller descriptor closed");
             }
             if (actual == null || !actual.matches("tokens=[0-9]+(?:,[0-9]+){0,7};hex=(?:[0-9a-f]{2}){1,1024}")) {

@@ -397,3 +397,22 @@ cross-thread stop, expired deadline, missing callback state and request isolatio
 No hard timeout, RAM guarantee, normal APK service or user-facing cancel action
 is provided yet; a blocked parser/allocation can still require process isolation.
 The host helper passed locally; full pinned-engine and ARM64 tests require hosted CI.
+
+### Native fixture RAM admission
+
+Before opening the descriptor or initializing the engine, the isolated native
+fixture requires room for the declared model bytes, a fixed 128 MiB working
+allowance and at least 256 MiB protected RAM. Android supplies the current
+ActivityManager available-memory snapshot and the larger of its low-memory
+threshold and the protected reserve; an unavailable/low-memory snapshot fails
+closed. The host supplies a synthetic 512 MiB test budget. The subtraction-only
+policy rejects insufficient budgets without unsigned overflow. The Android
+acceptance also requires a valid descriptor with an insufficient/negative RAM
+budget to fail before the normal inference on the same descriptor.
+
+This is a coarse admission gate for a fixed tiny fixture, not a measured
+peak-RAM limit, an allocation reservation or a universal GGUF estimate. The
+ordinary APK still needs architecture-aware tensor/KV/workspace estimates,
+process isolation and controlled lifecycle before accepting arbitrary models.
+The 12 host boundary assertions passed; the new engine/Android acceptance is
+pending hosted CI.
