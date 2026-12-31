@@ -151,6 +151,8 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/android-gguf-acceptance.yml").read_text()
         native = (root / "tests/android-gguf-smoke/native/inference.cpp").read_text()
+        decoder = (root / "android/apk/app/src/main/cpp/gguf/gguf_text_decode.hpp").read_text()
+        host_preflight = (root / "tools/gguf_preflight_host_acceptance.py").read_text()
         manifest = (root / "tests/android-gguf-smoke/src/main/AndroidManifest.xml").read_text()
         stage = (root / "tools/build_gguf_native_acceptance.sh").read_text()
         runner = (root / "tools/run_gguf_android_acceptance.sh").read_text()
@@ -170,9 +172,15 @@ class GgufInferenceReceiptTests(unittest.TestCase):
         self.assertIn('[[ "$host_model_before" == "$host_model_after" ]]', stage)
         self.assertIn('"$host_model_before" "$host_model_after"', stage)
         self.assertIn("#if !defined(__aarch64__)", native)
-        self.assertIn("llama_process", native)
-        self.assertIn("llama_sampler_sample", native)
-        self.assertIn("llama_token_to_piece", native)
+        self.assertIn("llama_process", native)  # real cancellation probe
+        self.assertIn('/gguf/gguf_text_decode.hpp"', native)
+        self.assertIn('simpleoffice::gguf::tokenize_text(vocab, "One day, Lily"', native)
+        self.assertIn("simpleoffice::gguf::decode_text(model.get(), prompt_tokens, request, stop)", native)
+        self.assertIn("simpleoffice::gguf::decode_text(model.get(), long_prompt, request, stop)", native)
+        for expected in ("llama_process", "llama_sampler_sample", "llama_token_to_piece",
+                         "request.admits_token_count", "TextRequest::admits_piece"):
+            self.assertIn(expected, decoder)
+        self.assertIn("gguf_text_request_acceptance.cpp", host_preflight)
         self.assertNotIn("android.permission.INTERNET", manifest)
         self.assertIn("ro.dalvik.vm.native.bridge", runner)
         self.assertIn("Active default network", runner)
