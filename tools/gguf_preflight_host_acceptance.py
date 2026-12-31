@@ -62,6 +62,10 @@ def run():
         subprocess.run([*flags, str(CPP / "gguf_memory_admission_acceptance.cpp"),
                         "-o", str(memory_binary)], check=True, timeout=30)
         subprocess.run([str(memory_binary)], check=True, timeout=5)
+        text_binary = temp / "text-request"
+        subprocess.run([*flags, str(CPP / "gguf_text_request_acceptance.cpp"),
+                        "-o", str(text_binary)], check=True, timeout=30)
+        subprocess.run([str(text_binary)], check=True, timeout=5)
         static_binary = temp / "static"
         runtime_binary = temp / "runtime"
         subprocess.run([*flags, str(CPP / "gguf_preflight_acceptance.cpp"), "-o", str(static_binary)], check=True, timeout=30)

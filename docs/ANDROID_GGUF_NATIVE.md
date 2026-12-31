@@ -513,3 +513,24 @@ This does not turn an import error into success, or remove a published model.
 Filesystem calls themselves remain cooperative, not interruptible on demand.
 Local JDK 21 filesystem checks targeting Java 17 passed; Android UI and hosted
 JUnit/normal APK checks require CI.
+
+### Shared bounded CPU text generation
+
+The production source directory now contains a reusable text-request policy and
+llama.cpp decoder, exercised by the existing isolated native acceptance rather
+than an independent fixture-only generation implementation. A caller must first
+verify its private model descriptor and separately admit model memory. The plain
+text request is limited to 16 KiB, context to 32–2048 tokens, output to 1–256
+tokens and CPU threads to 1–4. The tokenizer's signed required count is validated
+before negation/allocation; prompt tokens plus reserved output must fit the
+context. Prompt batches are at most 32 tokens, with one new context and greedy
+sampler per request. User-supplied special-token spelling is not interpreted.
+Raw output is bounded to 64 KiB and each piece to 4096 bytes; oversized pieces
+fail rather than truncate. Cancellation, invalid tokens, nonfinite logits and
+native decode errors discard the whole result. Output bytes are not yet a Java
+string or a provider response; a future transport must handle UTF-8 boundaries.
+These are request ceilings, not architecture-aware RAM estimates. No new APK
+entry point, model loading, chat template or provider is exposed. Host C++17
+policy tests passed (23 assertions); the real long-prompt/multi-batch and context
+rejection paths are added to the existing host/ARM64 fixture CI, not verified
+locally.

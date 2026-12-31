@@ -6,8 +6,8 @@
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_inference_stop.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_memory_admission.hpp"
 #include "../../../android/apk/app/src/main/cpp/gguf/gguf_readonly_file.hpp"
+#include "../../../android/apk/app/src/main/cpp/gguf/gguf_text_decode.hpp"
 
-#include <cmath>
 #include <cstdio>
 #include <memory>
 #include <stdexcept>
@@ -24,21 +24,13 @@ void require(bool condition) {
     if (!condition) throw std::runtime_error("GGUF native acceptance failed");
 }
 
-void load_batch(llama_batch_ext* batch, const llama_token* tokens, int n, llama_pos start) {
-    llama_batch_ext_clear(batch);
-    for (int i = 0; i < n; ++i) {
-        const auto index = llama_batch_ext_add_token(batch, 0, tokens[i]);
-        const llama_pos pos = start + i;
-        require(index >= 0 && llama_batch_ext_set_pos(batch, index, &pos));
-        if (i == n - 1) require(llama_batch_ext_set_output_logits(batch, index, true));
-    }
-}
-
 constexpr std::uint64_t fixture_max = 16 * 1024 * 1024;
 // Test-only allowance for this small, fixed fixture; not a general model estimate.
 constexpr std::uint64_t fixture_working_bytes = 128ULL * 1024 * 1024;
 constexpr std::uint64_t minimum_reserve = 256ULL * 1024 * 1024;
 using simpleoffice::gguf::InferenceStop;
+using simpleoffice::gguf::TextRequest;
+using simpleoffice::gguf::load_text_batch;
 using namespace std::chrono_literals;
 
 // Deterministic cancellation at a real engine callback, not a mock result.
@@ -69,7 +61,7 @@ void verify_decode_cancel(llama_model* model, llama_context_params params,
     std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(
         llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
     require(batch != nullptr);
-    load_batch(batch.get(), prompt.data(), static_cast<int>(prompt.size()), 0);
+    load_text_batch(batch.get(), prompt.data(), static_cast<int>(prompt.size()), 0);
     require(llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 2 && stop.stopped());
     // Discard the aborted context; do not reuse potentially partial KV state.
 }
@@ -95,55 +87,39 @@ std::string infer_fixture(int descriptor, std::uint64_t expected_bytes,
     require(!stop.stopped() && model && !llama_model_has_encoder(model.get()) && llama_model_has_decoder(model.get()));
     const auto* vocab = llama_model_get_vocab(model.get());
     require(vocab && llama_vocab_n_tokens(vocab) == 512);
-    constexpr char prompt[] = "One day, Lily";
-    const auto prompt_size = -llama_tokenize(vocab, prompt, sizeof(prompt) - 1, nullptr, 0, true, true);
-    require(prompt_size > 0 && prompt_size <= 24);
-    std::vector<llama_token> prompt_tokens(static_cast<std::size_t>(prompt_size));
-    require(llama_tokenize(vocab, prompt, sizeof(prompt) - 1, prompt_tokens.data(), prompt_size, true, true) == prompt_size);
-    auto params = llama_context_default_params();
-    params.n_ctx = 64;
-    params.n_batch = 32;
-    params.n_ubatch = 32;
-    params.n_seq_max = 1;
-    params.n_threads = 1;
-    params.n_threads_batch = 1;
-    params.offload_kqv = false;
-    params.op_offload = false;
-    params.no_perf = true;
-    verify_decode_cancel(model.get(), params, prompt_tokens);
-    params.abort_callback = InferenceStop::abort_decode;
-    params.abort_callback_data = &stop;
-    std::unique_ptr<llama_context, decltype(&llama_free)> ctx(llama_init_from_model(model.get(), params), llama_free);
-    require(ctx != nullptr);
-    std::unique_ptr<llama_batch_ext, decltype(&llama_batch_ext_free)> batch(llama_batch_ext_init(ctx.get()), llama_batch_ext_free);
-    std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(llama_sampler_init_greedy(), llama_sampler_free);
-    require(batch && sampler);
-    load_batch(batch.get(), prompt_tokens.data(), prompt_size, 0);
-    llama_pos position = prompt_size;
+    constexpr TextRequest request{64, 8, 1};
+    const auto prompt_tokens = simpleoffice::gguf::tokenize_text(vocab, "One day, Lily", request, stop);
+    require(!prompt_tokens.empty() && prompt_tokens.size() <= 24);
+    verify_decode_cancel(model.get(), simpleoffice::gguf::text_context_params(request), prompt_tokens);
+    // Exercise multiple native prompt batches in the same shared generation path.
+    std::vector<llama_token> long_prompt;
+    while (long_prompt.size() <= 32) {
+        long_prompt.insert(long_prompt.end(), prompt_tokens.begin(), prompt_tokens.end());
+    }
+    require(long_prompt.size() <= request.context_tokens - request.output_tokens);
+    const auto long_result = simpleoffice::gguf::decode_text(model.get(), long_prompt, request, stop);
+    require(long_result.tokens.size() <= request.output_tokens);
+    // Reject a context that cannot leave room for the requested output.
+    bool rejected = false;
+    try {
+        simpleoffice::gguf::decode_text(model.get(), long_prompt, TextRequest{32, 8, 1}, stop);
+    } catch (const std::runtime_error&) {
+        rejected = true;
+    }
+    require(rejected && !stop.stopped());
+    const auto result = simpleoffice::gguf::decode_text(model.get(), prompt_tokens, request, stop);
+    require(!result.tokens.empty() && !result.bytes.empty());
     std::string ids;
     std::string hex;
     constexpr char alphabet[] = "0123456789abcdef";
-    for (int i = 0; i < 8; ++i) {
-        require(!stop.stopped());
-        require(llama_process(ctx.get(), LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0 && !stop.stopped());
-        const auto token = llama_sampler_sample(sampler.get(), ctx.get(), -1);
-        require(token >= 0 && token < 512);
-        const auto* logits = llama_get_logits_ith(ctx.get(), -1);
-        require(logits && std::isfinite(logits[token]));
-        if (llama_vocab_is_eog(vocab, token)) break;
-        char piece[128];
-        const auto size = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, false);
-        require(size >= 0 && size <= static_cast<int>(sizeof(piece)));
+    for (const auto token : result.tokens) {
         if (!ids.empty()) ids += ',';
         ids += std::to_string(token);
-        for (int j = 0; j < size; ++j) {
-            const auto value = static_cast<unsigned char>(piece[j]);
-            hex += alphabet[value >> 4];
-            hex += alphabet[value & 15];
-        }
-        load_batch(batch.get(), &token, 1, position++);
     }
-    require(!stop.stopped() && !ids.empty() && !hex.empty()); // No echoed prompt or fake empty output.
+    for (const unsigned char value : result.bytes) {
+        hex += alphabet[value >> 4];
+        hex += alphabet[value & 15];
+    }
     return "tokens=" + ids + ";hex=" + hex;
 }
 } // namespace
