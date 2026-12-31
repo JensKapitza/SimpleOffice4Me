@@ -58,6 +58,10 @@ def run():
         subprocess.run([*flags, "-pthread", str(CPP / "gguf_inference_stop_acceptance.cpp"),
                         "-o", str(stop_binary)], check=True, timeout=30)
         subprocess.run([str(stop_binary)], check=True, timeout=5)
+        gate_binary = temp / "request-gate"
+        subprocess.run([*flags, "-pthread", str(CPP / "gguf_request_gate_acceptance.cpp"),
+                        "-o", str(gate_binary)], check=True, timeout=30)
+        subprocess.run([str(gate_binary)], check=True, timeout=5)
         memory_binary = temp / "memory"
         subprocess.run([*flags, str(CPP / "gguf_memory_admission_acceptance.cpp"),
                         "-o", str(memory_binary)], check=True, timeout=30)

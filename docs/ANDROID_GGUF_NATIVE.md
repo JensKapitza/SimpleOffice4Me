@@ -631,3 +631,7 @@ native allocations. The ordinary APK still does not activate the engine.
 The host admission regression uses real temporary descriptors; the isolated
 host and translated ARM64 fixture exercise actual engine loading and decoding
 through the same loader, including a pre-canceled request.
+
+### Shared native JNI request entry (fixture-wired, not shipped)
+
+`GgufNativeInference` and `gguf_native_inference.cpp` provide the ordinary APK source tree's internal one-shot CPU text interface. The isolated fixture links and calls the exact JNI entry, checks rejection paths and compares its actual UTF-8 output against the independently generated token/hex receipt. The process-local gate admits one request at a time, rejects nonpositive/reused IDs and timeouts beyond five minutes, and linearizes cancellation against final publication after the model/context/backend have been freed. Cancellation is cooperative and only applies to an active ID; a future service must separately handle queued/pre-start requests and process death. The native caller still owns the verified descriptor and trusted RAM budget. No model URI or path is accepted. The library is not yet included in the ordinary APK, and the provider and product service are not connected.

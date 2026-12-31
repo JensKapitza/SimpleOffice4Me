@@ -12,9 +12,13 @@ import android.os.Message;
 import android.os.Messenger;
 import android.os.ParcelFileDescriptor;
 import android.os.Process;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.os.RemoteException;
 import java.io.IOException;
 import de.simpleoffice4me.android.gguf.GgufTextCodec;
+import de.simpleoffice4me.android.gguf.GgufNativeInference;
 
 /** Test APK only: one serial native engine entry in an OS-isolated process. */
 public final class GgufIsolatedService extends Service {
@@ -39,6 +43,19 @@ public final class GgufIsolatedService extends Service {
         super.onDestroy();
     }
 
+    private static void verifyNativeText(byte[] text, byte[] receipt) {
+        if (text == null && receipt == null) return;
+        if (text == null || receipt == null) throw new IllegalStateException("Native result mismatch");
+        StringBuilder hex = new StringBuilder();
+        for (byte value : text) {
+            hex.append(Character.forDigit((value & 0xff) >>> 4, 16));
+            hex.append(Character.forDigit(value & 15, 16));
+        }
+        if (!GgufTextCodec.decodeOutput(receipt).endsWith(";hex=" + hex)) {
+            throw new IllegalStateException("Native text differs from fixture receipt");
+        }
+    }
+
     private boolean handle(Message request) {
         boolean isolated = request.sendingUid >= 0 && request.sendingUid != Process.myUid()
                 && checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED;
@@ -58,13 +75,29 @@ public final class GgufIsolatedService extends Service {
             try (ParcelFileDescriptor model = data.getParcelable("descriptor")) {
                 if (!isolated) throw new IllegalStateException("Isolation required");
                 System.loadLibrary("gguf_smoke");
-                byte[] output = GgufAcceptance.nativeInfer(model == null ? -1 : model.getFd(),
-                        data.getLong("bytes"), data.getLong("available"), data.getLong("reserve"),
-                        GgufTextCodec.encodePrompt("One day, Lily"));
+                long id = GgufNativeInference.nextRequestId();
+                byte[] prompt = GgufTextCodec.encodePrompt("One day, Lily");
+                int fd = model == null ? -1 : model.getFd();
+                byte[] text = GgufNativeInference.infer(id, fd, data.getLong("bytes"),
+                        16L * 1024 * 1024, data.getLong("available"), data.getLong("reserve"),
+                        128L * 1024 * 1024, 64, 8, 1, 120000, prompt);
+                if (GgufNativeInference.cancel(id)) throw new IllegalStateException("Completed request still active");
+                if (text != null) {
+                    if (GgufNativeInference.infer(id, fd, data.getLong("bytes"),
+                            16L * 1024 * 1024, data.getLong("available"), data.getLong("reserve"),
+                            128L * 1024 * 1024, 64, 8, 1, 120000, prompt) != null) {
+                        throw new IllegalStateException("Reused request accepted");
+                    }
+                    // Both native calls borrow the same exclusively owned open file.
+                    Os.lseek(model.getFileDescriptor(), 0, OsConstants.SEEK_SET);
+                }
+                byte[] output = GgufAcceptance.nativeInfer(fd,
+                        data.getLong("bytes"), data.getLong("available"), data.getLong("reserve"), prompt);
+                verifyNativeText(text, output);
                 // The fixture returns an ASCII token/hex receipt, not user-facing text.
                 result.putString("output", output == null ? null : GgufTextCodec.decodeOutput(output));
             }
-        } catch (IOException | RuntimeException | LinkageError failure) {
+        } catch (IOException | ErrnoException | RuntimeException | LinkageError failure) {
             // A transport/loader failure must not look like a successful negative test.
             result.putBoolean("error", true);
         }
