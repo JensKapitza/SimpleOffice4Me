@@ -88,8 +88,8 @@
     }
   },
   "overrides": {
-    "minimatch": "11.0.25",
-    "glob": "15.0.5",
+    "minimatch": "11.0.26",
+    "glob": "15.0.14",
     "cross-spawn": "7.1.2",
     "@electron/asar": "4.3.0",
     "dir-compare": "5.0.0",
