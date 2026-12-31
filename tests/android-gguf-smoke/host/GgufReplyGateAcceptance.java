@@ -74,6 +74,8 @@ public final class GgufReplyGateAcceptance {
         }
         reject(() -> fresh.begin(Integer.MIN_VALUE));
         verifySingleWaiter();
+        verifyLateReply();
+        verifyInterruptedDelivery();
         System.out.println("PASS " + checks + " GGUF reply correlation, ownership and lifecycle checks");
     }
 
@@ -125,5 +127,59 @@ public final class GgufReplyGateAcceptance {
             gate.fail();
             waiter.join(2000);
         }
+    }
+
+    private static void verifyLateReply() throws Exception {
+        List<String> discarded = new ArrayList<>();
+        GgufReplyGate<String> gate = new GgufReplyGate<>(discarded::add);
+        gate.begin(1);
+        var result = new java.util.concurrent.FutureTask<>(() -> {
+            try {
+                gate.await(200, TimeUnit.MILLISECONDS);
+                return false;
+            } catch (IllegalStateException expected) {
+                return true;
+            }
+        });
+        Thread waiter = new Thread(result);
+        waiter.start();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (waiter.getState() != Thread.State.TIMED_WAITING && System.nanoTime() - deadline < 0) {
+                Thread.sleep(1);
+            }
+            require(waiter.getState() == Thread.State.TIMED_WAITING);
+            // Keep the expired waiter from reacquiring the monitor before offer().
+            synchronized (gate) {
+                Thread.sleep(250);
+                require(!gate.offer(1, "late"));
+            }
+            require(result.get(1, TimeUnit.SECONDS));
+            require(discarded.isEmpty()); // Rejected reply remains caller-owned.
+            reject(() -> gate.begin(2));
+        } finally {
+            gate.fail();
+            waiter.join(2000);
+        }
+    }
+
+    private static void verifyInterruptedDelivery() throws Exception {
+        List<String> discarded = new ArrayList<>();
+        GgufReplyGate<String> gate = new GgufReplyGate<>(discarded::add);
+        gate.begin(1);
+        require(gate.offer(1, "queued"));
+        Thread.currentThread().interrupt();
+        try {
+            gate.await(1, TimeUnit.SECONDS);
+            throw new AssertionError("Interrupted caller received a queued reply");
+        } catch (InterruptedException expected) {
+            require(discarded.equals(List.of("queued")));
+            require(!Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        reject(() -> gate.begin(2));
+        gate.fail();
+        require(discarded.size() == 1);
     }
 }

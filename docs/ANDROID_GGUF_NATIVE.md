@@ -592,3 +592,13 @@ reproduced stale reply acceptance after reuse of an ID; the new Java 17 host
 acceptance passed 30 correlation, ownership and lifecycle assertions.
 The ordinary APK still does not ship native inference; fresh Android
 instrumentation and full policy checks remain required.
+
+### Isolated reply timeout and cancellation
+
+Once a caller starts waiting, a reply offered after its monotonic deadline is
+rejected even if the waiting thread has not reacquired the monitor. A reply
+accepted before the deadline may still be delivered when that thread resumes.
+An interrupted waiter fails the session and discards any queued reply exactly
+once rather than delivering it. The caller retains ownership of rejected
+replies; reconnect explicitly after session failure. This is a shared Java IPC
+contract exercised by the fixture, not evidence of production APK inference.

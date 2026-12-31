@@ -11,6 +11,7 @@ public final class GgufReplyGate<T> {
     private boolean failed;
     private boolean pending;
     private boolean awaiting;
+    private long awaitDeadline;
     private int sequence;
     private T reply;
 
@@ -30,6 +31,10 @@ public final class GgufReplyGate<T> {
     /** On success the gate owns the reply; on rejection the caller still owns it. */
     public synchronized boolean offer(int id, T value) {
         if (failed || !pending || sequence != id || reply != null || value == null) return false;
+        if (awaiting && awaitDeadline - System.nanoTime() <= 0) {
+            fail();
+            return false;
+        }
         reply = value;
         notifyAll();
         return true;
@@ -47,17 +52,19 @@ public final class GgufReplyGate<T> {
     public synchronized T await(long duration, TimeUnit unit) throws InterruptedException {
         if (!pending || awaiting) throw new IllegalStateException("No available pending GGUF request");
         if (duration <= 0 || unit == null) throw new IllegalArgumentException("Invalid GGUF wait duration");
-        long deadline = System.nanoTime() + unit.toNanos(duration);
+        awaitDeadline = System.nanoTime() + unit.toNanos(duration);
         awaiting = true;
         try {
+            if (Thread.interrupted()) throw new InterruptedException();
             while (!failed && reply == null) {
-                long remaining = deadline - System.nanoTime();
+                long remaining = awaitDeadline - System.nanoTime();
                 if (remaining <= 0) {
                     fail();
                     break;
                 }
                 TimeUnit.NANOSECONDS.timedWait(this, remaining);
             }
+            if (Thread.interrupted()) throw new InterruptedException();
             if (failed) throw new IllegalStateException("GGUF connection lost or timed out");
             return reply;
         } catch (InterruptedException interrupted) {
