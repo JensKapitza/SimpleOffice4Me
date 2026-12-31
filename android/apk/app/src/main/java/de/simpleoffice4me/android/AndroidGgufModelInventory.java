@@ -13,7 +13,6 @@ import java.util.function.BooleanSupplier;
 /** Inventory and explicit removal of staged files; no claim of model integrity or runtime readiness. */
 final class AndroidGgufModelInventory {
     private static final Pattern NAME = Pattern.compile("[0-9a-f]{64}\\.gguf");
-    private static final int MAX_DIRECTORY_ENTRIES = 4096;
 
     static final class Candidate {
         final String modelId;
@@ -44,7 +43,7 @@ final class AndroidGgufModelInventory {
         if (!root.isDirectory()) throw new IOException("Private model directory is unavailable");
         String[] names = root.list();
         if (names == null) throw new IOException("Private model directory could not be listed");
-        if (names.length > MAX_DIRECTORY_ENTRIES) {
+        if (names.length > AndroidGgufPartialImports.MAX_DIRECTORY_ENTRIES) {
             throw new IOException("Private model directory contains too many entries");
         }
         Arrays.sort(names);

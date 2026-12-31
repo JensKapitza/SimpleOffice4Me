@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
 /** Recovery of private temporary import names; all current writers run in the app process. */
 final class AndroidGgufPartialImports {
     private static final Pattern NAME = Pattern.compile("import-(?:-?[0-9]{1,20}|[0-9a-f]{32})\\.part");
-    private static final int MAX_DIRECTORY_ENTRIES = 4096;
+    static final int MAX_DIRECTORY_ENTRIES = 4096;
     private static final Set<File> ACTIVE = new HashSet<>();
 
     private AndroidGgufPartialImports() { }
@@ -20,6 +20,20 @@ final class AndroidGgufPartialImports {
     static synchronized File create(File root) throws IOException {
         if (!root.isDirectory() || !root.getAbsoluteFile().equals(root.getCanonicalFile())) {
             throw new IOException("Private model directory is invalid");
+        }
+        // A new import needs its temporary name and one future final hardlink.
+        // Each live import in this root may still publish one additional name.
+        // Counting already-published live imports again is deliberately conservative.
+        String[] names = root.list();
+        if (names == null || names.length > MAX_DIRECTORY_ENTRIES - 2) {
+            throw new IOException("Private model directory has no room for another import");
+        }
+        int reserved = 0;
+        for (File active : ACTIVE) {
+            if (root.equals(active.getParentFile())) reserved++;
+        }
+        if (reserved > MAX_DIRECTORY_ENTRIES - 2 - names.length) {
+            throw new IOException("Private model directory has no room for another import");
         }
         File partial = new File(root, "import-" + UUID.randomUUID().toString().replace("-", "") + ".part");
         if (!partial.createNewFile()) throw new IOException("Private import file already exists");

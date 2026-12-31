@@ -82,4 +82,53 @@ public class AndroidGgufPartialImportsTest {
             assertTrue(Files.exists(original));
         }
     }
+    @Test public void reservesFinalNameAndKeepsCrashRecoveryWithinInventoryLimit() throws Exception {
+        File root = temporary.newFolder("full");
+        fill(root, 4094);
+        File active = AndroidGgufPartialImports.create(root);
+        try {
+            rejectCapacity(root);
+            Path published = Files.createLink(root.toPath().resolve("final.gguf"), active.toPath());
+            assertEquals(4096, root.list().length);
+            AndroidGgufPartialImports.recoverAbandoned(root, () -> false);
+            assertTrue(Files.exists(published));
+            assertTrue(active.exists());
+        } finally {
+            AndroidGgufPartialImports.release(active);
+        }
+        rejectCapacity(root);
+        Files.delete(root.toPath().resolve("other-0"));
+        File again = AndroidGgufPartialImports.create(root);
+        AndroidGgufPartialImports.release(again);
+    }
+
+    @Test public void reservationsArePerRootAndReleasedOnCompletion() throws Exception {
+        File root = temporary.newFolder("crowded");
+        fill(root, 4093);
+        File first = AndroidGgufPartialImports.create(root);
+        try {
+            rejectCapacity(root);
+            File independent = AndroidGgufPartialImports.create(temporary.newFolder("independent"));
+            AndroidGgufPartialImports.release(independent);
+        } finally {
+            AndroidGgufPartialImports.release(first);
+        }
+        File second = AndroidGgufPartialImports.create(root);
+        AndroidGgufPartialImports.release(second);
+    }
+
+    private static void fill(File root, int count) throws IOException {
+        for (int i = 0; i < count; i++) Files.createFile(root.toPath().resolve("other-" + i));
+    }
+
+    private static void rejectCapacity(File root) throws IOException {
+        int before = root.list().length;
+        try {
+            File extra = AndroidGgufPartialImports.create(root);
+            AndroidGgufPartialImports.release(extra);
+            fail("Import admitted without publication space");
+        } catch (IOException expected) {
+            assertEquals(before, root.list().length);
+        }
+    }
 }

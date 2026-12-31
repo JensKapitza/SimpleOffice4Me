@@ -483,3 +483,19 @@ covers correlation, duplicate/late replies, death wakeup, timeout and fresh
 session creation. It passed locally on JDK 21 targeting Java 17; the new
 Android recovery test still requires hosted CI. This remains a disposable
 fixture, not automatic production recovery or a normal APK inference service.
+
+### Reserve directory entries before staging
+
+The model manager's existing 4096-entry inventory/recovery ceiling also bounds
+new imports. Before creating a partial, reserve its temporary name and its
+possible final hardlink; each other active import in the same root also reserves
+one possible publication name. Creation and release are serialized. A published
+but not yet released import is conservatively counted again. This avoids making
+inventory and crash recovery inaccessible through normal concurrent imports,
+including death between link and unlink. At capacity, even a duplicate import
+is rejected before copying; remove an existing model to free space. Existing
+files remain untouched. This is a same-process admission rule, not a bound on
+external/same-UID writers or on the initial Java directory enumeration memory.
+Local JDK 21 filesystem regression targeting Java 17 reproduced the old failure
+and passed the new boundary, overlapping reservations, cleanup and independent
+root checks. Android JUnit and APK CI remain separate.
