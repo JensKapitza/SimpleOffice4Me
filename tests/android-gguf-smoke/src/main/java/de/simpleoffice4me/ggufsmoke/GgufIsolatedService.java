@@ -17,6 +17,7 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.os.RemoteException;
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import de.simpleoffice4me.android.gguf.GgufTextCodec;
 import de.simpleoffice4me.android.gguf.GgufNativeInference;
 
@@ -43,7 +44,7 @@ public final class GgufIsolatedService extends Service {
         super.onDestroy();
     }
 
-    private static void verifyNativeText(byte[] text, byte[] receipt) {
+    private static void verifyNativeText(byte[] text, byte[] receipt) throws CharacterCodingException {
         if (text == null && receipt == null) return;
         if (text == null || receipt == null) throw new IllegalStateException("Native result mismatch");
         StringBuilder hex = new StringBuilder();
