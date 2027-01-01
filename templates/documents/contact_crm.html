@@ -8,12 +8,32 @@
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
 
   <form method="post" class="row g-4" autocomplete="off">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
     <section class="col-lg-7"><div class="card"><div class="card-header">Stammdaten und Konditionen</div><div class="card-body row g-3">
       <div class="col-12"><label class="form-label">Rollen</label><div>{% for value,label in [('customer','Kunde'),('supplier','Lieferant'),('contact_person','Ansprechpartner'),('private','Privat'),('other','Sonstige')] %}<label class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="roles" value="{{ value }}" {% if value in crm.roles|default([]) %}checked{% endif %}>{{ label }}</label>{% endfor %}</div></div>
       <div class="col-md-4"><label class="form-label">Status</label><select class="form-select" name="status">{% for value,label in [('active','Aktiv'),('inactive','Inaktiv'),('prospect','Interessent'),('blocked','Gesperrt'),('former','Ehemalig')] %}<option value="{{ value }}" {% if crm.status|default('active') == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="col-md-4"><label class="form-label">Kundennummer</label><input class="form-control" name="customer_number" value="{{ crm.customer_number|default('') }}"></div><div class="col-md-4"><label class="form-label">Lieferantennummer</label><input class="form-control" name="supplier_number" value="{{ crm.supplier_number|default('') }}"></div>
       <div class="col-md-3"><label class="form-label">Rabatt</label><input class="form-control" name="discount" value="{{ crm.discount|default('') }}" placeholder="z. B. 5 %"></div><div class="col-md-5"><label class="form-label">Zahlungsbedingungen</label><input class="form-control" name="payment_terms" value="{{ crm.payment_terms|default('') }}" placeholder="z. B. 2% 10 Tage, netto 30"></div><div class="col-md-2"><label class="form-label">Tage</label><input class="form-control" name="payment_days" value="{{ crm.payment_days|default('') }}"></div><div class="col-md-2"><label class="form-label">Währung</label><input class="form-control" name="currency" value="{{ crm.currency|default('EUR') }}"></div>
       <div class="col-md-6"><label class="form-label">Steuernummer</label><input class="form-control" name="tax_number" value="{{ crm.tax_number|default('') }}"></div><div class="col-md-6"><label class="form-label">USt-IdNr.</label><input class="form-control" name="vat_id" value="{{ crm.vat_id|default('') }}"></div>
+      {% set en = g.language == 'en' %}
+      <div class="col-12"><hr><h2 class="h6 mb-1">{{ 'Additional commercial details' if en else 'Kaufmännische Zusatzdaten' }}</h2><p class="form-text mb-0">{{ 'Internal CRM only. Price basis is a preference, not an automatic invoice calculation. GLN is stored as supplied, not verified.' if en else 'Nur im internen CRM. Die Preisbasis ist eine Präferenz, keine automatische Rechnungsberechnung. GLN wird als angegebener Wert gespeichert, nicht verifiziert.' }}</p></div>
+      {% for key,de_label,en_label,maxlength in [
+          ('salutation','Anrede','Salutation',120),
+          ('name_addon','Namenszusatz','Name addition',120),
+          ('register_number','Registernummer','Registration number',120),
+          ('creditworthiness','Bonitätsangabe','Creditworthiness note',240),
+          ('gln','GLN','GLN',64),
+          ('webshop_username','Webshop-Benutzername','Webshop username',120)
+      ] %}
+      <div class="col-md-6"><label class="form-label" for="crm-{{ key }}">{{ en_label if en else de_label }}</label><input id="crm-{{ key }}" class="form-control" name="{{ key }}" maxlength="{{ maxlength }}" value="{{ crm.get(key, '') }}"></div>
+      {% endfor %}
+      <div class="col-md-6"><label class="form-label" for="crm-price-basis">{{ 'Preferred price basis' if en else 'Bevorzugte Preisbasis' }}</label>
+        <select id="crm-price-basis" class="form-select" name="price_basis">
+          {% for value,de_label,en_label in [('', 'Nicht angegeben', 'Not specified'), ('net', 'Netto', 'Net'), ('gross', 'Brutto', 'Gross')] %}
+          <option value="{{ value }}" {% if crm.get('price_basis', '') == value %}selected{% endif %}>{{ en_label if en else de_label }}</option>
+          {% endfor %}
+        </select>
+      </div>
       {% set docprefs = crm.document_preferences|default({}) %}
       <div class="col-12"><hr><h2 class="h6 mb-1">Dokument-Standards für diesen Kunden</h2><div class="form-text mb-2">Leere Auswahl = globaler Standard. Die Auswahl wird beim Erstellen von Briefen und Rechnungen automatisch vorgegeben und kann im einzelnen Dokument überschrieben werden.</div></div>
       <div class="col-md-4"><label class="form-label">Rechnungsvorlage</label><select class="form-select" name="invoice_template_id"><option value="">Globaler Standard</option>{% for row in invoice_templates %}<option value="{{ row.template_id }}" {% if docprefs.invoice_template_id|default('') == row.template_id %}selected{% endif %}>{{ row.name }}{% if row.source == 'visual' %} · visuell{% endif %}</option>{% endfor %}</select></div>

@@ -45,3 +45,45 @@ No provider copies its source records into CRM storage.
 ## Rollout
 
 The UI and routes require SIMPLEOFFICE_V3_CRM_ENABLED=true. With the capability off, existing CRM, ContactStore, CardDAV and vCard paths are unchanged.
+
+## Private kaufmännische Ergänzungen (Fakturama-Abgleich)
+
+Im vorhandenen Kontakt → CRM → **Stammdaten und Konditionen** werden
+zusätzlich die Anrede, der Namenszusatz, die Registernummer, eine
+Bonitätsangabe (freier Text), GLN, Webshop-Benutzername und die bevorzugte
+Preisbasis (nicht angegeben/netto/brutto) gepflegt. Es entsteht kein neuer
+Kontaktstamm. Das vorhandene `ContactCRMStore`-Sidecar speichert diese
+Angaben an der stabilen Kontakt-ID, nicht an Name oder Firma.
+
+- Fehlende Felder in älteren Formularen/Store-Aufrufen lassen vorhandene
+  Zusatzdaten unverändert; explizit leere Eingaben löschen den Wert.
+  GLN bleibt Text einschließlich führender Nullen; die Prüfung als
+  E-Rechnungskennung und eine automatische Preis-/Steuerbehandlung sind
+  ausdrücklich nicht Bestandteil dieses Teilpakets.
+- Nur Kontaktmanager können die Daten lesen und ändern. CardDAV, vCard,
+  öffentliche Kontaktaktualisierung, CSV und Rechnungs-/Briefgenerierung
+  werden nicht um diese Felder erweitert. Das allgemeine Revisionsereignis
+  enthält keine neuen Rohwerte; die CRM-Änderungshistorie nennt die Felder.
+  V3 gewährt Lesern ohne Bearbeitungsrecht keine CRM-Sidecar- oder
+  CRM-Aktivitätsdaten.
+- Das Zusammenführen eines Quellkontakts mit vorhandenen Zusatzdaten
+  wird blockiert, ebenso das Erweitern des Managerkreises beim
+  Zusammenführen mit einem Zielkontakt mit Zusatzdaten. Die vollständige
+  Konfliktauflösung und Übertragung der CRM-Datensätze bleiben offen.
+  Vor einem Merge müssen die Werte bewusst abgeglichen werden; sie werden
+  nicht anhand des Namens kopiert. Beschädigte CRM-Dateien werden bei
+  Änderungen nicht überschrieben.
+
+### Feldmatrix für #1969
+
+| Quellangabe | Bestehender Zielbereich / offene Arbeit |
+| --- | --- |
+| Kundennummer, Lieferantennummer, Rollen, Rabatt, Zahlungsbedingungen/-tage, Steuer-/USt-ID, Notiz | ContactCRMStore; keine Duplikate im neuen Feldsatz |
+| Vor-/Nachname, Firma, Titel/Funktion, Geburtstag, Webseite, E-Mail, Telefon | ContactStore; Alias/Nickname semantisch anhand echter Quelle prüfen |
+| Anrede, Namenszusatz, Registernummer, Bonität, Nettopreis-/Bruttopreispräferenz, GLN, Webshop-Benutzername | CRM-Zusatzdaten aus diesem Teilpaket; keine automatische Übernahme in Dokumente |
+| Adressen und Kommunikation, Rechnungs-/Lieferrollen | bestehende ContactStore-/CRM-Adressmodelle; stabile CRM-Adress-ID, Ortsteil/Zusatz und adressbezogener Ansprechpartner/Kontaktkanäle noch abzugleichen |
+| Historischer Belegempfänger | bestehender Rechnungs-Snapshot bleibt unverändert; Adressauswahl und vollständiger Ausgabe-/E-Rechnungsabgleich noch zu prüfen |
+
+Die Zuordnung realer Fakturama-IDs und die Übernahme eines vollständigen
+Quellbestands erfolgen erst im ausdrücklich bestätigten Migrationsablauf
+(#1976); das vorliegende Teilpaket importiert keine Daten.

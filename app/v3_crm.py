@@ -565,7 +565,7 @@ def crm_workspace(
     feature_set = frozenset(str(value) for value in features)
     contacts = ContactStore(root)
     contact = contacts.get(contact_id, actor)
-    crm = ContactCRMStore(root).record(contact_id)
+    crm = ContactCRMStore(root).record(contact_id) if contacts.can_manage_contact(contact, actor) else {}
     relationships = CRMRelationshipService(root)
     roles: list[CRMRole] = []
     for ref_type in ("contact", "company"):
