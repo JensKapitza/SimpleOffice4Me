@@ -2,6 +2,9 @@
 const InvoiceAmounts = (() => {
   "use strict";
   const power = n => 10n ** BigInt(n);
+  // Python Decimal uses 28 significant digits for quantized stored values.
+  const limit = power(28);
+  const fits = value => value > -limit && value < limit;
   function decimal(value) {
     const text = String(value || "0").trim().replace(",", ".");
     if (text.length > 64) return null;
@@ -19,16 +22,22 @@ const InvoiceAmounts = (() => {
     const absolute = n * sign;
     return sign * ((absolute * 2n + d) / (2n * d));
   }
-  function line(quantity, price, vat, discount) {
+  function calculate(quantity, price, vat, discount) {
     const q = decimal(quantity), p = decimal(price), v = decimal(vat), d = decimal(discount);
     if (!q || !p || !v || !d || q[0] <= 0n || v[0] < 0n || d[0] < 0n || d[0] > 100n * d[1]) return null;
     const milli = halfUp(q[0] * 1000n, q[1]);
     if (milli <= 0n) return null;
     const cents = halfUp(p[0] * 100n, p[1]);
     const vatBasisPoints = halfUp(v[0] * 100n, v[1]);
+    if (![milli, cents, vatBasisPoints].every(fits)) return null;
     const net = halfUp(milli * cents * (100n * d[1] - d[0]), 100000n * d[1]);
     const tax = halfUp(net * vatBasisPoints, 10000n);
-    return {net, tax};
+    if (![net, tax, net + tax].every(fits)) return null;
+    return {net, tax, vatBasisPoints};
+  }
+  function line(...args) {
+    const amount = calculate(...args);
+    return amount ? {net: amount.net, tax: amount.tax} : null;
   }
   function format(cents, currency) {
     const code = /^[A-Z]{3}$/.test(currency) ? currency : "EUR";
@@ -43,12 +52,20 @@ const InvoiceAmounts = (() => {
   function render(body, doc, currencyInput) {
     const code = String(currencyInput?.value || "EUR").trim().toUpperCase();
     let net = 0n, tax = 0n, valid = true;
+    const groups = new Map();
     for (const row of body.querySelectorAll("tr")) {
       const value = selector => row.querySelector(selector)?.value || "";
-      const amount = line(value(".line-qty"), value(".line-net"), value(".line-vat"), value(".line-discount"));
+      const amount = calculate(value(".line-qty"), value(".line-net"), value(".line-vat"), value(".line-discount"));
       row.querySelector(".line-total").textContent = amount ? format(amount.net, code) : "—";
-      if (amount) { net += amount.net; tax += amount.tax; } else valid = false;
+      if (amount) {
+        net += amount.net; tax += amount.tax;
+        const group = groups.get(amount.vatBasisPoints) || {net: 0n, tax: 0n};
+        group.net += amount.net; group.tax += amount.tax;
+        groups.set(amount.vatBasisPoints, group);
+      } else valid = false;
     }
+    valid = valid && [net, tax, net + tax].every(fits) &&
+      [...groups.values()].every(group => [group.net, group.tax].every(fits));
     doc.getElementById("empty-lines").hidden = body.children.length > 0;
     for (const [id, cents] of [["sum-net", net], ["sum-tax", tax], ["sum-gross", net + tax]]) {
       doc.getElementById(id).textContent = valid ? format(cents, code) : "—";
