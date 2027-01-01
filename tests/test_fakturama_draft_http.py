@@ -102,6 +102,17 @@ class FakturamaDraftHttpTests(PublicHttpTestCase):
                                                response.get_data(as_text=True), re.S)[1])
                 self.assertEqual(invalid, payload["lines"][0][key])
                 self.assertEqual([], invoices(root))
+        overflow = form.copy()
+        overflow["line_quantity"] = "1"
+        overflow["line_net_price"] = "99999999999999999999999999.99"
+        overflow["line_vat_rate"] = "0"
+        for key, value in (("line_description", "TEST additional cent"), ("line_quantity", "1"),
+                           ("line_net_price", "0.01"), ("line_vat_rate", "0")):
+            overflow.add(key, value)
+        response = self.client.post(path, data=overflow, headers=headers)
+        self.assertEqual(200, response.status_code)
+        self.assertIn("invoice total out of range", response.get_data(as_text=True))
+        self.assertEqual([], invoices(root))
         saved = self.client.post(path, data=form, headers=headers)
         self.assertEqual(302, saved.status_code)
         draft, = invoices(root)

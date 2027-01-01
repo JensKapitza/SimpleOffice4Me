@@ -63,7 +63,7 @@ from .contact_store import ContactStore
 from .document_store import CONTROL_DIR, DocumentStore, atomic_json_write, utc_now
 from .einvoice_snapshot import VAT_CATEGORIES
 from .file_lock import exclusive_file_lock
-from .invoice_line_amounts import MONEY, QTY as QTY, calculate_line_amounts, money as _money, quantity as _quantity
+from .invoice_line_amounts import MONEY, QTY as QTY, calculate_line_amounts, invoice_totals, money as _money, quantity as _quantity
 from .object_store import ObjectStore
 from .project_store import ProjectStore
 from .project_invoice_billing import billed_sources
@@ -760,12 +760,7 @@ def _validate_project_sources(root: Path, row: dict[str, Any], actor: str) -> No
 
 
 def _invoice_totals(lines: list[dict[str, Any]]) -> dict[str, Any]:
-    net = sum((Decimal(line["net_total"]) for line in lines), Decimal("0")); tax = sum((Decimal(line["tax_total"]) for line in lines), Decimal("0")); gross = net + tax; groups: dict[str, dict[str, str]] = {}
-    grouped: dict[Decimal, tuple[Decimal, Decimal]] = defaultdict(lambda: (Decimal("0"), Decimal("0")))
-    for line in lines:
-        rate = Decimal(line["vat_rate"]); basis, amount = grouped[rate]; grouped[rate] = (basis + Decimal(line["net_total"]), amount + Decimal(line["tax_total"]))
-    for rate, (basis, amount) in grouped.items(): groups[format(rate, "f")] = {"basis": f"{basis.quantize(MONEY):.2f}", "tax": f"{amount.quantize(MONEY):.2f}"}
-    return {"net": f"{net.quantize(MONEY):.2f}", "tax": f"{tax.quantize(MONEY):.2f}", "gross": f"{gross.quantize(MONEY):.2f}", "due": f"{gross.quantize(MONEY):.2f}", "vat_groups": groups}
+    return invoice_totals(lines)
 
 
 def _invoice_content_pdf(row: dict[str, Any], *, review: bool = False) -> bytes:

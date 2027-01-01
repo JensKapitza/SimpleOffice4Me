@@ -1,5 +1,6 @@
 """Finite decimal amounts for invoice lines and shared money parsing."""
-from decimal import Decimal, DecimalException, ROUND_HALF_UP
+from collections import defaultdict
+from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
 from typing import Any
 
 MONEY = Decimal("0.01")
@@ -54,3 +55,31 @@ def calculate_line_amounts(qty, price, vat, discount, line_number):
     except DecimalException as exc:
         raise ValueError(f"invoice line {line_number}: amount out of range") from exc
     return units, net_price, vat_rate, rebate, net, tax, gross
+
+
+def invoice_totals(lines: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum rounded lines exactly, then validate the stored monetary precision."""
+    try:
+        with localcontext() as ctx:
+            # Each line already fits the caller's precision. Allow extra digits
+            # for the sum of all lines and for net + tax before cancellation.
+            ctx.prec += len(str(max(1, len(lines)))) + 1
+            net = tax = Decimal("0")
+            grouped = defaultdict(lambda: (Decimal("0"), Decimal("0")))
+            for line in lines:
+                rate = Decimal(line["vat_rate"])
+                line_net, line_tax = Decimal(line["net_total"]), Decimal(line["tax_total"])
+                net += line_net
+                tax += line_tax
+                basis, amount = grouped[rate]
+                grouped[rate] = (basis + line_net, amount + line_tax)
+            gross = net + tax
+        # Back in the normal context: reject amounts that cannot be stored.
+        groups = {format(rate, "f"): {"basis": f"{basis.quantize(MONEY):.2f}",
+                                      "tax": f"{amount.quantize(MONEY):.2f}"}
+                  for rate, (basis, amount) in grouped.items()}
+        gross_text = f"{gross.quantize(MONEY):.2f}"
+        return {"net": f"{net.quantize(MONEY):.2f}", "tax": f"{tax.quantize(MONEY):.2f}",
+                "gross": gross_text, "due": gross_text, "vat_groups": groups}
+    except DecimalException as exc:
+        raise ValueError("invoice total out of range") from exc

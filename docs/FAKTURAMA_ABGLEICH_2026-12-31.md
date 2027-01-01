@@ -42,3 +42,7 @@ Nicht-endliche Werte (NaN, sNaN, ±Infinity) und nicht darstellbare Positionsbet
 ## Mengenpräzision · 01.01.2027
 
 Eine positive Menge, die bei kaufmännischer Rundung auf drei Nachkommastellen zu null wird (z. B. 0,0004), ist ungültig. Server und Vorschau lehnen sie ab; 0,0005 bleibt wie bisher als 0,001 zulässig. Keine Änderung der Geld- oder Steuerrundung. Isolierte Python- und Node-Regressionen auf den hash-identischen Ausgangsmodulen vor dem Fix fehlgeschlagen und danach bestanden; HTTP-Fall ergänzt, vollständige CI offen.
+
+## Summenpräzision · 01.01.2027
+
+Netto-, Steuer-, Brutto- und Steuersatzgruppensummen werden mit ausreichender temporärer Dezimalpräzision addiert; erst die endgültigen Beträge werden auf die bisherige speicherbare Präzision geprüft. Auch bei großen sich aufhebenden Positionen gehen keine Cent durch Zwischensummen verloren. Nicht darstellbare Summen werden im Entwurfseditor als Validierungsfehler zurückgegeben, ohne einen Entwurf anzulegen. Drei isolierte Python-Regressionen bestanden (zuvor ein falscher Centbetrag und vier Decimal-Ausnahmen); der ergänzte HTTP-Fall und die vollständige CI sind offen. Die Browser-Vorschau begrenzt extreme Gesamtsummen noch nicht; Servervalidierung bleibt maßgeblich.
