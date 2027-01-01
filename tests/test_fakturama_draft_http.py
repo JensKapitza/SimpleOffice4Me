@@ -89,7 +89,8 @@ class FakturamaDraftHttpTests(PublicHttpTestCase):
         self.assertNotIn("_csrf_token", retry["fields"])
         self.assertEqual([], invoices(root))
         form["billing_country"] = "DE"
-        for key, invalid in (("line_quantity", "NaN"), ("line_net_price", "Infinity"),
+        for key, invalid in (("line_quantity", "NaN"), ("line_quantity", "0.0004"),
+                             ("line_net_price", "Infinity"),
                              ("line_vat_rate", "NaN"), ("line_discount_percent", "sNaN"),
                              ("line_net_price", "1e100")):
             with self.subTest(key=key, invalid=invalid):

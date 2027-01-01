@@ -2,7 +2,7 @@
 from decimal import Decimal
 import unittest
 
-from app.invoice_line_amounts import calculate_line_amounts, money
+from app.invoice_line_amounts import calculate_line_amounts, money, quantity
 
 
 class InvoiceLineAmountsTests(unittest.TestCase):
@@ -39,3 +39,13 @@ class InvoiceLineAmountsTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 money(value)
         self.assertEqual(Decimal("-1.01"), money("-1,005"))
+
+    def test_quantity_must_remain_positive_at_storage_precision(self):
+        for value in ("0.0004", "0,00049", "1e-10"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                quantity(value)
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                calculate_line_amounts(value, "1000", "19", "0", 1)
+        self.assertEqual(quantity("0.0005"), Decimal("0.001"))
+        self.assertEqual(calculate_line_amounts("0.0005", "1000", "19", "0", 1)[-3:],
+                         (Decimal("1.00"), Decimal("0.19"), Decimal("1.19")))

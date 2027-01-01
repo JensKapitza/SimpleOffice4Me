@@ -44,3 +44,8 @@ test('render sums individually rounded taxes and is reusable for added/restored 
   render(body, doc, {value:'EUR'});
   assert.match(elements['sum-gross'].textContent, /^0,04/);
 });
+
+test('quantity must remain positive at storage precision', () => {
+  for (const qty of ['0.0004', '0,00049', '1e-10']) assert.equal(line(qty, '1000', '19', '0'), null);
+  assert.deepEqual(line('0.0005', '1000', '19', '0'), {net: 100n, tax: 19n});
+});

@@ -31,7 +31,10 @@ def quantity(value: Any) -> Decimal:
     number = _finite_decimal(value, "quantity")
     if number <= 0:
         raise ValueError("quantity must be greater than zero")
-    return _quantized(number, QTY, "quantity").normalize()
+    rounded = _quantized(number, QTY, "quantity").normalize()
+    if rounded <= 0:
+        raise ValueError("quantity must be greater than zero after rounding")
+    return rounded
 
 
 def calculate_line_amounts(qty, price, vat, discount, line_number):

@@ -23,6 +23,7 @@ const InvoiceAmounts = (() => {
     const q = decimal(quantity), p = decimal(price), v = decimal(vat), d = decimal(discount);
     if (!q || !p || !v || !d || q[0] <= 0n || v[0] < 0n || d[0] < 0n || d[0] > 100n * d[1]) return null;
     const milli = halfUp(q[0] * 1000n, q[1]);
+    if (milli <= 0n) return null;
     const cents = halfUp(p[0] * 100n, p[1]);
     const vatBasisPoints = halfUp(v[0] * 100n, v[1]);
     const net = halfUp(milli * cents * (100n * d[1] - d[0]), 100000n * d[1]);

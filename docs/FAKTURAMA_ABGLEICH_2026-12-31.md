@@ -38,3 +38,7 @@ Neue und wieder geladene Positionen verwenden dieselbe Vorschau: Menge auf drei 
 ## Ungültige Dezimalbeträge · 01.01.2027
 
 Nicht-endliche Werte (NaN, sNaN, ±Infinity) und nicht darstellbare Positionsbeträge werden serverseitig vor dem Speichern als Validierungsfehler behandelt. Die vorhandene Entwurfsmaske erhält die eingegebenen Werte zur Korrektur. Gültige Beträge, negative Einzelpreise und die Rundung je Position bleiben unverändert. Vier isolierte Python-Tests des neuen Berechnungsmoduls bestanden (32 Unterfälle); der erweiterte HTTP-Test und die vollständige CI sind noch ausstehend. Kein produktiver Beleg erzeugt.
+
+## Mengenpräzision · 01.01.2027
+
+Eine positive Menge, die bei kaufmännischer Rundung auf drei Nachkommastellen zu null wird (z. B. 0,0004), ist ungültig. Server und Vorschau lehnen sie ab; 0,0005 bleibt wie bisher als 0,001 zulässig. Keine Änderung der Geld- oder Steuerrundung. Isolierte Python- und Node-Regressionen auf den hash-identischen Ausgangsmodulen vor dem Fix fehlgeschlagen und danach bestanden; HTTP-Fall ergänzt, vollständige CI offen.
