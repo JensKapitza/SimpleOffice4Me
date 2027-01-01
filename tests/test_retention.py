@@ -27,6 +27,10 @@ class RetentionTest(unittest.TestCase):
             store = DocumentStore(root)
             store.scan()
             document = store.get_document(source)
+            # Tag-based retention starts at the actual tag assignment, not at
+            # the evaluation clock. Freeze the fixture independently of CI date.
+            document["tagged_at"]["rechnung"] = NOW.isoformat()
+            store._save_document(document)
 
             policy_path = root / POLICY_FILE
             policy = json.loads(policy_path.read_text(encoding="utf-8"))
@@ -47,7 +51,8 @@ class RetentionTest(unittest.TestCase):
 
             self.assertEqual("folder", status["retention_findings"][0]["source_type"])
             self.assertEqual("rechnung", status["retention_findings"][0]["tag"])
-            self.assertEqual(2034, parse_deadline(status["retention_until"]).year)
+            self.assertEqual(datetime(2034, 8, 3, tzinfo=timezone.utc),
+                             parse_deadline(status["retention_until"]))
             self.assertFalse(status["cleanup_eligible"])
 
     def test_longest_transitive_deadline_wins_and_missing_deadline_blocks_cleanup(self):

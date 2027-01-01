@@ -43,9 +43,10 @@ TRANSITIONS = {
         "cancelled": set(),
     },
     "invoice": {
-        "draft": {"finalizing", "cancelled"},
-        "finalizing": {"final", "failed"},
-        "failed": {"draft", "cancelled"},
+        "draft": set(),  # Canonical invoice workflow owns pre-issuance transitions.
+        "discarded": set(),
+        "finalizing": set(),
+        "failed": set(),
         "final": {"sent", "partial", "paid", "overdue", "written_off"},
         "sent": {"partial", "paid", "overdue", "written_off"},
         "partial": {"paid", "overdue", "written_off"},
@@ -396,17 +397,23 @@ class FinanceLifecycleStore:
         *,
         detail: Mapping[str, Any] | None = None,
     ) -> BusinessDocument:
-        current = self.get(lifecycle_id)
         target = str(to_status).strip()
-        if target not in TRANSITIONS.get(current.kind, {}).get(current.status, set()):
-            raise ValueError(
-                f"transition {current.kind}:{current.status}->{target} is not allowed"
-            )
-        snapshot = current.snapshot
-        if current.kind in GENERIC_KINDS and not snapshot and target != "cancelled":
-            snapshot = dict(current.working)
         now = _now()
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            record = db.execute(
+                "SELECT * FROM v3_business_document WHERE lifecycle_id=?", (lifecycle_id,)
+            ).fetchone()
+            if record is None:
+                raise LookupError("unknown business document")
+            current = self._record(record)
+            if target not in TRANSITIONS.get(current.kind, {}).get(current.status, set()):
+                raise ValueError(
+                    f"transition {current.kind}:{current.status}->{target} is not allowed"
+                )
+            snapshot = current.snapshot
+            if current.kind in GENERIC_KINDS and not snapshot and target != "cancelled":
+                snapshot = dict(current.working)
             db.execute(
                 """UPDATE v3_business_document SET
                     status=?,snapshot_json=?,updated_at=?,updated_by=?,version=version+1
@@ -609,10 +616,18 @@ class FinanceLifecycleStore:
         correction_id: str = "",
         detail: Mapping[str, Any] | None = None,
     ) -> BusinessDocument:
-        current = self.get(lifecycle_id)
         now = _now()
-        snapshot = current.snapshot or current.working
         with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            record = db.execute(
+                "SELECT * FROM v3_business_document WHERE lifecycle_id=?", (lifecycle_id,)
+            ).fetchone()
+            if record is None:
+                raise LookupError("unknown business document")
+            current = self._record(record)
+            if current.status == "discarded" and status != "discarded":
+                return current
+            snapshot = current.snapshot or current.working
             db.execute(
                 """UPDATE v3_business_document SET
                     status=?,snapshot_json=?,number=?,document_id=?,correction_id=?,
@@ -644,8 +659,17 @@ class FinanceLifecycleStore:
 
     def sync_invoice(self, invoice_row: Mapping[str, Any], actor: str) -> BusinessDocument:
         from .business_document_generation import invoice_state
+        from .invoice_draft_archive import read_archived_draft
 
-        lifecycle = self.attach_invoice(invoice_row, actor)
+        archive = read_archived_draft(self.root, str(invoice_row.get("invoice_id", "")))
+        lifecycle = self.attach_invoice(archive["original"] if archive else invoice_row, actor)
+        # Recheck after attaching: a stale synchronization may arrive after discard.
+        archive = archive or read_archived_draft(self.root, lifecycle.external_id)
+        if archive:
+            if lifecycle.status == "discarded":
+                return lifecycle
+            return self._set_invoice_state(lifecycle.lifecycle_id, "discarded", actor,
+                                           detail={"legacy_status": "discarded_draft"})
         legacy_status = str(invoice_row.get("status", "draft"))
         if legacy_status == "draft":
             target = "draft" if lifecycle.status != "finalizing" else "finalizing"
@@ -686,6 +710,10 @@ class FinanceLifecycleStore:
         invoice_row: Mapping[str, Any],
         actor: str,
     ) -> tuple[BusinessDocument, FinalizationAttempt]:
+        from .invoice_draft_archive import read_archived_draft
+
+        if read_archived_draft(self.root, str(invoice_row.get("invoice_id", ""))):
+            raise ValueError("discarded invoice draft cannot be finalized")
         lifecycle = self.attach_invoice(invoice_row, actor)
         if str(invoice_row.get("status", "")) != "draft":
             return self.sync_invoice(invoice_row, actor), self.latest_attempt(
@@ -825,7 +853,11 @@ class FinanceLifecycleStore:
         stale_seconds: int = 300,
         force: bool = False,
     ) -> BusinessDocument:
+        from .invoice_draft_archive import read_archived_draft
+
         invoice_id = str(invoice_row.get("invoice_id", ""))
+        if read_archived_draft(self.root, invoice_id):
+            return self.sync_invoice(invoice_row, actor)
         lifecycle = self.attach_invoice(invoice_row, actor)
         attempt = self.latest_attempt(invoice_id)
         if attempt is None:
@@ -877,9 +909,18 @@ class FinanceLifecycleStore:
 
 
 def track_invoice_best_effort(root: str | Path, invoice_row: Mapping[str, Any], actor: str) -> None:
+    from .business_document_generation import invoice, _invoice_store_path
+    from .file_lock import exclusive_file_lock
+    from .invoice_draft_archive import read_archived_draft
+
     try:
-        FinanceLifecycleStore(root).sync_invoice(invoice_row, actor)
-    except (OSError, sqlite3.Error, ValueError, LookupError):
+        root = Path(root).expanduser().resolve()
+        invoice_id = str(invoice_row.get("invoice_id", ""))
+        with exclusive_file_lock(_invoice_store_path(root, invoice_id).with_suffix(".lock")):
+            archive = read_archived_draft(root, invoice_id)
+            fresh = archive["original"] if archive else invoice(root, invoice_id)
+            FinanceLifecycleStore(root).sync_invoice(fresh, actor)
+    except (OSError, sqlite3.Error, ValueError, LookupError, RuntimeError):
         return
 
 
@@ -895,13 +936,14 @@ def finalize_invoice_tracked(
     from .document_store import DocumentStore, atomic_json_write
     from .file_lock import exclusive_file_lock
 
-    before = invoice(root, invoice_id)
-    if before.get("status") != "draft" and before.get("document_id"):
-        FinanceLifecycleStore(root).sync_invoice(before, actor)
-        return before, DocumentStore(root).get_document(before["document_id"])
+    with exclusive_file_lock(_invoice_store_path(root, invoice_id).with_suffix(".lock")):
+        before = invoice(root, invoice_id)
+        if before.get("status") != "draft" and before.get("document_id"):
+            FinanceLifecycleStore(root).sync_invoice(before, actor)
+            return before, DocumentStore(root).get_document(before["document_id"])
 
-    store = FinanceLifecycleStore(root)
-    _lifecycle, attempt = store.begin_finalization(before, actor)
+        store = FinanceLifecycleStore(root)
+        _lifecycle, attempt = store.begin_finalization(before, actor)
     draft_number = str(before.get("invoice_number", ""))
     try:
         row, document = finalize_invoice(root, invoice_id, actor)

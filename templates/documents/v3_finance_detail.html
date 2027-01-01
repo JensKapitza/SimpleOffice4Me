@@ -6,7 +6,7 @@
   <a href="{{ url_for('v3_finance.index') }}">← Lifecycle</a>
   <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mt-3 mb-4">
     <div><div class="small text-uppercase text-secondary">{{ item.kind }}</div><h1 class="h2 mb-1">{{ item.title }}</h1><p class="mb-0"><span class="badge text-bg-secondary">{{ item.status }}</span> · Version {{ item.version }}</p></div>
-    {% if item.kind == 'invoice' and item.external_id %}<a class="btn btn-primary" href="{{ url_for('contact_audit.business_documents.invoice_detail',invoice_id=item.external_id) }}">{{ 'Open existing invoice' if g.language == 'en' else 'Bestehende Rechnung öffnen' }}</a>{% endif %}
+    {% if discarded_invoice %}<a class="btn btn-outline-secondary" href="{{ url_for('contact_audit.business_documents.invoice_discarded_detail',invoice_id=item.external_id) }}">{{ 'Open discarded draft' if g.language == 'en' else 'Verworfenen Entwurf öffnen' }}</a>{% elif item.kind == 'invoice' and item.external_id %}<a class="btn btn-primary" href="{{ url_for('contact_audit.business_documents.invoice_detail',invoice_id=item.external_id) }}">{{ 'Open existing invoice' if g.language == 'en' else 'Bestehende Rechnung öffnen' }}</a>{% endif %}
   </div>
 
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}

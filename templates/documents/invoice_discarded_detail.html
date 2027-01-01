@@ -1,0 +1,32 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('.invoice_discarded_list') }}">← {{ 'Discarded drafts' if g.language == 'en' else 'Verworfene Entwürfe' }}</a>
+  <h1 class="h2 mt-2">{{ 'Discarded draft – not an invoice' if g.language == 'en' else 'Verworfener Entwurf – keine Rechnung' }}</h1>
+  {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
+  <p class="alert alert-secondary">{{ invoice.invoice_number }} · {{ archive.receipt.at }} · {{ archive.receipt.actor }}</p>
+  <div class="card card-body mb-3">
+    <h2 class="h5">{{ invoice.buyer.name }}</h2>
+    <p style="white-space:pre-wrap;overflow-wrap:anywhere">{% if invoice.buyer.address_mode == "free_text" %}{{ invoice.buyer.label }}{% else %}{{ invoice.buyer.street }}
+{{ invoice.buyer.postal }} {{ invoice.buyer.city }}
+{{ invoice.buyer.country }}{% endif %}</p>
+    <div>{{ 'Draft date' if g.language == 'en' else 'Entwurfsdatum' }}: {{ invoice.issue_date }}</div>
+    <div>{{ 'Service date' if g.language == 'en' else 'Leistungsdatum' }}: {{ invoice.service_date }}</div>
+  </div>
+  <h2 class="h5">{{ 'Archived positions' if g.language == 'en' else 'Archivierte Positionen' }}</h2>
+  {% for line in invoice.lines %}
+  <div class="card card-body mb-2">
+    <div style="white-space:pre-wrap;overflow-wrap:anywhere">{{ line.description }}</div>
+    <div>{{ line.quantity }} {{ line.unit }} × {{ line.net_unit_price }} {{ invoice.currency }} · {{ line.vat_rate }} % {% if line.discount_percent and line.discount_percent|float != 0 %}· {{ 'Discount' if g.language == 'en' else 'Rabatt' }} {{ line.discount_percent }} %{% endif %}</div>
+    <div>{{ 'Net' if g.language == 'en' else 'Netto' }}: {{ line.net_total }} {{ invoice.currency }} · {{ 'Gross' if g.language == 'en' else 'Brutto' }}: {{ line.gross_total }} {{ invoice.currency }}</div>
+    {% if line.project_source_id %}<div class="small text-secondary" style="overflow-wrap:anywhere">{{ line.project_source_type }} · {{ line.project_source_id }}</div>{% endif %}
+  </div>
+  {% endfor %}
+  <dl class="row mt-3">
+    <dt class="col-6">{{ 'Net' if g.language == 'en' else 'Netto' }}</dt><dd class="col-6">{{ invoice.totals.net }} {{ invoice.currency }}</dd>
+    <dt class="col-6">{{ 'Tax' if g.language == 'en' else 'Steuer' }}</dt><dd class="col-6">{{ invoice.totals.tax }} {{ invoice.currency }}</dd>
+    <dt class="col-6">{{ 'Gross (not payable)' if g.language == 'en' else 'Brutto (nicht zahlbar)' }}</dt><dd class="col-6">{{ invoice.totals.gross }} {{ invoice.currency }}</dd>
+  </dl>
+</main>
+{% endblock %}

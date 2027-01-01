@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container py-4">
+  <h1 class="h2">{{ 'Discard saved draft?' if g.language == 'en' else 'Gespeicherten Entwurf verwerfen?' }}</h1>
+  <div class="card card-body mb-3">
+    <strong>{{ invoice.invoice_number }} · {{ invoice.buyer.name }}</strong>
+    <p class="mb-1">{{ invoice.totals.gross }} {{ invoice.currency }} · {{ invoice.issue_date }}</p>
+    <p class="mb-0">{{ 'This is not an issued invoice. The original draft remains in the read-only archive. Its reserved Work positions become available again, provided they are not otherwise reserved. Existing Work groups remain intact. There is no undo; previously shared PDF copies cannot be recalled.' if g.language == 'en' else 'Dies ist keine ausgestellte Rechnung. Der ursprüngliche Entwurf bleibt im schreibgeschützten Archiv erhalten. Seine reservierten Work-Positionen werden wieder verfügbar, sofern sie nicht anderweitig reserviert sind. Bestehende Arbeitszeitgruppen bleiben erhalten. Es gibt keine Rückgängig-Funktion; bereits geteilte PDF-Kopien können nicht zurückgerufen werden.' }}</p>
+  </div>
+  <p class="small text-secondary">{{ 'Drafts with an existing predecessor, finalization attempt, or publication record cannot be discarded here.' if g.language == 'en' else 'Entwürfe mit Vorgängerbeleg, Finalisierungsversuch oder Ausgabenachweis können hier nicht verworfen werden.' }}</p>
+  <form method="post" class="d-flex flex-wrap gap-2">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="revision" value="{{ revision }}">
+    <a class="btn btn-outline-secondary" href="{{ url_for('.invoice_detail', invoice_id=invoice.invoice_id) }}">{{ 'Keep draft' if g.language == 'en' else 'Entwurf behalten' }}</a>
+    <button class="btn btn-danger" name="confirm" value="discard" type="submit">{{ 'Discard draft' if g.language == 'en' else 'Entwurf verwerfen' }}</button>
+  </form>
+</main>
+{% endblock %}
