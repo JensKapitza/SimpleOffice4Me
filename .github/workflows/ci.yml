@@ -241,7 +241,7 @@ jobs:
           node --test tests/test_folder_staged_client.cjs
           python -m unittest -v tests.test_folder_staged_finalize tests.test_folder_staged_http tests.test_runtime_inventory.RuntimeInventoryComponentHTTPTest.test_inventory_upload_availability_is_current_not_shared_cached tests.test_documents_media_settings.DocumentsMediaSettingsTests.test_settings_tab_is_admin_only_and_documents_units_and_limits
       - name: Verify invoice appointment picker state and focus in Node
-        run: node --test tests/invoice_appointment_original.test.cjs
+        run: node --test tests/invoice_appointment_original.test.cjs tests/invoice_amounts.test.cjs
       - name: Verify live audio receiver diagnostics and explicit output selection
         run: |
           python -m unittest -v tests.test_audio_lifecycle tests.test_audio_windows tests.test_audio_streamer tests.test_component_runtime

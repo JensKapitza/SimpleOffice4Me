@@ -41,29 +41,8 @@
     // The global unsaved guard loads deferred; mark restored, rejected input dirty afterwards.
     document.addEventListener("DOMContentLoaded", () => form.dispatchEvent(new Event("change", {bubbles:true})));
   }
-  const number = value => Number(String(value || "0").replace(",", ".")) || 0;
   const currencyInput = document.getElementById("invoice-currency");
-  const format = value => {
-    const code = String(currencyInput?.value || "EUR").toUpperCase();
-    const label = /^[A-Z]{3}$/.test(code) && code !== "EUR" ? code : "€";
-    return `${value.toFixed(2).replace(".", ",")} ${label}`;
-  };
-  const recalculate = () => {
-    let net = 0;
-    let tax = 0;
-    body.querySelectorAll("tr").forEach(row => {
-      const discountEl = row.querySelector(".line-discount");
-      const discount = discountEl ? Math.min(100, Math.max(0, number(discountEl.value))) : 0;
-      const line = number(row.querySelector(".line-qty").value) * number(row.querySelector(".line-net").value) * (1 - discount / 100);
-      net += line;
-      tax += line * number(row.querySelector(".line-vat").value) / 100;
-      row.querySelector(".line-total").textContent = format(line);
-    });
-    document.getElementById("empty-lines").hidden = body.children.length > 0;
-    document.getElementById("sum-net").textContent = format(net);
-    document.getElementById("sum-tax").textContent = format(tax);
-    document.getElementById("sum-gross").textContent = format(net + tax);
-  };
+  const recalculate = () => InvoiceAmounts.render(body, document, currencyInput);
 
   lines.forEach((line, index) => {
     const row = template.content.firstElementChild.cloneNode(true);
