@@ -692,7 +692,8 @@ def _build_invoice_lines(root: Path, form) -> list[dict[str, Any]]:
     count = max(len(object_ids), len(descriptions), len(quantities), len(nets), len(vats),len(categories),len(units),len(project_ids),len(source_types),len(source_ids),len(discounts),len(vat_categories),len(exemptions)); lines: list[dict[str, Any]] = []
     for index in range(count):
         object_id = object_ids[index].strip() if index < len(object_ids) else ""; description = descriptions[index].replace("\r\n", "\n").replace("\r", "\n").strip() if index < len(descriptions) else ""; qty_text = quantities[index] if index < len(quantities) else "1"; net_text = nets[index] if index < len(nets) else "0"; vat_text = vats[index] if index < len(vats) else "0"; category=categories[index].strip() if index<len(categories) else ""; unit=units[index].strip().upper() if index<len(units) else "C62"; project_id=project_ids[index].strip() if index<len(project_ids) else ""; source_type=source_types[index].strip() if index<len(source_types) else ""; source_id=source_ids[index].strip() if index<len(source_ids) else ""; discount_text = discounts[index] if index < len(discounts) else ""; vat_category = vat_categories[index].strip().upper() if index < len(vat_categories) else ""; exemption = exemptions[index].strip() if index < len(exemptions) else ""
-        if not object_id and not description: continue
+        if not object_id and not description:
+            raise ValueError(f"invoice line {index + 1}: description is required")
         if unit not in INVOICE_UNITS: raise ValueError(f"invoice line {index + 1}: invalid unit")
         snapshot: dict[str, Any] = {"category":category}
         if project_id:

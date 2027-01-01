@@ -62,3 +62,7 @@ Negative Steuersätze werden vor der Cent-Rundung abgelehnt, auch wenn sie auf n
 ## Einheitliche Eingabegrenzen · 01.01.2027
 
 Menge, Einzelpreis, Steuersatz und Rabatt verwenden serverseitig die bereits in der Vorschau gültige Dezimalsyntax (ASCII-Ziffern, Komma oder Punkt, optionaler Exponent ±32, maximal 64 Zeichen nach Trimmen). Zuvor akzeptierte Python unter anderem Unterstriche, Unicode-Ziffern und extrem kleine Exponenten, die die Vorschau ablehnte. Die gemeinsam genutzten Geld- und Mengenhelfer außerhalb dieser Positionsvalidierung bleiben unverändert. Drei isolierte Python-Tests bestanden, davor 13 fehlschlagende Unterfälle auf dem Originalblob; Syntaxprüfung bestanden. Vollständige HTTP-/Browser-/Hosted-CI offen.
+
+## Vollständigkeit von Rechnungspositionen · 01.01.2027
+
+Eine übermittelte freie Position ohne aussagefähigen Beschreibungstext (auch nur Leerzeichen oder fehlendes Feld) wird mit ihrer Positionsnummer abgelehnt, statt beim Speichern unbemerkt zu verschwinden. Die vorhandene Fehlerkorrektur erhält beide Positionen und Beträge. Die bisherige Beschreibung aus einem gültigen Katalogartikel bleibt als Fallback zulässig. Keine Migration und keine Änderung der Betragsberechnung. Isolierter Python-Red/Green-Test des unveränderten bzw. korrigierten Funktionsausschnitts mit Testdoubles für Formular, Katalog und Betragsberechnung: vier Fehlerunterfälle vorher, danach 4/4 Methoden erfolgreich. HTTP-Regression ergänzt; vollständige HTTP-/Hosted-CI offen.

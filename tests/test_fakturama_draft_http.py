@@ -113,6 +113,26 @@ class FakturamaDraftHttpTests(PublicHttpTestCase):
         self.assertEqual(200, response.status_code)
         self.assertIn("invoice total out of range", response.get_data(as_text=True))
         self.assertEqual([], invoices(root))
+        # A second incomplete row must never disappear when a valid row is saved.
+        for missing_description in ("", "   ", "\r\n\t", None):
+            with self.subTest(missing_description=missing_description):
+                incomplete = form.copy()
+                if missing_description is not None:
+                    incomplete.add("line_description", missing_description)
+                incomplete.add("line_net_price", "25")
+                incomplete.add("line_quantity", "1")
+                incomplete.add("line_vat_rate", "19")
+                response = self.client.post(path, data=incomplete, headers=headers)
+                self.assertEqual(200, response.status_code)
+                html = response.get_data(as_text=True)
+                self.assertIn("invoice line 2: description is required", html)
+                retry = json.loads(re.search(r'id="invoice-rejected-form" type="application/json">(.*?)</script>',
+                                             html, re.S)[1])
+                self.assertEqual(2, len(retry["lines"]))
+                self.assertEqual(text, retry["lines"][0]["line_description"])
+                self.assertEqual("25", retry["lines"][1]["line_net_price"])
+                self.assertEqual(missing_description or "", retry["lines"][1]["line_description"])
+                self.assertEqual([], invoices(root))
         saved = self.client.post(path, data=form, headers=headers)
         self.assertEqual(302, saved.status_code)
         draft, = invoices(root)
