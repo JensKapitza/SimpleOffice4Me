@@ -92,7 +92,7 @@ class FakturamaDraftHttpTests(PublicHttpTestCase):
         for key, invalid in (("line_quantity", "NaN"), ("line_quantity", "0.0004"),
                              ("line_net_price", "Infinity"),
                              ("line_vat_rate", "NaN"), ("line_discount_percent", "sNaN"),
-                             ("line_net_price", "1e100")):
+                             ("line_net_price", "1e100"), ("line_net_price", ""), ("line_vat_rate", "")):
             with self.subTest(key=key, invalid=invalid):
                 invalid_form = form.copy()
                 invalid_form[key] = invalid

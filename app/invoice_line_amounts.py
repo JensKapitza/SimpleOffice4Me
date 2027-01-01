@@ -51,7 +51,7 @@ def format_line_discount(rebate: Decimal) -> str:
 
 
 def _line_decimal(value: Any, field: str) -> Decimal:
-    text = str(value or "0").strip().replace(",", ".")
+    text = str(value if value is not None else "").strip().replace(",", ".")
     # Match the preview's bounded decimal representation, before doing arithmetic.
     if len(text) > 64:
         raise ValueError(f"invalid {field}")
@@ -63,7 +63,7 @@ def _line_decimal(value: Any, field: str) -> Decimal:
 
 def _line_rebate(discount: Any, line_number: int) -> Decimal:
     field = f"invoice line {line_number}: discount percent"
-    rebate = _line_decimal(discount, field)
+    rebate = _line_decimal("0" if discount is None or discount == "" else discount, field)
     if rebate < 0 or rebate > 100:
         raise ValueError(f"invoice line {line_number}: discount must be between 0 and 100 percent")
     if len(format_line_discount(rebate)) > 64:

@@ -6,7 +6,8 @@ const InvoiceAmounts = (() => {
   const limit = power(28);
   const fits = value => value > -limit && value < limit;
   function decimal(value, boundCanonical = false) {
-    const text = String(value || "0").trim().replace(",", ".");
+    const raw = value ?? "";
+    const text = String(boundCanonical && raw === "" ? "0" : raw).trim().replace(",", ".");
     if (text.length > 64) return null;
     const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i.exec(text);
     if (!match) return null;
