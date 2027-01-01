@@ -130,12 +130,18 @@ test('saved invoice loader retains exact calendar identity independently of edit
       'invoice-line-template':{dataset:{appointmentLabel:label},content:{firstElementChild:{cloneNode:row}}},
       'empty-lines':{},'sum-net':{},'sum-tax':{},'sum-gross':{}};
     const document={getElementById:id=>ids[id]||null,querySelector:()=>body};
-    vm.runInNewContext(fs.readFileSync(require.resolve('../static/js/invoice_draft_form.js'),'utf8'),{document,Event:class {constructor(type){this.type=type;}}});
+    const context=vm.createContext({document,Event:class {constructor(type){this.type=type;}}});
+    for (const script of ['invoice_amounts.js','invoice_draft_form.js']) {
+      vm.runInContext(fs.readFileSync(require.resolve('../static/js/'+script),'utf8'),context);
+    }
     const actual=body.children.map(el=>fields.slice(1,4).map(name=>el.querySelector(`[name="${name}"]`).value));
     assert.deepEqual(actual,[['','calendar_event','event-a'],['','calendar_event','event-b'],['project','time_group','group'],['','','']]);
     assert.deepEqual(body.children.map(el=>el.querySelector('.line-description').value),['Edited A','Edited B','Project','Manual']);
     assert.deepEqual(body.children.slice(0,2).map(el=>el.querySelector('.object-id').textContent),[label,label]);
     assert.deepEqual(events,['invoice-draft-restored']);
+    assert.match(ids['sum-net'].textContent,/^210,00/);
+    assert.match(ids['sum-tax'].textContent,/^39,90/);
+    assert.match(ids['sum-gross'].textContent,/^249,90/);
   }
 });
 
