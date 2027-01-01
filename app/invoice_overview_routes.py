@@ -99,6 +99,8 @@ def invoice_overview():
 
 
 def register_invoice_overview_routes(bp):
+    from .invoice_draft_discard_routes import register_invoice_draft_discard_routes
+    register_invoice_draft_discard_routes(bp)
     bp.add_url_rule("/invoices", view_func=invoice_overview, methods=["GET"])
     bp.add_url_rule("/invoices/<invoice_id>/positions.json", view_func=invoice_inline_positions, methods=["GET"])
 

@@ -189,3 +189,17 @@ class FakturamaDraftHttpTests(PublicHttpTestCase):
         self.assertNotIn("private note", extracted)
         self.assertEqual(1, len(invoices(root)))
         self.assertEqual("draft", invoices(root)[0]["status"])
+        from app.business_document_generation import invoice
+        from app.invoice_draft_archive import draft_revision
+        discard_path = f"/documents/business/invoices/{draft['invoice_id']}/discard"
+        discarded = self.client.post(discard_path, data={
+            "confirm": "discard", "revision": draft_revision(invoice(root, draft["invoice_id"])),
+        }, headers=self._csrf_headers(self.client, discard_path))
+        self.assertEqual(303, discarded.status_code)
+        self.assertEqual([], invoices(root))
+        recycled, = self.client.get(endpoint).get_json()["items"]
+        self.assertEqual(group["group_id"], recycled["source_id"])
+        self.assertEqual([], work_candidates(root, cid, "2026-12", actor))
+        self.assertEqual(302, self.client.post(path, data=form, headers=headers).status_code)
+        self.assertNotEqual(draft["invoice_id"], invoices(root)[0]["invoice_id"])
+        self.assertEqual([], self.client.get(endpoint).get_json()["items"])

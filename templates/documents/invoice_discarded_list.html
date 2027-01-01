@@ -1,0 +1,17 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('.invoice_overview') }}">← {{ tr('invoice.overview.title') }}</a>
+  <h1 class="h2 mt-2">{{ 'Discarded drafts' if g.language == 'en' else 'Verworfene Entwürfe' }}</h1>
+  <p>{{ 'Read-only history; these are not issued invoices.' if g.language == 'en' else 'Schreibgeschützter Nachweis; dies sind keine ausgestellten Rechnungen.' }}</p>
+  {% if rows %}<div class="list-group">
+  {% for row in rows %}
+    <a class="list-group-item list-group-item-action" href="{{ url_for('.invoice_discarded_detail', invoice_id=row.invoice_id) }}">
+      <strong>{{ row.invoice_number }} · {{ row.buyer }}</strong>
+      <div class="small text-secondary">{{ row.receipt.at }} · {{ row.receipt.actor }}</div>
+    </a>
+  {% endfor %}
+  </div>{% else %}<p>{{ 'No discarded drafts.' if g.language == 'en' else 'Keine verworfenen Entwürfe.' }}</p>{% endif %}
+</main>
+{% endblock %}

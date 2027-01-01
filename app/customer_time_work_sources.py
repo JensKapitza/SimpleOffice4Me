@@ -69,6 +69,7 @@ def _project_and_invoice_claims(root: Path, *, include_active_groups: bool = Tru
     except OSError as exc:
         raise TimeAccountError("unavailable") from exc
     canonical = {path.name for path in paths if re.fullmatch(r"[A-Za-z0-9_-]{1,100}\.json", path.name)}
+    from .invoice_draft_archive import archived_draft, has_publication_artifact
     for path in paths:
         artifact = re.fullmatch(r"([A-Za-z0-9_-]{1,100})\.(?:snapshot|einvoice-protocol)\.json", path.name)
         if artifact:
@@ -79,6 +80,14 @@ def _project_and_invoice_claims(root: Path, *, include_active_groups: bool = Tru
         if path.name not in canonical:
             continue
         invoice = _read_object(path)
+        try:
+            discarded = archived_draft(invoice, path.stem)
+            if discarded is not None:
+                if has_publication_artifact(path):
+                    raise ValueError("unexpected archive artifact")
+                continue
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise TimeAccountError("unavailable") from exc
         if invoice.get("invoice_id") != path.stem:
             raise TimeAccountError("unavailable")
         lines = _rows(invoice, "lines")

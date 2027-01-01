@@ -7,7 +7,9 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 
 from .access_control import has_feature
 from .auth import login_required
-from .business_document_generation import invoice, invoices
+from .business_document_generation import invoice, invoices, _invoice_store_path
+from .file_lock import exclusive_file_lock
+from .invoice_draft_archive import read_archived_draft
 from .contact_store import ContactStore
 from .v3_capabilities import enabled
 from .v3_finance import CONVERSION_READY, FinanceLifecycleStore, GENERIC_KINDS, KINDS, SUCCESSORS, TRANSITIONS
@@ -150,6 +152,7 @@ def detail(lifecycle_id: str):
                 invoice_drafts.append(candidate)
     attempts = []
     legacy_invoice = None
+    discarded_invoice = False
     if row.kind == "invoice" and row.external_id:
         try:
             legacy_invoice = invoice(
@@ -158,6 +161,10 @@ def detail(lifecycle_id: str):
             )
         except ValueError:
             legacy_invoice = None
+            try:
+                discarded_invoice = bool(read_archived_draft(Path(current_app.config["DOCUMENT_ROOT"]), row.external_id))
+            except (ValueError, OSError):
+                pass
         attempt = _store().latest_attempt(row.external_id)
         if attempt is not None:
             attempts.append(attempt)
@@ -175,6 +182,7 @@ def detail(lifecycle_id: str):
             else []
         ),
         legacy_invoice=legacy_invoice,
+        discarded_invoice=discarded_invoice,
         attempts=attempts,
         invoice_drafts=invoice_drafts,
         invoice_draft_create_url=invoice_draft_create_url,
@@ -270,12 +278,14 @@ def recover(lifecycle_id: str):
     if row.kind != "invoice" or not row.external_id:
         abort(400)
     try:
-        legacy = invoice(current_app.config["DOCUMENT_ROOT"], row.external_id)
-        recovered = _store().recover_finalization(
-            legacy,
-            _actor(),
-            force=bool(g.user["is_admin"]) and request.form.get("force") == "1",
-        )
+        root = Path(current_app.config["DOCUMENT_ROOT"])
+        with exclusive_file_lock(_invoice_store_path(root, row.external_id).with_suffix(".lock")):
+            legacy = invoice(root, row.external_id)
+            recovered = _store().recover_finalization(
+                legacy,
+                _actor(),
+                force=bool(g.user["is_admin"]) and request.form.get("force") == "1",
+            )
         flash(translate(g.language, "v3fin.recovered").format(status=recovered.status))
     except ValueError as exc:
         flash(translate(g.language, "v3fin.recovery.failed").format(exc=exc))
