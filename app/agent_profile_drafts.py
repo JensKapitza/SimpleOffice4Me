@@ -125,8 +125,15 @@ def update_draft(db, owner_id: int, auth_version: int, profile_id: str,
     return updated == 1
 
 
-def remove_draft(db, owner_id: int, auth_version: int, profile_id: str) -> bool:
+def remove_draft(db, owner_id: int, auth_version: int, profile_id: str,
+                 *, expected_revision: str | None = None) -> bool:
     with _current_owner_write(db, owner_id, auth_version):
+        if expected_revision is not None:
+            current = get_draft(db, owner_id, profile_id)
+            if current is None:
+                return False
+            if expected_revision != draft_fingerprint(current):
+                raise ProfileChangedError("profile draft changed")
         removed = db.execute("DELETE FROM agent_profile_draft WHERE profile_id=? AND owner_id=?",
                              (profile_id, owner_id)).rowcount
     return removed == 1

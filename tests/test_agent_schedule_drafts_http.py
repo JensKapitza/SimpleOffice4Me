@@ -243,8 +243,10 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
 
     def test_profile_removal_retires_draft_and_export_identity_cannot_view(self):
         edit = self.create()
+        profile_page = self.client.get(PROFILES + "/" + self.profile)
+        revision = BeautifulSoup(profile_page.data, "html.parser").select_one("[data-agent-remove-form] input[name=revision]")["value"]
         self.assertEqual(303, self.client.post(PROFILES + "/" + self.profile + "/remove",
-                         data={"confirm_remove": "1"}, headers=self._csrf_headers(self.client, PROFILES)).status_code)
+                         data={"confirm_remove": "1", "revision": revision}, headers=self._csrf_headers(self.client, PROFILES)).status_code)
         row = self.page().select_one("[data-schedule-draft]")
         self.assertIn(row.select_one("[data-schedule-state]").get_text(strip=True), {"Gestoppt", "Stopped"})
         self.post(edit + "/resume", {"revision": "2"}, status=409)

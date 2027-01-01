@@ -78,13 +78,15 @@ class AgentProfileDraftTests(PublicHttpTestCase):
         self.assertIn("Muse Spark", row.get_text(" ", strip=True))
         self.assertIn("Quality assurance", row.get_text(" ", strip=True))
         self.assertIn("synthetic demo only", row.get_text(" ", strip=True))
-        remove = self.page(path=edit).select_one("[data-agent-remove-form]")["action"]
+        remove_form = self.page(path=edit).select_one("[data-agent-remove-form]")
+        remove = remove_form["action"]
+        revision = remove_form.select_one("input[name=revision]")["value"]
         headers = self.csrf()
         self.assertEqual(415, self.client.post(remove, data={}, headers=headers).status_code)
         self.assertEqual(400, self.client.post(remove, data={"_csrf_token":headers["X-CSRF-Token"]}, headers=headers, content_type="application/x-www-form-urlencoded").status_code)
         self.assertIsNotNone(self.page().select_one("[data-agent-profile]"))
         self.assertEqual(405, self.client.get(remove).status_code)
-        self.assertEqual(303, self.client.post(remove, data={"confirm_remove": "1"}, headers=self.csrf()).status_code)
+        self.assertEqual(303, self.client.post(remove, data={"confirm_remove": "1", "revision": revision}, headers=self.csrf()).status_code)
         self.assertIsNone(self.page().select_one("[data-agent-profile]"))
         self.assertEqual(404, self.client.get(edit).status_code)
 
@@ -149,6 +151,32 @@ class AgentProfileDraftTests(PublicHttpTestCase):
                 self.assertIn(newer["model"], self.page().select_one("[data-agent-profile]").get_text(" ", strip=True))
                 self.assertEqual(303, self.client.post(edit, data={**PROFILE, "revision": current},
                                                        headers=self.csrf()).status_code)
+
+    def test_stale_removal_requires_review_and_fresh_confirmation(self):
+        edit = self.create()
+        remove = edit + "/remove"
+        for lang in ("de", "en"):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                page = self.page(path=edit)
+                stale = page.select_one("[data-agent-remove-form] input[name=revision]")["value"]
+                newer = {**PROFILE, "model": f"new-{lang}", "revision": stale}
+                self.assertEqual(303, self.client.post(edit, data=newer, headers=self.csrf()).status_code)
+                self.assertEqual(400, self.client.post(remove, data={"confirm_remove": "1"}, headers=self.csrf()).status_code)
+                response = self.client.post(remove, data={"confirm_remove": "1", "revision": stale}, headers=self.csrf())
+                self.assertEqual(409, response.status_code)
+                self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                result = BeautifulSoup(response.data, "html.parser")
+                self.assertEqual(newer["model"], result.select_one("input[name=model]")["value"])
+                form = result.select_one("[data-agent-remove-form]")
+                self.assertFalse(form.select_one("input[name=confirm_remove]").has_attr("checked"))
+                self.assertNotEqual(stale, form.select_one("input[name=revision]")["value"])
+                self.assertIsNotNone(self.page().select_one("[data-agent-profile]"))
+        revision = self.page(path=edit).select_one("[data-agent-remove-form] input[name=revision]")["value"]
+        self.assertEqual(303, self.client.post(remove, data={"confirm_remove": "1", "revision": revision},
+                                              headers=self.csrf()).status_code)
+        self.assertEqual(404, self.client.get(edit).status_code)
 
     def test_foreign_admin_and_ordinary_user_denied_and_identity_survives_rename(self):
         own = self.create()

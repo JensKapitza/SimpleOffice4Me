@@ -48,7 +48,9 @@ class PrivateAgentHistoryListTests(PublicHttpTestCase):
 
     def retire_history(self, profile):
         path = "/chat/agents/" + profile + "/remove"
-        response = self.client.post(path, data={"confirm_remove": "1"},
+        page = self.client.get("/chat/agents/" + profile)
+        revision = BeautifulSoup(page.data, "html.parser").select_one("[data-agent-remove-form] input[name=revision]")["value"]
+        response = self.client.post(path, data={"confirm_remove": "1", "revision": revision},
                                     headers=self._csrf_headers(self.client, "/chat/agents/" + profile))
         self.assertEqual(303, response.status_code)
 

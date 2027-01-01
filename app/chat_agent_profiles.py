@@ -98,12 +98,18 @@ def agent_profile_remove(profile_id):
     db, owner, version = _owner()
     if get_draft(db, owner, profile_id) is None:
         _deny(404)
-    if _form(("confirm_remove",)) != ("1",):
+    confirmation, revision = _form(("confirm_remove", "revision"))
+    if confirmation != "1":
         _deny(400)
     try:
-        removed = remove_draft(db, owner, version, profile_id)
+        removed = remove_draft(db, owner, version, profile_id, expected_revision=revision)
     except PermissionError:
         _deny(403)
+    except ProfileChangedError:
+        current = get_draft(db, owner, profile_id)
+        if current is None:
+            _deny(404)
+        return _render(db, owner, editing=current, conflict=True)
     if not removed:
         _deny(404)
     return _saved("Agentenentwurf entfernt.", "Agent draft removed.")
