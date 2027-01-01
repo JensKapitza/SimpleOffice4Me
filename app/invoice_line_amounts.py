@@ -68,9 +68,10 @@ def calculate_line_amounts(qty, price, vat, discount, line_number):
     """Keep the existing per-line rounding; reject non-finite/out-of-range input."""
     units = quantity(qty)
     net_price = money(price, "net unit price")
-    vat_rate = money(vat, "VAT rate")
-    if vat_rate < 0:
+    raw_vat = _finite_decimal(vat, "VAT rate")
+    if raw_vat < 0:
         raise ValueError("VAT rate must not be negative")
+    vat_rate = _quantized(raw_vat, MONEY, "VAT rate").copy_abs()
     rebate = _line_rebate(discount, line_number)
     try:
         with localcontext() as ctx:

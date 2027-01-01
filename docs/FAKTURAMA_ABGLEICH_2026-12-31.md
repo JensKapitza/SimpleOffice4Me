@@ -54,3 +54,7 @@ Die Vorschau prüft die 28-stellige Standard-Dezimalpräzision für quantisierte
 ## Exakte Positionszwischenrechnung und Rabatt-Speicherung · 01.01.2027
 
 Rabatt und Steuer werden ohne vorzeitige Rundung der Zwischenprodukte berechnet; erst der Positionsbetrag und die Steuer werden kaufmännisch auf Cent gerundet. Die bisherige 28-stellige Grenze für gespeicherte Beträge bleibt bestehen. Rabatte werden ohne kontextabhängiges Decimal.normalize exakt in Dezimalschreibweise gespeichert. Eingabe und gespeicherter Rabatt sind auf 64 Zeichen begrenzt; Exponentenschreibweise maximal ±32, wie in der Vorschau. Die Vorschau lehnt ebenfalls Eingaben ab, die beim Ausschreiben die Grenze überschreiten würden. Dadurch bleibt die Position nach dem Wiederöffnen berechenbar. Isoliert: Python 3/3, Node 2/2; ursprünglicher Code zeigte sieben Python-Unterfallfehler und einen Node-Fehler, Syntaxprüfungen erfolgreich. Vollständige HTTP-/Browser-/Hosted-CI offen.
+
+## Vorzeichen des Steuersatzes · 01.01.2027
+
+Negative Steuersätze werden vor der Cent-Rundung abgelehnt, auch wenn sie auf null gerundet würden. Exakt null (auch mit negativem Vorzeichen) wird als 0.00 gespeichert; positive Rundung bleibt unverändert. Damit entspricht die Serverprüfung der Vorschau und vermeidet eine negative Null in der Steuergruppe neuer Positionen. Keine Altdatenmigration. Isoliert auf blob-identischem Ausgangsmodul: zwei Python-Regressionen mit fünf zuvor fehlschlagenden Unterfällen, danach 2/2 grün; Syntaxprüfung bestanden. Vollständige HTTP-/Export-/Hosted-CI offen.
