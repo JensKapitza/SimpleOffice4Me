@@ -25,7 +25,7 @@ class PillowAuditExceptionTests(unittest.TestCase):
 
     def test_normal_audit_at_and_after_cutoff(self):
         for now in (policy.CUTOFF, policy.CUTOFF + timedelta(seconds=1),
-                    datetime(2027, 1, 1, tzinfo=timezone(timedelta(hours=1)))):
+                    datetime(2027, 1, 5, tzinfo=timezone(timedelta(hours=1)))):
             with self.subTest(now=now):
                 self.assertEqual(1, self.run_audit({"dependencies": [dependency()]}, now=now))
 

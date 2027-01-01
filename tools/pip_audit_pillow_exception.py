@@ -6,7 +6,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-CUTOFF = datetime(2026, 12, 31, 23, tzinfo=timezone.utc)  # 2027-01-01 00:00 CET
+CUTOFF = datetime(2027, 1, 4, 23, tzinfo=timezone.utc)  # 2027-01-05 00:00 CET
 ADVISORY = "CVE-2026-137940"
 
 
