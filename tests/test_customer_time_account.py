@@ -165,6 +165,19 @@ class CustomerTimeRouteTests(unittest.TestCase):
         self.assertEqual([], CustomerCreditLedger(self.root).account(self.cid)["entries"])
         self.assertFalse(list((self.root / CONTROL_DIR / "invoices").glob("*.json")))
 
+    def test_booking_and_reversal_ids_visible_in_journal(self):
+        self.post(OPEN)
+        self.post(BOOK)
+        original = self.ledger.periods(self.cid)[0]["entries"][0]["entry_id"]
+        self.post({"action": "reverse", "month": "2026-12", "entry_id": original,
+                   "reason": "TEST correction"})
+        reversal = self.ledger.periods(self.cid)[0]["entries"][1]["entry_id"]
+        soup = BeautifulSoup(self.client.get(self.url).data, "html.parser")
+        entries = soup.select("#time-entries article")
+        self.assertEqual(2, len(entries))
+        self.assertEqual([reversal, original], [code.get_text(strip=True) for code in entries[0].select("code")])
+        self.assertEqual([original], [code.get_text(strip=True) for code in entries[1].select("code")])
+
     def test_permission_csrf_and_size_limits_leave_store_unchanged(self):
         self.post(OPEN)
         before = self.ledger.path.read_bytes()
