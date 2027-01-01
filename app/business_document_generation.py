@@ -64,6 +64,8 @@ from .document_store import CONTROL_DIR, DocumentStore, atomic_json_write, utc_n
 from .einvoice_snapshot import VAT_CATEGORIES
 from .file_lock import exclusive_file_lock
 from .invoice_line_amounts import MONEY, QTY as QTY, calculate_line_amounts, format_line_discount, invoice_totals, money as _money, quantity as _quantity
+from .invoice_units import INVOICE_UNITS
+from .invoice_catalog_lines import build_invoice_lines as _build_invoice_lines, saved_catalog_rows
 from .object_store import ObjectStore
 from .project_store import ProjectStore
 from .project_invoice_billing import billed_sources
@@ -79,16 +81,6 @@ CREDIT_NOTE_SEQUENCE = "credit-note-sequence.json"
 ZUGFERD_FILENAMES = {"factur-x.xml", "zugferd-invoice.xml", "zugferd.xml"}
 ZUGFERD_VERSION = "2.5.2"
 ZUGFERD_PROFILE = "EN16931"
-INVOICE_UNITS = {
-    "C62": {"de": "Stück", "en": "Piece"},
-    "HUR": {"de": "Stunde", "en": "Hour"},
-    "DAY": {"de": "Tag", "en": "Day"},
-    "MON": {"de": "Monat", "en": "Month"},
-    "MTR": {"de": "Meter", "en": "Metre"},
-    "KGM": {"de": "Kilogramm", "en": "Kilogram"},
-    "LTR": {"de": "Liter", "en": "Litre"},
-    "KWH": {"de": "Kilowattstunde", "en": "Kilowatt hour"},
-}
 SUPPORTED_TEMPLATE_SUFFIXES = {".pdf", ".odt", ".ott", ".doc", ".docx", ".rtf", ".odp", ".ppt", ".pptx"}
 DIN_LEFT_MARGIN = 25 * mm
 DIN_RIGHT_MARGIN = 20 * mm
@@ -685,37 +677,6 @@ def apply_available_customer_credit(root: Path, invoice_id: str, actor: str) -> 
         raise
     updated["credit_applied"] = f"{amount:.2f}"
     return updated
-
-
-def _build_invoice_lines(root: Path, form) -> list[dict[str, Any]]:
-    store = ObjectStore(root); object_ids = form.getlist("line_object_id"); descriptions = form.getlist("line_description"); quantities = form.getlist("line_quantity"); nets = form.getlist("line_net_price"); vats = form.getlist("line_vat_rate"); categories=form.getlist("line_category"); units=form.getlist("line_unit"); project_ids=form.getlist("line_project_id"); source_types=form.getlist("line_source_type"); source_ids=form.getlist("line_source_id"); discounts = form.getlist("line_discount_percent"); vat_categories = form.getlist("line_vat_category"); exemptions = form.getlist("line_exemption_reason")
-    count = max(len(object_ids), len(descriptions), len(quantities), len(nets), len(vats),len(categories),len(units),len(project_ids),len(source_types),len(source_ids),len(discounts),len(vat_categories),len(exemptions)); lines: list[dict[str, Any]] = []
-    for index in range(count):
-        object_id = object_ids[index].strip() if index < len(object_ids) else ""; description = descriptions[index].replace("\r\n", "\n").replace("\r", "\n").strip() if index < len(descriptions) else ""; qty_text = quantities[index] if index < len(quantities) else "1"; net_text = nets[index] if index < len(nets) else "0"; vat_text = vats[index] if index < len(vats) else "0"; category=categories[index].strip() if index<len(categories) else ""; unit=units[index].strip().upper() if index<len(units) else "C62"; project_id=project_ids[index].strip() if index<len(project_ids) else ""; source_type=source_types[index].strip() if index<len(source_types) else ""; source_id=source_ids[index].strip() if index<len(source_ids) else ""; discount_text = discounts[index] if index < len(discounts) else ""; vat_category = vat_categories[index].strip().upper() if index < len(vat_categories) else ""; exemption = exemptions[index].strip() if index < len(exemptions) else ""
-        if not object_id and not description:
-            raise ValueError(f"invoice line {index + 1}: description is required")
-        if unit not in INVOICE_UNITS: raise ValueError(f"invoice line {index + 1}: invalid unit")
-        snapshot: dict[str, Any] = {"category":category}
-        if project_id:
-            if not all((source_type,source_id)) or source_type not in {"time_group","time_entry"}: raise ValueError(f"invoice line {index + 1}: invalid project billing source")
-            snapshot.update({"project_id":project_id,"project_source_type":source_type,"project_source_id":source_id})
-        elif source_type or source_id:
-            if source_type != "calendar_event" or not source_id: raise ValueError(f"invoice line {index + 1}: invalid appointment billing source")
-            snapshot.update({"source_type":"calendar_event","source_id":source_id})
-        if object_id:
-            try:
-                obj = store.object(object_id); effective = store.invoice_effective(obj)
-            except ValueError as exc: raise ValueError(f"invoice line {index + 1}: unknown catalog object") from exc
-            if not effective.get("use_in_invoice"): raise ValueError(f"invoice line {index + 1}: object is not enabled for invoices")
-            snapshot.update({"object_id": obj["object_id"], "object_display_id": obj["display_id"], "object_name": obj["name"], "category": category or effective.get("category", ""), "price_group": effective.get("price_group", "")})
-            description = description or effective.get("description") or obj["name"]; net_text = net_text or effective.get("net_price", "0"); vat_text = vat_text or effective.get("vat_rate", "0")
-        quantity, net_price, vat_rate, discount, net_total, tax_total, gross_total = calculate_line_amounts(qty_text, net_text, vat_text, discount_text, len(lines) + 1)
-        if vat_category and vat_category not in VAT_CATEGORIES:
-            raise ValueError(f"invoice line {len(lines) + 1}: invalid VAT category")
-        if len(exemption) > 500: raise ValueError(f"invoice line {len(lines) + 1}: exemption reason is too long")
-        lines.append({"line_id": len(lines) + 1, **snapshot, "description": description or "Position", "quantity": format(quantity, "f"), "unit": unit, "net_unit_price": f"{net_price:.2f}", "discount_percent": format_line_discount(discount), "vat_rate": format(vat_rate, "f"), "vat_category": vat_category, "exemption_reason": exemption, "net_total": f"{net_total:.2f}", "tax_total": f"{tax_total:.2f}", "gross_total": f"{gross_total:.2f}"})
-    if not lines: raise ValueError("at least one invoice line is required")
-    return lines
 
 
 def _project_source_refs(row: dict[str, Any]) -> set[tuple[str,str,str]]:

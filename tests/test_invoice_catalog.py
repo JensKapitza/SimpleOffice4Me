@@ -79,6 +79,69 @@ class InvoiceCatalogTest(unittest.TestCase):
             self.assertEqual("119.00", effective["gross_price"])
             self.assertEqual("B2B", effective["price_group"])
 
+    def test_invoice_unit_independent_of_stock_and_price_inheritance(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ObjectStore(temp)
+            category = store.create(self._values("TEST Category", is_invoice_category="1",
+                                                default_vat_rate="19"), "tester")
+            item = store.create(self._values("TEST Support", unit="box", invoice_unit="HUR",
+                use_in_invoice="1", category_object_id=category["object_id"], net_price="100",
+                vat_rate="", gross_price="1"), "tester")
+            effective = store.invoice_effective(item)
+            self.assertEqual("box", item["unit"])
+            self.assertEqual(("HUR", "100.00", "19.00", "119.00"),
+                             tuple(effective[key] for key in ("unit", "net_price", "vat_rate", "gross_price")))
+            row, = _build_invoice_lines(Path(temp), MultiDict({"line_object_id": item["object_id"]}))
+            self.assertEqual(("HUR", "100.00", "19.00", "119.00"),
+                             tuple(row[key] for key in ("unit", "net_unit_price", "vat_rate", "gross_total")))
+            edited = store.update(item["object_id"], self._values("TEST Support", use_in_invoice="1",
+                category_object_id=category["object_id"], net_price="", gross_price="59.50", vat_rate=""), "tester")
+            self.assertEqual("HUR", edited["invoice"]["unit"])
+            self.assertEqual("box", edited["unit"])
+            self.assertEqual("50.00", edited["invoice"]["net_price"])
+            self.assertEqual("59.50", edited["invoice"]["gross_price"])
+            old = store.create(self._values("TEST legacy", use_in_invoice="1", unit="h",
+                                            net_price="1", vat_rate="0"), "tester")
+            self.assertEqual("C62", old["invoice"]["unit"])
+            with self.assertRaisesRegex(ValueError, "saved catalog position"):
+                _build_invoice_lines(Path(temp), MultiDict({"line_object_id": item["object_id"],
+                                                            "line_existing_id": "1"}))
+
+    def test_catalog_gross_matches_invoice_at_storage_precision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            store = ObjectStore(temp)
+            item = store.create(self._values("TEST exact price", use_in_invoice="1",
+                net_price="7909558425596278710923265.90", vat_rate="8.52"), "tester")
+            row, = _build_invoice_lines(Path(temp), MultiDict({"line_object_id": item["object_id"]}))
+            self.assertEqual("8583452803457081657093928.15", row["gross_total"])
+            self.assertEqual(row["gross_total"], item["invoice"]["gross_price"])
+
+    def test_legacy_unit_and_invalid_price_are_read_without_rewriting(self):
+        import json
+        with tempfile.TemporaryDirectory() as temp:
+            store = ObjectStore(temp)
+            item = store.create(self._values("TEST historical", use_in_invoice="1", net_price="100",
+                                            vat_rate="19", fields={"invoice_unit": "HUR"}), "tester")
+            path = store.directory / (item["object_id"] + ".json")
+            raw = json.loads(path.read_text())
+            del raw["invoice"]["unit"]
+            path.write_text(json.dumps(raw))
+            before = path.read_bytes()
+            self.assertEqual("HUR", store.invoice_candidates()[0]["unit"])
+            self.assertEqual(before, path.read_bytes())
+            raw["invoice"]["net_price"] = "99999999999999999999999999.99"
+            raw["invoice"]["gross_price"] = "1.00"
+            path.write_text(json.dumps(raw))
+            self.assertTrue(store.object(item["object_id"])["invoice_effective"]["invalid"])
+            self.assertEqual(1, len(store.objects()))
+            self.assertEqual([], store.invoice_candidates())
+            with self.assertRaisesRegex(ValueError, "invalid catalog price"):
+                _build_invoice_lines(Path(temp), MultiDict({"line_object_id": item["object_id"]}))
+            fixed = store.update(item["object_id"], self._values("TEST repaired", use_in_invoice="1",
+                                 net_price="100", vat_rate="19"), "tester")
+            self.assertEqual("HUR", fixed["invoice"]["unit"])
+            self.assertEqual("119.00", fixed["invoice_effective"]["gross_price"])
+
     def test_invoice_lines_snapshot_catalog_and_calculate_server_side(self):
         with tempfile.TemporaryDirectory() as temp:
             store = ObjectStore(temp)

@@ -349,7 +349,7 @@ def _invoice_row_from_form(root: Path, contact_id: str, form, actor: str, existi
     settings=business_settings(root); invoice_choices=_business_template_choices(root,"invoice"); template_id=preferred_template_id(crm,"invoice",invoice_choices,explicit_id=form.get("template_id",""),existing_id=(existing or {}).get("template_id","")); bank_account_id=preferred_bank_account_id(settings,crm,explicit_id=form.get("bank_account_id",""),existing_id=(existing or {}).get("seller",{}).get("bank_account_id","")); seller=invoice_seller_snapshot(settings,bank_account_id)
     for required in ("seller_name","seller_street","seller_postal","seller_city"):
         if not settings.get(required):raise ValueError("invoice issuer data is incomplete; configure business document settings first")
-    lines=_build_invoice_lines(root,form); totals=_invoice_totals(lines); issue_text=form.get("issue_date","") or date.today().isoformat(); service_text=form.get("service_date","") or issue_text
+    lines=_build_invoice_lines(root,form,existing); totals=_invoice_totals(lines); issue_text=form.get("issue_date","") or date.today().isoformat(); service_text=form.get("service_date","") or issue_text
     try:issue=date.fromisoformat(issue_text); service=date.fromisoformat(service_text)
     except ValueError as exc:raise ValueError("invoice/service date must be valid ISO dates") from exc
     try:days=int(form.get("payment_days",crm.get("payment_days") or settings.get("default_payment_days","14")) or 0)
@@ -565,7 +565,7 @@ def invoice_object_catalog():
         items=[]
         for item in store.invoice_categories():
             if query and query.casefold() not in f"{item.get('display_id','')} {item.get('name','')} {item.get('invoice',{}).get('category','')}".casefold():continue
-            effective=store.invoice_effective(item);items.append({"object_id":item["object_id"],"id":item["display_id"],"name":item["name"],"vat_rate":effective.get("default_vat_rate") or effective.get("vat_rate","") ,"net_price":effective.get("default_net_price") or effective.get("net_price","") ,"gross_price":effective.get("default_gross_price") or effective.get("gross_price","") ,"price_group":effective.get("default_price_group") or effective.get("price_group","")})
+            effective=item["invoice_effective"];items.append({"object_id":item["object_id"],"id":item["display_id"],"name":item["name"],"vat_rate":effective.get("default_vat_rate") or effective.get("vat_rate","") ,"net_price":effective.get("default_net_price") or effective.get("net_price","") ,"gross_price":effective.get("default_gross_price") or effective.get("gross_price","") ,"price_group":effective.get("default_price_group") or effective.get("price_group","")})
             if len(items)>=20:break
         return jsonify({"items":items})
     return jsonify({"items":store.invoice_candidates(query,20)})
@@ -678,7 +678,7 @@ def contact_invoice(contact_id:str):
         payment_days=payment_days, template_lines=template_lines,
         issue_date=draft.get("issue_date", date.today().isoformat()) if draft else date.today().isoformat(),
         service_date=draft.get("service_date", date.today().isoformat()) if draft else date.today().isoformat(),
-        links=contact_links(root, contact_id), draft=draft, recipient=recipient,
+        links=contact_links(root, contact_id), draft=draft, recipient=recipient, saved_lines=saved_catalog_rows(root, draft),
         reference_invoices=reference_invoices,
         selected_reference_invoice_id=selected_reference_invoice_id,
         linked_task=linked_task,
@@ -858,6 +858,7 @@ def invoice_create_start():
             abort(403)
     folded_query = query.casefold()
     candidates = []
+    customer_numbers = ContactCRMStore(root).customer_numbers()
     for contact in contacts.contacts(actor):
         if not contacts.can_manage_contact(contact, actor):
             continue
@@ -866,10 +867,11 @@ def invoice_create_start():
         fields = contact.get("fields", {})
         label = str(fields.get("display_name", "")).strip()
         company = str(fields.get("company", "")).strip()
-        searchable = f"{label} {company} {contact.get('contact_id', '')}".casefold()
+        number = customer_numbers.get(contact["contact_id"], "")
+        searchable = f"{label} {company} {number} {contact.get('contact_id', '')}".casefold()
         if folded_query and folded_query not in searchable:
             continue
-        candidates.append({**contact, "invoice_start_label": label or company or contact["contact_id"]})
+        candidates.append({**contact, "invoice_start_label": label or company or contact["contact_id"], "customer_number": number})
     candidates.sort(key=lambda contact: str(contact["invoice_start_label"]).casefold())
     return render_template("documents/invoice_create_start.html", contacts=candidates, query=query, task=linked_task)
 

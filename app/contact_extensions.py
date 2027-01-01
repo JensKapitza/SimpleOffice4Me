@@ -199,6 +199,11 @@ class ContactCRMStore:
     def record(self, contact_id: str) -> dict[str, Any]:
         return dict(self._read()["records"].get(contact_id, {}))
 
+    def customer_numbers(self) -> dict[str, str]:
+        """Internal lookup; callers must apply contact permissions before display."""
+        return {key: str(record.get("customer_number", ""))
+                for key, record in self._read()["records"].items() if isinstance(record, dict)}
+
     def save(self, contact_id: str, values: dict[str, Any], actor: str) -> dict[str, Any]:
         with exclusive_file_lock(self.lock_path):
             data = self._read()

@@ -492,6 +492,97 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_fakturama_catalog_master_and_negative_draft(self):
+        from io import BytesIO
+        from pypdf import PdfWriter
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.datastructures import FileStorage
+        from app.business_documents import save_business_settings, save_template, invoices
+        from app.contact_extensions import ContactCRMStore
+
+        actor = "invoice-icon-browser"
+        ContactCRMStore(self.root).save(self.contact_id, {
+            "customer_number": "TEST-K-123", "payment_days": "30",
+            "payment_terms": "TEST netto 30", "roles": ["customer"],
+            "addresses": [{"type": "billing", "street": "TEST Street 1",
+                           "postal": "00000", "city": "TEST City", "country": "DE"}],
+        }, actor)
+        template = BytesIO()
+        writer = PdfWriter()
+        for _ in range(3):
+            writer.add_blank_page(width=595, height=842)
+        writer.write(template)
+        template.seek(0)
+        save_template(self.root, FileStorage(template, filename="TEST-template.pdf"), "TEST template", actor)
+        save_business_settings(self.root, {
+            "seller_name": "TEST Seller", "seller_street": "TEST Street 1", "seller_postal": "00000",
+            "seller_city": "TEST City", "seller_country": "DE",
+            "seller_iban": "DE" + str(98 - int("0" * 18 + "131400") % 97).zfill(2) + "0" * 18,
+        }, actor)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            context = browser.new_context(viewport={"width": 1024, "height": 576})
+            context.add_cookies([{"name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                                  "value": self.cookie, "url": self.base_url}])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/objects")
+                form = page.locator("#new-object-form")
+                form.locator('[name="name"]').fill("TEST Support")
+                form.locator('[name="type"]').fill("Leistung")
+                form.locator('[name="identifier"]').fill("TEST-ARTICLE")
+                form.locator("#new-use-invoice").check()
+                form.locator('[name="invoice_unit"]').select_option("HUR")
+                description = "TEST Tätigkeit 31.12.2026\nTEST lang"
+                form.locator('[name="invoice_description"]').fill(description)
+                form.locator('[name="net_price"]').fill("60")
+                form.locator('[name="vat_rate"]').fill("19")
+                # Keyboard submit avoids the existing floating scroll-to-top button
+                # overlapping the bottom of the narrow object form.
+                form.locator('button[type="submit"]').press("Enter")
+                expect(page.locator("#object-edit-form")).to_be_visible()
+                object_url = page.url
+                expect(page.locator('[name="invoice_unit"]')).to_have_value("HUR")
+                expect(page.locator('[name="invoice_description"]')).to_have_value(description)
+                page.goto(f"{self.base_url}/documents/business/invoices/new")
+                page.locator("#customer-search").fill("TEST-K-123")
+                page.locator('form[role="search"]').get_by_role("button", name="Suchen", exact=True).click()
+                expect(page.get_by_text("Kundennr.: TEST-K-123")).to_be_visible()
+                page.get_by_role("button", name="Kunden auswählen").click()
+                expect(page.locator('[name="payment_days"]')).to_have_value("30")
+                page.locator("#catalog-search").fill("TEST-ARTICLE")
+                page.locator("#catalog-results button").click()
+                row = page.locator("#invoice-lines tbody tr").first
+                expect(row.locator('[name="line_unit"]')).to_have_value("HUR")
+                expect(row.locator(".line-description")).to_have_value(description)
+                expect(row.locator(".line-net")).to_have_value("60.00")
+                page.locator("#add-manual-line").click()
+                deduction = page.locator("#invoice-lines tbody tr").nth(1)
+                deduction.locator(".line-description").fill("TEST Abzug")
+                deduction.locator(".line-net").fill("-35")
+                expect(page.locator("#sum-gross")).to_contain_text("29,75")
+                page.locator('button[value="save_draft"]').click()
+                expect(page.get_by_text("Bearbeitbarer Entwurf – keine Rechnung")).to_be_visible()
+                draft, = [item for item in invoices(self.root) if item["status"] == "draft"]
+                self.assertEqual(("25.00", "4.75", "29.75"),
+                                 tuple(draft["totals"][key] for key in ("net", "tax", "gross")))
+                page.goto(object_url)
+                page.locator('[name="status"]').select_option("inactive")
+                page.locator("#object-edit-form button[type=submit]").press("Enter")
+                expect(page.get_by_text("Nicht für neue Rechnungspositionen verfügbar.", exact=False)).to_be_visible()
+                page.goto(f"{self.base_url}/documents/business/contacts/{self.contact_id}/invoice?invoice_id={draft['invoice_id']}")
+                expect(row.locator(".object-name")).to_contain_text("Artikel nicht verfügbar")
+                expect(row.locator('[name="line_unit"]')).to_have_value("HUR")
+                expect(row.locator(".line-description")).to_have_value(description)
+                expect(deduction.locator(".line-net")).to_have_value("-35.00")
+                page.locator('button[value="save_draft"]').click()
+                expect(page.get_by_text("Bearbeitbarer Entwurf – keine Rechnung")).to_be_visible()
+                retained, = [item for item in invoices(self.root) if item["status"] == "draft"]
+                self.assertEqual(draft["lines"], retained["lines"])
+            finally:
+                context.close()
+                browser.close()
+
     def test_invoice_draft_form_reflows_and_recalculates_at_mobile_widths(self):
         from playwright.sync_api import sync_playwright
 

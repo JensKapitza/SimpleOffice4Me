@@ -120,6 +120,7 @@ def exchange_form(row: dict, body: dict) -> MultiDict:
             form.add("line_" + ("net_price" if key == "net_unit_price" else key), proposed[key])
         for key, value in {
             "object_id": old.get("object_id", ""), "project_id": old.get("project_id", ""),
+            "existing_id": str(old.get("line_id", "")) if old.get("object_id") else "",
             "source_type": old.get("project_source_type") or old.get("source_type", ""),
             "source_id": old.get("project_source_id") or old.get("source_id", ""),
         }.items():

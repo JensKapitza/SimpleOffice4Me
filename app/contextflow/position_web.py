@@ -39,15 +39,14 @@ def position_article():
     duplicate = find_catalog_duplicate(_root(), fields["description"])
     if duplicate is not None:
         abort(409, description=f"Artikel existiert bereits (#{duplicate}).")
-    # Note: catalog articles carry no unit yet; invoice_unit is stored in
-    # fields for future catalog-unit support. The editor still picks the
-    # unit per line (default Stück).
+    # Preserve the old custom field for existing integrations, alongside the
+    # authoritative billing unit used by the catalog.
     ObjectStore(_root()).create(
         {
             "name": fields["description"],
             "type": "object",
             "description": fields["description"],
-            "fields": {"invoice_unit": fields["unit"]},
+            "fields": {"invoice_unit": fields["unit"]}, "invoice_unit": fields["unit"],
             "use_in_invoice": True,
             "invoice_description": fields["description"],
             "net_price": fields["net_price"],
