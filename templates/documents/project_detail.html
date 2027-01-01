@@ -137,6 +137,7 @@
 
   <details id="abrechnung" class="project-panel advanced-project-section mb-3">
     <summary><span><i class="fas fa-receipt me-2" aria-hidden="true"></i>{{ 'Time groups and billing' if g.language == 'en' else 'Zeitgruppen und Abrechnung' }}</span><span class="small text-secondary">{{ billing.lines|length }} {{ 'items' if g.language == 'en' else 'Positionen' }}</span></summary>
+    {% if billing.reservation_unavailable %}<div class="alert alert-warning m-3" role="alert">{{ 'Service-time account unavailable; billing sources are temporarily blocked.' if g.language == 'en' else 'Vertragszeitkonto nicht verfügbar; Abrechnungsquellen sind vorübergehend gesperrt.' }}</div>{% endif %}
     <div class="project-section-body">
       <p class="text-secondary">{{ 'Several internal bookings of completed tasks can be bundled into one invoice item. Individual times stay internal.' if g.language == 'en' else 'Mehrere interne Buchungen abgeschlossener Aufgaben lassen sich zu einer Rechnungsposition bündeln. Einzelzeiten bleiben intern erhalten.' }}</p>
       <form method="post" action="{{ url_for('documents.create_project_time_group', project_id=project.project_id) }}" class="row g-3">
