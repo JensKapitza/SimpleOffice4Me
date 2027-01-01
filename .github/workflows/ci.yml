@@ -1099,7 +1099,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The full stable suite can exceed 30 minutes on GitHub runners.
     # Keep the same test and optional SFTP coverage with bounded headroom.
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
