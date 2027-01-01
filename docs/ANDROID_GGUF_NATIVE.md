@@ -666,3 +666,16 @@ expired or interrupted connection remains permanently failed. This bounds
 reply acceptance, not the duration of a blocked Binder send or the native
 engine itself; the fixture still uses its separate native deadline. No
 shipping APK inference or provider activation is implied.
+
+### Strict GGUF acceptance receipt metadata (2027-01-01)
+
+The build receipt reader now enforces the exact v2 field set and the same
+fixed metadata as the writer. Duplicate JSON keys (including nested keys),
+unknown or missing fields, wrong provenance/license/toolchain values and
+noncanonical source-tree or binary digest strings are rejected before APK
+verification or final receipt generation. Existing staged model and ELF
+hash comparisons and instrumentation checks remain in force. The source-tree
+and host/converter hash strings are format-checked, not independently
+re-derived from binaries during finalization; the receipt is not a signature.
+Local synthetic ZIP and receipt regression tests passed; this does not
+establish actual Android inference or a shipping APK.

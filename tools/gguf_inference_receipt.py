@@ -23,6 +23,22 @@ HEX64 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 TOKEN_OUTPUT = re.compile(r"tokens=([0-9]+(?:,[0-9]+){0,7});hex=((?:[0-9a-f]{2}){1,1024})", re.ASCII)
 
 
+BUILD_METADATA = {
+    "schema": "simpleoffice-gguf-native-acceptance-v2", "source_commit": SOURCE,
+    "source_license": "MIT", "source_license_git_blob": "e7dca554bcb802f98408383a864404e3aa4eacca",
+    "fixture_origin": "karpathy/tinyllamas", "fixture_revision": FIXTURE_REV,
+    "fixture_license_metadata": "MIT", "fixture_input_sha256": FIXTURE,
+    "ndk": "30.0.16248370", "cmake": "3.22.1", "android_ndk_min_api": 28,
+    "android_runtime": "not-executed",
+}
+BUILD_HASH_FIELDS = (
+    "fixture_gguf_sha256", "host_model_before_sha256", "host_model_after_sha256",
+    "android_arm64_elf_sha256", "android_product_elf_sha256",
+    "host_binary_sha256", "converter_binary_sha256",
+)
+BUILD_FIELDS = set(BUILD_METADATA) | set(BUILD_HASH_FIELDS) | {"source_tree", "host_generated"}
+
+
 def digest_file(path, maximum):
     size = path.stat().st_size
     if not 0 < size <= maximum or not path.is_file() or path.is_symlink():
@@ -79,31 +95,40 @@ def verified_host_model(stage, before, after):
 def build_receipt(stage, host, converter, source_tree, before, after):
     if not re.fullmatch(r"[0-9a-f]{40}", source_tree, re.ASCII):
         raise ValueError("invalid source tree")
-    result = {"schema": "simpleoffice-gguf-native-acceptance-v2", "source_commit": SOURCE,
-              "source_tree": source_tree, "source_license": "MIT",
-              "source_license_git_blob": "e7dca554bcb802f98408383a864404e3aa4eacca",
-              "fixture_origin": "karpathy/tinyllamas", "fixture_revision": FIXTURE_REV,
-              "fixture_license_metadata": "MIT", "fixture_input_sha256": FIXTURE,
+    result = {**BUILD_METADATA, "source_tree": source_tree,
               "fixture_gguf_sha256": verified_host_model(stage, before, after),
               "host_model_before_sha256": before, "host_model_after_sha256": after,
               "android_arm64_elf_sha256": digest_file(stage / LIB, LIB_LIMIT),
               "android_product_elf_sha256": digest_file(stage / PRODUCT_LIB, LIB_LIMIT),
               "host_binary_sha256": digest_file(host, 128 * 1024 * 1024),
               "converter_binary_sha256": digest_file(converter, 128 * 1024 * 1024),
-              "host_generated": host_output(stage / "receipt/host-output.txt"),
-              "ndk": "30.0.16248370", "cmake": "3.22.1", "android_ndk_min_api": 28,
-              "android_runtime": "not-executed"}
+              "host_generated": host_output(stage / "receipt/host-output.txt")}
     (stage / "receipt/build.json").write_text(json.dumps(result, indent=2) + "\n", encoding="ascii")
     return result
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate build receipt field")
+        result[key] = value
+    return result
+
+
 def load_build(stage):
-    receipt = json.loads(small_text(stage / "receipt/build.json"))
-    if (receipt.get("schema") != "simpleoffice-gguf-native-acceptance-v2"
-            or receipt.get("source_commit") != SOURCE or receipt.get("fixture_revision") != FIXTURE_REV
-            or receipt.get("fixture_input_sha256") != FIXTURE or receipt.get("android_runtime") != "not-executed"
-            or receipt.get("host_generated") != host_output(stage / "receipt/host-output.txt")):
-        raise ValueError("unexpected build receipt")
+    receipt = json.loads(small_text(stage / "receipt/build.json"), object_pairs_hook=_unique_object)
+    if not isinstance(receipt, dict) or receipt.keys() != BUILD_FIELDS:
+        raise ValueError("unexpected build receipt fields")
+    if any(type(receipt[key]) is not type(value) or receipt[key] != value
+           for key, value in BUILD_METADATA.items()):
+        raise ValueError("unexpected build receipt metadata")
+    if (not isinstance(receipt["source_tree"], str)
+            or not re.fullmatch(r"[0-9a-f]{40}", receipt["source_tree"], re.ASCII)
+            or any(not isinstance(receipt[key], str) or not HEX64.fullmatch(receipt[key])
+                   for key in BUILD_HASH_FIELDS)
+            or receipt["host_generated"] != host_output(stage / "receipt/host-output.txt")):
+        raise ValueError("unexpected build receipt evidence")
     if receipt.get("fixture_gguf_sha256") != verified_host_model(
             stage, receipt.get("host_model_before_sha256", ""), receipt.get("host_model_after_sha256", "")):
         raise ValueError("host receipt fixture mismatch")
