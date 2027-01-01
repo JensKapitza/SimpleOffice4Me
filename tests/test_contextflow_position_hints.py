@@ -475,6 +475,7 @@ class PositionHintRoutesTest(unittest.TestCase):
         created = next(item for item in ObjectStore(self.root).objects() if item["name"] == "Anfahrt")
         self.assertTrue(ObjectStore(self.root).invoice_effective(created)["use_in_invoice"])
         self.assertEqual("HUR", created["fields"].get("invoice_unit"))
+        self.assertEqual("HUR", created["invoice"]["unit"])
 
     def test_article_redirect_keeps_untrusted_draft_id_on_local_route(self) -> None:
         contact_id, _draft_id = self._seed()

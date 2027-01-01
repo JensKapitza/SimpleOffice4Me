@@ -11,7 +11,7 @@ _FIELDS = (
     "reference_invoice_id",
 )
 _LINE_FIELDS = (
-    "object_id", "project_id", "source_type", "source_id", "description", "category",
+    "object_id", "existing_id", "project_id", "source_type", "source_id", "description", "category",
     "quantity", "unit", "net_price", "vat_rate", "discount_percent", "vat_category",
     "exemption_reason",
 )

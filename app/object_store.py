@@ -7,13 +7,15 @@ import uuid
 from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import date
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_HALF_UP, localcontext
 from heapq import nsmallest
 from pathlib import Path
 from typing import Any
 
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
+from .invoice_line_amounts import calculate_line_amounts
+from .invoice_units import INVOICE_UNITS
 from .revision_history import RevisionHistory
 
 _LIBRARY_IMPORT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -30,6 +32,7 @@ INVOICE_DEFAULTS: dict[str, Any] = {
     "category_object_id": "",
     "category": "",
     "description": "",
+    "unit": "C62",
     "net_price": "",
     "gross_price": "",
     "vat_rate": "",
@@ -62,7 +65,7 @@ class ObjectStore:
         for item in objects:
             item["display_id"] = self.format_sequence(item.get("sequence_id", 0), width)
             item["original_display_id"] = str(int(item.get("sequence_id", 0) or 0))
-            item["invoice_effective"] = self.invoice_effective(item)
+            item["invoice_effective"] = self._effective_view(item)
         selected = self.search_objects(objects, query)
         return sorted(selected, key=lambda item: (int(item.get("sequence_id", 0)), item.get("name", "").casefold()))
 
@@ -166,7 +169,7 @@ class ObjectStore:
         sequence_id = int(item.get("sequence_id", 0) or 0)
         item["display_id"] = self.format_sequence(sequence_id, self.sequence_width())
         item["original_display_id"] = str(sequence_id)
-        item["invoice_effective"] = self.invoice_effective(item)
+        item["invoice_effective"] = self._effective_view(item)
         return item
 
     def create(self, values: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -244,15 +247,15 @@ class ObjectStore:
         item.update({
             "name": str(values["name"]).strip(), "type": str(values["type"]).strip(),
             "status": self._status(values.get("status", "active")),
-            "condition": self._condition(values.get("condition", "")),
+            "condition": self._condition(values.get("condition", item.get("condition", ""))),
             "description": str(values.get("description", "")).strip(),
             "identifier": str(values.get("identifier", "")).strip(),
             "location": str(values.get("location", "")).strip(),
             "expires_at": self._date(values.get("expires_at", "")),
-            "quantity": self._quantity(values.get("quantity", "")),
-            "unit": self._unit(values.get("unit", "")),
+            "quantity": self._quantity(values.get("quantity", item.get("quantity", ""))),
+            "unit": self._unit(values.get("unit", item.get("unit", ""))),
             "share_inventory": self._share_flag(values.get("share_inventory", item.get("share_inventory", True))),
-            "min_stock": self._quantity(values.get("min_stock", "")),
+            "min_stock": self._quantity(values.get("min_stock", item.get("min_stock", ""))),
             "tags": self._list(values.get("tags", "")), "fields": self._fields(values.get("fields", "")),
             "invoice": self._invoice_values(values, existing=item.get("invoice", {})),
             "updated_at": utc_now(), "updated_by": actor,
@@ -267,7 +270,7 @@ class ObjectStore:
         numeric_needle = self._sequence_reference(query)
         rows: list[dict[str, Any]] = []
         for item in self.objects():
-            invoice = self.invoice_effective(item)
+            invoice = item["invoice_effective"]
             if not invoice.get("use_in_invoice") or item.get("status") != "active":
                 continue
             haystack = " ".join((item.get("display_id", ""), item.get("original_display_id", ""), item.get("name", ""), item.get("identifier", ""), invoice.get("description", ""), invoice.get("category", ""))).casefold()
@@ -280,13 +283,23 @@ class ObjectStore:
                 "category": invoice.get("category", ""), "category_object_id": invoice.get("category_object_id", ""),
                 "net_price": invoice.get("net_price", "0.00"), "gross_price": invoice.get("gross_price", "0.00"),
                 "vat_rate": invoice.get("vat_rate", "0"), "price_group": invoice.get("price_group", ""),
+                "unit": invoice["unit"],
             })
             if len(rows) >= max(1, min(int(limit), 100)):
                 break
         return rows
 
     def invoice_categories(self) -> list[dict[str, Any]]:
-        return [item for item in self.objects() if bool(item.get("invoice", {}).get("is_category"))]
+        return [item for item in self.objects() if bool(item.get("invoice", {}).get("is_category"))
+                and not item["invoice_effective"].get("invalid")]
+
+    def _effective_view(self, item: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return self.invoice_effective(item)
+        except (ValueError, DecimalException):
+            # Leave malformed historical master data editable and do not offer
+            # it as a new billing position. Never rewrite the source on read.
+            return {**INVOICE_DEFAULTS, "invalid": True}
 
     def invoice_effective(self, item: dict[str, Any]) -> dict[str, Any]:
         current = self._normalized_invoice(item.get("invoice"))
@@ -309,6 +322,8 @@ class ObjectStore:
         invoice["is_category"] = cls._bool(invoice["is_category"])
         for key in set(invoice) - {"use_in_invoice", "is_category"}:
             invoice[key] = str(invoice[key] or "").strip()
+        if invoice["unit"] not in INVOICE_UNITS:
+            invoice["unit"] = "C62"
         return invoice
 
     @staticmethod
@@ -382,7 +397,11 @@ class ObjectStore:
             }
             for note in notes if isinstance(note, dict)
         ] if isinstance(notes, list) else []
-        item["invoice"] = cls._normalized_invoice(item.get("invoice"))
+        raw_invoice = item.get("invoice")
+        item["invoice"] = cls._normalized_invoice(raw_invoice)
+        legacy_unit = item["fields"].get("invoice_unit")
+        if (not isinstance(raw_invoice, dict) or "unit" not in raw_invoice) and legacy_unit in INVOICE_UNITS:
+            item["invoice"]["unit"] = legacy_unit
         raw_adjustments = item.get("stock_adjustments", [])
         item["stock_adjustments"] = [
             {
@@ -641,6 +660,7 @@ class ObjectStore:
             "category_object_id": str(values.get("category_object_id", previous.get("category_object_id", ""))).strip(),
             "category": str(values.get("invoice_category", previous.get("category", ""))).strip(),
             "description": str(values.get("invoice_description", previous.get("description", ""))).strip(),
+            "unit": str(values.get("invoice_unit", previous.get("unit", "C62"))).strip().upper() or "C62",
             "net_price": self._decimal(values.get("net_price", previous.get("net_price", "")), allow_blank=True),
             "gross_price": self._decimal(values.get("gross_price", previous.get("gross_price", "")), allow_blank=True),
             "vat_rate": self._decimal(values.get("vat_rate", previous.get("vat_rate", "")), allow_blank=True, places="0.01"),
@@ -650,11 +670,19 @@ class ObjectStore:
             "default_vat_rate": self._decimal(values.get("default_vat_rate", previous.get("default_vat_rate", "")), allow_blank=True, places="0.01"),
             "default_price_group": str(values.get("default_price_group", previous.get("default_price_group", ""))).strip(),
         }
+        if result["unit"] not in INVOICE_UNITS:
+            raise ValueError("invalid invoice unit")
+        # Derive a gross-only input with the same VAT as the effective catalog
+        # item, while keeping an empty VAT field able to inherit future changes.
+        own_vat = result["vat_rate"]
         if result["category_object_id"]:
             category = self._read(self.directory / f"{result['category_object_id']}.json")
             if not category or not bool(category.get("invoice", {}).get("is_category")):
                 raise ValueError("selected invoice category does not exist")
+            if not own_vat:
+                result["vat_rate"] = self._normalized_invoice(category["invoice"])["default_vat_rate"]
         result = self._reconcile_prices(result)
+        result["vat_rate"] = own_vat
         if result["use_in_invoice"] and not result.get("description"):
             result["description"] = str(values.get("description", "")).strip() or str(values.get("name", "")).strip()
         return result
@@ -662,18 +690,27 @@ class ObjectStore:
     @classmethod
     def _reconcile_prices(cls, invoice: dict[str, Any]) -> dict[str, Any]:
         result = dict(invoice)
-        try: vat = Decimal(str(result.get("vat_rate", "") or "0"))
-        except InvalidOperation: vat = Decimal("0")
-        net_text, gross_text = str(result.get("net_price", "")).strip(), str(result.get("gross_price", "")).strip()
-        try: net = Decimal(net_text) if net_text else None
-        except InvalidOperation: net = None
-        try: gross = Decimal(gross_text) if gross_text else None
-        except InvalidOperation: gross = None
-        factor = Decimal("1") + vat / Decimal("100")
-        if net is not None and gross is None: gross = (net * factor).quantize(MONEY, rounding=ROUND_HALF_UP)
-        elif gross is not None and net is None and factor != 0: net = (gross / factor).quantize(MONEY, rounding=ROUND_HALF_UP)
-        if net is not None: result["net_price"] = f"{net.quantize(MONEY, rounding=ROUND_HALF_UP):.2f}"
-        if gross is not None: result["gross_price"] = f"{gross.quantize(MONEY, rounding=ROUND_HALF_UP):.2f}"
+        # Net is authoritative when supplied. For gross-only entry derive a
+        # cent-rounded net, then use the exact invoice-line calculation.
+        try:
+            vat = Decimal(str(result.get("vat_rate", "") or "0"))
+            net_text, gross_text = str(result.get("net_price", "")).strip(), str(result.get("gross_price", "")).strip()
+            net = Decimal(net_text) if net_text else None
+            gross = Decimal(gross_text) if gross_text else None
+            if any(not value.is_finite() or value < 0 for value in (vat, net, gross) if value is not None):
+                raise ValueError("invalid catalog price")
+            if net is None and gross is not None:
+                with localcontext() as ctx:
+                    ctx.prec = max(100, ctx.prec)
+                    factor = Decimal("1") + vat / Decimal("100")
+                    if factor != 0:
+                        net = (gross / factor).quantize(MONEY, rounding=ROUND_HALF_UP)
+            if net is not None:
+                _, net, _, _, _, _, gross = calculate_line_amounts("1", str(net), str(vat), "0", 1)
+                result["net_price"] = f"{net:.2f}"
+                result["gross_price"] = f"{gross:.2f}"
+        except (DecimalException, ValueError) as exc:
+            raise ValueError("invoice catalog price out of range") from exc
         return result
 
     @staticmethod
@@ -685,10 +722,15 @@ class ObjectStore:
     def _decimal(value: Any, *, allow_blank: bool = False, places: str = "0.01") -> str:
         text = str(value or "").strip().replace(",", ".")
         if not text and allow_blank: return ""
-        try: number = Decimal(text or "0")
-        except InvalidOperation as exc: raise ValueError(f"invalid decimal value: {value}") from exc
-        if number < 0: raise ValueError("prices and tax rates must not be negative")
-        return format(number.quantize(Decimal(places), rounding=ROUND_HALF_UP), "f")
+        try:
+            number = Decimal(text or "0")
+            if not number.is_finite():
+                raise ValueError("invalid decimal value")
+            if number < 0:
+                raise ValueError("prices and tax rates must not be negative")
+            return format(number.quantize(Decimal(places), rounding=ROUND_HALF_UP), "f")
+        except DecimalException as exc:
+            raise ValueError("invalid decimal value") from exc
 
     @staticmethod
     def _require(actor: str, name: Any, object_type: Any) -> None:

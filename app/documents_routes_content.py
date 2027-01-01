@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import tempfile
 from flask import current_app
-
 from . import access_hand_staging
 from .customer_time_work_sources import task_edit_contact_values, update_task_with_contact_guard
 from .record_table import catalog_table
+from .invoice_units import INVOICE_UNITS
 from .documents_core import *  # noqa: F401,F403
 from .object_evidence_navigation import attached_object_documents, lot_evidence_context, object_document_target
 from .preview_service import AUDIO_SUFFIXES, IMAGE_SUFFIXES, VIDEO_SUFFIXES, media_mimetype
@@ -372,7 +372,7 @@ def objects():
 
     found, software_view, table_context = catalog_table(_objects(), query, request.args, english=g.language == "en")
     return render_template(
-        "documents/objects.html", query=query, software_view=software_view, duplicate_suggestions=suggest_object_duplicates(found),
+        "documents/objects.html", invoice_units=INVOICE_UNITS, query=query, software_view=software_view, duplicate_suggestions=suggest_object_duplicates(found),
         **table_context)
 
 
@@ -393,7 +393,7 @@ def object_detail(object_id: str):
     matches = _store().search(document_query, limit=20) if document_query else []
     return render_template(
         "documents/object_detail.html",
-        item=item,
+        item=item, invoice_units=INVOICE_UNITS,
         attached=attached,
         matches=[match for match in matches if match["document_id"] not in item.get("document_ids", [])],
         document_query=document_query,
