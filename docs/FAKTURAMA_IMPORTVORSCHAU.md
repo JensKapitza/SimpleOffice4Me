@@ -64,3 +64,84 @@ die Zeile alle für diese Vorschau vorgesehenen Felder zuordnen konnte.
 
 Der Beispieldatensatz enthält je eine erkannte, eine unvollständige und eine
 ungültige Zeile. [Synthetische CSV-Datei](../tests/fixtures/fakturama/invoices-v1.csv)
+
+## Bestands-JSON, Projektion v1 (lesende Erweiterung)
+
+Auf derselben Administrationsseite kann alternativ ein vorbereitetes
+**Bestands-JSON** geprüft werden. Der Download liefert ein leeres Profil
+`simpleoffice-fakturama-inventory`, Version `1`, Quellversion `2.2.0`.
+Es handelt sich wie beim alten CSV um eine SimpleOffice-Projektion, **nicht**
+um das native Fakturama-Schema. Die bisherige CSV bleibt unverändert.
+Ein vollständiges synthetisches Beispiel ist
+[inventory-v1.json](../tests/fixtures/fakturama/inventory-v1.json).
+
+### Projektion und Vollständigkeit
+
+- `sections` enthält jede unten genannte Entitätenliste. Eine fehlende Liste
+  ist ein offener Bereich; eine leere Liste ist eine explizite Angabe des
+  Exporteurs und kein unabhängig geprüfter Beweis, dass die Quelle leer war.
+- Jede Zeile enthält eine unveränderte `source_id` als Text (führende Nullen
+  behalten). Die weiteren Felder sind Text oder JSON-`null`; fehlend,
+  leerer Text und null bleiben unterscheidbar. Mehrzeiliger Text ist zulässig.
+  Datumsfelder verwenden YYYY-MM-DD, Geld/Mengen Dezimaltext ohne Exponent.
+- `source_counts` enthält unabhängig aus der Quelle ermittelte Anzahlen
+  für alle Bereiche, einschließlich null Datensätzen. `source_totals`
+  enthält je Währung die unabhängig ermittelten Dokumentwerte
+  `currency`, `count`, `total_value`, `paid_count`, `paid_value`.
+  Unbekannte Zahlbeträge zählen nicht zum `paid_count`.
+  Die Vorschau berechnet diese Kontrollwerte aus den eindeutig erkannten
+  Belegzeilen; sie summiert auch negative Korrekturen und trennt Währungen.
+  Das ist ein Bestandsabgleich, keine Aussage über Umsatz, Steuer oder
+  offene Forderungen. Unvollständige/ungültige Belege werden ausgeschlossen
+  und gezählt. Positions-, Steuer- und Zahlungsberechnungen sind nicht neu
+  interpretiert; keine stille Rundung oder Umrechnung.
+- Die Quell-IDs müssen je Bereich eindeutig sein. Verweise werden getrennt
+  aufgelöst, z. B. Ursprungsbeleg und Rechnungsreferenz, Kontakt-/Adressstamm
+  und historischer Empfänger. Für Geschäftsdokumente außer Briefen ist ein
+  expliziter Empfänger-Snapshot mit Rolle `billing` vorgesehen.
+- Belegtypen: `offer`, `order`, `order_confirmation`, `delivery_note`,
+  `invoice`, `correction`, `reminder`, `proforma`, `letter`.
+  Statusprojektion: draft, open, processing, sent, finalized, unpaid,
+  partial, paid, overdue, cancelled, corrected, written_off. Neue oder
+  nicht sicher zuordenbare Quelltypen/-status nicht raten.
+- Originale sind ausschließlich Metadaten: `files` mit logischer ID,
+  Typ, relativem Namen, SHA-256 und deklarierter Verfügbarkeit
+  (`declared_present` oder fehlend). Nicht als tatsächlich vorhanden oder
+  verifiziert ausgeben. Die Vorschau löst keine Pfade auf, liest keine
+  fremden Dateien und führt keine Vorlagen/Makros aus.
+- Eine vorbereitete Projektion ist auf 256 KiB, 1000 Zeilen insgesamt,
+  100 Felder pro Datensatz und 4096 Zeichen pro Textwert begrenzt.
+  Unbekannte Profil-/Quellversionen, verschachtelte Daten, doppelte
+  JSON-Schlüssel, ungültiges UTF-8/JSON und übergroße Eingaben werden
+  kontrolliert abgewiesen. Größere reale Bestände brauchen eine gesondert
+  geprüfte Erweiterung; Bestandskontrollen dürfen nicht durch unvollständiges
+  Aufteilen fingiert werden.
+
+### Feldmatrix und geplante Zielbereiche
+
+Die vollständige Feld-Allowlist steht in
+[SCHEMAS und REFERENCES](../app/fakturama_manifest.py). Sie umfasst die in
+der Quellanalyse beschriebenen Felder als eigene, flache Projektionsnamen.
+Nicht-primitive Quelldaten (z. B. Staffelpreise, Attribute) müssen vom
+Exporteur zunächst nachvollziehbar projiziert werden; komplexe Werte sind
+nicht automatisch gemappt. Unbekannte Felder werden namentlich gemeldet,
+ihre Inhalte nicht als bekannte Zielwerte angezeigt.
+
+| Bereich | Fakturama-Objekte / Quellbeziehung | Zielbereich (noch zu prüfen) |
+| --- | --- | --- |
+| contacts, addresses | Contact, Address; customerNumber, supplierNumber, payment, contactTypes, Notizen | bestehendes ContactStore/CRM |
+| products | Product, Preise, Einheit, VAT, Staffelpreise, Notizen | ObjectStore/Leistungskatalog |
+| taxes, payments, shipping | VAT, Payment, Shipping; Rabatt/Skonto, Texte, autoVat vs shippingVat | bestehende Rechnungs-/Firmenprofile |
+| documents, receivers, positions | Document, DocumentReceiver, DocumentItem; sourceDocument vs invoiceReference, originContactId/originAddressId, posNr, itemVat | vorhandene Business-Dokumente, Finance-Lifecycle, Rechnungssnapshots |
+| vouchers, voucher_positions | Voucher, VoucherItem; getrennte Beleg-/Dokumentnummer | Finanzbelege |
+| templates, files | Druckvorlagen und referenzierte Originale (nur Manifest) | vorhandene Vorlagen und DMS |
+| settings, number_ranges, text_blocks | Firmen-/Dokumentpräferenzen, getrennte Nummernkreise, Textbausteine | bestehende Einstellungen, Nummernkreise, Template-Tokens |
+
+Einstellungen nur über ausgewählte nicht geheime Schlüssel projizieren;
+Zugangsdaten/Passwörter gehören grundsätzlich nicht in das Manifest.
+Die Quellversion, das tatsächliche native Schema und die Semantik eines
+vollständigen realen Bestands müssen vor einem späteren Import separat
+bestätigt werden. Die Vorschau speichert keine Geschäftsdatensätze und
+erlaubt keinen Import. Native HSQLDB/MariaDB-/ODS-Exporte, tatsächliche
+Datei-Hashes, vollständige Steuer-/Positionssummen und reales Volumen sind
+noch nicht nachgewiesen. Siehe #1968 und #1976.
