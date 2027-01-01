@@ -533,6 +533,14 @@ class TodoStore:
                          "resources": item.get("assigned_to", []), "status": {"needs-action": "open", "in-process": "in_progress"}.get(item.get("status"), item.get("status"))})
         return rows
 
+    def project_billing_tasks(self, project: dict[str, Any], actor: str) -> list[dict[str, Any]]:
+        """Never fall back to stale legacy tasks once their VTODO list exists."""
+        project_id = project["project_id"]
+        live = self.project_tasks(project_id, actor)
+        if live or any(row.get("list_id") == "project-" + project_id for row in self._read()["lists"]):
+            return live
+        return project.get("tasks", [])
+
     def import_vtodo_batch(self, content: str, actor: str, list_id: str, *, preview: bool = True) -> dict[str, Any]:
         """Validate an entire export; commit only new, conflict-free owned tasks."""
         from .vtodo_import import parse_task_export

@@ -559,14 +559,14 @@ def book_project_task_time(project_id: str, task_id: str):
 @login_required
 def create_project_time_group(project_id: str):
     try:
-        actor = str(g.user["username"]); task_rows = _todos().project_tasks(project_id, actor)
+        actor = str(g.user["username"])
         _projects().create_time_group(project_id, {
             "title": request.form.get("title", ""),
             "invoice_text": request.form.get("invoice_text", ""),
             "hours": request.form.get("hours", ""),
             "minutes": request.form.get("minutes", ""),
             "entry_ids": request.form.getlist("entry_ids"),
-        }, actor, task_rows)
+        }, actor)
         flash("Abrechnungsgruppe wurde angelegt. Einzelzeiten bleiben intern erhalten.")
     except ValueError as exc:
         flash(str(exc))
@@ -580,7 +580,7 @@ def project_billing_projection(project_id: str):
         projection = _projects().billing_projection(project_id, str(g.user["username"]))
     except ValueError:
         abort(404)
-    return {"project_id": projection["project_id"], "project_title": projection["project_title"], "lines": projection["lines"]}
+    return {"project_id": projection["project_id"], "project_title": projection["project_title"], "lines": projection["lines"]}, 200, {"Cache-Control": "private, no-store"}
 
 
 @bp.post("/projects/<project_id>/notes")

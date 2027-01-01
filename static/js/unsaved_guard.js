@@ -62,4 +62,5 @@
 
   document.addEventListener("submit", (event) => markClean(event.target));
   document.addEventListener("simpleoffice:form-saved", (event) => markClean(event.target));
+  document.addEventListener("simpleoffice:form-discarded", (event) => markClean(event.target));
 })();

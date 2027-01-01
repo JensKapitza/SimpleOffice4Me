@@ -334,8 +334,9 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
             }])
             try:
                 page = context.new_page()
-                for width in (320, 360, 390, 430, 1280):
-                    page.set_viewport_size({"width": width, "height": 900})
+                page.on("dialog", lambda dialog: dialog.accept())
+                for width in (320, 360, 390, 430, 1024, 1280, 1440, 1920):
+                    page.set_viewport_size({"width": width, "height": 576 if width == 1024 else 900})
                     page.goto(f"{self.base_url}/documents/business/contacts/{self.contact_id}/invoice")
                     mode = page.locator("#invoice-address-mode")
                     mode.select_option("free_text")
@@ -362,6 +363,101 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                 context.close()
                 browser.close()
 
+    def test_work_invoice_draft_round_trip_and_rejected_form(self):
+        from io import BytesIO
+        from pypdf import PdfWriter
+        from playwright.sync_api import expect, sync_playwright
+        from werkzeug.datastructures import FileStorage
+        from app.business_documents import save_business_settings, save_template, invoices
+        from app.project_store import ProjectStore
+        from app.todo_store import TodoStore
+
+        actor = "invoice-icon-browser"
+        project = ProjectStore(self.root).create_project({"title": "TEST - Fakturama"}, actor)
+        pid = project["project_id"]
+        todos = TodoStore(self.root)
+        todos.migrate_project_tasks([project], actor)
+        task = todos.add("TEST - Remote-Support", actor, {"project_id": pid, "list_id": "project-" + pid})
+        todos.book_time(task["id"], 15, "TEST - private note", actor, "2026-12-31")
+        todos.update(task["id"], {"status": "completed"}, actor)
+        template = BytesIO()
+        writer = PdfWriter()
+        for _ in range(3):
+            writer.add_blank_page(width=595, height=842)
+        writer.write(template)
+        template.seek(0)
+        save_template(self.root, FileStorage(template, filename="TEST-template.pdf"), "TEST template", actor)
+        save_business_settings(self.root, {
+            "seller_name": "TEST Seller", "seller_street": "TEST Street 1",
+            "seller_postal": "00000", "seller_city": "TEST City", "seller_country": "DE",
+            "seller_iban": "DE" + str(98 - int("0" * 18 + "131400") % 97).zfill(2) + "0" * 18,
+        }, actor)
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            context = browser.new_context(viewport={"width": 1024, "height": 576})
+            context.add_cookies([{
+                "name": app.config.get("SESSION_COOKIE_NAME", "session"),
+                "value": self.cookie, "url": self.base_url,
+            }])
+            try:
+                page = context.new_page()
+                page.goto(f"{self.base_url}/documents/projects/{pid}")
+                page.locator("#abrechnung summary").click()
+                page.get_by_role("link", name="Rechnungsentwurf erstellen").click()
+                page.get_by_role("button", name="Kunden auswählen").click()
+                page.locator("#load-project-lines").click()
+                expect(page.locator("#project-results button")).to_have_count(1)
+                page.locator("#project-results button").click()
+                row = page.locator("#invoice-lines tbody tr").first
+                expect(row.locator('[name="line_unit"]')).to_have_value("HUR")
+                expect(row.locator(".line-qty")).to_have_value("0.25")
+                expect(row.locator(".line-description")).to_have_value("TEST - Remote-Support (2026-12-31)")
+                page.locator("#load-project-lines").click()
+                expect(page.locator("#project-results")).to_contain_text("Keine weiteren")
+                description = "TEST - Remote-Support am 31.12.2026\nTEST - Technische Arbeiten"
+                row.locator(".line-description").fill(description)
+                row.locator(".line-net").fill("40")
+                page.locator("#billing-street").fill("TEST Street 2")
+                page.locator("#billing-postal").fill("00000")
+                page.locator("#billing-city").fill("TEST City")
+                page.locator("#billing-country").fill("1A")
+                page.locator('button[value="save_draft"]').click()
+                expect(page.get_by_text("Das Land muss als zweistelliger ISO-Code angegeben werden.")).to_be_visible()
+                expect(row.locator(".line-description")).to_have_value(description)
+                expect(row.locator(".line-net")).to_have_value("40")
+                expect(page.locator("#billing-street")).to_have_value("TEST Street 2")
+                self.assertEqual([], [item for item in invoices(self.root) if item["status"] == "draft"])
+                page.locator("#billing-country").fill("DE")
+                expect(page.locator("#sum-gross")).to_contain_text("11,90")
+                page.locator('button[value="save_draft"]').click()
+                expect(page.get_by_text("Bearbeitbarer Entwurf – keine Rechnung")).to_be_visible()
+                draft, = [item for item in invoices(self.root) if item["status"] == "draft"]
+                self.assertEqual(("10.00", "1.90", "11.90"),
+                                 tuple(draft["totals"][key] for key in ("net", "tax", "gross")))
+                self.assertEqual(description, draft["lines"][0]["description"])
+                self.assertEqual(pid, draft["lines"][0]["project_id"])
+                page.goto(f"{self.base_url}/documents/business/invoices")
+                page.goto(f"{self.base_url}/documents/business/contacts/{self.contact_id}/invoice?invoice_id={draft['invoice_id']}")
+                expect(row.locator(".line-description")).to_have_value(description)
+                expect(row.locator('[name="line_unit"]')).to_have_value("HUR")
+                expect(page.locator("#sum-gross")).to_contain_text("11,90")
+                row.locator(".line-description").fill("TEST - unsaved edit")
+                page.locator("#invoice-back").click()
+                dialog = page.locator("#invoice-leave-dialog")
+                expect(dialog).to_be_visible()
+                expect(dialog.locator('[data-leave="save"]')).to_be_enabled()
+                dialog.locator('[data-leave="stay"]').click()
+                expect(dialog).not_to_be_visible()
+                expect(row.locator(".line-description")).to_have_value("TEST - unsaved edit")
+                page.locator("#invoice-back").click()
+                dialog.locator('[data-leave="discard"]').click()
+                expect(page).to_have_url(f"{self.base_url}/documents/business/invoices")
+                retained, = [item for item in invoices(self.root) if item["status"] == "draft"]
+                self.assertEqual(description, retained["lines"][0]["description"])
+            finally:
+                context.close()
+                browser.close()
+
     def test_invoice_draft_form_reflows_and_recalculates_at_mobile_widths(self):
         from playwright.sync_api import sync_playwright
 
@@ -376,9 +472,10 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
             try:
                 page = context.new_page()
                 url = f"{self.base_url}/documents/business/contacts/{self.contact_id}/invoice"
-                for width in (320, 360, 390, 430, 1280):
+                page.on("dialog", lambda dialog: dialog.accept())
+                for width in (320, 360, 390, 430, 1024, 1280, 1440, 1920):
                     with self.subTest(width=width):
-                        page.set_viewport_size({"width": width, "height": 900})
+                        page.set_viewport_size({"width": width, "height": 576 if width == 1024 else 900})
                         page.goto(url)
                         page.locator("#invoice-lines").wait_for(state="attached")
                         invoice_stylesheet = page.locator(
@@ -390,14 +487,12 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                             page.evaluate("document.documentElement.scrollWidth"), width + 1,
                             "invoice form causes page-level horizontal scrolling",
                         )
-                        if width <= 767:
-                            self.assertFalse(page.locator("#invoice-lines thead").is_visible())
-                        else:
-                            self.assertTrue(page.locator("#invoice-lines thead").is_visible())
+                        self.assertFalse(page.locator("#invoice-lines thead").is_visible())
 
                         page.get_by_role("button", name="+ freie Position").click()
                         row = page.locator("#invoice-lines tbody tr").first
-                        row.locator(".line-description").fill("Beratung")
+                        row.locator(".line-description").fill("TEST - Beratung am 31.12.2026\nTEST - Fahrtzeit separat")
+                        self.assertIn("\n", row.locator(".line-description").input_value())
                         row.locator(".line-qty").fill("2")
                         row.locator(".line-net").fill("10")
                         row.locator(".line-vat").fill("19")
@@ -414,11 +509,13 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                                 f"{selector} extends right at {width}px: {bounds}",
                             )
                         self.assertEqual("Menge", row.locator(".line-qty").get_attribute("aria-label"))
-                        if width <= 767:
-                            label = page.locator("#invoice-lines td:nth-child(2)").evaluate(
-                                "node => getComputedStyle(node, '::before').content"
-                            )
-                            self.assertIn("Menge", label)
+                        if width >= 1024:
+                            self.assertGreaterEqual(row.locator(".line-qty").bounding_box()["width"], 80)
+                            self.assertGreaterEqual(row.locator(".line-net").bounding_box()["width"], 80)
+                        label = page.locator("#invoice-lines td:nth-child(2)").evaluate(
+                            "node => getComputedStyle(node, '::before').content"
+                        )
+                        self.assertIn("Menge", label)
             finally:
                 context.close()
                 browser.close()

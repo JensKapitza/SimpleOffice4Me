@@ -32,7 +32,7 @@ from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation as InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -63,8 +63,10 @@ from .contact_store import ContactStore
 from .document_store import CONTROL_DIR, DocumentStore, atomic_json_write, utc_now
 from .einvoice_snapshot import VAT_CATEGORIES
 from .file_lock import exclusive_file_lock
+from .invoice_line_amounts import MONEY, QTY as QTY, calculate_line_amounts, format_line_discount, invoice_totals, money as _money, quantity as _quantity
 from .object_store import ObjectStore
 from .project_store import ProjectStore
+from .project_invoice_billing import billed_sources
 from .safe_paths import resolve_for_write_under, safe_filename
 from .settings_store import translate
 
@@ -77,8 +79,6 @@ CREDIT_NOTE_SEQUENCE = "credit-note-sequence.json"
 ZUGFERD_FILENAMES = {"factur-x.xml", "zugferd-invoice.xml", "zugferd.xml"}
 ZUGFERD_VERSION = "2.5.2"
 ZUGFERD_PROFILE = "EN16931"
-MONEY = Decimal("0.01")
-QTY = Decimal("0.001")
 INVOICE_UNITS = {
     "C62": {"de": "Stück", "en": "Piece"},
     "HUR": {"de": "Stunde", "en": "Hour"},
@@ -433,19 +433,6 @@ def render_business_pdf(root: Path, template_row: dict[str, Any], *, recipient: 
     return _merge_content_with_template(root, template_row, _content_pdf(recipient, subject, markdown), cover=cover, cover_title=subject or "Dokument", cover_recipient=recipient)
 
 
-def _money(value: Any, field: str = "amount") -> Decimal:
-    try: number = Decimal(str(value or "0").strip().replace(",", "."))
-    except InvalidOperation as exc: raise ValueError(f"invalid {field}") from exc
-    return number.quantize(MONEY, rounding=ROUND_HALF_UP)
-
-
-def _quantity(value: Any) -> Decimal:
-    try: number = Decimal(str(value or "0").strip().replace(",", "."))
-    except InvalidOperation as exc: raise ValueError("invalid quantity") from exc
-    if number <= 0: raise ValueError("quantity must be greater than zero")
-    return number.quantize(QTY, rounding=ROUND_HALF_UP).normalize()
-
-
 def _invoice_number(root: Path) -> str:
     now = datetime.now(timezone.utc); path = root / CONTROL_DIR / INVOICE_SEQUENCE; lock = path.with_suffix(".lock"); path.parent.mkdir(parents=True, exist_ok=True)
     with exclusive_file_lock(lock):
@@ -704,8 +691,9 @@ def _build_invoice_lines(root: Path, form) -> list[dict[str, Any]]:
     store = ObjectStore(root); object_ids = form.getlist("line_object_id"); descriptions = form.getlist("line_description"); quantities = form.getlist("line_quantity"); nets = form.getlist("line_net_price"); vats = form.getlist("line_vat_rate"); categories=form.getlist("line_category"); units=form.getlist("line_unit"); project_ids=form.getlist("line_project_id"); source_types=form.getlist("line_source_type"); source_ids=form.getlist("line_source_id"); discounts = form.getlist("line_discount_percent"); vat_categories = form.getlist("line_vat_category"); exemptions = form.getlist("line_exemption_reason")
     count = max(len(object_ids), len(descriptions), len(quantities), len(nets), len(vats),len(categories),len(units),len(project_ids),len(source_types),len(source_ids),len(discounts),len(vat_categories),len(exemptions)); lines: list[dict[str, Any]] = []
     for index in range(count):
-        object_id = object_ids[index].strip() if index < len(object_ids) else ""; description = descriptions[index].strip() if index < len(descriptions) else ""; qty_text = quantities[index] if index < len(quantities) else "1"; net_text = nets[index] if index < len(nets) else "0"; vat_text = vats[index] if index < len(vats) else "0"; category=categories[index].strip() if index<len(categories) else ""; unit=units[index].strip().upper() if index<len(units) else "C62"; project_id=project_ids[index].strip() if index<len(project_ids) else ""; source_type=source_types[index].strip() if index<len(source_types) else ""; source_id=source_ids[index].strip() if index<len(source_ids) else ""; discount_text = discounts[index] if index < len(discounts) else ""; vat_category = vat_categories[index].strip().upper() if index < len(vat_categories) else ""; exemption = exemptions[index].strip() if index < len(exemptions) else ""
-        if not object_id and not description: continue
+        object_id = object_ids[index].strip() if index < len(object_ids) else ""; description = descriptions[index].replace("\r\n", "\n").replace("\r", "\n").strip() if index < len(descriptions) else ""; qty_text = quantities[index] if index < len(quantities) else "1"; net_text = nets[index] if index < len(nets) else "0"; vat_text = vats[index] if index < len(vats) else "0"; category=categories[index].strip() if index<len(categories) else ""; unit=units[index].strip().upper() if index<len(units) else "C62"; project_id=project_ids[index].strip() if index<len(project_ids) else ""; source_type=source_types[index].strip() if index<len(source_types) else ""; source_id=source_ids[index].strip() if index<len(source_ids) else ""; discount_text = discounts[index] if index < len(discounts) else ""; vat_category = vat_categories[index].strip().upper() if index < len(vat_categories) else ""; exemption = exemptions[index].strip() if index < len(exemptions) else ""
+        if not object_id and not description:
+            raise ValueError(f"invoice line {index + 1}: description is required")
         if unit not in INVOICE_UNITS: raise ValueError(f"invoice line {index + 1}: invalid unit")
         snapshot: dict[str, Any] = {"category":category}
         if project_id:
@@ -721,18 +709,11 @@ def _build_invoice_lines(root: Path, form) -> list[dict[str, Any]]:
             if not effective.get("use_in_invoice"): raise ValueError(f"invoice line {index + 1}: object is not enabled for invoices")
             snapshot.update({"object_id": obj["object_id"], "object_display_id": obj["display_id"], "object_name": obj["name"], "category": category or effective.get("category", ""), "price_group": effective.get("price_group", "")})
             description = description or effective.get("description") or obj["name"]; net_text = net_text or effective.get("net_price", "0"); vat_text = vat_text or effective.get("vat_rate", "0")
-        quantity = _quantity(qty_text); net_price = _money(net_text, "net unit price")
-        try: vat_rate = Decimal(str(vat_text or "0").replace(",", ".")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        except InvalidOperation as exc: raise ValueError("invalid VAT rate") from exc
-        if vat_rate < 0: raise ValueError("VAT rate must not be negative")
-        try: discount = Decimal(str(discount_text or "0").replace(",", "."))
-        except InvalidOperation as exc: raise ValueError(f"invoice line {len(lines) + 1}: invalid discount percent") from exc
-        if discount < 0 or discount > 100: raise ValueError(f"invoice line {len(lines) + 1}: discount must be between 0 and 100 percent")
+        quantity, net_price, vat_rate, discount, net_total, tax_total, gross_total = calculate_line_amounts(qty_text, net_text, vat_text, discount_text, len(lines) + 1)
         if vat_category and vat_category not in VAT_CATEGORIES:
             raise ValueError(f"invoice line {len(lines) + 1}: invalid VAT category")
         if len(exemption) > 500: raise ValueError(f"invoice line {len(lines) + 1}: exemption reason is too long")
-        net_total = (net_price * quantity * (Decimal("1") - discount / Decimal("100"))).quantize(MONEY, rounding=ROUND_HALF_UP); tax_total = (net_total * vat_rate / Decimal("100")).quantize(MONEY, rounding=ROUND_HALF_UP); gross_total = net_total + tax_total
-        lines.append({"line_id": len(lines) + 1, **snapshot, "description": description or "Position", "quantity": format(quantity, "f"), "unit": unit, "net_unit_price": f"{net_price:.2f}", "discount_percent": format(discount.normalize(), "f"), "vat_rate": format(vat_rate, "f"), "vat_category": vat_category, "exemption_reason": exemption, "net_total": f"{net_total:.2f}", "tax_total": f"{tax_total:.2f}", "gross_total": f"{gross_total:.2f}"})
+        lines.append({"line_id": len(lines) + 1, **snapshot, "description": description or "Position", "quantity": format(quantity, "f"), "unit": unit, "net_unit_price": f"{net_price:.2f}", "discount_percent": format_line_discount(discount), "vat_rate": format(vat_rate, "f"), "vat_category": vat_category, "exemption_reason": exemption, "net_total": f"{net_total:.2f}", "tax_total": f"{tax_total:.2f}", "gross_total": f"{gross_total:.2f}"})
     if not lines: raise ValueError("at least one invoice line is required")
     return lines
 
@@ -742,7 +723,7 @@ def _project_source_refs(row: dict[str, Any]) -> set[tuple[str,str,str]]:
 
 
 def _billed_project_sources(root: Path, exclude_invoice_id: str = "") -> set[tuple[str,str,str]]:
-    return {ref for item in invoices(root) if item.get("invoice_id") != exclude_invoice_id and item.get("status") != "draft" and item.get("document_id") for ref in _project_source_refs(item)}
+    return billed_sources(root, invoices(root), exclude_invoice_id)
 
 
 def _appointment_source_refs(row: dict[str, Any]) -> set[str]:
@@ -780,12 +761,7 @@ def _validate_project_sources(root: Path, row: dict[str, Any], actor: str) -> No
 
 
 def _invoice_totals(lines: list[dict[str, Any]]) -> dict[str, Any]:
-    net = sum((Decimal(line["net_total"]) for line in lines), Decimal("0")); tax = sum((Decimal(line["tax_total"]) for line in lines), Decimal("0")); gross = net + tax; groups: dict[str, dict[str, str]] = {}
-    grouped: dict[Decimal, tuple[Decimal, Decimal]] = defaultdict(lambda: (Decimal("0"), Decimal("0")))
-    for line in lines:
-        rate = Decimal(line["vat_rate"]); basis, amount = grouped[rate]; grouped[rate] = (basis + Decimal(line["net_total"]), amount + Decimal(line["tax_total"]))
-    for rate, (basis, amount) in grouped.items(): groups[format(rate, "f")] = {"basis": f"{basis.quantize(MONEY):.2f}", "tax": f"{amount.quantize(MONEY):.2f}"}
-    return {"net": f"{net.quantize(MONEY):.2f}", "tax": f"{tax.quantize(MONEY):.2f}", "gross": f"{gross.quantize(MONEY):.2f}", "due": f"{gross.quantize(MONEY):.2f}", "vat_groups": groups}
+    return invoice_totals(lines)
 
 
 def _invoice_content_pdf(row: dict[str, Any], *, review: bool = False) -> bytes:
@@ -804,7 +780,7 @@ def _invoice_content_pdf(row: dict[str, Any], *, review: bool = False) -> bytes:
         ]
     rows = [["Pos.", "Beschreibung", "Menge", "Einheit", "Netto", "MwSt.", "Gesamt"]]
     for line in row["lines"]:
-        description=(f"<b>{html.escape(line['category'])}</b><br/>" if line.get("category") else "")+html.escape(line["description"])
+        description=(f"<b>{html.escape(line['category'])}</b><br/>" if line.get("category") else "")+"<br/>".join(html.escape(part) for part in line["description"].splitlines())
         rows.append([str(line["line_id"]), Paragraph(description, small), line["quantity"], INVOICE_UNITS.get(line.get("unit", "C62"), INVOICE_UNITS["C62"])["de"], f"{line['net_unit_price']} {currency}", f"{line['vat_rate']} %", f"{line['net_total']} {currency}"])
     positions = Table(rows, repeatRows=1, colWidths=[9*mm, 75*mm, 15*mm, 20*mm, 22*mm, 17*mm, 22*mm]); positions.setStyle(TableStyle([("FONT", (0,0), (-1,0), "Helvetica-Bold", 8), ("FONT", (0,1), (-1,-1), "Helvetica", 8), ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#eeeeee")), ("GRID", (0,0), (-1,-1), .25, colors.HexColor("#bbbbbb")), ("VALIGN", (0,0), (-1,-1), "TOP"), ("ALIGN", (2,1), (-1,-1), "RIGHT"), ("TOPPADDING", (0,0), (-1,-1), 4), ("BOTTOMPADDING", (0,0), (-1,-1), 4)])); flow += [positions, Spacer(1, 5 * mm)]
     totals = row["totals"]; settlement = row.get("settlement", {}); credit = Decimal(str(settlement.get("customer_credit", "0"))); bank_due = Decimal(str(settlement.get("bank_due", totals["gross"])))
