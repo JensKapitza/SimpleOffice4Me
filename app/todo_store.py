@@ -267,13 +267,15 @@ class TodoStore:
                 return False
         return True
 
-    def update(self, item_id: str, values: dict[str, Any], actor: str) -> dict[str, Any]:
+    def update(self, item_id: str, values: dict[str, Any], actor: str, *, contact_guard=None) -> dict[str, Any]:
         # Keep the owner-controlled local association stable across generic
         # updates from web forms, CalDAV/federation adapters and offline sync.
         values = {key: value for key, value in values.items() if key != "smart_folder_id"}
         with exclusive_file_lock(self.lock):
             data = self._read(); item = self._owned(data, item_id, actor); self._list(data, item.get("list_id") or self.default_list_id(actor), actor, "edit")
             before = self._normalized(item, actor)
+            if contact_guard is not None:
+                values = contact_guard(item, values)
             merged = {**item, **values}
             merged["source_document_id"] = item.get("source_document_id", "")
             merged["sequence"] = int(item.get("sequence", 0)) + 1; merged["ical_dtstamp"] = self._ical_now(); merged["ical_last_modified"] = merged["ical_dtstamp"]
@@ -499,6 +501,13 @@ class TodoStore:
         """Idempotently import the former project-local task arrays into VTODO storage."""
         result = {"before": sum(len(project.get("tasks", [])) for project in projects), "migrated": 0, "skipped": 0, "errors": 0}
         with exclusive_file_lock(self.lock):
+            from .customer_time_account import TimeAccountError
+            from .customer_time_work_sources import billing_entry_counts
+            try:
+                billing_entry_counts(self.root)
+            except TimeAccountError:
+                result["errors"] = max(1, result["before"])
+                return result
             changed = False
             data = self._read(); existing = {str(row.get("legacy_source", "")) for row in data["items"]}
             for project in projects:
@@ -532,6 +541,15 @@ class TodoStore:
             rows.append({**item, "task_id": item["id"], "planned_start": item.get("start", ""), "planned_end": item.get("due", ""),
                          "resources": item.get("assigned_to", []), "status": {"needs-action": "open", "in-process": "in_progress"}.get(item.get("status"), item.get("status"))})
         return rows
+
+    def project_billing_tasks(self, project: dict[str, Any], actor: str) -> list[dict[str, Any]]:
+        """Never fall back to stale legacy tasks once their VTODO list exists."""
+        project_id = project["project_id"]
+        live = self.project_tasks(project_id, actor)
+        visible_lists = {row["list_id"] for row in self.lists(actor)}
+        if live or any(row.get("list_id") == "project-" + project_id for row in self._read()["lists"]):
+            return [task for task in live if task.get("list_id") in visible_lists]
+        return project.get("tasks", [])
 
     def import_vtodo_batch(self, content: str, actor: str, list_id: str, *, preview: bool = True) -> dict[str, Any]:
         """Validate an entire export; commit only new, conflict-free owned tasks."""

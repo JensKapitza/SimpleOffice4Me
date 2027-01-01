@@ -137,6 +137,7 @@
 
   <details id="abrechnung" class="project-panel advanced-project-section mb-3">
     <summary><span><i class="fas fa-receipt me-2" aria-hidden="true"></i>{{ 'Time groups and billing' if g.language == 'en' else 'Zeitgruppen und Abrechnung' }}</span><span class="small text-secondary">{{ billing.lines|length }} {{ 'items' if g.language == 'en' else 'Positionen' }}</span></summary>
+    {% if billing.reservation_unavailable %}<div class="alert alert-warning m-3" role="alert">{{ 'Service-time account unavailable; billing sources are temporarily blocked.' if g.language == 'en' else 'Vertragszeitkonto nicht verfügbar; Abrechnungsquellen sind vorübergehend gesperrt.' }}</div>{% endif %}
     <div class="project-section-body">
       <p class="text-secondary">{{ 'Several internal bookings of completed tasks can be bundled into one invoice item. Individual times stay internal.' if g.language == 'en' else 'Mehrere interne Buchungen abgeschlossener Aufgaben lassen sich zu einer Rechnungsposition bündeln. Einzelzeiten bleiben intern erhalten.' }}</p>
       <form method="post" action="{{ url_for('documents.create_project_time_group', project_id=project.project_id) }}" class="row g-3">
@@ -154,9 +155,11 @@
         <div class="col-12"><button type="submit" class="btn btn-primary" {% if not available_time_group_entries %}disabled{% endif %}>{{ 'Save as billing group' if g.language == 'en' else 'Als Abrechnungsgruppe speichern' }}</button></div>
       </form>
       <hr>
+      {% if billing.incompatible_groups %}<div class="alert alert-warning" role="alert">{{ 'Existing groups contain work for different customers and cannot be invoiced.' if g.language == 'en' else 'Bestehende Gruppen enthalten Zeiten verschiedener Kunden und können nicht abgerechnet werden.' }}</div>{% endif %}
       <h3 class="h6">{{ 'Later invoice items' if g.language == 'en' else 'Spätere Rechnungspositionen' }}</h3>
       <div class="list-group mb-3">{% for line in billing.lines %}<div class="list-group-item d-flex justify-content-between gap-3"><span>{{ line.description }}</span><strong>{{ line.minutes // 60 }}:{{ '%02d'|format(line.minutes % 60) }} h</strong></div>{% else %}<div class="list-group-item text-secondary">{{ 'No billable time.' if g.language == 'en' else 'Keine abrechenbaren Zeiten.' }}</div>{% endfor %}</div>
-      <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.project_billing_projection', project_id=project.project_id) }}">{{ 'Show invoice-ready data' if g.language == 'en' else 'Rechnungssichere Daten anzeigen' }}</a>
+      {% if billing.lines %}<a class="btn btn-sm btn-primary" href="{{ url_for('contact_audit.business_documents.invoice_create_start', project_id=project.project_id) }}">{{ 'Create invoice draft' if g.language == 'en' else 'Rechnungsentwurf erstellen' }}</a>{% endif %}
+      <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('documents.project_billing_projection', project_id=project.project_id) }}">{{ 'Export invoice-ready JSON' if g.language == 'en' else 'Rechnungsdaten als JSON' }}</a>
       {% if billing.private_groups %}<h3 class="h6 mt-4">{{ 'Only for me: composition of my groups' if g.language == 'en' else 'Nur für mich: Zusammensetzung meiner Gruppen' }}</h3>{% for group in billing.private_groups %}<details class="border rounded p-2 mb-2"><summary><strong>{{ group.title }}</strong> · {{ group.billable_minutes // 60 }}:{{ '%02d'|format(group.billable_minutes % 60) }} h</summary><ul class="small mt-2 mb-0">{% for entry in group.entries %}<li>{{ entry.task_title }} · {{ entry.date }} · {{ entry.minutes // 60 }}:{{ '%02d'|format(entry.minutes % 60) }} h{% if entry.note %} · {{ entry.note }}{% endif %}</li>{% endfor %}</ul></details>{% endfor %}{% endif %}
     </div>
   </details>

@@ -5,6 +5,7 @@ import tempfile
 from flask import current_app
 
 from . import access_hand_staging
+from .customer_time_work_sources import task_edit_contact_values, update_task_with_contact_guard
 from .record_table import catalog_table
 from .documents_core import *  # noqa: F401,F403
 from .object_evidence_navigation import attached_object_documents, lot_evidence_context, object_document_target
@@ -520,7 +521,7 @@ def add_project_task(project_id: str):
     try:
         actor = str(g.user["username"]); project = _projects().project(project_id); _todos().migrate_project_tasks([project], actor)
         values = request.form.to_dict(); values["predecessors"] = request.form.getlist("predecessors"); values.update({"project_id": project_id, "list_id": "project-" + project_id, "start": values.get("planned_start", ""), "due": values.get("planned_end", ""), "assigned_to": request.form.getlist("resources") or values.get("resources", ""), "status": {"open": "needs-action", "in_progress": "in-process", "waiting": "in-process"}.get(values.get("status", "open"), values.get("status"))})
-        _todos().add(values.get("title", ""), actor, values)
+        _todos().add(values.get("title", ""), actor, task_edit_contact_values(Path(current_app.config["DOCUMENT_ROOT"]), values, actor))
         flash("Aufgabe angelegt.")
     except ValueError as exc: flash(str(exc))
     if request.form.get("return_to") == "project_tasks":
@@ -533,7 +534,7 @@ def add_project_task(project_id: str):
 def update_project_task(project_id: str, task_id: str):
     try:
         values = request.form.to_dict(); values["predecessors"] = request.form.getlist("predecessors"); values.update({"project_id": project_id, "start": values.get("planned_start", ""), "due": values.get("planned_end", ""), "assigned_to": request.form.getlist("resources") or values.get("resources", ""), "status": {"open": "needs-action", "in_progress": "in-process", "waiting": "in-process"}.get(values.get("status", "open"), values.get("status"))})
-        _todos().update(task_id, values, str(g.user["username"]))
+        update_task_with_contact_guard(Path(current_app.config["DOCUMENT_ROOT"]), task_id, values, str(g.user["username"]))
         flash("Aufgabe gespeichert.")
     except ValueError as exc: flash(str(exc))
     if request.form.get("return_to") == "project_tasks":
@@ -559,14 +560,14 @@ def book_project_task_time(project_id: str, task_id: str):
 @login_required
 def create_project_time_group(project_id: str):
     try:
-        actor = str(g.user["username"]); task_rows = _todos().project_tasks(project_id, actor)
+        actor = str(g.user["username"])
         _projects().create_time_group(project_id, {
             "title": request.form.get("title", ""),
             "invoice_text": request.form.get("invoice_text", ""),
             "hours": request.form.get("hours", ""),
             "minutes": request.form.get("minutes", ""),
             "entry_ids": request.form.getlist("entry_ids"),
-        }, actor, task_rows)
+        }, actor)
         flash("Abrechnungsgruppe wurde angelegt. Einzelzeiten bleiben intern erhalten.")
     except ValueError as exc:
         flash(str(exc))
@@ -576,11 +577,11 @@ def create_project_time_group(project_id: str):
 @bp.get("/projects/<project_id>/billing.json")
 @login_required
 def project_billing_projection(project_id: str):
-    try:
-        projection = _projects().billing_projection(project_id, str(g.user["username"]))
-    except ValueError:
-        abort(404)
-    return {"project_id": projection["project_id"], "project_title": projection["project_title"], "lines": projection["lines"]}
+    try: projection = _projects().billing_projection(project_id, str(g.user["username"]))
+    except ValueError: abort(404)
+    if projection.get("reservation_unavailable"):
+        return {"error": "Abrechnungsquellen nicht verfügbar"}, 503, {"Cache-Control": "private, no-store"}
+    return {"project_id": projection["project_id"], "project_title": projection["project_title"], "lines": projection["lines"]}, 200, {"Cache-Control": "private, no-store"}
 
 
 @bp.post("/projects/<project_id>/notes")
@@ -707,7 +708,7 @@ def add_todo():
     try:
         values = request.form.to_dict()
         values.pop("source_document_id", None)
-        _todos().add(request.form.get("title", ""), str(g.user["username"]), values)
+        _todos().add(request.form.get("title", ""), str(g.user["username"]), task_edit_contact_values(Path(current_app.config["DOCUMENT_ROOT"]), values, str(g.user["username"])))
     except ValueError as exc: flash(str(exc))
     return redirect(url_for("documents.tasks") if request.form.get("return_to") == "tasks" else url_for("documents.dashboard"))
 
@@ -715,7 +716,7 @@ def add_todo():
 @bp.post("/todo/<item_id>")
 @login_required
 def update_todo(item_id: str):
-    try: _todos().update(item_id, request.form.to_dict(), str(g.user["username"]))
+    try: update_task_with_contact_guard(Path(current_app.config["DOCUMENT_ROOT"]), item_id, request.form.to_dict(), str(g.user["username"]))
     except ValueError as exc: flash(str(exc))
     return redirect(url_for("documents.tasks") if request.form.get("return_to") == "tasks" else url_for("documents.dashboard") + "#todo")
 
@@ -779,12 +780,12 @@ def tasks():
             label = next((part.split("=", 1)[1].strip('"') for part in header.split(";") if part.upper().startswith("FILENAME=")), "")
             links.append({"url": value, "label": label or parsed.path.rsplit("/", 1)[-1] or parsed.netloc})
         task_external_attachments[str(row["id"])] = links[:50]
-    contacts = _contacts().contacts(actor)
+    contact_store = _contacts(); contacts = contact_store.contacts(actor)
     task_contacts = {str(contact["contact_id"]): contact for contact in contacts}
     return render_template("documents/tasks.html", tasks=rows, task_lists=_todos().lists(actor), projects=_projects().projects(), contacts=contacts,
                            users=[item["username"] for item in get_db().execute("SELECT username FROM user ORDER BY username COLLATE NOCASE").fetchall()],
                            categories=sorted({value for row in all_rows for value in row.get("categories", [])}, key=str.casefold), today=today.isoformat(), view=request.args.get("view", "list"),
-                           task_documents=task_documents, task_external_attachments=task_external_attachments, task_contacts=task_contacts)
+                           task_documents=task_documents, task_external_attachments=task_external_attachments, task_contacts=task_contacts, manageable_contacts=[contact for contact in contacts if contact_store.can_manage_contact(contact, actor)])
 
 
 @bp.post("/tasks/lists")

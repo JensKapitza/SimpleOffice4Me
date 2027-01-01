@@ -1,0 +1,91 @@
+{% extends "layout.html" %}
+{% block header %}{% include "documents/nav.html" %}{% endblock %}
+{% block body %}
+{% macro l(de, en) %}{{ en if g.language == 'en' else de }}{% endmacro %}
+{% macro csrf() %}<input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+<main id="main-content" class="container-xl py-4">
+  <a href="{{ url_for('contact_audit.business_documents.customer_billing', contact_id=contact.contact_id) }}">← {{ tr('billing.title') }}</a>
+  <h1 class="h2 mt-2">{{ l('Vertragszeitkonto', 'Service-time account') }}: {{ contact.fields.display_name }}</h1>
+  <p>{{ l('Zeitanspruch und Verbrauch in Stunden:Minuten. Keine Buchung auf Rechnungen oder Geldguthaben.', 'Time entitlement and usage in hours:minutes. No change to invoices or monetary credit.') }}</p>
+  {% for message in get_flashed_messages() %}<div class="alert alert-success" role="status">{{ message }}</div>{% endfor %}
+  {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+  {% if not unavailable %}
+    {% if periods %}
+    <form method="get" class="d-flex flex-wrap gap-2 align-items-center mb-3">
+      <label for="period-select">{{ l('Periode', 'Period') }}</label>
+      <select class="form-select w-auto" id="period-select" name="period">
+        {% for period in periods|reverse %}<option value="{{ period.month }}" {% if selected == period %}selected{% endif %}>{{ period.month }} · {{ l('geschlossen', 'closed') if period.closed else l('offen', 'open') }}</option>{% endfor %}
+      </select>
+      <button type="submit" class="btn btn-outline-secondary">{{ l('Anzeigen', 'Show') }}</button>
+    </form>
+    <section class="card mb-4">
+      <div class="card-header"><h2 class="h5 mb-0">{{ selected.month }} · {{ l('geschlossen', 'closed') if selected.closed else l('offen', 'open') }}</h2></div>
+      <div class="card-body">
+        <dl class="row mb-0">
+          <dt class="col-8">{{ l('Kontingent', 'Allocation') }}</dt><dd class="col-4 text-end" id="time-allocation">{{ fmt(selected.allocation_minutes) }}</dd>
+          <dt class="col-8">{{ l('Übertrag aus Vorperiode', 'Carryover from prior period') }} {% if selected.previous_month %}({{ selected.previous_month }}){% endif %}</dt><dd class="col-4 text-end" id="time-carry">{{ fmt(selected.carry_minutes) }}</dd>
+          {% if selected.expired_minutes %}<dt class="col-8">{{ l('Verfallen aus Vorperiode', 'Expired from prior period') }}</dt><dd class="col-4 text-end">{{ fmt(selected.expired_minutes) }}</dd>{% endif %}
+          <dt class="col-8">{{ l('Leistung tatsächlich', 'Actual service time') }}</dt><dd class="col-4 text-end">{{ fmt(selected.actual_work_minutes) }}</dd>
+          <dt class="col-8">{{ l('Verbrauch (gerundet)', 'Usage (rounded)') }}</dt><dd class="col-4 text-end" id="time-usage">{{ fmt(selected.work_minutes) }}</dd>
+          <dt class="col-8">{{ l('Rest / Überschreitung', 'Remaining / overrun') }}</dt><dd class="col-4 text-end fw-bold {% if selected.remaining_minutes < 0 %}text-danger{% endif %}" id="time-remaining">{{ fmt(selected.remaining_minutes) }}</dd>
+          <dt class="col-8">{{ l('Fahrtzeit (separat, nicht abgezogen)', 'Travel time (separate, not deducted)') }}</dt><dd class="col-4 text-end" id="time-travel">{{ fmt(selected.travel_minutes) }}</dd>
+          <dt class="col-8">{{ l('Zeittakt je Leistung', 'Increment per service entry') }}</dt><dd class="col-4 text-end">{{ selected.cadence }} min</dd>
+        </dl>
+      </div>
+    </section>
+    {% if not selected.closed %}
+    <section class="card mb-4">
+      <div class="card-header"><h2 class="h5 mb-0">{{ l('Zeit buchen', 'Record time') }}</h2></div>
+      <div class="card-body">
+        <form method="post" class="row g-3">
+          {{ csrf() }}<input type="hidden" name="action" value="book"><input type="hidden" name="month" value="{{ selected.month }}">
+          <div class="col-md-4"><label for="service-date" class="form-label">{{ l('Leistungsdatum', 'Service date') }}</label><input id="service-date" class="form-control" required type="date" name="service_date" value="{{ form.get('service_date', today if today[:7] == selected.month else selected.month ~ '-01') }}"></div>
+          <div class="col-md-4"><label for="duration" class="form-label">{{ l('Ist-Zeit (h:mm)', 'Actual time (h:mm)') }}</label><input id="duration" class="form-control" required name="duration" placeholder="0:15" maxlength="7" pattern="[0-9]{1,4}:[0-5][0-9]" value="{{ form.get('duration', '') }}"></div>
+          <div class="col-md-4"><label for="kind" class="form-label">{{ l('Art', 'Type') }}</label><select required class="form-select" id="kind" name="kind"><option value="work">{{ l('Leistung (aufgerundet)', 'Service (rounded up)') }}</option><option value="travel" {% if form.get('kind') == 'travel' %}selected{% endif %}>{{ l('Fahrtzeit (Ist-Zeit)', 'Travel time (actual)') }}</option></select></div>
+          <div class="col-12"><label for="reference" class="form-label">{{ l('Eindeutiger Belegbezug', 'Unique source reference') }}</label><input id="reference" class="form-control" required name="reference" maxlength="200" value="{{ form.get('reference', '') }}" aria-describedby="reference-help"><div id="reference-help" class="form-text">{{ l('Manueller Bezug, z. B. Kalendertermin oder Zeiterfassungs-ID. Nicht automatisch aus Work übernommen.', 'Manual reference, e.g. calendar event or time entry ID. Not imported from Work automatically.') }}</div></div>
+          <div class="col-12"><label for="description" class="form-label">{{ l('Tätigkeitsbeschreibung', 'Service description') }}</label><textarea id="description" class="form-control" rows="3" required name="description" maxlength="1000">{{ form.get('description', '') }}</textarea></div>
+          <div class="col-12"><button type="submit" class="btn btn-primary">{{ l('Zeit speichern', 'Save time') }}</button></div>
+        </form>
+      </div>
+    </section>
+    {% if work_enabled %}{% include "documents/_customer_time_work_import.html" %}{% endif %}
+    {% endif %}
+    <section class="card mb-4">
+      <div class="card-header"><h2 class="h5 mb-0">{{ l('Buchungen', 'Bookings') }}</h2></div>
+      <div class="list-group list-group-flush" id="time-entries">
+        {% for entry in selected.entries|reverse %}
+        <article class="list-group-item">
+          <div class="d-flex flex-wrap justify-content-between gap-2"><strong>{{ entry.service_date }} · {{ l('Fahrtzeit', 'Travel time') if entry.kind == 'travel' else l('Leistung', 'Service') }} {% if entry.reverses %}· {{ l('Storno', 'Reversal') }}{% elif entry.reversed %}· {{ l('storniert', 'reversed') }}{% endif %}</strong><span>{{ l('Ist', 'Actual') }} {{ fmt(entry.actual_minutes) }} · {{ l('Verbrauch', 'Usage') }} {{ fmt(entry.charged_minutes) }}</span></div>
+          <div class="text-break" style="white-space:pre-wrap">{{ entry.description }}</div>
+          <small class="text-secondary text-break">{{ entry.reference }} · {{ entry.created_at[:19] }} · {{ entry.created_by }}{% if entry.source %} · {{ l('Work-Quelle', 'Work source') }}: {{ l('Projekt', 'Project') }} {{ entry.source.project_id }} · {{ l('Aufgabe', 'Task') }} {{ entry.source.task_id }}{% endif %}</small>
+          <div class="small text-secondary text-break">{{ l('Buchungs-ID', 'Booking ID') }}: <code>{{ entry.entry_id }}</code>{% if entry.reverses %} · {{ l('Storno zu', 'Reversal of') }}: <code>{{ entry.reverses }}</code>{% endif %}</div>
+          {% if not selected.closed and not entry.reversed and not entry.reverses %}
+          <details class="mt-2"><summary>{{ l('Buchung stornieren', 'Reverse booking') }}</summary><form method="post" class="mt-2">
+            {{ csrf() }}<input type="hidden" name="action" value="reverse"><input type="hidden" name="month" value="{{ selected.month }}"><input type="hidden" name="entry_id" value="{{ entry.entry_id }}">
+            <label for="reason-{{ entry.entry_id }}" class="form-label">{{ l('Korrekturgrund', 'Correction reason') }}</label><input id="reason-{{ entry.entry_id }}" class="form-control mb-2" required maxlength="1000" name="reason" value="{{ form.get('reason', '') if form.get('entry_id') == entry.entry_id else '' }}"><button type="submit" class="btn btn-outline-danger">{{ l('Storno speichern', 'Save reversal') }}</button>
+          </form></details>
+          {% endif %}
+        </article>
+        {% else %}<div class="list-group-item text-secondary">{{ l('Keine Buchungen.', 'No bookings.') }}</div>{% endfor %}
+      </div>
+    </section>
+    {% endif %}
+    {% if not periods or not selected.closed %}
+    <section class="card mb-4">
+      <div class="card-header"><h2 class="h5 mb-0">{{ l('Folgemonat eröffnen', 'Open next month') if active else l('Erste Periode eröffnen', 'Open first period') }}</h2></div>
+      <div class="card-body">
+        {% if active %}<p>{{ l('Die offene Periode wird endgültig geschlossen. Positive Restzeit kann übertragen werden oder verfällt. Eine Überschreitung bleibt in der alten Periode sichtbar.', 'The open period is permanently closed. Positive remaining time can be carried forward or expires. Any overrun remains visible in the old period.') }}</p>{% endif %}
+        <form method="post" class="row g-3">
+          {{ csrf() }}<input type="hidden" name="action" value="open"><input type="hidden" name="expected_entry_count" value="{{ active.entries|length if active else 0 }}">
+          <div class="col-md-4"><label for="new-month" class="form-label">{{ l('Monat', 'Month') }}</label><input id="new-month" type="month" required class="form-control" name="month" value="{{ form.get('month', suggested_month) if form.get('action') == 'open' and not active else suggested_month }}" {% if active %}readonly{% endif %}></div>
+          <div class="col-md-4"><label for="allocation" class="form-label">{{ l('Neues Kontingent (h:mm)', 'New allocation (h:mm)') }}</label><input id="allocation" required class="form-control" name="allocation" maxlength="7" pattern="[0-9]{1,4}:[0-5][0-9]" placeholder="6:00" value="{{ form.get('allocation', fmt(active.allocation_minutes) if active else '') }}"></div>
+          <div class="col-md-4"><label for="cadence" class="form-label">{{ l('Zeittakt', 'Time increment') }}</label><select id="cadence" name="cadence" class="form-select">{% for cadence in cadence_options %}<option value="{{ cadence }}" {% if cadence|string == form.get('cadence', (active.cadence if active else 15)|string) %}selected{% endif %}>{{ cadence }} min</option>{% endfor %}</select></div>
+          {% if active %}<div class="col-12"><label for="rollover" class="form-label">{{ l('Restzeitregel für diesen Abschluss', 'Remaining-time rule for this closing') }}</label><select required id="rollover" class="form-select" name="rollover"><option value="">{{ l('Bitte wählen', 'Please select') }}</option><option value="carry">{{ l('Positive Restzeit übertragen', 'Carry positive remainder') }}</option><option value="expire">{{ l('Positive Restzeit verfallen lassen', 'Expire positive remainder') }}</option></select></div>{% else %}<input type="hidden" name="rollover" value="initial">{% endif %}
+          <div class="col-12"><button type="submit" class="btn {{ 'btn-outline-danger' if active else 'btn-primary' }}">{{ l('Periode schließen und Folgemonat eröffnen', 'Close period and open next month') if active else l('Kontingent speichern', 'Save allocation') }}</button></div>
+        </form>
+      </div>
+    </section>
+    {% endif %}
+  {% endif %}
+</main>
+{% endblock %}

@@ -26,6 +26,7 @@
       body.insertBefore(row.nextElementSibling, row);
     }
     updateControls();
+    body.dispatchEvent(new Event("change", {bubbles: true}));
   });
 
   new MutationObserver(updateControls).observe(body, { childList: true });

@@ -33,6 +33,7 @@ from .invoice_access import _managed_invoice  # noqa: F401 (re-exported facade f
 from .invoice_appointment_original import AppointmentAuthorityChanged, appointment_publication_guard
 from .invoice_display import _display_invoice
 from .invoice_draft_exchange import DraftExchangeGuard
+from .invoice_editor_retry import rejected_draft_values
 from .invoice_overview_routes import register_invoice_overview_routes
 from .invoice_relations import (
     INVOICE_RELATION_TYPES,
@@ -54,14 +55,12 @@ from .v2.storage_runtime import result_or_raise, storage_for
 bp = Blueprint("business_documents", __name__, url_prefix="/documents/business")
 register_invoice_relation_routes(bp)
 register_template_editor_routes(bp, root_provider=_root, actor_provider=_actor, business_settings_provider=business_settings, business_settings_saver=save_business_settings)
-
 class InvoiceFinalizationError(RuntimeError):
     """Safe caller-facing failure; the original exception text may contain secrets."""
 
     def __init__(self, error_type: str) -> None:
         self.error_type = error_type
         super().__init__("Rechnungsfinalisierung fehlgeschlagen. Bitte Serverprotokoll prüfen.")
-
 def _mirror_invoice_relation_event(root: Path, actor: str, invoice_id: str, action: str, details: dict[str, Any]) -> bool:
     try:
         DocumentStore(root).history.record(action, actor, "invoice", invoice_id, details)
@@ -388,20 +387,21 @@ def save_invoice_draft(root: Path, contact_id: str, form, actor: str, invoice_id
         if existing and (str(form.get("draft_updated_at", "")) != str(existing.get("updated_at", "")) or (exchange_guard is not None and not exchange_guard.matches_base(existing))):
             raise Conflict(description="This invoice draft changed in another session. Reload it before saving.")
         row = _invoice_row_from_form(root, contact_id, form, actor, existing)
-        # A newly selected appointment must still be a current billable source
-        # for this contact. Existing draft lines remain editable/removable;
-        # finalization still revalidates every source before any numbering.
-        previous_appointments = {line.get("source_id") for line in (existing or {}).get("lines", [])
-                                 if line.get("source_type") == "calendar_event"}
-        new_appointments = [line for line in row["lines"] if line.get("source_type") == "calendar_event"
-                            and line.get("source_id") not in previous_appointments]
-        if new_appointments:
-            _validate_project_sources(root, {**row, "lines": new_appointments}, actor)
-        if exchange_guard is not None:
-            row = {**(existing or {}), **row}
-            row.pop("draft_review", None)
-            exchange_guard.require_review(root, row, actor)
-        atomic_json_write(_invoice_store_path(root,row["invoice_id"]),row)
+        from contextlib import nullcontext
+        linked_work = any(line.get("project_id") for source in (row, existing or {}) for line in source.get("lines", []))
+        with exclusive_file_lock(root / CONTROL_DIR / ".project-billing.lock") if linked_work else nullcontext():
+            previous_appointments = {line.get("source_id") for line in (existing or {}).get("lines", [])
+                                     if line.get("source_type") == "calendar_event"}
+            new_appointments = [line for line in row["lines"] if line.get("source_type") == "calendar_event"
+                                and line.get("source_id") not in previous_appointments]
+            project_lines = [line for line in row["lines"] if line.get("project_id")]
+            if new_appointments or project_lines:
+                _validate_project_sources(root, {**row, "lines": new_appointments + project_lines}, actor)
+            if exchange_guard is not None:
+                row = {**(existing or {}), **row}
+                row.pop("draft_review", None)
+                exchange_guard.require_review(root, row, actor)
+            atomic_json_write(_invoice_store_path(root,row["invoice_id"]),row)
         address_mode = str(form.get("address_mode", "")).strip()
         if address_mode == "manual" and form.get("save_billing_address") == "1":
             buyer = row["buyer"]
@@ -573,16 +573,9 @@ def invoice_object_catalog():
 @bp.get("/projects/invoice-candidates.json")
 @login_required
 def project_invoice_candidates():
-    root,actor=_root(),_actor(); store=ProjectStore(root); billed=_billed_project_sources(root); items=[]
-    for project in store.projects():
-        if project.get("status") == "cancelled":continue
-        projection=store.billing_projection(project["project_id"],actor)
-        for line in projection["lines"]:
-            ref=(project["project_id"],str(line["source_type"]),str(line["source_id"]))
-            if ref in billed:continue
-            minutes=int(line.get("minutes",0)); quantity=(Decimal(minutes)/Decimal(60)).quantize(QTY).normalize()
-            items.append({"project_id":project["project_id"],"project_title":project["title"],"source_type":line["source_type"],"source_id":line["source_id"],"description":line["description"],"minutes":minutes,"quantity":format(quantity,"f"),"category":"","net_price":"","vat_rate":"19"})
-    return jsonify({"items":items})
+    from .project_invoice_billing import invoice_candidates_response
+    return invoice_candidates_response(_root(), _actor(), QTY)
+
 
 @bp.get("/contacts/<contact_id>/appointment-invoice-candidates.json")
 @login_required
@@ -691,6 +684,7 @@ def contact_invoice(contact_id:str):
         linked_task=linked_task,
         credit_hint=credit_hint,
         position_hints=position_hints,
+        rejected_form=rejected_draft_values(request.form) if request.method == "POST" and request.form.get("action") == "save_draft" and template_lines is None else None,
     ), 200, {"Cache-Control": "private, no-store"}
 
 @bp.get("/invoices/<invoice_id>/draft.pdf")
@@ -846,7 +840,7 @@ def invoice_create_start():
             abort(403)
         if task_id:
             _invoice_task(root, task_id, actor, contact_id)
-        return redirect(url_for(".contact_invoice", contact_id=contact_id, **({"task_id": task_id} if task_id else {})))
+        return redirect(url_for(".contact_invoice", contact_id=contact_id, project_id=request.form.get("project_id") or None, **({"task_id": task_id} if task_id else {})))
 
     query = request.args.get("q", "").strip()
     task_id = request.args.get("task_id", "").strip()

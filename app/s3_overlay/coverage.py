@@ -19,6 +19,7 @@ PERSISTENCE_COVERAGE = {
     "invoice_relations": "excluded:internal annotations and relation audit require contact-scoped authorization outside generic S3 projections",
     # User data requiring a separate, explicitly permissioned projection.
     "customer_credit": "pending-provider:financial credit ledger requires a dedicated role",
+    "customer_time_account": "excluded:customer time entitlement and booking history require contact-scoped authorization outside generic S3 projections",
     "euer_store": "pending-provider:tax records require a dedicated finance role",
     "eur_store": "pending-provider:receipt data requires a dedicated finance role",
     "finance_store": "pending-provider:financial records require a dedicated finance role",
