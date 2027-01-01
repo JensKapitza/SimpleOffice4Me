@@ -63,7 +63,7 @@ from .contact_store import ContactStore
 from .document_store import CONTROL_DIR, DocumentStore, atomic_json_write, utc_now
 from .einvoice_snapshot import VAT_CATEGORIES
 from .file_lock import exclusive_file_lock
-from .invoice_line_amounts import MONEY, QTY as QTY, calculate_line_amounts, invoice_totals, money as _money, quantity as _quantity
+from .invoice_line_amounts import MONEY, QTY as QTY, calculate_line_amounts, format_line_discount, invoice_totals, money as _money, quantity as _quantity
 from .object_store import ObjectStore
 from .project_store import ProjectStore
 from .project_invoice_billing import billed_sources
@@ -712,7 +712,7 @@ def _build_invoice_lines(root: Path, form) -> list[dict[str, Any]]:
         if vat_category and vat_category not in VAT_CATEGORIES:
             raise ValueError(f"invoice line {len(lines) + 1}: invalid VAT category")
         if len(exemption) > 500: raise ValueError(f"invoice line {len(lines) + 1}: exemption reason is too long")
-        lines.append({"line_id": len(lines) + 1, **snapshot, "description": description or "Position", "quantity": format(quantity, "f"), "unit": unit, "net_unit_price": f"{net_price:.2f}", "discount_percent": format(discount.normalize(), "f"), "vat_rate": format(vat_rate, "f"), "vat_category": vat_category, "exemption_reason": exemption, "net_total": f"{net_total:.2f}", "tax_total": f"{tax_total:.2f}", "gross_total": f"{gross_total:.2f}"})
+        lines.append({"line_id": len(lines) + 1, **snapshot, "description": description or "Position", "quantity": format(quantity, "f"), "unit": unit, "net_unit_price": f"{net_price:.2f}", "discount_percent": format_line_discount(discount), "vat_rate": format(vat_rate, "f"), "vat_category": vat_category, "exemption_reason": exemption, "net_total": f"{net_total:.2f}", "tax_total": f"{tax_total:.2f}", "gross_total": f"{gross_total:.2f}"})
     if not lines: raise ValueError("at least one invoice line is required")
     return lines
 

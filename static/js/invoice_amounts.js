@@ -5,7 +5,7 @@ const InvoiceAmounts = (() => {
   // Python Decimal uses 28 significant digits for quantized stored values.
   const limit = power(28);
   const fits = value => value > -limit && value < limit;
-  function decimal(value) {
+  function decimal(value, boundCanonical = false) {
     const text = String(value || "0").trim().replace(",", ".");
     if (text.length > 64) return null;
     const match = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:e([+-]?\d+))?$/i.exec(text);
@@ -13,8 +13,13 @@ const InvoiceAmounts = (() => {
     const fraction = match[3] ?? match[4] ?? "";
     const exponent = Number(match[5] || 0);
     if (!Number.isInteger(exponent) || Math.abs(exponent) > 32) return null;
-    const coefficient = BigInt((match[2] || "0") + fraction) * (match[1] === "-" ? -1n : 1n);
-    const scale = fraction.length - exponent;
+    let coefficient = BigInt((match[2] || "0") + fraction) * (match[1] === "-" ? -1n : 1n);
+    let scale = fraction.length - exponent;
+    if (boundCanonical) {
+      // Saved discounts use plain decimal notation; reopening must stay valid.
+      while (scale > 0 && coefficient % 10n === 0n) { coefficient /= 10n; scale--; }
+      if (scale > 0 && Math.max(String(coefficient).length + 1, scale + 2) > 64) return null;
+    }
     return scale < 0 ? [coefficient * power(-scale), 1n] : [coefficient, power(scale)];
   }
   function halfUp(n, d) {
@@ -23,7 +28,7 @@ const InvoiceAmounts = (() => {
     return sign * ((absolute * 2n + d) / (2n * d));
   }
   function calculate(quantity, price, vat, discount) {
-    const q = decimal(quantity), p = decimal(price), v = decimal(vat), d = decimal(discount);
+    const q = decimal(quantity), p = decimal(price), v = decimal(vat), d = decimal(discount, true);
     if (!q || !p || !v || !d || q[0] <= 0n || v[0] < 0n || d[0] < 0n || d[0] > 100n * d[1]) return null;
     const milli = halfUp(q[0] * 1000n, q[1]);
     if (milli <= 0n) return null;

@@ -1,6 +1,7 @@
 """Finite decimal amounts for invoice lines and shared money parsing."""
 from collections import defaultdict
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
+import re
 from typing import Any
 
 MONEY = Decimal("0.01")
@@ -38,6 +39,31 @@ def quantity(value: Any) -> Decimal:
     return rounded
 
 
+def format_line_discount(rebate: Decimal) -> str:
+    """Store the exact discount without context-dependent Decimal.normalize()."""
+    if not rebate:
+        return "0"
+    text = format(rebate, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _line_rebate(discount: Any, line_number: int) -> Decimal:
+    field = f"invoice line {line_number}: discount percent"
+    text = str(discount or "0").strip().replace(",", ".")
+    # Match the preview's bounded decimal representation, before doing arithmetic.
+    if len(text) > 64:
+        raise ValueError(f"invalid {field}")
+    match = re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?", text)
+    if not match or abs(int(match.group(1) or "0")) > 32:
+        raise ValueError(f"invalid {field}")
+    rebate = _finite_decimal(text, field)
+    if rebate < 0 or rebate > 100:
+        raise ValueError(f"invoice line {line_number}: discount must be between 0 and 100 percent")
+    if len(format_line_discount(rebate)) > 64:
+        raise ValueError(f"invalid {field}")
+    return rebate
+
+
 def calculate_line_amounts(qty, price, vat, discount, line_number):
     """Keep the existing per-line rounding; reject non-finite/out-of-range input."""
     units = quantity(qty)
@@ -45,13 +71,17 @@ def calculate_line_amounts(qty, price, vat, discount, line_number):
     vat_rate = money(vat, "VAT rate")
     if vat_rate < 0:
         raise ValueError("VAT rate must not be negative")
-    rebate = _finite_decimal(discount, f"invoice line {line_number}: discount percent")
-    if rebate < 0 or rebate > 100:
-        raise ValueError(f"invoice line {line_number}: discount must be between 0 and 100 percent")
+    rebate = _line_rebate(discount, line_number)
     try:
-        net = (net_price * units * (Decimal("1") - rebate / Decimal("100"))).quantize(MONEY, rounding=ROUND_HALF_UP)
-        tax = (net * vat_rate / Decimal("100")).quantize(MONEY, rounding=ROUND_HALF_UP)
-        gross = (net + tax).quantize(MONEY, rounding=ROUND_HALF_UP)
+        with localcontext() as ctx:
+            # Three quantized operands plus the bounded discount scale (at most
+            # 96 fractional digits) fit without premature intermediate rounding.
+            ctx.prec = 3 * ctx.prec + 100
+            net = (net_price * units * (Decimal("1") - rebate / Decimal("100"))).quantize(MONEY, rounding=ROUND_HALF_UP)
+            tax = (net * vat_rate / Decimal("100")).quantize(MONEY, rounding=ROUND_HALF_UP)
+            gross = net + tax
+        # Validate each final amount at the original storage precision.
+        net, tax, gross = (value.quantize(MONEY, rounding=ROUND_HALF_UP) for value in (net, tax, gross))
     except DecimalException as exc:
         raise ValueError(f"invoice line {line_number}: amount out of range") from exc
     return units, net_price, vat_rate, rebate, net, tax, gross
