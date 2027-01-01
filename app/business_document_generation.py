@@ -752,8 +752,9 @@ def _appointment_source_refs(row: dict[str, Any]) -> set[str]:
 def _billed_appointment_sources(root: Path, exclude_invoice_id: str = "") -> set[str]:
     return {event_id for item in invoices(root) if item.get("invoice_id") != exclude_invoice_id and item.get("status") != "draft" and item.get("document_id") for event_id in _appointment_source_refs(item)}
 
-
 def _validate_project_sources(root: Path, row: dict[str, Any], actor: str) -> None:
+    from .customer_time_work_sources import assert_work_unclaimed
+    assert_work_unclaimed(root, row)
     refs=[(str(line.get("project_id","")),str(line.get("project_source_type","")),str(line.get("project_source_id",""))) for line in row.get("lines",[]) if line.get("project_id")]
     if len(refs)!=len(set(refs)): raise ValueError("a project billing item can only appear once on an invoice")
     if refs:

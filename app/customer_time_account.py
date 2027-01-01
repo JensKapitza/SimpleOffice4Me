@@ -77,7 +77,7 @@ class CustomerTimeAccountStore:
     """
 
     def __init__(self, root: str | Path):
-        self.path = Path(root).resolve() / CONTROL_DIR / "customer-time-accounts.json"
+        self.path = Path(root).expanduser().resolve() / CONTROL_DIR / "customer-time-accounts.json"
         self.lock = self.path.with_name(".customer-time-accounts.lock")
 
     def _read(self) -> dict:
@@ -146,6 +146,62 @@ class CustomerTimeAccountStore:
             raise TimeAccountError("closed")
         return periods, periods[-1]
 
+    @staticmethod
+    def _reserved_work_ids(data: dict) -> set[str]:
+        """Never release source claims implicitly, even on reversal or month closing."""
+        result = set()
+        for periods in data["accounts"].values():
+            for period in periods:
+                for row in period["entries"]:
+                    source = row.get("source", {})
+                    if source.get("type") == "todo_time_entry":
+                        result.add(source["entry_id"])
+                    # Respect existing manual references in the new reserved namespace.
+                    reference = row["reference"].casefold()
+                    if reference.startswith("work:"):
+                        result.add(reference.removeprefix("work:"))
+                    elif re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", reference):
+                        result.add(reference)
+        return result
+
+    def reserved_work_ids(self) -> set[str]:
+        try:
+            return self._reserved_work_ids(self._read())
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise TimeAccountError("unavailable") from exc
+
+    def book_work_entry(self, contact_id: str, *, month: str, source: dict, description: str, actor: str) -> None:
+        """Book a server-resolved source snapshot, never a client-supplied duration."""
+        entry_id = source["entry_id"]
+        service_date = source["date"]
+        minutes = source["minutes"]
+        if source.get("contact_id") != contact_id or type(minutes) is not int or not 1 <= minutes <= 1440:
+            raise TimeAccountError("source")
+        try:
+            if str(uuid.UUID(entry_id)) != entry_id or date.fromisoformat(service_date).isoformat() != service_date:
+                raise ValueError
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise TimeAccountError("source") from exc
+        if service_date[:7] != month:
+            raise TimeAccountError("date")
+        description = _text(description, 1000, "description")
+        with exclusive_file_lock(self.lock):
+            data = self._read()
+            _, active = self._active(data, contact_id, month)
+            if entry_id in self._reserved_work_ids(data):
+                raise TimeAccountError("duplicate")
+            cadence = active["cadence"]
+            active["entries"].append({
+                "entry_id": uuid.uuid4().hex, "kind": "work", "service_date": service_date,
+                "actual_minutes": minutes, "charged_minutes": ((minutes + cadence - 1) // cadence) * cadence,
+                "reference": f"work:{entry_id}", "description": description,
+                "source": {"type": "todo_time_entry", "entry_id": entry_id, "task_id": source["task_id"],
+                           "project_id": source["project_id"], "contact_id": contact_id,
+                           "date": service_date, "minutes": minutes},
+                "created_at": utc_now(), "created_by": actor,
+            })
+            self._write(data)
+
     def book(self, contact_id: str, *, month: str, service_date: str, duration: str,
              kind: str, reference: str, description: str, actor: str) -> None:
         minutes = duration_minutes(duration)
@@ -158,10 +214,14 @@ class CustomerTimeAccountStore:
         if kind not in {"work", "travel"}:
             raise TimeAccountError("kind")
         reference = _text(reference, 200, "reference")
+        if reference.casefold().startswith("work:"):
+            raise TimeAccountError("reserved_reference")
         description = _text(description, 1000, "description")
         with exclusive_file_lock(self.lock):
             data = self._read()
             periods, active = self._active(data, contact_id, month)
+            if reference.casefold() in self._reserved_work_ids(data):
+                raise TimeAccountError("duplicate")
             if any(row["reference"].casefold() == reference.casefold()
                    for period in periods for row in period["entries"] if not row.get("reverses")):
                 raise TimeAccountError("duplicate")

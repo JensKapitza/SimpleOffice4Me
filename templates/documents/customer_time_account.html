@@ -48,6 +48,7 @@
         </form>
       </div>
     </section>
+    {% if work_enabled %}{% include "documents/_customer_time_work_import.html" %}{% endif %}
     {% endif %}
     <section class="card mb-4">
       <div class="card-header"><h2 class="h5 mb-0">{{ l('Buchungen', 'Bookings') }}</h2></div>
@@ -56,7 +57,7 @@
         <article class="list-group-item">
           <div class="d-flex flex-wrap justify-content-between gap-2"><strong>{{ entry.service_date }} · {{ l('Fahrtzeit', 'Travel time') if entry.kind == 'travel' else l('Leistung', 'Service') }} {% if entry.reverses %}· {{ l('Storno', 'Reversal') }}{% elif entry.reversed %}· {{ l('storniert', 'reversed') }}{% endif %}</strong><span>{{ l('Ist', 'Actual') }} {{ fmt(entry.actual_minutes) }} · {{ l('Verbrauch', 'Usage') }} {{ fmt(entry.charged_minutes) }}</span></div>
           <div class="text-break" style="white-space:pre-wrap">{{ entry.description }}</div>
-          <small class="text-secondary text-break">{{ entry.reference }} · {{ entry.created_at[:19] }} · {{ entry.created_by }}</small>
+          <small class="text-secondary text-break">{{ entry.reference }} · {{ entry.created_at[:19] }} · {{ entry.created_by }}{% if entry.source %} · {{ l('Work-Quelle', 'Work source') }}: {{ l('Projekt', 'Project') }} {{ entry.source.project_id }} · {{ l('Aufgabe', 'Task') }} {{ entry.source.task_id }}{% endif %}</small>
           <div class="small text-secondary text-break">{{ l('Buchungs-ID', 'Booking ID') }}: <code>{{ entry.entry_id }}</code>{% if entry.reverses %} · {{ l('Storno zu', 'Reversal of') }}: <code>{{ entry.reverses }}</code>{% endif %}</div>
           {% if not selected.closed and not entry.reversed and not entry.reverses %}
           <details class="mt-2"><summary>{{ l('Buchung stornieren', 'Reverse booking') }}</summary><form method="post" class="mt-2">

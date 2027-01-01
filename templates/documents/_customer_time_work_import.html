@@ -1,0 +1,24 @@
+<section class="card mb-4" id="work-time-import">
+  <div class="card-header"><h2 class="h5 mb-0">{{ 'Arbeitszeit aus Work übernehmen' if g.language != 'en' else 'Import time from Work' }}</h2></div>
+  <div class="card-body">
+    <p>{{ 'Nur abgeschlossene, diesem Kontakt zugeordnete Einzelbuchungen im offenen Monat, die noch keiner Zeitgruppe, Rechnung oder einem Zeitkonto zugeordnet sind.' if g.language != 'en' else 'Only completed individual entries assigned to this contact in the open month, not yet assigned to a group, invoice or time account.' }}</p>
+    {% if work_error %}<p role="alert" class="alert alert-warning">{{ work_error }}</p>
+    {% elif work_rows %}
+    <form method="post" class="row g-3">
+      <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="import_work"><input type="hidden" name="month" value="{{ selected.month }}">
+      <div class="col-12">
+        <label for="work-selection" class="form-label">{{ 'Quellbuchung (Datum · Ist-Zeit · Projekt · Aufgabe)' if g.language != 'en' else 'Source entry (date · actual time · project · task)' }}</label>
+        <select id="work-selection" name="work_selection" class="form-select" required>
+          <option value="">{{ 'Bitte auswählen' if g.language != 'en' else 'Select entry' }}</option>
+          {% for source in work_rows %}<option value="{{ source.selection }}" {% if form.get('work_selection') == source.selection %}selected{% endif %}>{{ source.date }} · {{ fmt(source.minutes) }} · {{ source.project_title }} · {{ source.task_title }} · #{{ source.entry_id[-8:] }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-12"><label for="work-description" class="form-label">{{ 'Tätigkeitstext für das Zeitkonto' if g.language != 'en' else 'Service text for the time account' }}</label><textarea id="work-description" name="work_description" class="form-control" rows="3" required maxlength="1000" aria-describedby="work-description-help">{{ form.get('work_description', '') }}</textarea><div id="work-description-help" class="form-text">{{ 'Ist-Zeit und Datum werden aus Work übernommen. Der Tätigkeitstext wird bewusst separat erfasst; interne Notizen werden nicht kopiert.' if g.language != 'en' else 'Actual time and date come from Work. Enter the service text separately; internal notes are not copied.' }}</div></div>
+      <div class="col-12"><button type="submit" class="btn btn-primary">{{ 'Work-Zeit verbindlich übernehmen' if g.language != 'en' else 'Confirm Work time import' }}</button></div>
+    </form>
+    {% else %}<p class="text-secondary mb-2">{{ 'Keine verfügbaren Work-Buchungen in diesem Monat.' if g.language != 'en' else 'No available Work entries in this month.' }}</p>{% endif %}
+    {% if not work_rows and form.get('action') == 'import_work' and form.get('work_description') %}<div class="mt-3"><label for="work-rejected-description" class="form-label">{{ 'Nicht gespeicherter Tätigkeitstext (zum Kopieren)' if g.language != 'en' else 'Unsaved service text (copy)' }}</label><textarea id="work-rejected-description" class="form-control" rows="3" readonly>{{ form.get('work_description') }}</textarea></div>{% endif %}
+    <p class="small mt-3 mb-0">{{ 'Übernommene Quellbuchungen bleiben eindeutig reserviert (auch nach Storno); keine zusätzliche Direktabrechnung. Die Monatsrundung gilt je übernommener Einzelbuchung.' if g.language != 'en' else 'Imported sources remain reserved (including after reversal); no additional direct billing. Monthly rounding applies to each imported entry.' }}</p>
+    <a class="small" href="{{ url_for('documents.tasks') }}">{{ 'Aufgaben und Kundenzuordnung prüfen' if g.language != 'en' else 'Review tasks and customer assignment' }}</a>
+  </div>
+</section>

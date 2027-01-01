@@ -267,13 +267,15 @@ class TodoStore:
                 return False
         return True
 
-    def update(self, item_id: str, values: dict[str, Any], actor: str) -> dict[str, Any]:
+    def update(self, item_id: str, values: dict[str, Any], actor: str, *, contact_guard=None) -> dict[str, Any]:
         # Keep the owner-controlled local association stable across generic
         # updates from web forms, CalDAV/federation adapters and offline sync.
         values = {key: value for key, value in values.items() if key != "smart_folder_id"}
         with exclusive_file_lock(self.lock):
             data = self._read(); item = self._owned(data, item_id, actor); self._list(data, item.get("list_id") or self.default_list_id(actor), actor, "edit")
             before = self._normalized(item, actor)
+            if contact_guard is not None:
+                values = contact_guard(item, values)
             merged = {**item, **values}
             merged["source_document_id"] = item.get("source_document_id", "")
             merged["sequence"] = int(item.get("sequence", 0)) + 1; merged["ical_dtstamp"] = self._ical_now(); merged["ical_last_modified"] = merged["ical_dtstamp"]

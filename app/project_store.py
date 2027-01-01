@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from .customer_time_account import CustomerTimeAccountStore, TimeAccountError
 from .document_store import CONTROL_DIR, atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
 from .revision_history import RevisionHistory
@@ -104,6 +105,12 @@ class ProjectStore:
 
     def create_time_group(self, project_id: str, values: dict[str, Any], actor: str, tasks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
         """Combine time entries into one billable line without losing evidence."""
+        with exclusive_file_lock(self.control / ".project-billing.lock"):
+            if set(self._values(values.get("entry_ids"))) & CustomerTimeAccountStore(self.root).reserved_work_ids():
+                raise ValueError("a selected time entry is assigned to a service-time account")
+            return self._create_time_group(project_id, values, actor, tasks)
+
+    def _create_time_group(self, project_id: str, values: dict[str, Any], actor: str, tasks: list[dict[str, Any]] | None) -> dict[str, Any]:
         project = self.project(project_id)
         self._require(actor, values.get("title", ""), "group title")
         self._require(actor, values.get("invoice_text", ""), "invoice text")
@@ -155,6 +162,10 @@ class ProjectStore:
             if group.get("status", "open") != "cancelled"
             for entry_id in group.get("entry_ids", [])
         }
+        try:
+            grouped.update(CustomerTimeAccountStore(self.root).reserved_work_ids())
+        except TimeAccountError:
+            return []
         return [
             {**entry, "task_id": task["task_id"], "task_title": task["title"]}
             for task in (tasks if tasks is not None else project.get("tasks", []))
@@ -172,6 +183,11 @@ class ProjectStore:
             for task in (tasks if tasks is not None else project.get("tasks", []))
             for entry in task.get("time_entries", [])
         }
+        try:
+            reserved = CustomerTimeAccountStore(self.root).reserved_work_ids()
+        except TimeAccountError:
+            return {"project_id": project_id, "project_title": project["title"], "lines": [],
+                    "private_groups": [], "reservation_unavailable": True}
         grouped: set[str] = set()
         lines = []
         private_groups = []
@@ -179,14 +195,15 @@ class ProjectStore:
             if group.get("status", "open") == "cancelled":
                 continue
             grouped.update(group.get("entry_ids", []))
-            lines.append({
-                "source_type": "time_group", "source_id": group["group_id"],
-                "description": group["invoice_text"], "minutes": int(group["billable_minutes"]),
-            })
+            if not reserved.intersection(group.get("entry_ids", [])):
+                lines.append({
+                    "source_type": "time_group", "source_id": group["group_id"],
+                    "description": group["invoice_text"], "minutes": int(group["billable_minutes"]),
+                })
             if group.get("created_by") == actor:
                 private_groups.append({**group, "entries": [entries[item] for item in group.get("entry_ids", []) if item in entries]})
         for entry_id, entry in entries.items():
-            if entry_id not in grouped:
+            if entry_id not in grouped and entry_id not in reserved:
                 lines.append({
                     "source_type": "time_entry", "source_id": entry_id,
                     "description": entry.get("note") or entry["task_title"], "minutes": int(entry["minutes"]),

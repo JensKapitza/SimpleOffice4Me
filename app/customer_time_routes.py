@@ -4,9 +4,11 @@ from pathlib import Path
 
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 
+from .access_control import has_feature
 from .auth import login_required
 from .contact_store import ContactStore
 from .customer_time_account import CADENCES, CustomerTimeAccountStore, TimeAccountError, format_duration, next_month
+from .customer_time_work_sources import import_work_source, work_candidates
 
 bp = Blueprint("customer_time", __name__, url_prefix="/documents/business/contacts")
 
@@ -25,6 +27,8 @@ ERRORS = {
     "duplicate": ("Dieser Belegbezug wurde bereits gebucht (auch in einer früheren Periode).", "This reference has already been booked (including earlier periods)."),
     "reversal": ("Die Buchung ist nicht vorhanden oder wurde bereits storniert.", "The booking is missing or already reversed."),
     "unavailable": ("Zeitkonto nicht verfügbar. Keine erneute Buchung ohne Prüfung.", "Time account unavailable. Verify before attempting another booking."),
+    "source": ("Die Work-Buchung ist nicht verfügbar, hat sich geändert oder wurde bereits zugeordnet. Bitte neu auswählen.", "The Work entry is unavailable, changed or already assigned. Select again."),
+    "reserved_reference": ("Bezüge mit work: sind für Work-Übernahmen reserviert.", "References starting with work: are reserved for Work imports."),
     "action": ("Ungültige Aktion.", "Invalid action."),
 }
 
@@ -44,7 +48,7 @@ def limit_request():
     request.max_content_length = min(request.max_content_length or 16384, 16384)
 
 
-def _apply(ledger, contact_id, actor):
+def _apply(ledger, contact_id, actor, root):
     form = request.form
     action = form.get("action", "")
     month = form.get("month", "")
@@ -56,6 +60,11 @@ def _apply(ledger, contact_id, actor):
         ledger.book(contact_id, month=month, service_date=form.get("service_date", ""),
                     duration=form.get("duration", ""), kind=form.get("kind", ""),
                     reference=form.get("reference", ""), description=form.get("description", ""), actor=actor)
+    elif action == "import_work":
+        if not has_feature(g.user, "projects"):
+            abort(403)
+        import_work_source(root, contact_id, month, form.get("work_selection", ""),
+                           form.get("work_description", ""), actor)
     elif action == "reverse":
         ledger.reverse(contact_id, month=month, entry_id=form.get("entry_id", ""),
                        reason=form.get("reason", ""), actor=actor)
@@ -79,7 +88,7 @@ def account(contact_id: str):
     error, status = "", 200
     if request.method == "POST":
         try:
-            _apply(ledger, contact_id, actor)
+            _apply(ledger, contact_id, actor, root)
         except TimeAccountError as exc:
             error = _localized(ERRORS.get(str(exc), ERRORS["unavailable"]))
             status = 503 if str(exc) == "unavailable" else 400
@@ -97,10 +106,17 @@ def account(contact_id: str):
     selected = next((period for period in periods if period["month"] == selected_month), None)
     if periods and selected is None:
         abort(404)
+    work_enabled = has_feature(g.user, "projects")
+    work_rows, work_error = [], ""
+    if work_enabled and selected and not selected["closed"]:
+        try:
+            work_rows = work_candidates(root, contact_id, selected["month"], actor)
+        except (TimeAccountError, OSError, KeyError, TypeError, AttributeError):
+            work_error = _localized(ERRORS["unavailable"])
     return render_template(
         "documents/customer_time_account.html", contact=contact, periods=periods, active=active,
         selected=selected, cadence_options=CADENCES, fmt=format_duration, error=error,
         form=request.form if request.method == "POST" else {}, unavailable=status == 503,
         suggested_month=next_month(active["month"]) if active else date.today().strftime("%Y-%m"),
-        today=date.today().isoformat(),
+        today=date.today().isoformat(), work_enabled=work_enabled, work_rows=work_rows, work_error=work_error,
     ), status, {"Cache-Control": "private, no-store"}
