@@ -8,6 +8,7 @@
   </div>
   {% for message in get_flashed_messages() %}<div class="alert alert-info" role="status" aria-live="polite">{{ message }}</div>{% endfor %}
 
+  <div class="mb-3"><a class="btn btn-outline-primary" href="{{ url_for('contact_audit.customer_time.account', contact_id=contact.contact_id) }}">{{ 'Service-time account' if g.language == 'en' else 'Vertragszeitkonto' }}</a></div>
   <div class="row g-4">
     <section class="col-lg-8">
       <div class="card mb-4"><div class="card-header d-flex justify-content-between align-items-center"><strong>{{ tr('billing.invoices') }}</strong><input id="customer-invoice-search" class="form-control form-control-sm" style="max-width:22rem" placeholder="{{ tr('billing.search_placeholder') }}"></div>

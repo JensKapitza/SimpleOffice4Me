@@ -75,6 +75,9 @@ def protect_browser_mutation() -> None:
     from .chat_agent_first_turn import limit_request as limit_agent_request
 
     limit_agent_request()  # prior to any CSRF form parsing, even in test mode
+    from .customer_time_routes import limit_request as limit_customer_time_request
+
+    limit_customer_time_request()
     if request.method not in UNSAFE_METHODS:
         return
     if current_app.testing and not current_app.config.get("TEST_CSRF_PROTECTION", False):
