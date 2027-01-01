@@ -4,9 +4,11 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
+from app import osm_address_storage
 from app.osm_address_storage import LocalAddressIndex, _resume_range
 
 
@@ -19,7 +21,23 @@ def _seed_partial(path):
     path.with_suffix(".snapshot.json").write_text(json.dumps({"version": 1, "url": URL, "etag": TAG}))
 
 
+def _patch_retry_clock():
+    # Patch the module's clock reference, not the shared stdlib time.sleep.
+    return patch("app.osm_address_storage.time", wraps=time, sleep=MagicMock())
+
+
 class OsmResumeRangeTests(unittest.TestCase):
+    def test_retry_clock_mock_is_local_to_osm_storage(self):
+        original_sleep = time.sleep
+        with _patch_retry_clock() as clock:
+            self.assertIs(time.sleep, original_sleep)
+            self.assertIs(osm_address_storage.time, clock)
+            time.sleep(0)
+            clock.sleep.assert_not_called()
+            osm_address_storage.time.sleep(1)
+            clock.sleep.assert_called_once_with(1)
+        self.assertIs(osm_address_storage.time, time)
+
     def test_valid_ranges(self):
         for headers in (
             {"Content-Range": "bytes 1024-2047/2048", "Content-Length": "1024"},
@@ -276,11 +294,11 @@ class OsmResumeRangeTests(unittest.TestCase):
                     "app.osm_address_storage._open_geofabrik", return_value=response
                 ) as open_source, patch.object(Path, "unlink", new=fail_completed_marker), patch.object(
                     index, "_write_status", side_effect=fail_completed_status
-                ), patch("app.osm_address_storage.time.sleep") as sleep:
+                ), _patch_retry_clock() as clock:
                     with self.assertRaises(PermissionError):
                         index.download_region("germany")
                 open_source.assert_called_once()
-                sleep.assert_not_called()
+                clock.sleep.assert_not_called()
                 self.assertEqual(b"a" * 2048, target.read_bytes())
                 status = index._stored_status()
                 self.assertEqual("error", status["state"])
@@ -299,11 +317,11 @@ class OsmResumeRangeTests(unittest.TestCase):
                 response.read.side_effect = [b"a" * size, b"!", b""]
                 with patch.object(index, "region_info", return_value={"bytes": size}), patch(
                     "app.osm_address_storage._open_geofabrik", return_value=response
-                ) as transport, patch("app.osm_address_storage.time.sleep") as sleep:
+                ) as transport, _patch_retry_clock() as clock:
                     with self.assertRaisesRegex(ValueError, "exceeded its Content-Length"):
                         index.download_region("germany")
                 transport.assert_called_once()
-                sleep.assert_not_called()
+                clock.sleep.assert_not_called()
                 self.assertEqual(b"published", target.read_bytes())
                 self.assertEqual(b"", partial.read_bytes())
                 status = index._stored_status()
@@ -421,13 +439,11 @@ class OsmResumeRangeTests(unittest.TestCase):
 
                 with patch.object(index, "region_info", return_value={"bytes": 2048}), patch(
                     "app.osm_address_storage._open_geofabrik", return_value=response
-                ) as open_source, patch.object(index, "_write_status", side_effect=fail_retry_status), patch(
-                    "app.osm_address_storage.time.sleep"
-                ) as sleep, self.assertLogs("app.osm_download_space", "WARNING"):
+                ) as open_source, patch.object(index, "_write_status", side_effect=fail_retry_status), _patch_retry_clock() as clock, self.assertLogs("app.osm_download_space", "WARNING"):
                     with self.assertRaises(TimeoutError) as caught:
                         index.download_region("germany")
                 self.assertIs(failure, caught.exception)
                 open_source.assert_called_once()
-                sleep.assert_not_called()
+                clock.sleep.assert_not_called()
                 self.assertEqual(b"published", target.read_bytes())
                 self.assertEqual(b"a" * 1024, partial.read_bytes())
