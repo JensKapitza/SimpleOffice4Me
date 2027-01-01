@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from collections import Counter
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -111,27 +112,41 @@ class ProjectStore:
             return self._create_time_group(project_id, values, actor, tasks)
 
     def _create_time_group(self, project_id: str, values: dict[str, Any], actor: str, tasks: list[dict[str, Any]] | None) -> dict[str, Any]:
+        from .customer_time_work_sources import active_group_work_ids, billing_entry_counts, invoice_claimed_work_ids
+
+        counts = billing_entry_counts(self.root)
         project = self.project(project_id)
         self._require(actor, values.get("title", ""), "group title")
         self._require(actor, values.get("invoice_text", ""), "invoice text")
         entry_ids = self._values(values.get("entry_ids"))
+        if tasks is None:
+            from .todo_store import TodoStore
+            tasks = TodoStore(self.root).project_billing_tasks(project, actor)
+        local_counts = Counter(entry["entry_id"] for task in tasks for entry in task.get("time_entries", []))
         entries = {
             entry["entry_id"]: (task, entry)
-            for task in (tasks if tasks is not None else project.get("tasks", []))
+            for task in tasks
             for entry in task.get("time_entries", [])
+            if local_counts[entry["entry_id"]] == 1 and counts[entry["entry_id"]] <= 1
         }
         if not entry_ids or not set(entry_ids) <= set(entries):
             raise ValueError("choose at least one valid time entry")
         if any(entries[entry_id][0].get("status") != "completed" for entry_id in entry_ids):
             raise ValueError("time entries can only be grouped after their task is completed")
+        customer_ids = {entries[entry_id][0].get("contact_id") for entry_id in entry_ids
+                        if entries[entry_id][0].get("contact_id")}
+        if len(customer_ids) > 1:
+            raise ValueError("Work-Zeiten verschiedener Kunden dürfen nicht in dieselbe Abrechnungsgruppe.")
         already_grouped = {
             entry_id
             for group in project.get("time_groups", [])
             if group.get("status", "open") != "cancelled"
             for entry_id in group.get("entry_ids", [])
         }
-        if set(entry_ids) & already_grouped:
+        if set(entry_ids) & (already_grouped | active_group_work_ids(self.root)):
             raise ValueError("a time entry can only belong to one active billing group")
+        if set(entry_ids) & invoice_claimed_work_ids(self.root):
+            raise ValueError("an already invoiced or reserved time entry cannot be grouped")
         minutes = self._duration_minutes(values.get("hours", ""), values.get("minutes"))
         if not 1 <= minutes <= 24 * 60:
             raise ValueError("billable duration must be between one minute and 24 hours")
@@ -163,52 +178,100 @@ class ProjectStore:
             for entry_id in group.get("entry_ids", [])
         }
         try:
+            from .customer_time_work_sources import active_group_work_ids, billing_entry_counts, invoice_claimed_work_ids
+            counts = billing_entry_counts(self.root)
+            grouped.update(active_group_work_ids(self.root))
             grouped.update(CustomerTimeAccountStore(self.root).reserved_work_ids())
+            grouped.update(invoice_claimed_work_ids(self.root))
         except TimeAccountError:
             return []
+        tasks = tasks if tasks is not None else project.get("tasks", [])
+        local_counts = Counter(entry["entry_id"] for task in tasks for entry in task.get("time_entries", []))
         return [
             {**entry, "task_id": task["task_id"], "task_title": task["title"]}
-            for task in (tasks if tasks is not None else project.get("tasks", []))
+            for task in tasks
             if task.get("status") == "completed"
             for entry in task.get("time_entries", [])
-            if entry.get("entry_id") not in grouped
+            if entry.get("entry_id") not in grouped and local_counts[entry["entry_id"]] == 1
+            and counts[entry["entry_id"]] <= 1
         ]
 
-    def billing_projection(self, project_id: str, actor: str, tasks: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    def billing_projection(self, project_id: str, actor: str, tasks: list[dict[str, Any]] | None = None, *,
+                           contact_id: str | None = None, exclude_invoice_id: str = "") -> dict[str, Any]:
         """Return invoice-safe lines and creator-only group evidence separately."""
         self._require(actor, project_id, "project")
         project = self.project(project_id)
-        entries = {
-            entry["entry_id"]: {**entry, "task_id": task["task_id"], "task_title": task["title"]}
-            for task in (tasks if tasks is not None else project.get("tasks", []))
-            for entry in task.get("time_entries", [])
-        }
+        from .customer_time_work_sources import billing_entry_counts
         try:
-            reserved = CustomerTimeAccountStore(self.root).reserved_work_ids()
+            all_counts = billing_entry_counts(self.root)
         except TimeAccountError:
             return {"project_id": project_id, "project_title": project["title"], "lines": [],
                     "private_groups": [], "reservation_unavailable": True}
+        if tasks is None:
+            from .todo_store import TodoStore
+            tasks = TodoStore(self.root).project_billing_tasks(project, actor)
+        # Count opaque IDs across current and deleted VTODOs without exposing
+        # anyone else's task contents. Duplicate IDs are ambiguous billing sources.
+        from .todo_store import TodoStore
+        todos = TodoStore(self.root)
+        visible_lists = {row["list_id"] for row in todos.lists(actor)}
+        tasks = [task for task in tasks if not task.get("list_id") or task["list_id"] in visible_lists]
+        local_counts = Counter(entry["entry_id"] for task in tasks for entry in task.get("time_entries", []))
+        entries = {
+            entry["entry_id"]: {**entry, "task_id": task["task_id"], "task_title": task["title"],
+                                "task_status": task.get("status"), "contact_id": task.get("contact_id") or ""}
+            for task in tasks
+            for entry in task.get("time_entries", [])
+            if local_counts[entry["entry_id"]] == 1 and all_counts[entry["entry_id"]] <= 1
+        }
+        try:
+            from .customer_time_work_sources import active_group_work_ids, invoice_claimed_work_ids
+            global_grouped = active_group_work_ids(self.root)
+            reserved = CustomerTimeAccountStore(self.root).reserved_work_ids()
+            reserved.update(invoice_claimed_work_ids(self.root, exclude_invoice_id))
+        except TimeAccountError:
+            return {"project_id": project_id, "project_title": project["title"], "lines": [],
+                    "private_groups": [], "reservation_unavailable": True}
+        def eligible(entry: dict) -> bool:
+            return (entry["task_status"] == "completed" and
+                    (contact_id is None or not entry["contact_id"] or entry["contact_id"] == contact_id))
+
         grouped: set[str] = set()
         lines = []
         private_groups = []
+        incompatible_groups = 0
         for group in project.get("time_groups", []):
             if group.get("status", "open") == "cancelled":
                 continue
-            grouped.update(group.get("entry_ids", []))
-            if not reserved.intersection(group.get("entry_ids", [])):
+            group_entries = set(group.get("entry_ids", []))
+            grouped.update(group_entries)
+            # Do not publish a group when the actor cannot read every constituent.
+            if not group_entries or not group_entries <= entries.keys():
+                continue
+            group_contacts = {entries[entry_id]["contact_id"] for entry_id in group_entries
+                              if entries[entry_id]["contact_id"]}
+            incompatible = len(group_contacts) > 1
+            if incompatible:
+                incompatible_groups += 1
+            if (not incompatible and not reserved.intersection(group_entries)
+                    and all(eligible(entries[entry_id]) for entry_id in group_entries)):
                 lines.append({
                     "source_type": "time_group", "source_id": group["group_id"],
                     "description": group["invoice_text"], "minutes": int(group["billable_minutes"]),
                 })
             if group.get("created_by") == actor:
-                private_groups.append({**group, "entries": [entries[item] for item in group.get("entry_ids", []) if item in entries]})
+                private_groups.append({**group, "entries": [{key: value for key, value in entries[item].items() if key != "contact_id"}
+                                                            for item in group.get("entry_ids", []) if item in entries]})
         for entry_id, entry in entries.items():
-            if entry_id not in grouped and entry_id not in reserved:
+            if entry_id not in global_grouped and entry_id not in grouped and entry_id not in reserved and eligible(entry):
+                description = f'{entry["task_title"]} ({entry["date"]})'
                 lines.append({
                     "source_type": "time_entry", "source_id": entry_id,
-                    "description": entry.get("note") or entry["task_title"], "minutes": int(entry["minutes"]),
+                    "description": description, "minutes": int(entry["minutes"]),
                 })
-        return {"project_id": project_id, "project_title": project["title"], "lines": lines, "private_groups": private_groups}
+        return {"project_id": project_id, "project_title": project["title"],
+                "lines": [] if project.get("status") == "cancelled" else lines, "private_groups": private_groups,
+                "incompatible_groups": incompatible_groups}
 
     @staticmethod
     def _duration_minutes(hours: Any, minute_part: Any = None) -> int:

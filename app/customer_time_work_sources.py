@@ -42,7 +42,7 @@ def _rows(data: dict, key: str) -> list[dict]:
     return rows
 
 
-def _project_and_invoice_claims(root: Path) -> tuple[dict, set[str]]:
+def _project_and_invoice_claims(root: Path, *, include_active_groups: bool = True, exclude_invoice_id: str = "") -> tuple[dict, set[str]]:
     """Read reservations strictly; corrupt provenance is not an empty invoice list."""
     projects = _rows(_read_object(ProjectStore(root).path, {"projects": []}), "projects")
     project_by_id, groups, blocked = {}, {}, set()
@@ -59,7 +59,7 @@ def _project_and_invoice_claims(root: Path) -> tuple[dict, set[str]]:
             if (project_id, group_id) in groups:
                 raise TimeAccountError("unavailable")
             groups[(project_id, group_id)] = set(ids)
-            if group.get("status", "open") != "cancelled":
+            if include_active_groups and group.get("status", "open") != "cancelled":
                 blocked.update(ids)
     invoices = root / CONTROL_DIR / "invoices"
     # Drafts are reservations for this import too; final or corrected invoices
@@ -81,7 +81,10 @@ def _project_and_invoice_claims(root: Path) -> tuple[dict, set[str]]:
         invoice = _read_object(path)
         if invoice.get("invoice_id") != path.stem:
             raise TimeAccountError("unavailable")
-        for line in _rows(invoice, "lines"):
+        lines = _rows(invoice, "lines")
+        if exclude_invoice_id and invoice["invoice_id"] == exclude_invoice_id:
+            continue
+        for line in lines:
             if line.get("project_source_type") == "time_entry":
                 if not isinstance(line.get("project_source_id"), str) or not line["project_source_id"]:
                     raise TimeAccountError("unavailable")
@@ -94,6 +97,18 @@ def _project_and_invoice_claims(root: Path) -> tuple[dict, set[str]]:
     return project_by_id, blocked
 
 
+def active_group_work_ids(root: Path) -> set[str]:
+    """Active groups bind constituent IDs even if a task's project was changed."""
+    projects, _ = _project_and_invoice_claims(root)
+    return {entry_id for project in projects.values() for group in project.get("time_groups", [])
+            if group.get("status", "open") != "cancelled" for entry_id in group["entry_ids"]}
+
+
+def invoice_claimed_work_ids(root: Path, exclude_invoice_id: str = "") -> set[str]:
+    """Opaque constituent UUIDs reserved by any other persisted invoice draft or issued invoice."""
+    return _project_and_invoice_claims(root, include_active_groups=False, exclude_invoice_id=exclude_invoice_id)[1]
+
+
 def _canonical_entry(entry: dict, month: str) -> bool:
     try:
         entry_id, day, minutes = entry["entry_id"], entry["date"], entry["minutes"]
@@ -103,6 +118,21 @@ def _canonical_entry(entry: dict, month: str) -> bool:
         return False
 
 
+def billing_entry_counts(root: Path) -> Counter:
+    """Strictly inspect opaque IDs; never treat damaged VTODO authority as legacy data."""
+    data = _read_object(TodoStore(root).path, {"items": [], "lists": []})
+    if "lists" in data:
+        _rows(data, "lists")
+    counts = Counter()
+    for task in _rows(data, "items"):
+        for entry in _rows(task, "time_entries") if "time_entries" in task else []:
+            entry_id = entry.get("entry_id")
+            if not isinstance(entry_id, str) or not entry_id:
+                raise TimeAccountError("unavailable")
+            counts[entry_id] += 1
+    return counts
+
+
 def work_candidates(root: Path, contact_id: str, month: str, actor: str) -> list[dict]:
     """Only source-visible tasks explicitly assigned to this contact, ungrouped."""
     projects, blocked = _project_and_invoice_claims(root)
@@ -110,9 +140,7 @@ def work_candidates(root: Path, contact_id: str, month: str, actor: str) -> list
     todos = TodoStore(root)
     # This unfiltered pass only counts opaque IDs server-side, never returns a
     # title, owner, or reference to a task the actor cannot read.
-    counts = Counter(entry.get("entry_id") for task in todos.items(include_deleted=True)
-                     for entry in task.get("time_entries", []) if isinstance(entry, dict)
-                     and isinstance(entry.get("entry_id"), str))
+    counts = billing_entry_counts(root)
     visible_lists = {row["list_id"] for row in todos.lists(actor)}
     result = []
     for task in todos.items(actor, contact_id=contact_id):

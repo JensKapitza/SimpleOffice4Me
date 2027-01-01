@@ -28,7 +28,7 @@ ERRORS = {
     "reversal": ("Die Buchung ist nicht vorhanden oder wurde bereits storniert.", "The booking is missing or already reversed."),
     "unavailable": ("Zeitkonto nicht verfügbar. Keine erneute Buchung ohne Prüfung.", "Time account unavailable. Verify before attempting another booking."),
     "source": ("Die Work-Buchung ist nicht verfügbar, hat sich geändert oder wurde bereits zugeordnet. Bitte neu auswählen.", "The Work entry is unavailable, changed or already assigned. Select again."),
-    "reserved_reference": ("Bezüge mit work: sind für Work-Übernahmen reserviert.", "References starting with work: are reserved for Work imports."),
+    "reserved_reference": ("Work-UUIDs und Bezüge mit work: sind für geprüfte Work-Übernahmen reserviert.", "Work UUIDs and references starting with work: are reserved for verified Work imports."),
     "action": ("Ungültige Aktion.", "Invalid action."),
 }
 

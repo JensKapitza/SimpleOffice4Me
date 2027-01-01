@@ -214,7 +214,8 @@ class CustomerTimeAccountStore:
         if kind not in {"work", "travel"}:
             raise TimeAccountError("kind")
         reference = _text(reference, 200, "reference")
-        if reference.casefold().startswith("work:"):
+        if (reference.casefold().startswith("work:")
+                or re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", reference.casefold())):
             raise TimeAccountError("reserved_reference")
         description = _text(description, 1000, "description")
         with exclusive_file_lock(self.lock):

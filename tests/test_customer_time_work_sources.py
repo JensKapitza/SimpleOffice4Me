@@ -207,12 +207,18 @@ class WorkTimeSourceTest(unittest.TestCase):
 
     def test_existing_bare_uuid_manual_reference_reserves_work_source(self):
         selected = self.candidates()[0]["selection"]
+        with self.assertRaisesRegex(TimeAccountError, "reserved_reference"):
+            self.ledger.book(self.cid, month=MONTH, service_date=DAY, duration="0:15", kind="work",
+                             reference=self.entry["entry_id"], description="TEST invalid manual source", actor=ACTOR)
         self.ledger.book(self.cid, month=MONTH, service_date=DAY, duration="0:15", kind="work",
-                         reference=self.entry["entry_id"].upper(), description="TEST existing manual reference", actor=ACTOR)
+                         reference="TEST-old-manual", description="TEST existing manual reference", actor=ACTOR)
+        data = self.ledger._read()
+        data["accounts"][self.cid][0]["entries"][0]["reference"] = self.entry["entry_id"].upper()
+        self.ledger._write(data)
         self.assertEqual([], self.candidates())
         with self.assertRaises(TimeAccountError):
             self.do_import(selected)
-        with self.assertRaisesRegex(TimeAccountError, "duplicate"):
+        with self.assertRaisesRegex(TimeAccountError, "reserved_reference"):
             self.ledger.book(self.cid2, month=MONTH, service_date=DAY, duration="0:15", kind="work",
                              reference=self.entry["entry_id"], description="TEST duplicate", actor=ACTOR)
 
@@ -283,6 +289,8 @@ class WorkTimeRouteTest(unittest.TestCase):
             get_db().commit()
         self.assertNotIn("work-time-import", self.peer.get(self.url).get_data(as_text=True))
         self.assertEqual(403, self.peer.post(self.url, data=form).status_code)
+        endpoint = f"/documents/business/projects/invoice-candidates.json?project_id={self.project['project_id']}&contact_id={self.cid}"
+        self.assertEqual(403, self.peer.get(endpoint).status_code)
         app.config["TEST_CSRF_PROTECTION"] = True
         self.assertEqual(403, self.client.post(self.url, data=form).status_code)
         self.assertEqual(before, self.ledger.path.read_bytes())
