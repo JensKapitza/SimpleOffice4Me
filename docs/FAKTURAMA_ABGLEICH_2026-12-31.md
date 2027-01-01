@@ -34,3 +34,7 @@ Stand 31.12.2026; Ausgangsbasis main `8051f323`, lokaler Quellcode-Teststand (ni
 ## Cent-Rundung der Entwurfsvorschau · 01.01.2027
 
 Neue und wieder geladene Positionen verwenden dieselbe Vorschau: Menge auf drei Nachkommastellen, Einzelpreis und Steuersatz auf zwei, danach Netto und Steuer je Position kaufmännisch runden und erst anschließend summieren. Zwei Positionen zu 0,03 EUR bei 19 % ergeben 0,06 EUR netto, 0,02 EUR Steuer, 0,08 EUR brutto (zuvor Steuer 0,01 EUR in der Vorschau). Ungültige Eingaben zeigen einen Strich statt einer scheinbar gültigen Summe. Die Browser-Rechnung ist eine Vorschau; Servervalidierung und gespeicherte Beträge bleiben maßgeblich. Lokale Node-22-Regressionen 4/4 erfolgreich, sieben Dezimalfälle separat mit Python Decimal abgeglichen; Browser-/Hosted-CI offen.
+
+## Ungültige Dezimalbeträge · 01.01.2027
+
+Nicht-endliche Werte (NaN, sNaN, ±Infinity) und nicht darstellbare Positionsbeträge werden serverseitig vor dem Speichern als Validierungsfehler behandelt. Die vorhandene Entwurfsmaske erhält die eingegebenen Werte zur Korrektur. Gültige Beträge, negative Einzelpreise und die Rundung je Position bleiben unverändert. Vier isolierte Python-Tests des neuen Berechnungsmoduls bestanden (32 Unterfälle); der erweiterte HTTP-Test und die vollständige CI sind noch ausstehend. Kein produktiver Beleg erzeugt.

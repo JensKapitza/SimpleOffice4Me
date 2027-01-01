@@ -89,6 +89,18 @@ class FakturamaDraftHttpTests(PublicHttpTestCase):
         self.assertNotIn("_csrf_token", retry["fields"])
         self.assertEqual([], invoices(root))
         form["billing_country"] = "DE"
+        for key, invalid in (("line_quantity", "NaN"), ("line_net_price", "Infinity"),
+                             ("line_vat_rate", "NaN"), ("line_discount_percent", "sNaN"),
+                             ("line_net_price", "1e100")):
+            with self.subTest(key=key, invalid=invalid):
+                invalid_form = form.copy()
+                invalid_form[key] = invalid
+                response = self.client.post(path, data=invalid_form, headers=headers)
+                self.assertEqual(200, response.status_code)
+                payload = json.loads(re.search(r'id="invoice-rejected-form" type="application/json">(.*?)</script>',
+                                               response.get_data(as_text=True), re.S)[1])
+                self.assertEqual(invalid, payload["lines"][0][key])
+                self.assertEqual([], invoices(root))
         saved = self.client.post(path, data=form, headers=headers)
         self.assertEqual(302, saved.status_code)
         draft, = invoices(root)

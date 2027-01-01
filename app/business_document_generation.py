@@ -32,7 +32,7 @@ from defusedxml import ElementTree as DefusedElementTree
 from defusedxml.common import DefusedXmlException
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation as InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -63,6 +63,7 @@ from .contact_store import ContactStore
 from .document_store import CONTROL_DIR, DocumentStore, atomic_json_write, utc_now
 from .einvoice_snapshot import VAT_CATEGORIES
 from .file_lock import exclusive_file_lock
+from .invoice_line_amounts import MONEY, QTY as QTY, calculate_line_amounts, money as _money, quantity as _quantity
 from .object_store import ObjectStore
 from .project_store import ProjectStore
 from .project_invoice_billing import billed_sources
@@ -78,8 +79,6 @@ CREDIT_NOTE_SEQUENCE = "credit-note-sequence.json"
 ZUGFERD_FILENAMES = {"factur-x.xml", "zugferd-invoice.xml", "zugferd.xml"}
 ZUGFERD_VERSION = "2.5.2"
 ZUGFERD_PROFILE = "EN16931"
-MONEY = Decimal("0.01")
-QTY = Decimal("0.001")
 INVOICE_UNITS = {
     "C62": {"de": "Stück", "en": "Piece"},
     "HUR": {"de": "Stunde", "en": "Hour"},
@@ -434,19 +433,6 @@ def render_business_pdf(root: Path, template_row: dict[str, Any], *, recipient: 
     return _merge_content_with_template(root, template_row, _content_pdf(recipient, subject, markdown), cover=cover, cover_title=subject or "Dokument", cover_recipient=recipient)
 
 
-def _money(value: Any, field: str = "amount") -> Decimal:
-    try: number = Decimal(str(value or "0").strip().replace(",", "."))
-    except InvalidOperation as exc: raise ValueError(f"invalid {field}") from exc
-    return number.quantize(MONEY, rounding=ROUND_HALF_UP)
-
-
-def _quantity(value: Any) -> Decimal:
-    try: number = Decimal(str(value or "0").strip().replace(",", "."))
-    except InvalidOperation as exc: raise ValueError("invalid quantity") from exc
-    if number <= 0: raise ValueError("quantity must be greater than zero")
-    return number.quantize(QTY, rounding=ROUND_HALF_UP).normalize()
-
-
 def _invoice_number(root: Path) -> str:
     now = datetime.now(timezone.utc); path = root / CONTROL_DIR / INVOICE_SEQUENCE; lock = path.with_suffix(".lock"); path.parent.mkdir(parents=True, exist_ok=True)
     with exclusive_file_lock(lock):
@@ -722,17 +708,10 @@ def _build_invoice_lines(root: Path, form) -> list[dict[str, Any]]:
             if not effective.get("use_in_invoice"): raise ValueError(f"invoice line {index + 1}: object is not enabled for invoices")
             snapshot.update({"object_id": obj["object_id"], "object_display_id": obj["display_id"], "object_name": obj["name"], "category": category or effective.get("category", ""), "price_group": effective.get("price_group", "")})
             description = description or effective.get("description") or obj["name"]; net_text = net_text or effective.get("net_price", "0"); vat_text = vat_text or effective.get("vat_rate", "0")
-        quantity = _quantity(qty_text); net_price = _money(net_text, "net unit price")
-        try: vat_rate = Decimal(str(vat_text or "0").replace(",", ".")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        except InvalidOperation as exc: raise ValueError("invalid VAT rate") from exc
-        if vat_rate < 0: raise ValueError("VAT rate must not be negative")
-        try: discount = Decimal(str(discount_text or "0").replace(",", "."))
-        except InvalidOperation as exc: raise ValueError(f"invoice line {len(lines) + 1}: invalid discount percent") from exc
-        if discount < 0 or discount > 100: raise ValueError(f"invoice line {len(lines) + 1}: discount must be between 0 and 100 percent")
+        quantity, net_price, vat_rate, discount, net_total, tax_total, gross_total = calculate_line_amounts(qty_text, net_text, vat_text, discount_text, len(lines) + 1)
         if vat_category and vat_category not in VAT_CATEGORIES:
             raise ValueError(f"invoice line {len(lines) + 1}: invalid VAT category")
         if len(exemption) > 500: raise ValueError(f"invoice line {len(lines) + 1}: exemption reason is too long")
-        net_total = (net_price * quantity * (Decimal("1") - discount / Decimal("100"))).quantize(MONEY, rounding=ROUND_HALF_UP); tax_total = (net_total * vat_rate / Decimal("100")).quantize(MONEY, rounding=ROUND_HALF_UP); gross_total = net_total + tax_total
         lines.append({"line_id": len(lines) + 1, **snapshot, "description": description or "Position", "quantity": format(quantity, "f"), "unit": unit, "net_unit_price": f"{net_price:.2f}", "discount_percent": format(discount.normalize(), "f"), "vat_rate": format(vat_rate, "f"), "vat_category": vat_category, "exemption_reason": exemption, "net_total": f"{net_total:.2f}", "tax_total": f"{tax_total:.2f}", "gross_total": f"{gross_total:.2f}"})
     if not lines: raise ValueError("at least one invoice line is required")
     return lines
