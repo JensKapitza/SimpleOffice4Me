@@ -30,7 +30,10 @@ def money(value: Any, field: str = "amount") -> Decimal:
 
 
 def quantity(value: Any) -> Decimal:
-    number = _finite_decimal(value, "quantity")
+    return _rounded_quantity(_finite_decimal(value, "quantity"))
+
+
+def _rounded_quantity(number: Decimal) -> Decimal:
     if number <= 0:
         raise ValueError("quantity must be greater than zero")
     rounded = _quantized(number, QTY, "quantity").normalize()
@@ -47,16 +50,20 @@ def format_line_discount(rebate: Decimal) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def _line_rebate(discount: Any, line_number: int) -> Decimal:
-    field = f"invoice line {line_number}: discount percent"
-    text = str(discount or "0").strip().replace(",", ".")
+def _line_decimal(value: Any, field: str) -> Decimal:
+    text = str(value or "0").strip().replace(",", ".")
     # Match the preview's bounded decimal representation, before doing arithmetic.
     if len(text) > 64:
         raise ValueError(f"invalid {field}")
     match = re.fullmatch(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE]([+-]?[0-9]+))?", text)
     if not match or abs(int(match.group(1) or "0")) > 32:
         raise ValueError(f"invalid {field}")
-    rebate = _finite_decimal(text, field)
+    return _finite_decimal(text, field)
+
+
+def _line_rebate(discount: Any, line_number: int) -> Decimal:
+    field = f"invoice line {line_number}: discount percent"
+    rebate = _line_decimal(discount, field)
     if rebate < 0 or rebate > 100:
         raise ValueError(f"invoice line {line_number}: discount must be between 0 and 100 percent")
     if len(format_line_discount(rebate)) > 64:
@@ -66,9 +73,9 @@ def _line_rebate(discount: Any, line_number: int) -> Decimal:
 
 def calculate_line_amounts(qty, price, vat, discount, line_number):
     """Keep the existing per-line rounding; reject non-finite/out-of-range input."""
-    units = quantity(qty)
-    net_price = money(price, "net unit price")
-    raw_vat = _finite_decimal(vat, "VAT rate")
+    units = _rounded_quantity(_line_decimal(qty, "quantity"))
+    net_price = _quantized(_line_decimal(price, "net unit price"), MONEY, "net unit price")
+    raw_vat = _line_decimal(vat, "VAT rate")
     if raw_vat < 0:
         raise ValueError("VAT rate must not be negative")
     vat_rate = _quantized(raw_vat, MONEY, "VAT rate").copy_abs()

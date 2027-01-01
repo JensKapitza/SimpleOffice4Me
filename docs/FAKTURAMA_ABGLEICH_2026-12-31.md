@@ -58,3 +58,7 @@ Rabatt und Steuer werden ohne vorzeitige Rundung der Zwischenprodukte berechnet;
 ## Vorzeichen des Steuersatzes · 01.01.2027
 
 Negative Steuersätze werden vor der Cent-Rundung abgelehnt, auch wenn sie auf null gerundet würden. Exakt null (auch mit negativem Vorzeichen) wird als 0.00 gespeichert; positive Rundung bleibt unverändert. Damit entspricht die Serverprüfung der Vorschau und vermeidet eine negative Null in der Steuergruppe neuer Positionen. Keine Altdatenmigration. Isoliert auf blob-identischem Ausgangsmodul: zwei Python-Regressionen mit fünf zuvor fehlschlagenden Unterfällen, danach 2/2 grün; Syntaxprüfung bestanden. Vollständige HTTP-/Export-/Hosted-CI offen.
+
+## Einheitliche Eingabegrenzen · 01.01.2027
+
+Menge, Einzelpreis, Steuersatz und Rabatt verwenden serverseitig die bereits in der Vorschau gültige Dezimalsyntax (ASCII-Ziffern, Komma oder Punkt, optionaler Exponent ±32, maximal 64 Zeichen nach Trimmen). Zuvor akzeptierte Python unter anderem Unterstriche, Unicode-Ziffern und extrem kleine Exponenten, die die Vorschau ablehnte. Die gemeinsam genutzten Geld- und Mengenhelfer außerhalb dieser Positionsvalidierung bleiben unverändert. Drei isolierte Python-Tests bestanden, davor 13 fehlschlagende Unterfälle auf dem Originalblob; Syntaxprüfung bestanden. Vollständige HTTP-/Browser-/Hosted-CI offen.
