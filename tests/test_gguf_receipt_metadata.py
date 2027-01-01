@@ -71,3 +71,29 @@ class ReceiptMetadataTests(unittest.TestCase):
         result = json.loads((self.stage / "receipt/final.json").read_text())
         self.assertEqual(self.receipt["source_tree"], result["source_tree"])
         self.assertEqual("pass", result["android_offline_instrumentation"])
+
+    def test_generated_text_must_match_native_utf8_contract(self):
+        output = self.stage / "receipt/host-output.txt"
+        original = self.receipt["host_generated"]
+        instrumentation = self.instrument.read_text(encoding="ascii")
+        for marker in ("tokens=1;hex=00", "tokens=1;hex=610062", "tokens=1;hex=ff",
+                       "tokens=1;hex=c080", "tokens=1;hex=eda080", "tokens=1;hex=f4908080",
+                       "tokens=1;hex=f09f", "tokens=001;hex=61", "tokens=0,0511;hex=61"):
+            with self.subTest(marker=marker):
+                output.write_text(marker + "\n", encoding="ascii")
+                self.instrument.write_text(instrumentation.replace(original, marker), encoding="ascii")
+                self.reject(json.dumps({**self.receipt, "host_generated": marker}))
+                with self.assertRaises(ValueError):
+                    build_receipt(self.stage, self.root / "host", self.root / "host", "a" * 40,
+                                  self.receipt["fixture_gguf_sha256"], self.receipt["fixture_gguf_sha256"])
+
+    def test_generated_multibyte_text_and_token_limits(self):
+        marker = "tokens=0,511,2,3,4,5,6,7;hex=61c3a4f09f9880"
+        output = self.stage / "receipt/host-output.txt"
+        output.write_text(marker + "\n", encoding="ascii")
+        self.file.write_text(json.dumps({**self.receipt, "host_generated": marker}), encoding="ascii")
+        self.instrument.write_text(self.instrument.read_text(encoding="ascii").replace(
+            self.receipt["host_generated"], marker), encoding="ascii")
+        finish(self.stage, self.apk, self.before, self.instrument)
+        final = json.loads((self.stage / "receipt/final.json").read_text())
+        self.assertEqual(marker, final["android_generated"])

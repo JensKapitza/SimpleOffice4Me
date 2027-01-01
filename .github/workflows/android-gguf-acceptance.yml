@@ -9,6 +9,7 @@ on:
       - 'tools/*gguf*acceptance*'
       - 'tools/gguf_inference_receipt.py'
       - 'tests/test_gguf_inference_receipt.py'
+      - 'tests/test_gguf_receipt_metadata.py'
       - 'docs/ANDROID_GGUF_NATIVE.md'
   workflow_dispatch:
 
@@ -39,7 +40,7 @@ jobs:
           cache-disabled: true
       - name: Verify local receipt parser and pinned native toolchain
         run: |
-          python3 -m unittest -v tests.test_gguf_inference_receipt
+          python3 -m unittest -v tests.test_gguf_inference_receipt tests.test_gguf_receipt_metadata
           timeout 480 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
       - name: Verify isolated reply lifecycle on host JVM

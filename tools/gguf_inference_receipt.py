@@ -20,7 +20,8 @@ PRODUCT_LIB = "jni/arm64-v8a/libsimpleoffice_gguf.so"
 APK_PRODUCT_LIB = "lib/arm64-v8a/libsimpleoffice_gguf.so"
 LIB_LIMIT = 128 * 1024 * 1024
 HEX64 = re.compile(r"[0-9a-f]{64}", re.ASCII)
-TOKEN_OUTPUT = re.compile(r"tokens=([0-9]+(?:,[0-9]+){0,7});hex=((?:[0-9a-f]{2}){1,1024})", re.ASCII)
+TOKEN_ID = r"(?:0|[1-9][0-9]{0,2})"
+TOKEN_OUTPUT = re.compile(rf"tokens=({TOKEN_ID}(?:,{TOKEN_ID}){{0,7}});hex=((?:[0-9a-f]{{2}}){{1,1024}})", re.ASCII)
 
 
 BUILD_METADATA = {
@@ -57,6 +58,13 @@ def token_output(value):
     match = TOKEN_OUTPUT.fullmatch(value)
     if not match or any(not 0 <= int(item) < 512 for item in match[1].split(",")):
         raise ValueError("missing or malformed generated token evidence")
+    # Match the native complete-response contract, not just the hex spelling.
+    try:
+        decoded = bytes.fromhex(match[2]).decode("utf-8", errors="strict")
+    except UnicodeDecodeError as exc:
+        raise ValueError("invalid UTF-8 generated token evidence") from exc
+    if "\0" in decoded:
+        raise ValueError("NUL in generated token evidence")
     return value
 
 

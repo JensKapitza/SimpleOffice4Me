@@ -679,3 +679,13 @@ and host/converter hash strings are format-checked, not independently
 re-derived from binaries during finalization; the receipt is not a signature.
 Local synthetic ZIP and receipt regression tests passed; this does not
 establish actual Android inference or a shipping APK.
+
+### Generated-text receipt validation (2027-01-01)
+
+The receipt parser now matches the native complete-response UTF-8 contract.
+Token IDs must use canonical decimal spelling (0–511), and the decoded hex
+must be valid UTF-8 without NUL. Matching malformed host and instrumentation
+markers no longer produce an acceptance receipt. The dedicated GGUF workflow
+also triggers on and runs the receipt metadata regression module. Five local
+synthetic receipt test methods passed; native Android inference remains a
+separate hosted acceptance requirement.
