@@ -1,12 +1,16 @@
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from tools.gguf_inference_receipt import (
-    ASSET, APK_LIB, APK_PRODUCT_LIB, LIB, PRODUCT_LIB, build_receipt, check_apk, finish,
+    ASSET, APK_LIB, APK_PRODUCT_LIB, LIB, PRODUCT_LIB, build_receipt, check_apk, finish, small_text,
 )
 
 
@@ -97,3 +101,40 @@ class ReceiptMetadataTests(unittest.TestCase):
         finish(self.stage, self.apk, self.before, self.instrument)
         final = json.loads((self.stage / "receipt/final.json").read_text())
         self.assertEqual(marker, final["android_generated"])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX named pipe required")
+    def test_receipt_fifo_rejected_without_waiting(self):
+        path = self.root / "receipt.fifo"
+        os.mkfifo(path)
+        # A subprocess bounds the regression even if the old parser hangs.
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "from tools.gguf_inference_receipt import small_text; "
+             "from pathlib import Path; import sys; small_text(Path(sys.argv[1]))",
+             str(path)], cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=5,
+        )
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn(b"ValueError", result.stderr)
+
+    def test_receipt_text_size_is_enforced_after_open(self):
+        path = self.root / "receipt.txt"
+        path.write_bytes(b"a")
+        original = os.fstat
+
+        def grow(fd):
+            info = original(fd)
+            path.write_bytes(b"abcdefgh")
+            return info
+
+        with patch.object(os, "fstat", grow), self.assertRaises(ValueError):
+            small_text(path, 4)
+
+    def test_receipt_text_preserves_ascii_newline_and_size_contract(self):
+        path = self.root / "receipt.txt"
+        path.write_bytes(b"a\r\nb\rc\n")
+        self.assertEqual("a\nb\nc\n", small_text(path, 7))
+        with self.assertRaises(ValueError):
+            small_text(path, 6)
+        path.write_bytes(b"\xff")
+        with self.assertRaises(UnicodeDecodeError):
+            small_text(path)

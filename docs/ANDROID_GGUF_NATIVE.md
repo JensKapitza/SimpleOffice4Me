@@ -689,3 +689,12 @@ markers no longer produce an acceptance receipt. The dedicated GGUF workflow
 also triggers on and runs the receipt metadata regression module. Five local
 synthetic receipt test methods passed; native Android inference remains a
 separate hosted acceptance requirement.
+
+### Bounded regular-file receipt reads (2027-01-02)
+
+Host, build and instrumentation text inputs must be regular files. Named
+pipes are rejected instead of blocking the acceptance process. The opened
+file descriptor is checked and the actual read is capped at the configured
+limit plus one byte, so growth after a size check cannot bypass the limit.
+ASCII and universal-newline behavior is unchanged. No engine, provider or
+APK acceptance claim follows from these parser checks.

@@ -3,6 +3,8 @@
 import argparse
 import hashlib
 import json
+import os
+import stat
 from pathlib import Path
 import re
 import zipfile
@@ -49,9 +51,17 @@ def digest_file(path, maximum):
 
 
 def small_text(path, maximum=16384):
-    if path.stat().st_size > maximum or path.is_symlink():
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("unexpected acceptance text file")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > maximum:
+            raise ValueError("unexpected acceptance text file")
+        data = stream.read(maximum + 1)
+    if len(data) > maximum:
         raise ValueError("acceptance text too large")
-    return path.read_text(encoding="ascii")
+    return data.decode("ascii").replace("\r\n", "\n").replace("\r", "\n")
 
 
 def token_output(value):
