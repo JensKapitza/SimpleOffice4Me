@@ -125,3 +125,15 @@ Unter Windows muss die Git-Bash-Installation eine aufrufbare Python-Laufzeit
 aktuell die Python-Anwendung; optionale native Komponenten und Browser-
 Export-Abhängigkeiten können separat eingerichtet werden. Der
 `--standalone`-Installer bleibt auf Linux beschränkt.
+
+### Verwaltete Linux-OCR-Laufzeit / Managed Linux OCR runtime
+
+Die isolierte CPython-3.12-OCR-Laufzeit nutzt Pillow 13.1.0 mit exakter
+Wheel-Größe (7 672 414 Bytes) und SHA-256-Pin. Eine alte Installation wird
+nicht mehr ausgeführt. Erneut installieren: Die neue Laufzeit wird separat
+vorbereitet und erst nach erfolgreichem Smoke-Test aktiviert. Alte Dateien
+bleiben erhalten und benötigen zusätzlichen Speicherplatz.
+
+The isolated CPython 3.12 OCR runtime pins Pillow 13.1.0 by exact byte size
+and SHA-256. Reinstall to activate the verified new runtime; old files are
+retained and not executed. Additional disk space is required.

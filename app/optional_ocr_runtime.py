@@ -28,7 +28,8 @@ ARCHITECTURE = "x86_64"
 LICENSE = "Apache-2.0 (RapidOCR and bundled OCR models); MIT (ONNX Runtime)"
 LICENSE_URL = "https://github.com/RapidAI/RapidOCR/tree/v3.10.0"
 _HOST = "files.pythonhosted.org"
-_RUNTIME = "rapidocr-3.10.0-onnxruntime-1.32.0-cp312-linux-x86_64"
+_LEGACY_RUNTIME = "rapidocr-3.10.0-onnxruntime-1.32.0-cp312-linux-x86_64"
+_RUNTIME = _LEGACY_RUNTIME + "-pillow-13.1.0"
 _MANIFEST_NAME = "rapidocr-installed.json"
 _WORKER = Path(__file__).with_name("ocr_runtime_worker.py")
 _TIMEOUT = 900
@@ -83,9 +84,9 @@ _WHEELS = (
     Wheel("packaging-26.4-py3-none-any.whl", 140049,
           "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2",
           "https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl"),
-    Wheel("pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", 7144542,
-          "42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca",
-          "https://files.pythonhosted.org/packages/e6/99/fdf65cc539e266ab93546c261bdf98411fe165c6e4e13f9dbf597097192b/pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"),
+    Wheel("pillow-13.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", 7672414,
+          "0bbe68f2344519f47dcadbe0e607936d6c0ff17296520e9538a0846bb61df7c2",
+          "https://files.pythonhosted.org/packages/a5/4e/bbdec693ca31f64615573dcaeec5d4a47826df7af4016d57f1e80c1edc42/pillow-13.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"),
     Wheel("protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl", 343223,
           "89f23aa53c24553a2416fd4fd1ec06f74fa42b14b546d8883128813f775bbfd2",
           "https://files.pythonhosted.org/packages/db/f3/3996583dd2906297a637af12114deddf7658af6e683fedb83be061983fb5/protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl"),
@@ -125,7 +126,7 @@ _WHEEL_LICENSES = {
     "onnxruntime-1.32.0-cp312-cp312-manylinux_2_28_x86_64.whl": "MIT",
     "opencv_python_headless-5.1.0.95-cp37-abi3-manylinux_2_28_x86_64.whl": "Apache-2.0",
     "packaging-26.4-py3-none-any.whl": "Apache-2.0 OR BSD-2-Clause",
-    "pillow-13.0.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl": "MIT-CMU",
+    "pillow-13.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl": "MIT-CMU",
     "protobuf-7.36.2-cp310-abi3-manylinux2014_x86_64.whl": "BSD-3-Clause",
     "pyclipper-1.4.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl": "MIT",
     "pyyaml-6.0.4-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl": "MIT",
@@ -432,6 +433,12 @@ def _cleanup_stages(components: Path) -> None:
             shutil.rmtree(path)
 
 
+def _legacy_record(record: object) -> bool:
+    # The old runtime is never executed or removed by the upgrade.
+    return (isinstance(record, dict) and record.get("version") == VERSION
+            and record.get("runtime") == _LEGACY_RUNTIME)
+
+
 def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
     """Install hash-pinned RapidOCR in an isolated private Python runtime."""
     if not install_supported():
@@ -461,7 +468,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     return "failed"
                 state, _ = _read_manifest(components)
                 record = state["components"].get("rapidocr-runtime")
-                if record is not None:
+                if record is not None and not _legacy_record(record):
                     if not isinstance(record, dict) or record.get("version") != VERSION \
                             or record.get("runtime") != _RUNTIME:
                         return "failed"
@@ -510,9 +517,11 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                 (runtime_stage / _INCOMPLETE_MARKER).chmod(0o600)
                 python_digest = _hash(python)
                 state, _ = _read_manifest(components)
-                if state["components"].get("rapidocr-runtime") is not None:
+                previous = state["components"].get("rapidocr-runtime")
+                if previous is not None and not _legacy_record(previous):
                     return "failed"
                 os.replace(runtime_stage, runtime)
+                published = False
                 try:
                     state["components"]["rapidocr-runtime"] = {
                         "version": VERSION, "runtime": _RUNTIME, "python_sha256": python_digest,
@@ -520,8 +529,15 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                         "wheels": _wheel_receipt(),
                     }
                     _write_manifest(components, state)
+                    published = True
                     (runtime / _INCOMPLETE_MARKER).unlink()
                 except Exception:
+                    if published:
+                        if previous is None:
+                            state["components"].pop("rapidocr-runtime", None)
+                        else:
+                            state["components"]["rapidocr-runtime"] = previous
+                        _write_manifest(components, state)
                     shutil.rmtree(runtime)
                     raise
                 return "ready"

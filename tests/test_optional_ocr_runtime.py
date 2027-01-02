@@ -63,6 +63,13 @@ class OptionalOcrRuntimeTests(unittest.TestCase):
         self.assertEqual(len(wheels), len(runtime.artifact()["wheels"]))
         self.assertTrue(all(row["license"] for row in runtime.artifact()["wheels"]))
 
+    def test_pillow_wheel_uses_verified_security_release(self):
+        wheel, = [row for row in runtime.manifest() if row.filename.startswith("pillow-")]
+        self.assertEqual("pillow-13.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", wheel.filename)
+        self.assertEqual(7672414, wheel.size)
+        self.assertEqual("0bbe68f2344519f47dcadbe0e607936d6c0ff17296520e9538a0846bb61df7c2", wheel.digest)
+        self.assertEqual("https://files.pythonhosted.org/packages/a5/4e/bbdec693ca31f64615573dcaeec5d4a47826df7af4016d57f1e80c1edc42/pillow-13.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", wheel.url)
+
     def test_redirect_policy_rejects_untrusted_destination(self):
         from urllib.request import Request
 
@@ -146,13 +153,27 @@ class OptionalOcrRuntimeTests(unittest.TestCase):
                 executable.write_bytes(b"fixture python")
                 executable.chmod(0o700)
 
+            components = runtime._components(root)
+            legacy = components / runtime._LEGACY_RUNTIME
+            legacy.mkdir()
+            sentinel = legacy / "preserve-me"
+            sentinel.write_bytes(b"old runtime")
+            previous = {"version": runtime.VERSION, "runtime": runtime._LEGACY_RUNTIME}
+            runtime._write_manifest(components, {"schema": 1, "components": {"rapidocr-runtime": previous}})
+            self.assertFalse(runtime.ready(root))
             with patch.object(runtime, "install_supported", return_value=True), \
                     patch.object(runtime, "_download", side_effect=download), \
                     patch.object(runtime, "_stage_ready", return_value=True), \
                     patch.object(runtime, "_run", return_value=""), \
                     patch.object(runtime.venv.EnvBuilder, "create", create_venv), \
                     patch.object(runtime.shutil, "disk_usage", return_value=SimpleNamespace(free=2**30)):
+                with patch.object(runtime, "_stage_ready", return_value=False):
+                    self.assertEqual("failed", runtime.install(root))
+                self.assertEqual(previous, runtime._read_manifest(components)[0]["components"]["rapidocr-runtime"])
+                self.assertFalse(runtime.ready(root))
+                self.assertFalse((components / runtime._RUNTIME).exists())
                 self.assertEqual("ready", runtime.install(root))
+            self.assertEqual(b"old runtime", sentinel.read_bytes())
             self.assertTrue(runtime.ready(root))
             self.assertEqual(runtime.VERSION, runtime.installed_version(root))
             with patch.object(runtime, "install_supported", return_value=True):
@@ -211,6 +232,25 @@ class OcrWorkerPipeTests(unittest.TestCase):
         self.assertEqual("erstes-foto.png", first["text"])
         self.assertEqual("nächstes-foto.png", second["text"])
         self.assertEqual(first["pid"], second["pid"])
+
+    def test_worker_restarts_when_verified_python_changes(self):
+        self.worker_file.write_text(
+            "import json, os, sys\n"
+            "for request in sys.stdin:\n"
+            "    print(json.dumps({'engine':'rapidocr','status':'completed','text':'OCR','pid':os.getpid()}), flush=True)\n",
+            encoding="utf-8",
+        )
+        alternate = self.worker_file.with_name("alternate-python")
+        alternate.symlink_to(sys.executable)
+        with patch.object(runtime, "_WORKER", self.worker_file), \
+                patch.object(runtime, "managed_python", return_value=Path(sys.executable)) as verified:
+            first = object_vision._managed_rapidocr(Path("local-photo.png"))
+            verified.return_value = alternate
+            second = object_vision._managed_rapidocr(Path("local-photo.png"))
+            self.assertNotEqual(first["pid"], second["pid"])
+            verified.return_value = None
+            self.assertIsNone(object_vision._managed_rapidocr(Path("local-photo.png")))
+            self.assertIsNone(object_vision._OCR_WORKER)
 
     def test_partial_response_is_terminated_at_the_deadline(self):
         self.worker_file.write_text(
