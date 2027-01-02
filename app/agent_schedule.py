@@ -69,6 +69,8 @@ def _once_instant(value: object) -> datetime:
 
 def _latest_slot(trigger: dict, checked: datetime) -> tuple[datetime | None, int]:
     """Resolve one latest occurrence, never an unbounded catch-up backlog."""
+    if type(trigger) is not dict:
+        raise ValueError("invalid schedule trigger")
     common = {"type", "name", "recurrence"}
     if trigger.get("type") != "schedule" or trigger.get("name") != JOB_KIND:
         raise ValueError("not an agent recurrence")

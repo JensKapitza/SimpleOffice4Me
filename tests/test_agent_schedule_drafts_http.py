@@ -102,6 +102,45 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
             self.assertEqual(before, dict(db.get_db().execute("SELECT * FROM private_agent_schedule_draft").fetchone()))
         self.post(edit, {**values, "revision": "1", "run_at": "2099-01-03T11:00"})
 
+    def test_store_rejects_malformed_triggers_before_create_or_update(self):
+        from app.agent_schedule_drafts import create_schedule, update_schedule
+
+        values = make_values(self.profile, "Synthetic", "Request", "daily",
+                             "10", "08:00", "UTC")
+        good = values[3]
+        common = {"type": "schedule", "name": good["name"]}
+        invalid = (
+            None, [], {}, {**good, "local_time": "25:00"},
+            {**common, "recurrence": "interval", "every_minutes": True,
+             "anchor_at": "2099-01-01T10:00:00+00:00"},
+            {**good, "recurrence": "weekly", "weekday": False},
+            {**common, "recurrence": "once", "run_at": "2099-01-01T10:00:00+00:00",
+             "extra": 1},
+        )
+        with app.app_context():
+            conn = db.get_db()
+            owner = conn.execute("SELECT id,auth_version FROM user WHERE username='owner'").fetchone()
+            args = (owner["id"], owner["auth_version"])
+            for trigger in invalid:
+                with self.subTest(create=trigger):
+                    with self.assertRaises(ValueError):
+                        create_schedule(conn, *args, (*values[:3], trigger))
+                    self.assertFalse(conn.in_transaction)
+                    self.assertEqual(0, conn.execute(
+                        "SELECT count(*) FROM private_agent_schedule_draft").fetchone()[0])
+            draft_id = create_schedule(conn, *args, values)
+            before = dict(conn.execute("SELECT * FROM private_agent_schedule_draft").fetchone())
+            for trigger in invalid:
+                with self.subTest(update=trigger):
+                    with self.assertRaises(ValueError):
+                        update_schedule(conn, *args, draft_id, 1, (*values[:3], trigger))
+                    self.assertFalse(conn.in_transaction)
+                    self.assertEqual(before, dict(conn.execute(
+                        "SELECT * FROM private_agent_schedule_draft").fetchone()))
+            update_schedule(conn, *args, draft_id, 1, values)
+            self.assertEqual(2, conn.execute(
+                "SELECT revision FROM private_agent_schedule_draft").fetchone()[0])
+
     def test_schedule_draft_lifecycle_and_revision_no_execution(self):
         self.assertEqual(PATH, urlsplit(self.page(path=PROFILES).select_one(
             "[data-agent-schedules-link]")["href"]).path)

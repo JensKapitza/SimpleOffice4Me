@@ -25,6 +25,11 @@ def _require_future_once(trigger, now):
         raise ExpiredSchedule("one-time schedule must be in the future")
 
 
+def _validate_schedule_for_write(trigger, now):
+    _latest_slot(trigger, now)
+    _require_future_once(trigger, now)
+
+
 def ensure_agent_schedule_drafts(db):
     db.execute("""CREATE TABLE IF NOT EXISTS private_agent_schedule_draft (
         draft_id TEXT PRIMARY KEY NOT NULL,
@@ -162,7 +167,7 @@ def create_schedule(db, owner, version, values, *, repeat=None):
         if db.execute("SELECT count(*) FROM private_agent_schedule_draft WHERE owner_id=?", (owner,)).fetchone()[0] >= MAX_DRAFTS:
             raise ValueError("schedule limit")
         # The owner write lock may have waited beyond a one-time deadline.
-        _require_future_once(trigger, datetime.now(timezone.utc))
+        _validate_schedule_for_write(trigger, datetime.now(timezone.utc))
         db.execute("""INSERT INTO private_agent_schedule_draft
                       (draft_id,owner_id,profile_id,title,prompt,trigger_json,state) VALUES(?,?,?,?,?,?,'draft')""",
                    (draft_id, owner, profile, title, prompt, json.dumps(trigger, sort_keys=True)))
@@ -177,7 +182,7 @@ def update_schedule(db, owner, version, draft_id, revision, values):
             raise ValueError("schedule changed or stopped")
         if get_draft(db, owner, profile) is None:
             raise LookupError("profile unavailable")
-        _require_future_once(trigger, datetime.now(timezone.utc))
+        _validate_schedule_for_write(trigger, datetime.now(timezone.utc))
         db.execute("""UPDATE private_agent_schedule_draft SET profile_id=?,title=?,prompt=?,trigger_json=?,revision=revision+1
                       WHERE draft_id=? AND owner_id=?""",
                    (profile, title, prompt, json.dumps(trigger, sort_keys=True), draft_id, owner))
