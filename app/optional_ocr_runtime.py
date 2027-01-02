@@ -360,8 +360,15 @@ def _run(args: list[str], *, timeout: int, cancel_event=None) -> str:
             process.wait(timeout=2)
 
 
+def _wheel_receipt() -> list[dict[str, object]]:
+    return [{"filename": row.filename, "size": row.size, "sha256": row.digest,
+             "license": _WHEEL_LICENSES[row.filename]} for row in _WHEELS]
+
+
 def _verified_python(components: Path, record: object) -> Path | None:
     if not isinstance(record, dict) or record.get("version") != VERSION or record.get("runtime") != _RUNTIME:
+        return None
+    if record.get("wheels") != _wheel_receipt():
         return None
     runtime = components / _RUNTIME
     executable = runtime / "bin" / "python"
@@ -510,9 +517,7 @@ def install(root: str | Path, *, progress=None, cancel_event=None) -> str:
                     state["components"]["rapidocr-runtime"] = {
                         "version": VERSION, "runtime": _RUNTIME, "python_sha256": python_digest,
                         "license": LICENSE, "license_url": LICENSE_URL,
-                        "wheels": [{"filename": row.filename, "size": row.size, "sha256": row.digest,
-                                    "license": _WHEEL_LICENSES[row.filename]}
-                                   for row in _WHEELS],
+                        "wheels": _wheel_receipt(),
                     }
                     _write_manifest(components, state)
                     (runtime / _INCOMPLETE_MARKER).unlink()

@@ -102,7 +102,8 @@ class OptionalOcrRuntimeTests(unittest.TestCase):
             executable.write_bytes(b"verified python executable")
             executable.chmod(0o700)
             record = {"version": runtime.VERSION, "runtime": runtime._RUNTIME,
-                      "python_sha256": hashlib.sha256(executable.read_bytes()).hexdigest()}
+                      "python_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+                      "wheels": runtime._wheel_receipt()}
             self.assertEqual(executable, runtime._verified_python(components, record))
             executable.write_bytes(b"tampered python executable")
             self.assertIsNone(runtime._verified_python(components, record))
@@ -110,6 +111,27 @@ class OptionalOcrRuntimeTests(unittest.TestCase):
             marker = runtime_dir / runtime._INCOMPLETE_MARKER
             marker.write_text(runtime.VERSION, encoding="ascii")
             self.assertIsNone(runtime._verified_python(components, record))
+
+    def test_manifest_rejects_stale_wheel_receipt(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            components = Path(temporary)
+            executable = components / runtime._RUNTIME / "bin" / "python"
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"verified python executable")
+            executable.chmod(0o700)
+            receipt = runtime._wheel_receipt()
+            record = {"version": runtime.VERSION, "runtime": runtime._RUNTIME,
+                      "python_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+                      "wheels": receipt}
+            self.assertEqual(executable, runtime._verified_python(components, record))
+            for invalid in (None, [], [{**receipt[0], "sha256": "0" * 64}, *receipt[1:]],
+                            [{**receipt[0], "size": receipt[0]["size"] + 1}, *receipt[1:]]):
+                with self.subTest(invalid=invalid):
+                    self.assertIsNone(runtime._verified_python(components, {**record, "wheels": invalid}))
+            wheel = runtime.manifest()[0]
+            updated = runtime.Wheel(wheel.filename, wheel.size, "1" * 64, wheel.url)
+            with patch.object(runtime, "_WHEELS", (updated, *runtime.manifest()[1:])):
+                self.assertIsNone(runtime._verified_python(components, record))
 
     def test_install_promotes_only_after_verified_wheels_and_smoke(self):
         with tempfile.TemporaryDirectory() as temporary:

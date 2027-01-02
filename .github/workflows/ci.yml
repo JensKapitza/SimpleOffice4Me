@@ -1247,6 +1247,32 @@ jobs:
           cache: pip
       - name: Enforce repository secret-leak gate
         run: python tools/check_secret_leaks.py .
+      # Upgrade evidence: replace this probe with the exact reviewed OCR pin before merge.
+      - name: Verify published CP312 OCR Pillow wheel metadata
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 30 --max-filesize 2097152 \
+            https://pypi.org/pypi/pillow/13.1.0/json -o "$RUNNER_TEMP/ocr-pillow-metadata.json"
+          python - "$RUNNER_TEMP/ocr-pillow-metadata.json" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+
+          filename = "pillow-13.1.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+          digest = "0bbe68f2344519f47dcadbe0e607936d6c0ff17296520e9538a0846bb61df7c2"
+          url = ("https://files.pythonhosted.org/packages/a5/4e/"
+                 "bbdec693ca31f64615573dcaeec5d4a47826df7af4016d57f1e80c1edc42/" + filename)
+          release = json.loads(Path(sys.argv[1]).read_bytes())
+          matches = [row for row in release["urls"] if row["filename"] == filename]
+          if len(matches) != 1:
+              raise SystemExit("Expected a unique CP312 OCR Pillow wheel")
+          row = matches[0]
+          size = row["size"]
+          if (row["digests"]["sha256"] != digest or row["url"] != url or row["yanked"]
+                  or type(size) is not int or not 0 < size <= 128 * 1024 * 1024):
+              raise SystemExit("Published CP312 OCR Pillow wheel metadata did not match")
+          print(f"Verified published OCR Pillow wheel bytes: {size}")
+          PYTHON
       - name: Install project and auditor
         run: |
           python -m pip install --require-hashes --upgrade -r requirements-ci-pip.txt
