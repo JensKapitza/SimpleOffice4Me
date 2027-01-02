@@ -4,10 +4,12 @@ on:
     paths:
       - '.github/workflows/android-gguf-acceptance.yml'
       - 'android/apk/app/src/main/cpp/gguf/**'
+      - 'android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/**'
       - 'tests/android-gguf-smoke/**'
       - 'tools/*gguf*acceptance*'
       - 'tools/gguf_inference_receipt.py'
       - 'tests/test_gguf_inference_receipt.py'
+      - 'tests/test_gguf_receipt_metadata.py'
       - 'docs/ANDROID_GGUF_NATIVE.md'
   workflow_dispatch:
 
@@ -38,9 +40,40 @@ jobs:
           cache-disabled: true
       - name: Verify local receipt parser and pinned native toolchain
         run: |
-          python3 -m unittest -v tests.test_gguf_inference_receipt
+          python3 -m unittest -v tests.test_gguf_inference_receipt tests.test_gguf_receipt_metadata
           timeout 480 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370' 'cmake;3.22.1'
+      - name: Verify isolated reply lifecycle on host JVM
+        run: |
+          classes="$(mktemp -d)"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/GgufReplyGate.java \
+            tests/android-gguf-smoke/host/GgufReplyGateAcceptance.java
+          java -cp "$classes" de.simpleoffice4me.ggufsmoke.GgufReplyGateAcceptance
+      - name: Verify advisory model memory screening
+        run: |
+          classes="$(mktemp -d)"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/GgufMemoryScreen.java \
+            tests/android-gguf-smoke/host/GgufMemoryScreenAcceptance.java
+          java -cp "$classes" GgufMemoryScreenAcceptance
+      - name: Verify strict Java text boundary
+        run: |
+          classes="$(mktemp -d)"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            android/apk/app/src/main/java/de/simpleoffice4me/android/gguf/GgufTextCodec.java \
+            tests/android-gguf-smoke/host/GgufTextCodecAcceptance.java
+          java -cp "$classes" GgufTextCodecAcceptance
+      - name: Verify standard UTF-8 byte transport on real host JNI
+        run: |
+          classes="$(mktemp -d)"
+          c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -fPIC -shared \
+            -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" \
+            -Iandroid/apk/app/src/main/cpp/gguf \
+            tests/android-gguf-smoke/host/gguf_jni_host.cpp -o "$classes/libgguf_jni_host.so"
+          javac --release 17 -Xlint:all -Werror -d "$classes" \
+            tests/android-gguf-smoke/host/GgufJniTextAcceptance.java
+          java -Xcheck:jni -cp "$classes" GgufJniTextAcceptance "$classes/libgguf_jni_host.so"
       - name: Verify exact upstream source and tiny fixture then build and infer offline
         run: bash tools/build_gguf_native_acceptance.sh "$SIMPLEOFFICE_ANDROID_GGUF_STAGE"
       - name: Build isolated debug ARM64 acceptance fixture APK, never the product APK

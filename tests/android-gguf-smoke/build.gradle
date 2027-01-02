@@ -14,6 +14,8 @@ android {
         ndk { abiFilters 'arm64-v8a' }
     }
     sourceSets { main {
+        // Compile the exact shared codec, not a fixture-only copy.
+        java.srcDir '../../android/apk/app/src/main/java/de/simpleoffice4me/android/gguf'
         jniLibs.srcDir new File(stage, 'jni')
         assets.srcDir new File(stage, 'assets')
     } }
@@ -21,6 +23,7 @@ android {
 }
 preBuild.doFirst {
     if (!new File(stage, 'jni/arm64-v8a/libgguf_smoke.so').isFile() ||
+            !new File(stage, 'jni/arm64-v8a/libsimpleoffice_gguf.so').isFile() ||
             !new File(stage, 'assets/fixture.gguf').isFile()) {
         throw new GradleException('Missing verified isolated GGUF fixture stage')
     }

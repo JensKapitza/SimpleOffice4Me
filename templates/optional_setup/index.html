@@ -34,6 +34,14 @@
       <h2 class="h4" id="component-manager-title">{{ 'Component manager' if en else 'Komponentenverwaltung' }}</h2>
       <p>{{ 'Detected environment' if en else 'Erkannte Umgebung' }}: <strong>{{ inventory.runtime|replace('-', ' ')|title }} · {{ inventory.architecture }} · {{ inventory.python_runtime }}</strong>.</p>
       <p>{{ 'Verified app-managed installers support Piper on Linux x86_64 with CPython 3.12 or 3.14, and isolated RapidOCR/ONNX on CPython 3.12 (glibc 2.28 or later). FFmpeg is also available on Linux x86_64. They use pinned SHA-256 artifacts in private app data. OCR models ship in the RapidOCR wheel and run locally. The project starter also tries pinned binary wheels in its Python environment for the detected OS/runtime; it never compiles these extras from source.' if en else 'Geprüfte App-Installer unterstützen Piper auf Linux x86_64 mit CPython 3.12 oder 3.14, isoliertes RapidOCR/ONNX mit CPython 3.12 (glibc 2.28 oder neuer) und FFmpeg auf Linux x86_64. Sie verwenden festgelegte SHA-256-Artefakte im privaten Anwendungsdatenverzeichnis. OCR-Modelle sind im RapidOCR-Wheel enthalten und laufen lokal. Der Projektstarter versucht zusätzlich festgelegte Binär-Wheels in seiner Python-Umgebung passend zum erkannten System; diese Extras werden nicht aus Quellcode kompiliert.' }}</p>
+      {% if manage and inventory.runtime == 'android-apk' %}
+      <div class="border rounded p-3 mb-3" data-android-gguf-models-panel hidden>
+        <h3 class="h6">{{ 'On-device GGUF models' if en else 'GGUF-Modelle auf diesem Gerät' }}</h3>
+        <p>{{ 'Select and store a model file already on the device. Native inference is not available in this step.' if en else 'Eine bereits auf dem Gerät vorhandene Modelldatei auswählen und speichern. Native Inferenz ist in dieser Stufe noch nicht verfügbar.' }}</p>
+        <button class="btn btn-outline-primary" type="button" data-android-gguf-models>{{ 'Open local model manager' if en else 'Lokale Modellverwaltung öffnen' }}</button>
+        <p class="small mb-0" data-android-gguf-status role="status"></p>
+      </div>
+      {% endif %}
       {% include 'optional_setup/_document_runtime.html' %}
       <div class="row g-2 mb-3" role="group" aria-label="{{ 'Component status' if en else 'Komponentenstatus' }}">
         {% for item in inventory.components %}

@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application android:label="SimpleOffice isolated GGUF acceptance"
-        android:allowBackup="false" android:extractNativeLibs="true" />
+        android:allowBackup="false" android:extractNativeLibs="true">
+        <service android:name=".GgufIsolatedService" android:exported="false"
+            android:isolatedProcess="true" />
+    </application>
     <instrumentation android:name=".GgufAcceptance"
         android:targetPackage="de.simpleoffice4me.ggufsmoke" />
 </manifest>

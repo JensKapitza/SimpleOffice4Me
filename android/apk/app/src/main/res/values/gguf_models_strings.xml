@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gguf_models_title">Local GGUF models</string>
+    <string name="gguf_models_scope">Device-wide app-private storage, not a loaded model. The inference engine is not available in this step. No model is downloaded or run automatically.</string>
+    <string name="gguf_models_pick">Choose a local file</string>
+    <string name="gguf_models_cancel">Cancel operation</string>
+    <string name="gguf_models_refresh">Refresh stored files</string>
+    <string name="gguf_models_checking">Checking…</string>
+    <string name="gguf_models_idle">Choose a GGUF file already on your device.</string>
+    <string name="gguf_models_unknown">Unknown</string>
+    <string name="gguf_models_resources">Available storage: %1$s · Available RAM: %2$s\nFile limit: %3$s · Storage reserve: %4$s</string>
+    <string name="gguf_models_count">Stored files (not load-verified): %1$d</string>
+    <string name="gguf_models_row">GGUF · %2$s\nSHA-256 identity: %1$s\nNot load-verified · Tap for file actions\n%3$s</string>
+    <string name="gguf_models_ram_scope">RAM snapshot: file size plus 512 MiB working allowance and the larger of 256 MiB or the Android low-memory threshold. This is a rough budget check, not an engine memory estimate or load guarantee.</string>
+    <string name="gguf_models_ram_low">RAM: Android reports low memory</string>
+    <string name="gguf_models_ram_insufficient">RAM: insufficient for this sample budget</string>
+    <string name="gguf_models_ram_budget">RAM: sample budget fits; runtime unverified</string>
+    <string name="gguf_models_ram_unknown">RAM: snapshot unavailable or invalid</string>
+    <string name="gguf_models_inventory_error">Stored files could not be checked. Refresh to try again.</string>
+    <string name="gguf_models_picker_error">A single local document could not be selected. Try again.</string>
+    <string name="gguf_models_confirm_title">Import the selected model?</string>
+    <string name="gguf_models_confirm">Selected file: %1$s (%2$d bytes). Import a file already on the device only if you have the right to use the model. The license and runtime compatibility are not verified. The original remains unchanged.</string>
+    <string name="gguf_models_import">Import file</string>
+    <string name="gguf_models_importing">Importing and checking the selected file…</string>
+    <string name="gguf_models_canceling">Cancellation requested…</string>
+    <string name="gguf_models_canceled">Operation canceled.</string>
+    <string name="gguf_models_unknown_size">The provider did not report a file size. Select an already downloaded local file with a known size.</string>
+    <string name="gguf_models_invalid">Invalid GGUF header or file size.</string>
+    <string name="gguf_models_too_large">The selected file exceeds the import limit.</string>
+    <string name="gguf_models_low_storage">Insufficient free storage for the file and reserve.</string>
+    <string name="gguf_models_imported">File stored and hashed. It is not yet a working or loaded model.</string>
+    <string name="gguf_models_duplicate">The same verified file is already stored.</string>
+    <string name="gguf_models_import_error">Import failed or the selected file changed. Choose the file again.</string>
+    <string name="gguf_models_remove_title">Stored model copy</string>
+    <string name="gguf_models_remove_confirm">SHA-256 identity: %1$s\nSize: %2$s\nVerify the stored bytes or remove only this device-wide app-private copy. The original document is not changed. You can import the file again later.</string>
+    <string name="gguf_models_remove">Remove local copy</string>
+    <string name="gguf_models_removing">Removing the selected stored copy…</string>
+    <string name="gguf_models_removed">Local copy removed.</string>
+    <string name="gguf_models_remove_error">The stored file changed or could not be removed. Check the refreshed list and try again.</string>
+    <string name="gguf_models_verify">Verify file</string>
+    <string name="gguf_models_verifying">Checking stored file integrity…</string>
+    <string name="gguf_models_verified">SHA-256 and header checked: %1$s. Engine compatibility and inference are not verified.</string>
+    <string name="gguf_models_verify_error">Stored file could not be verified. No file was removed. Refresh the list or reimport after removing the invalid copy.</string>
+</resources>

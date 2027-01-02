@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gguf_models_title">Lokale GGUF-Modelle</string>
+    <string name="gguf_models_scope">Geräteweiter app-privater Speicher, kein geladenes Modell. Die Inferenz-Engine ist in dieser Stufe nicht verfügbar. Kein Modell wird automatisch heruntergeladen oder ausgeführt.</string>
+    <string name="gguf_models_pick">Lokale Datei auswählen</string>
+    <string name="gguf_models_cancel">Vorgang abbrechen</string>
+    <string name="gguf_models_refresh">Gespeicherte Dateien aktualisieren</string>
+    <string name="gguf_models_checking">Wird geprüft…</string>
+    <string name="gguf_models_idle">Wähle eine bereits auf dem Gerät vorhandene GGUF-Datei.</string>
+    <string name="gguf_models_unknown">Unbekannt</string>
+    <string name="gguf_models_resources">Freier Speicher: %1$s · Verfügbarer RAM: %2$s\nDateilimit: %3$s · Speicherreserve: %4$s</string>
+    <string name="gguf_models_count">Gespeicherte Dateien (Laden nicht geprüft): %1$d</string>
+    <string name="gguf_models_row">GGUF · %2$s\nSHA-256-Identität: %1$s\nLaden nicht geprüft · Antippen für Dateiaktionen\n%3$s</string>
+    <string name="gguf_models_ram_scope">RAM-Momentaufnahme: Dateigröße plus 512 MiB Arbeitsbudget und der größere Wert aus 256 MiB oder der Android-Speichermangelschwelle. Grober Budgetvergleich, keine Engine-RAM-Abschätzung oder Ladegarantie.</string>
+    <string name="gguf_models_ram_low">RAM: Android meldet Speichermangel</string>
+    <string name="gguf_models_ram_insufficient">RAM: Beispielbudget reicht nicht</string>
+    <string name="gguf_models_ram_budget">RAM: Beispielbudget reicht; Laufzeit ungeprüft</string>
+    <string name="gguf_models_ram_unknown">RAM: Momentaufnahme fehlt oder ist ungültig</string>
+    <string name="gguf_models_inventory_error">Gespeicherte Dateien konnten nicht geprüft werden. Erneut aktualisieren.</string>
+    <string name="gguf_models_picker_error">Keine einzelne lokale Datei auswählbar. Erneut versuchen.</string>
+    <string name="gguf_models_confirm_title">Ausgewähltes Modell importieren?</string>
+    <string name="gguf_models_confirm">Ausgewählte Datei: %1$s (%2$d Byte). Importiere nur eine bereits auf dem Gerät vorhandene Datei, wenn du das Modell nutzen darfst. Lizenz und Laufzeitkompatibilität sind nicht geprüft. Das Original bleibt unverändert.</string>
+    <string name="gguf_models_import">Datei importieren</string>
+    <string name="gguf_models_importing">Ausgewählte Datei wird importiert und geprüft…</string>
+    <string name="gguf_models_canceling">Abbruch angefordert…</string>
+    <string name="gguf_models_canceled">Vorgang abgebrochen.</string>
+    <string name="gguf_models_unknown_size">Der Dateianbieter meldet keine Größe. Wähle eine bereits heruntergeladene lokale Datei mit bekannter Größe.</string>
+    <string name="gguf_models_invalid">Ungültiger GGUF-Header oder ungültige Dateigröße.</string>
+    <string name="gguf_models_too_large">Die ausgewählte Datei überschreitet das Importlimit.</string>
+    <string name="gguf_models_low_storage">Nicht genug freier Speicher für Datei und Reserve.</string>
+    <string name="gguf_models_imported">Datei gespeichert und gehasht. Noch kein funktionsfähiges oder geladenes Modell.</string>
+    <string name="gguf_models_duplicate">Die gleiche geprüfte Datei ist bereits gespeichert.</string>
+    <string name="gguf_models_import_error">Import fehlgeschlagen oder ausgewählte Datei verändert. Wähle die Datei erneut.</string>
+    <string name="gguf_models_remove_title">Gespeicherte Modellkopie</string>
+    <string name="gguf_models_remove_confirm">SHA-256-Identität: %1$s\nGröße: %2$s\nPrüfe die gespeicherten Bytes oder entferne nur diese geräteweite app-private Kopie. Das Originaldokument bleibt unverändert. Du kannst die Datei später erneut importieren.</string>
+    <string name="gguf_models_remove">Lokale Kopie entfernen</string>
+    <string name="gguf_models_removing">Ausgewählte gespeicherte Kopie wird entfernt…</string>
+    <string name="gguf_models_removed">Lokale Kopie entfernt.</string>
+    <string name="gguf_models_remove_error">Die gespeicherte Datei wurde verändert oder konnte nicht entfernt werden. Prüfe die aktualisierte Liste und versuche es erneut.</string>
+    <string name="gguf_models_verify">Datei prüfen</string>
+    <string name="gguf_models_verifying">Integrität der gespeicherten Datei wird geprüft…</string>
+    <string name="gguf_models_verified">SHA-256 und Header geprüft: %1$s. Engine-Kompatibilität und Inferenz sind nicht geprüft.</string>
+    <string name="gguf_models_verify_error">Gespeicherte Datei konnte nicht geprüft werden. Keine Datei wurde entfernt. Aktualisiere die Liste oder importiere die Datei nach Entfernen der ungültigen Kopie erneut.</string>
+</resources>

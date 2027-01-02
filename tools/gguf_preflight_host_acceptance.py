@@ -47,6 +47,33 @@ def run():
     with tempfile.TemporaryDirectory(prefix="gguf-preflight-host-") as temp:
         temp = Path(temp)
         flags = ["c++", "-std=c++17", "-Wall", "-Wextra", "-Wpedantic", "-Werror", "-O2"]
+        descriptor_binary = temp / "descriptor"
+        subprocess.run([*flags, str(CPP / "gguf_readonly_file_acceptance.cpp"), "-o", str(descriptor_binary)], check=True, timeout=30)
+        subprocess.run([str(descriptor_binary)], check=True, timeout=5)
+        header_binary = temp / "descriptor-header"
+        subprocess.run([*flags, str(CPP / "gguf_descriptor_preflight_acceptance.cpp"),
+                        "-o", str(header_binary)], check=True, timeout=30)
+        subprocess.run([str(header_binary)], check=True, timeout=5)
+        stop_binary = temp / "stop"
+        subprocess.run([*flags, "-pthread", str(CPP / "gguf_inference_stop_acceptance.cpp"),
+                        "-o", str(stop_binary)], check=True, timeout=30)
+        subprocess.run([str(stop_binary)], check=True, timeout=5)
+        gate_binary = temp / "request-gate"
+        subprocess.run([*flags, "-pthread", str(CPP / "gguf_request_gate_acceptance.cpp"),
+                        "-o", str(gate_binary)], check=True, timeout=30)
+        subprocess.run([str(gate_binary)], check=True, timeout=5)
+        memory_binary = temp / "memory"
+        subprocess.run([*flags, str(CPP / "gguf_memory_admission_acceptance.cpp"),
+                        "-o", str(memory_binary)], check=True, timeout=30)
+        subprocess.run([str(memory_binary)], check=True, timeout=5)
+        input_binary = temp / "model-input"
+        subprocess.run([*flags, str(CPP / "gguf_model_input_acceptance.cpp"),
+                        "-o", str(input_binary)], check=True, timeout=30)
+        subprocess.run([str(input_binary)], check=True, timeout=5)
+        text_binary = temp / "text-request"
+        subprocess.run([*flags, str(CPP / "gguf_text_request_acceptance.cpp"),
+                        "-o", str(text_binary)], check=True, timeout=30)
+        subprocess.run([str(text_binary)], check=True, timeout=5)
         static_binary = temp / "static"
         runtime_binary = temp / "runtime"
         subprocess.run([*flags, str(CPP / "gguf_preflight_acceptance.cpp"), "-o", str(static_binary)], check=True, timeout=30)
