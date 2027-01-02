@@ -1,6 +1,8 @@
 """Owner-bound profile metadata; no provider credentials, grants or execution."""
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import sqlite3
 import unicodedata
@@ -48,6 +50,8 @@ def profile_id_valid(value: str) -> bool:
 
 
 def profile_values(name: str, role: str, provider: str, model: str) -> tuple[str, str, str, str]:
+    if not all(isinstance(value, str) for value in (name, role, provider, model)):
+        raise ValueError("invalid profile draft")
     name = name.strip()
     model = model.strip()
     if (not 1 <= len(name) <= 80 or any(unicodedata.category(char).startswith("C") for char in name)
@@ -87,9 +91,9 @@ def _current_owner_write(db, owner_id: int, auth_version: int):
 
 
 def create_draft(db, owner_id: int, auth_version: int, values: tuple[str, str, str, str]) -> str:
-    name, role, provider, model = profile_values(*values)
     profile_id = str(uuid4())
     with _current_owner_write(db, owner_id, auth_version):
+        name, role, provider, model = profile_values(*values)
         count = db.execute("SELECT count(*) FROM agent_profile_draft WHERE owner_id=?", (owner_id,)).fetchone()[0]
         if count >= MAX_PROFILES:
             raise ValueError("profile draft limit")
@@ -98,16 +102,40 @@ def create_draft(db, owner_id: int, auth_version: int, values: tuple[str, str, s
     return profile_id
 
 
-def update_draft(db, owner_id: int, auth_version: int, profile_id: str, values: tuple[str, str, str, str]) -> bool:
-    name, role, provider, model = profile_values(*values)
+class ProfileChangedError(ValueError):
+    """The submitted edit no longer describes the current profile."""
+
+
+def draft_fingerprint(profile) -> str:
+    """Optimistic edit precondition, not an authorization credential."""
+    fields = [profile[key] for key in ("profile_id", "name", "role", "provider", "model")]
+    return hashlib.sha256(json.dumps(fields, ensure_ascii=True).encode("ascii")).hexdigest()
+
+
+def update_draft(db, owner_id: int, auth_version: int, profile_id: str,
+                 values: tuple[str, str, str, str], *, expected_revision: str | None = None) -> bool:
     with _current_owner_write(db, owner_id, auth_version):
+        if expected_revision is not None:
+            current = get_draft(db, owner_id, profile_id)
+            if current is None:
+                return False
+            if expected_revision != draft_fingerprint(current):
+                raise ProfileChangedError("profile draft changed")
+        name, role, provider, model = profile_values(*values)
         updated = db.execute("UPDATE agent_profile_draft SET name=?,role=?,provider=?,model=? WHERE profile_id=? AND owner_id=?",
                              (name, role, provider, model, profile_id, owner_id)).rowcount
     return updated == 1
 
 
-def remove_draft(db, owner_id: int, auth_version: int, profile_id: str) -> bool:
+def remove_draft(db, owner_id: int, auth_version: int, profile_id: str,
+                 *, expected_revision: str | None = None) -> bool:
     with _current_owner_write(db, owner_id, auth_version):
+        if expected_revision is not None:
+            current = get_draft(db, owner_id, profile_id)
+            if current is None:
+                return False
+            if expected_revision != draft_fingerprint(current):
+                raise ProfileChangedError("profile draft changed")
         removed = db.execute("DELETE FROM agent_profile_draft WHERE profile_id=? AND owner_id=?",
                              (profile_id, owner_id)).rowcount
     return removed == 1

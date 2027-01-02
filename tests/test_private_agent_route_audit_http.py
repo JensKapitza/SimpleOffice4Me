@@ -2,6 +2,8 @@
 import json
 from unittest.mock import patch
 
+from bs4 import BeautifulSoup
+
 from app import app, db
 from tests.http_api_fixture import PublicHttpTestCase
 
@@ -55,8 +57,15 @@ class PrivateAgentRouteAuditHttpTests(PublicHttpTestCase):
         self.assertEqual(303, self.client.post("/chat/agents", data=profile, headers=csrf).status_code)
         with app.app_context():
             profile_id, = db.get_db().execute("SELECT profile_id FROM agent_profile_draft").fetchone()
-        self.assertEqual(303, self.client.post("/chat/agents/" + profile_id,
-                         data={**profile, "name": "Changed synthetic profile"}, headers=csrf).status_code)
+        edit_path = "/chat/agents/" + profile_id
+        edit_page = self.client.get(edit_path)
+        self.assertEqual(200, edit_page.status_code)
+        revision_input = BeautifulSoup(edit_page.data, "html.parser").select_one("input[name=revision]")
+        self.assertIsNotNone(revision_input)
+        revision = revision_input["value"]
+        self.assertTrue(revision)
+        self.assertEqual(303, self.client.post(edit_path,
+                         data={**profile, "name": "Changed synthetic profile", "revision": revision}, headers=csrf).status_code)
         form = {"profile_id": profile_id, "title": "Synthetic draft", "prompt": "Synthetic request",
                 "recurrence": "daily", "every_minutes": "10", "local_time": "08:00", "timezone": "Europe/Berlin"}
         self.assertEqual(303, self.client.post("/chat/agent-schedules", data=form, headers=csrf).status_code)

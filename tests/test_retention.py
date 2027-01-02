@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 from app.document_store import POLICY_FILE, DocumentStore
 from app.retention import add_years, parse_deadline
@@ -18,37 +19,45 @@ class RetentionTest(unittest.TestCase):
         self.assertEqual("2025-02-28", add_years(parse_deadline("2024-02-29"), 1).date().isoformat())
 
     def test_folder_and_tag_deadlines_are_inherited_and_explained(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            child = root / "Steuer" / "2026"
-            child.mkdir(parents=True)
-            source = child / "rechnung.txt"
-            source.write_text("Rechnung", encoding="utf-8")
-            store = DocumentStore(root)
-            store.scan()
-            document = store.get_document(source)
+        for scanned_at, expected_until in (
+            ("2026-12-31T23:59:59+00:00", "2034-12-31T23:59:59+00:00"),
+            ("2027-01-01T00:00:00+00:00", "2035-01-01T00:00:00+00:00"),
+        ):
+            with self.subTest(scanned_at=scanned_at):
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    child = root / "Steuer" / "2026"
+                    child.mkdir(parents=True)
+                    source = child / "rechnung.txt"
+                    source.write_text("Rechnung", encoding="utf-8")
+                    store = DocumentStore(root)
+                    with patch("app.document_store_part_4.utc_now", return_value=scanned_at):
+                        store.scan()
+                    document = store.get_document(source)
 
-            policy_path = root / POLICY_FILE
-            policy = json.loads(policy_path.read_text(encoding="utf-8"))
-            policy["retention"] = {
-                "rules": [
-                    {
-                        "id": "tag-2026",
-                        "kind": "retention",
-                        "tag": "rechnung",
-                        "years": 8,
-                        "label": "Steuerunterlagen acht Jahre",
+                    policy_path = root / POLICY_FILE
+                    policy = json.loads(policy_path.read_text(encoding="utf-8"))
+                    policy["retention"] = {
+                        "rules": [
+                            {
+                                "id": "tag-2026",
+                                "kind": "retention",
+                                "tag": "rechnung",
+                                "years": 8,
+                                "label": "Steuerunterlagen acht Jahre",
+                            }
+                        ]
                     }
-                ]
-            }
-            policy_path.write_text(json.dumps(policy), encoding="utf-8")
+                    policy_path.write_text(json.dumps(policy), encoding="utf-8")
 
-            status = store.retention_status(document["document_id"], now=NOW)
+                    status = store.retention_status(document["document_id"], now=parse_deadline(scanned_at))
 
-            self.assertEqual("folder", status["retention_findings"][0]["source_type"])
-            self.assertEqual("rechnung", status["retention_findings"][0]["tag"])
-            self.assertEqual(2034, parse_deadline(status["retention_until"]).year)
-            self.assertFalse(status["cleanup_eligible"])
+                    self.assertEqual("folder", status["retention_findings"][0]["source_type"])
+                    self.assertEqual("rechnung", status["retention_findings"][0]["tag"])
+                    self.assertEqual(scanned_at, document["tagged_at"]["rechnung"])
+                    self.assertEqual(scanned_at, status["retention_findings"][0]["starts_at"])
+                    self.assertEqual(expected_until, status["retention_until"])
+                    self.assertFalse(status["cleanup_eligible"])
 
     def test_longest_transitive_deadline_wins_and_missing_deadline_blocks_cleanup(self):
         with tempfile.TemporaryDirectory() as temp:

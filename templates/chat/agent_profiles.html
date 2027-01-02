@@ -20,12 +20,14 @@
     {% else %}<p class="mb-0">{{ 'Only an administrator can configure the server model provider.' if en else 'Nur ein Administrator kann den Modellanbieter des Servers einrichten.' }}</p>{% endif %}
   </div>
   {% for message in get_flashed_messages() %}<p role="status" aria-live="polite" class="alert alert-info">{{ message }}</p>{% endfor %}
+  {% if conflict %}<p role="alert" class="alert alert-warning">{{ 'This profile changed since you opened it. The current fields are shown; review them before saving or removing the draft.' if en else 'Dieses Profil wurde seit dem Öffnen geändert. Die aktuellen Felder werden angezeigt; prüfe sie vor dem Speichern oder Entfernen.' }}</p>{% endif %}
   {% if error %}<p role="alert" class="alert alert-danger">{{ 'Check the profile fields, choose a unique name and keep at most 32 drafts.' if en else 'Prüfe die Profilfelder, wähle einen eindeutigen Namen und speichere höchstens 32 Entwürfe.' }}</p>{% endif %}
   <section class="card mb-4" aria-labelledby="agent-draft-heading">
     <div class="card-header"><h2 id="agent-draft-heading" class="h5 mb-0">{{ ('Edit draft' if en else 'Entwurf bearbeiten') if editing else ('New draft' if en else 'Neuer Entwurf') }}</h2></div>
     <div class="card-body">
       <form data-agent-profile-form method="post" action="{{ url_for('chat.agent_profile_edit', profile_id=editing.profile_id) if editing else url_for('chat.agent_profiles') }}" class="row g-3">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        {% if editing %}<input type="hidden" name="revision" value="{{ edit_revision }}">{% endif %}
         <div class="col-12 col-md-6"><label class="form-label" for="agent-draft-name">Name</label><input id="agent-draft-name" class="form-control" name="name" maxlength="80" value="{{ editing.name if editing else '' }}" required></div>
         <div class="col-12 col-md-6"><label class="form-label" for="agent-draft-role">{{ 'Role' if en else 'Rolle' }}</label><select class="form-select" id="agent-draft-role" name="role" required><option value="" disabled{% if not editing %} selected{% endif %}>{{ 'Choose a role' if en else 'Rolle auswählen' }}</option>{% for key, labels in roles.items() %}<option value="{{ key }}"{% if editing and editing.role == key %} selected{% endif %}>{{ labels[language_index] }}</option>{% endfor %}</select></div>
         <div class="col-12 col-md-6"><label class="form-label" for="agent-draft-provider">{{ 'Requested provider' if en else 'Gewünschter Anbieter' }}</label><select class="form-select" id="agent-draft-provider" name="provider" required><option value="" disabled{% if not editing %} selected{% endif %}>{{ 'Choose a provider' if en else 'Anbieter auswählen' }}</option>{% for key, labels in providers.items() %}<option value="{{ key }}"{% if editing and editing.provider == key %} selected{% endif %}>{{ labels[language_index] }}</option>{% endfor %}</select></div>
@@ -34,6 +36,7 @@
       </form>
       {% if editing %}<form data-agent-remove-form method="post" action="{{ url_for('chat.agent_profile_remove', profile_id=editing.profile_id) }}" class="mt-4 border-top pt-3">
         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ edit_revision }}">
         <div class="form-check mb-2"><input class="form-check-input" id="agent-draft-remove-confirm" name="confirm_remove" value="1" type="checkbox" required><label class="form-check-label" for="agent-draft-remove-confirm">{{ 'I want to remove this draft.' if en else 'Ich möchte diesen Entwurf entfernen.' }}</label></div>
         <button class="btn btn-outline-danger" type="submit">{{ 'Remove draft' if en else 'Entwurf entfernen' }}</button>
       </form>{% endif %}
