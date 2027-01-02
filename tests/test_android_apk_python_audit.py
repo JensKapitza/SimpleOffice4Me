@@ -23,22 +23,25 @@ class AndroidApkAuditTests(unittest.TestCase):
         root = Path(self.temp.name)
         self.apk = root / "signed-fixture.apk"
         self.gradle = root / "build.gradle"
-        self.gradle.write_text("install 'Pillow==13.0.0'\ninstall 'cffi==2.0.0'\n")
+        self.report = root / "audit.json"
+        self.receipt = root / "receipt.json"
+        self.before = CUTOFF - timedelta(seconds=1)
+        self.write_fixture("13.1.0")
+
+    def write_fixture(self, pillow_version):
+        self.gradle.write_text(f"install 'Pillow=={pillow_version}'\ninstall 'cffi==2.0.0'\n")
         nested = io.BytesIO()
         with zipfile.ZipFile(nested, "w") as archive:
-            for name, version in (("Pillow", "13.0.0"), ("cffi", "2.0.0"), ("demo", "1.0")):
+            for name, version in (("Pillow", pillow_version), ("cffi", "2.0.0"), ("demo", "1.0")):
                 archive.writestr(f"{name}-{version}.dist-info/METADATA",
                                  f"Name: {name}\nVersion: {version}\n")
         with zipfile.ZipFile(self.apk, "w") as archive:
             archive.writestr("assets/chaquopy/requirements-common.imy", nested.getvalue())
-        self.report = root / "audit.json"
-        self.receipt = root / "receipt.json"
-        self.expected = {"pillow": "13.0.0", "cffi": "2.0.0", "demo": "1.0"}
+        self.expected = {"pillow": pillow_version, "cffi": "2.0.0", "demo": "1.0"}
         self.clean = {"dependencies": [{"name": n, "version": v, "vulns": []}
                                        for n, v in self.expected.items()]}
         self.affected = copy.deepcopy(self.clean)
         self.affected["dependencies"][0]["vulns"] = [{"id": ADVISORY, "aliases": []}]
-        self.before = CUTOFF - timedelta(seconds=1)
 
     def write(self, report, status, now=None):
         self.report.write_text(json.dumps(report))
@@ -50,13 +53,29 @@ class AndroidApkAuditTests(unittest.TestCase):
         self.assertEqual(audit.verify_receipt(self.apk, self.gradle, self.receipt, now=CUTOFF), 0)
 
     def test_affected_receipt_expires_without_rebuilding(self):
-        self.write(self.affected, 1, self.before)
-        self.assertEqual(audit.verify_receipt(self.apk, self.gradle, self.receipt, now=self.before), 1)
+        self.write_fixture("13.0.0")
+        # Preserve the historical audit exception boundary independently of the
+        # stricter APK inventory floor introduced by the security upgrade.
+        self.assertEqual(1, audit.validate_report(self.affected, self.expected, 1, now=self.before))
         for now in (CUTOFF, CUTOFF + timedelta(seconds=1)):
-            with self.subTest(now=now), self.assertRaises(ValueError):
+            with self.subTest(now=now), self.assertRaisesRegex(ValueError, "block this release"):
+                audit.validate_report(self.affected, self.expected, 1, now=now)
+        # An already issued, byte-matching legacy receipt must not bypass the
+        # new security floor, even when checked with a pre-cutoff timestamp.
+        legacy = {"schema": 1, "apk_sha256": audit.digest(self.apk), "audit_status": 1,
+                  "inventory": self.expected, "report": self.affected}
+        self.receipt.write_text(json.dumps(legacy))
+        for now in (self.before, CUTOFF, CUTOFF + timedelta(seconds=1)):
+            with self.subTest(now=now), self.assertRaisesRegex(ValueError, "below the 13.1.0 security baseline"):
                 audit.verify_receipt(self.apk, self.gradle, self.receipt, now=now)
-        with self.assertRaises(ValueError):
-            self.write(self.affected, 1, CUTOFF)
+            with self.subTest(now=now), self.assertRaisesRegex(ValueError, "below the 13.1.0 security baseline"):
+                self.write(self.affected, 1, now)
+
+    def test_fixed_version_finding_is_not_covered_by_legacy_exception(self):
+        for now in (self.before, CUTOFF):
+            with self.subTest(now=now), self.assertRaisesRegex(ValueError, "block this release"):
+                self.write(self.affected, 1, now)
+            self.assertFalse(self.receipt.exists())
 
     def test_changed_apk_bytes_rejected_even_when_inventory_unchanged(self):
         self.write(self.clean, 0)
@@ -71,7 +90,7 @@ class AndroidApkAuditTests(unittest.TestCase):
             rows[:-1], rows + [rows[0]], rows + [{"name": "extra", "version": "1", "vulns": []}],
             [{**rows[0], "version": "12.0"}] + rows[1:],
             [{"name": "pillow", "skip_reason": "not found"}] + rows[1:],
-            [{"name": "pillow", "version": "13.0.0", "vulns": None}] + rows[1:],
+            [{"name": "pillow", "version": "13.1.0", "vulns": None}] + rows[1:],
         ]
         for value in alternatives:
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -93,7 +112,7 @@ class AndroidApkAuditTests(unittest.TestCase):
             audit.verify_receipt(self.apk, self.gradle, self.receipt)
 
     def test_exact_gradle_pins_enforced(self):
-        self.gradle.write_text("install 'Pillow==13.0.1'\n")
+        self.gradle.write_text("install 'Pillow==13.1.1'\n")
         with self.assertRaises(ValueError):
             self.write(self.clean, 0)
 
@@ -115,7 +134,7 @@ class AndroidApkAuditTests(unittest.TestCase):
         expected = {"kind": "apk-python-audit-diagnostic", "audit_exit_status": 1,
                     "affected": [{"name": "cffi", "version": "2.0.0",
                                   "advisory_ids": ["CVE-2026-1234", "GHSA-fixture-fixture-fixture"]},
-                                 {"name": "pillow", "version": "13.0.0",
+                                 {"name": "pillow", "version": "13.1.0",
                                   "advisory_ids": [ADVISORY]}]}
         self.assertEqual(expected, json.loads(run.stdout))
         self.assertNotIn("DO-NOT-LOG", run.stdout + run.stderr)
@@ -206,7 +225,7 @@ class AndroidApkAuditTests(unittest.TestCase):
                                          str(self.gradle)] + extra,
                                  capture_output=True, text=True, timeout=5)
             self.assertEqual(0, run.returncode, run.stderr)
-        self.assertEqual("cffi==2.0.0\ndemo==1.0\npillow==13.0.0\n", inventory_path.read_text())
+        self.assertEqual("cffi==2.0.0\ndemo==1.0\npillow==13.1.0\n", inventory_path.read_text())
         self.assertEqual("0", run.stdout.strip())
 
 

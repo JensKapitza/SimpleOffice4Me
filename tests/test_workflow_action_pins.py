@@ -400,6 +400,11 @@ class WorkflowActionPinTests(unittest.TestCase):
         )
         self.assertIn("--require-hashes", native_workflow)
         self.assertIn("requirements-ci-android-wheels.txt", native_workflow)
+        self.assertIn(
+            "auditwheel repair --ldpaths '{ldpaths}:$source_dir/build/deps/android_arm64_v8a/prefix/lib' "
+            "-w '{dest_dir}' '{wheel}'",
+            native_workflow,
+        )
         self.assertNotIn("pip install --upgrade pip", native_workflow)
         self.assertNotRegex(native_workflow, r"""pip install\s+['"]?cibuildwheel==""")
         self.assertIn("requirements-ci-android-apk.txt", apk_workflow)
