@@ -1,10 +1,13 @@
 """Chromium acceptance with synthetic copy and box labels, no real scanner."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from http.client import HTTPConnection
 import os
 import re
 import threading
 import unittest
+from unittest.mock import patch
 
 try:
     from playwright.sync_api import expect, sync_playwright
@@ -23,6 +26,9 @@ PRESENCE = "/library/presence"
 @contextmanager
 def app_origin():
     server = make_server("127.0.0.1", 0, app, threaded=True)
+    # Werkzeug normally uses daemon request threads. Join active requests on
+    # close before the caller restores app.config or removes its temporary root.
+    server.daemon_threads = False
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
     try:
@@ -31,6 +37,67 @@ def app_origin():
         server.shutdown()
         worker.join(timeout=5)
         server.server_close()
+
+
+class LibraryBrowserServerLifecycleTests(unittest.TestCase):
+    def test_origin_waits_for_active_request_before_cleanup(self):
+        started = threading.Event()
+        release = threading.Event()
+        ready = threading.Event()
+        shutdown_done = threading.Event()
+        ports = []
+
+        def application(environ, start_response):
+            started.set()
+            if not release.wait(10):
+                raise RuntimeError("fixture request was not released")
+            start_response("200 OK", [("Content-Length", "2")])
+            return [b"ok"]
+
+        original_factory = make_server
+
+        def capture_server(*args, **kwargs):
+            server = original_factory(*args, **kwargs)
+            shutdown = server.shutdown
+
+            def signal_shutdown():
+                shutdown()
+                shutdown_done.set()
+
+            server.shutdown = signal_shutdown
+            ports.append(server.server_port)
+            return server
+
+        def serve():
+            with app_origin():
+                ready.set()
+                if not started.wait(5):
+                    raise RuntimeError("fixture request did not start")
+
+        def request():
+            connection = HTTPConnection("127.0.0.1", ports[0], timeout=10)
+            try:
+                connection.request("GET", "/")
+                return connection.getresponse().read()
+            finally:
+                connection.close()
+
+        # Keep a real HTTP request alive while exiting the context. Shutdown
+        # of the accept loop alone is not sufficient to drain request threads.
+        with patch(__name__ + ".app", application), patch(
+            __name__ + ".make_server", side_effect=capture_server
+        ), ThreadPoolExecutor(max_workers=2) as pool:
+            host = pool.submit(serve)
+            try:
+                self.assertTrue(ready.wait(5))
+                client = pool.submit(request)
+                self.assertTrue(shutdown_done.wait(5))
+                with self.assertRaises(TimeoutError):
+                    host.result(timeout=0.5)
+            finally:
+                release.set()
+            host.result(timeout=5)
+            self.assertEqual(b"ok", client.result(timeout=5))
 
 
 @unittest.skipUnless(os.getenv("SIMPLEOFFICE_LIBRARY_PRESENCE_BROWSER") == "1", "Chromium library presence gate")
