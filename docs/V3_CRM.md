@@ -45,3 +45,12 @@ No provider copies its source records into CRM storage.
 ## Rollout
 
 The UI and routes require SIMPLEOFFICE_V3_CRM_ENABLED=true. With the capability off, existing CRM, ContactStore, CardDAV and vCard paths are unchanged.
+
+
+## Rechnungsadresse und Empfänger-Snapshot / Invoice address and buyer snapshot
+
+- Neue Rechnungen: bevorzugt die Rechnungsadressrolle auswählen; die Auswahl ist an Kontakt, Adressquelle und Inhalt gebunden. Umsortieren ändert die Kennung nicht, geänderte oder fehlende Adressen müssen erneut ausgewählt werden. Alte Listenpositionskennungen sind für neue Auswahlen nicht mehr zulässig. Keine dauerhafte CRM-Adress-ID aus der Auswahlkennung ableiten.
+- Rechnungsentwürfe: standardmäßig den gespeicherten Empfänger (einschließlich Name, Anschrift, Steuer-/E-Adresskennungen) beibehalten. Nur mit einem bewusst anderen Adressmodus werden aktuelle oder manuell eingegebene Empfängerdaten übernommen. Alte Entwürfe mit Positionskennung bleiben so unverändert bearbeitbar. Gespeicherte beziehungsweise finalisierte PDFs werden nicht neu geschrieben.
+- Der Entwurfsaustausch nutzt denselben Empfänger-Snapshot. Die Briefadressauswahl bleibt in diesem Paket unverändert. Separate Lieferadress-Snapshots, dauerhafte CRM-Adress-IDs und Quell-ID-Zuordnungen sind weitere Arbeitspakete (#1969).
+
+EN: New invoice address selections are scoped to contact, source and address revision; stale selections require reselection. Existing drafts retain the stored buyer by default, including legacy positional IDs, and permit explicit replacement. Draft exchange retains the same buyer. The selector is not a permanent source ID. Delivery-address snapshots and structured CRM migration remain separate.

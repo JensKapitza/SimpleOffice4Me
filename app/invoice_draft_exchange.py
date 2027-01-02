@@ -96,20 +96,12 @@ def validate_exchange_positions(positions: object) -> None:
 def exchange_form(row: dict, body: dict) -> MultiDict:
     if body["invoice_id"] != row["invoice_id"] or body["base"] != snapshot_digest(row):
         raise ValueError("different or stale draft")
-    buyer = row["buyer"]
-    electronic = buyer.get("electronic_address") or {}
-    mode = buyer.get("address_mode") or ("existing" if buyer.get("address_id") else "manual")
     old_lines = row["lines"]
     if len(body["positions"]) < len(old_lines):
         raise ValueError("existing positions may only be removed in SimpleOffice")
     form = MultiDict(body["header"])
     form.update({
-        "draft_updated_at": row["updated_at"], "address_mode": mode, "address": buyer.get("address_id", ""),
-        "billing_street": buyer.get("street", ""), "billing_postal": buyer.get("postal", ""),
-        "billing_city": buyer.get("city", ""), "billing_country": buyer.get("country", ""),
-        "billing_free_text": buyer.get("free_text", ""), "recipient_type": buyer.get("recipient_type", ""),
-        "recipient_company": buyer.get("company", ""), "recipient_contact": buyer.get("contact_name", ""),
-        "buyer_ea_id": electronic.get("id", ""), "buyer_ea_scheme": electronic.get("scheme", ""),
+        "draft_updated_at": row["updated_at"], "address_mode": "snapshot",
         "template_id": row.get("template_id", ""), "bank_account_id": row["seller"].get("bank_account_id", ""),
         "ledger_account": row.get("ledger_account", ""), "task_id": row.get("task_id", ""),
         "reference_invoice_id": row.get("reference_invoice_id", ""),

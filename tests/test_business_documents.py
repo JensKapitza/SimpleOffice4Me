@@ -14,6 +14,7 @@ from reportlab.pdfgen import canvas
 from werkzeug.datastructures import MultiDict
 from werkzeug.exceptions import Conflict, NotFound
 from app.document_store import CONTROL_DIR, DocumentStore
+from app.invoice_addresses import invoice_address_options
 from app.business_documents import (
     DIN_BOTTOM_RESERVED,
     PAGE_NUMBER_CLEAR_BOTTOM,
@@ -149,8 +150,10 @@ class BusinessDocumentTests(unittest.TestCase):
                         contact["contact_id"], "Rechnungsadresse", "Original Street 1\n10115 Berlin", "tester",
                         components=components,
                     )
+                current = ContactStore(root).get(contact["contact_id"], "tester")
+                options = invoice_address_options(current, address_labels(current, {})[1])
                 form = MultiDict([
-                    ("address_mode", f" {mode} "), ("address", "contact-0"),
+                    ("address_mode", f" {mode} "), ("address", options[0]["id"] if mode == "existing" else ""),
                     ("billing_street", components["street"]), ("billing_postal", "10115"),
                     ("billing_city", "Berlin"), ("billing_country", "DE"),
                     ("billing_free_text", "Original Street 1\n10115 Berlin\nDE"),
