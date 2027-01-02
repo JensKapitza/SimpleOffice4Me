@@ -1,12 +1,12 @@
 """One anonymous native Ollama or compatible-loopback response; no keys, tools or fallback."""
 from dataclasses import dataclass
 import hashlib
-import json
 import os
+import stat
 
 from . import vision_config
 from .contextflow.openai_provider import require_openai_model
-from .contextflow.provider_transport import is_local_endpoint, request_json, validate_endpoint
+from .contextflow.provider_transport import decode_provider_json, is_local_endpoint, request_json, validate_endpoint
 from .contextflow.vision import VisionError, require_meta_ollama_model
 
 MAX_PROMPT_BYTES = 4096
@@ -28,7 +28,11 @@ def _signature(stat):
 
 
 def _matching_overrides(settings, app_config, pairs):
-    return all(app_config.get(key) is None or app_config[key] == settings[field] for key, field in pairs)
+    for key, field in pairs:
+        override = app_config.get(key)
+        if override is not None and (type(override) is not type(settings[field]) or override != settings[field]):
+            return False
+    return True
 
 
 def _choice(settings, profile, app_config, revision):
@@ -75,14 +79,38 @@ def configured_loopback(profile, app_config):
         return None
     try:
         path = vision_config.settings_path()
-        with path.open("rb") as handle:
-            signature = _signature(os.fstat(handle.fileno()))
-            raw = handle.read(vision_config.MAX_CONFIG_BYTES + 1)
-            if signature != _signature(os.fstat(handle.fileno())) or len(raw) > vision_config.MAX_CONFIG_BYTES:
+        # A damaged configuration must not block a request on a FIFO or device.
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
                 return None
+            signature = _signature(info)
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                raw = handle.read(vision_config.MAX_CONFIG_BYTES + 1)
+            if signature != _signature(os.fstat(fd)) or len(raw) > vision_config.MAX_CONFIG_BYTES:
+                return None
+        finally:
+            os.close(fd)
         if signature != _signature(path.stat()):
             return None
-        settings = vision_config.validate(json.loads(raw.decode("utf-8")))
+        # Do not let permissive decoding or truthiness enable a malformed configuration.
+        decoded = decode_provider_json(raw.decode("utf-8"))
+        if not isinstance(decoded, dict):
+            return None
+        for flag in ("enabled", "meta_consent", "openai_consent"):
+            if type(decoded.get(flag, vision_config.DEFAULTS[flag])) is not bool:
+                return None
+        # Only the supported persisted schema and integer timeouts can authorize this path.
+        version = decoded.get("version", 1)
+        if type(version) is not int or version != 1:
+            return None
+        if type(decoded.get("ollama_timeout", vision_config.DEFAULTS["ollama_timeout"])) is not int:
+            return None
+        settings = vision_config.validate(decoded)
         return _choice(settings, profile, app_config, hashlib.sha256(raw + repr(signature).encode("ascii")).hexdigest())
     except (OSError, ValueError, TypeError, RecursionError, VisionError):
         return None

@@ -198,6 +198,72 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
         self.assertIsNone(BeautifulSoup(self.client.get(cloud).data,'html.parser').select_one('[data-agent-first-turn-form]'))
         self.assertEqual([],self.requests);self.assertEqual([],self.rows())
 
+    def test_both_protocols_reject_ambiguous_or_malformed_local_config(self):
+        for provider in ("compatible", "local"):
+            if provider == "local":
+                self.native_config()
+            target = self.profile(name=f"{provider} malformed configuration", provider=provider)
+            form = self.form(target)
+            valid = json.dumps(self.config)
+            cases = (
+                json.dumps({**self.config, "enabled": False})[:-1] + ', "enabled": true}',
+                json.dumps({**self.config, "enabled": "false"}),
+                json.dumps({**self.config, "enabled": 1}),
+                json.dumps({**self.config, "enabled": float("nan")}),
+                json.dumps({**self.config, "ollama_timeout": "overflow"}).replace('"overflow"', "1e309"),
+                "null", "[]",
+            )
+            cases += tuple(json.dumps({**self.config, flag: value})
+                           for flag in ("meta_consent", "openai_consent")
+                           for value in ("false", 1, 0, None, [], {}, 1.0))
+            cases += tuple(json.dumps({**self.config, "version": version})
+                           for version in (2, 0, -1, None, "1", 1.0, True))
+            cases += tuple(json.dumps({**self.config, "ollama_timeout": timeout})
+                           for timeout in (15.5, 15.0, "15", None, True))
+            for index, raw in enumerate(cases):
+                with self.subTest(provider=provider, case=index):
+                    self.path.write_text(raw, encoding="utf-8")
+                    response = self.client.get(target)
+                    self.assertEqual(200, response.status_code)
+                    self.assertIsNone(BeautifulSoup(response.data, "html.parser")
+                                      .select_one("[data-agent-first-turn-form]"))
+                    self.assertEqual(409, self.client.post(target, data=form).status_code)
+                    self.assertEqual([], self.requests)
+                    self.assertEqual([], self.rows())
+            self.path.write_text(valid, encoding="utf-8")
+            self.form(target)  # A corrected configuration remains usable.
+            legacy = {key: value for key, value in self.config.items()
+                      if key not in {"version", "ollama_timeout", "meta_consent", "openai_consent"}}
+            self.path.write_text(json.dumps(legacy), encoding="utf-8")
+            self.form(target)  # Omitted fields still use their documented defaults.
+            self.path.write_text(valid, encoding="utf-8")
+
+    def test_private_loopback_overrides_must_match_value_and_type(self):
+        for provider in ("compatible", "local"):
+            if provider == "local":
+                self.native_config()
+            target = self.profile(name=f"{provider} typed overrides", provider=provider)
+            form = self.form(target)
+            cases = [("CONTEXTFLOW_ML_ENABLED", value) for value in (1, 1.0, False, "true")]
+            if provider == "local":
+                cases.extend(("CONTEXTFLOW_OLLAMA_TIMEOUT", value) for value in (15.0, "15", True, 16))
+            for key, value in cases:
+                with self.subTest(provider=provider, key=key, value=value), patch.dict(app.config, {key: value}):
+                    response = self.client.get(target)
+                    self.assertEqual(200, response.status_code)
+                    self.assertIsNone(BeautifulSoup(response.data, "html.parser")
+                                      .select_one("[data-agent-first-turn-form]"))
+                    self.assertEqual(409, self.client.post(target, data=form).status_code)
+                    self.assertEqual([], self.requests)
+                    self.assertEqual([], self.rows())
+            matching = {"CONTEXTFLOW_ML_ENABLED": True, "CONTEXTFLOW_VISION_PROVIDER": provider}
+            if provider == "local":
+                matching["CONTEXTFLOW_OLLAMA_TIMEOUT"] = 15
+            with patch.dict(app.config, matching):
+                self.form(target)
+            with patch.dict(app.config, {"CONTEXTFLOW_ML_ENABLED": None}):
+                self.form(target)
+
     def test_failure_redirect_not_followed_no_retry(self):
         target=self.profile();form=self.form(target)
         self.response_status=302
