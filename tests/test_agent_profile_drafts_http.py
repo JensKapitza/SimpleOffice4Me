@@ -152,6 +152,32 @@ class AgentProfileDraftTests(PublicHttpTestCase):
                 self.assertEqual(303, self.client.post(edit, data={**PROFILE, "revision": current},
                                                        headers=self.csrf()).status_code)
 
+    def test_stale_invalid_edit_reports_conflict_before_field_validation(self):
+        edit = self.create()
+        for lang in ("de", "en"):
+            with self.subTest(lang=lang):
+                with self.client.session_transaction() as state:
+                    state["simpleoffice_language"] = lang
+                stale = self.page(path=edit).select_one("input[name=revision]")["value"]
+                newer = {**PROFILE, "name": f"Current {lang}", "provider": "compatible",
+                         "model": f"new-{lang}", "revision": stale}
+                self.assertEqual(303, self.client.post(edit, data=newer, headers=self.csrf()).status_code)
+                for invalid in ({"name": ""}, {"role": "invalid"}, {"model": "bad?model"}):
+                    with self.subTest(invalid=invalid):
+                        response = self.client.post(edit, data={**PROFILE, **invalid, "revision": stale},
+                                                    headers=self.csrf())
+                        self.assertEqual(409, response.status_code)
+                        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+                        page = BeautifulSoup(response.data, "html.parser")
+                        self.assertEqual(newer["model"], page.select_one("input[name=model]")["value"])
+                        current = page.select_one("input[name=revision]")["value"]
+                        self.assertNotEqual(stale, current)
+                        self.assertEqual(400, self.client.post(edit, data={**newer, **invalid, "revision": current},
+                                                               headers=self.csrf()).status_code)
+                        self.assertIn(newer["model"], self.page().select_one("[data-agent-profile]").get_text(" ", strip=True))
+                self.assertEqual(303, self.client.post(edit, data={**PROFILE, "revision": current},
+                                                       headers=self.csrf()).status_code)
+
     def test_stale_removal_requires_review_and_fresh_confirmation(self):
         edit = self.create()
         remove = edit + "/remove"

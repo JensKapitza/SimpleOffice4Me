@@ -112,7 +112,6 @@ def draft_fingerprint(profile) -> str:
 
 def update_draft(db, owner_id: int, auth_version: int, profile_id: str,
                  values: tuple[str, str, str, str], *, expected_revision: str | None = None) -> bool:
-    name, role, provider, model = profile_values(*values)
     with _current_owner_write(db, owner_id, auth_version):
         if expected_revision is not None:
             current = get_draft(db, owner_id, profile_id)
@@ -120,6 +119,7 @@ def update_draft(db, owner_id: int, auth_version: int, profile_id: str,
                 return False
             if expected_revision != draft_fingerprint(current):
                 raise ProfileChangedError("profile draft changed")
+        name, role, provider, model = profile_values(*values)
         updated = db.execute("UPDATE agent_profile_draft SET name=?,role=?,provider=?,model=? WHERE profile_id=? AND owner_id=?",
                              (name, role, provider, model, profile_id, owner_id)).rowcount
     return updated == 1
