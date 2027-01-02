@@ -98,13 +98,12 @@ def exchange_form(row: dict, body: dict) -> MultiDict:
         raise ValueError("different or stale draft")
     buyer = row["buyer"]
     electronic = buyer.get("electronic_address") or {}
-    mode = buyer.get("address_mode") or ("existing" if buyer.get("address_id") else "manual")
     old_lines = row["lines"]
     if len(body["positions"]) < len(old_lines):
         raise ValueError("existing positions may only be removed in SimpleOffice")
     form = MultiDict(body["header"])
     form.update({
-        "draft_updated_at": row["updated_at"], "address_mode": mode, "address": buyer.get("address_id", ""),
+        "draft_updated_at": row["updated_at"], "address_mode": "snapshot", "address": buyer.get("address_id", ""),
         "billing_street": buyer.get("street", ""), "billing_postal": buyer.get("postal", ""),
         "billing_city": buyer.get("city", ""), "billing_country": buyer.get("country", ""),
         "billing_free_text": buyer.get("free_text", ""), "recipient_type": buyer.get("recipient_type", ""),

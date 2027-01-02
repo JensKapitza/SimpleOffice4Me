@@ -6,7 +6,6 @@ compatible.
 """
 from __future__ import annotations
 
-import re
 import sqlite3
 from flask import Blueprint
 from werkzeug.exceptions import Conflict
@@ -28,7 +27,8 @@ from .business_template_dispatch import (
     render_letter_with_template as _render_letter_with_template,
 )
 from .einvoice_snapshot import freeze_snapshot, raise_for_einvoice_fields, stamp_einvoice_snapshot
-from .invoice_addresses import parse_free_text_invoice_address as _parse_free_text_invoice_address
+from .invoice_buyer_address import invoice_address_choices, invoice_buyer, validate_address_mode
+from .invoice_addresses import parse_free_text_invoice_address as _parse_free_text_invoice_address  # noqa: F401 (compatibility)
 from .invoice_access import _managed_invoice  # noqa: F401 (re-exported facade for invoice_relation_routes)
 from .invoice_appointment_original import AppointmentAuthorityChanged, appointment_publication_guard
 from .invoice_display import _display_invoice
@@ -315,37 +315,11 @@ def _inspect_stored_zugferd_pdf(root: Path, document_id: str, actor: str) -> dic
         return inspect_zugferd_pdf(path)
 
 def _invoice_row_from_form(root: Path, contact_id: str, form, actor: str, existing: dict[str, Any] | None = None) -> dict[str, Any]:
-    address_mode = str(form.get("address_mode", "existing")).strip()
-    if address_mode not in {"existing", "manual", "free_text"}:
-        raise ValueError("Ungültiger Rechnungsadressmodus.")
+    address_mode = validate_address_mode(form)
     contacts=ContactStore(root); contact=contacts.get(contact_id,actor)
     if not contacts.can_manage_contact(contact,actor):raise PermissionError
-    crm=ContactCRMStore(root).record(contact_id); selected=form.get("address",""); label,candidates=address_labels(contact,crm,selected); candidate=next((item for item in candidates if item["label"]==label),None)
-    if address_mode == "manual":
-        street = str(form.get("billing_street", "")).strip()
-        postal = str(form.get("billing_postal", "")).strip()
-        city = str(form.get("billing_city", "")).strip()
-        country = str(form.get("billing_country", "DE")).strip().upper() or "DE"
-        if not street or not postal or not city:
-            raise ValueError("Für eine manuelle Rechnungsadresse sind Straße, PLZ und Ort erforderlich.")
-        if not re.fullmatch(r"[A-Z]{2}", country):
-            raise ValueError("Das Land muss als zweistelliger ISO-Code angegeben werden.")
-        if any(len(value) > 250 for value in (street, postal, city)):
-            raise ValueError("Die Rechnungsadresse enthält zu lange Felder.")
-        label = "\n".join((street, f"{postal} {city}", country))
-        candidate = {"id": "", "label": label, "street": street, "postal": postal, "city": city, "country": country}
-    if address_mode == "free_text":
-        candidate = _parse_free_text_invoice_address(
-            form.get("billing_free_text", ""),
-            default_country=str((candidate or {}).get("country", "DE")),
-        )
-        label = candidate["label"]
-    if address_mode == "existing":
-        candidate = next((item for item in candidates if item["id"] == selected), None)
-        if candidate is None:
-            raise ValueError("Bitte eine gültige gespeicherte Rechnungsadresse auswählen.")
-        label = candidate["label"]
-    if not candidate:raise ValueError("billing address is required")
+    crm=ContactCRMStore(root).record(contact_id)
+    buyer=invoice_buyer(form,address_mode,contact,crm,existing)
     settings=business_settings(root); invoice_choices=_business_template_choices(root,"invoice"); template_id=preferred_template_id(crm,"invoice",invoice_choices,explicit_id=form.get("template_id",""),existing_id=(existing or {}).get("template_id","")); bank_account_id=preferred_bank_account_id(settings,crm,explicit_id=form.get("bank_account_id",""),existing_id=(existing or {}).get("seller",{}).get("bank_account_id","")); seller=invoice_seller_snapshot(settings,bank_account_id)
     for required in ("seller_name","seller_street","seller_postal","seller_city"):
         if not settings.get(required):raise ValueError("invoice issuer data is incomplete; configure business document settings first")
@@ -354,17 +328,8 @@ def _invoice_row_from_form(root: Path, contact_id: str, form, actor: str, existi
     except ValueError as exc:raise ValueError("invoice/service date must be valid ISO dates") from exc
     try:days=int(form.get("payment_days",crm.get("payment_days") or settings.get("default_payment_days","14")) or 0)
     except ValueError as exc:raise ValueError("payment days must be an integer") from exc
-    due=issue+timedelta(days=max(0,days)); invoice_id=str(existing.get("invoice_id")) if existing else str(uuid.uuid4()); fields=contact.get("fields",{}); contact_names=_recipient_names(contact)
-    recipient_type=str(form.get("recipient_type") or ("company" if fields.get("company") else "private")).strip().casefold()
-    if recipient_type not in {"private","company"}: raise ValueError("recipient type must be private or company")
-    company=str(form.get("recipient_company","")).strip(); person=str(form.get("recipient_contact","")).strip()
-    if recipient_type == "private" and not person: raise ValueError("a private invoice requires a recipient name")
-    if recipient_type == "company" and not company: raise ValueError("a company invoice requires a company name")
-    known_names={str(value).strip().casefold() for value in (*contact_names,fields.get("display_name",""),fields.get("company","")) if str(value).strip()}
-    address_lines=[line.strip() for line in label.splitlines() if line.strip() and line.strip().casefold() not in known_names]
-    recipient_lines=[person] if recipient_type == "private" else [company,*([person] if person else [])]
-    buyer_label="\n".join(recipient_lines+address_lines); buyer_name=person if recipient_type == "private" else company
-    now=utc_now(); row={"invoice_id":invoice_id,"invoice_number":existing.get("invoice_number") if existing else _draft_invoice_number(root,issue),"contact_id":contact_id,"issue_date":issue.isoformat(),"service_date":service.isoformat(),"service_period":{"from":str(form.get("service_date_from", "") or "").strip(),"to":str(form.get("service_date_to", "") or "").strip()},"due_date":due.isoformat(),"currency":str(form.get("currency") or crm.get("currency") or settings.get("currency") or "EUR").upper()[:3],"payment_terms":str(form.get("payment_terms") or crm.get("payment_terms") or settings.get("payment_terms") or "").strip(),"buyer_reference":str(form.get("buyer_reference", "") or "").strip()[:100],"order_reference":str(form.get("order_reference", "") or "").strip()[:100],"contract_reference":str(form.get("contract_reference", "") or "").strip()[:100],"ledger_account":str(form.get("ledger_account", "") or "").strip()[:20],"seller":seller,"buyer":{"name":buyer_name,"label":buyer_label,"address_mode":address_mode,"free_text":label if address_mode == "free_text" else "","recipient_type":recipient_type,"company":company if recipient_type == "company" else "","contact_name":person,"address_id":candidate["id"],"street":candidate.get("street",label),"postal":candidate.get("postal","") ,"city":candidate.get("city","") ,"country":candidate.get("country") or "DE","vat_id":crm.get("vat_id",""),"tax_number":crm.get("tax_number",""),"electronic_address":{"scheme":str(form.get("buyer_ea_scheme", "") or "").strip(),"id":str(form.get("buyer_ea_id", "") or "").strip()[:100]}},"lines":lines,"totals":totals,"status":"draft","payments":[],"history":list(existing.get("history",[])) if existing else [],"template_id":template_id,"zugferd":{"version":ZUGFERD_VERSION,"profile":ZUGFERD_PROFILE,"status":"not_created"},"created_at":existing.get("created_at",now) if existing else now,"created_by":existing.get("created_by",actor) if existing else actor,"updated_at":now,"updated_by":actor}
+    due=issue+timedelta(days=max(0,days)); invoice_id=str(existing.get("invoice_id")) if existing else str(uuid.uuid4())
+    now=utc_now(); row={"invoice_id":invoice_id,"invoice_number":existing.get("invoice_number") if existing else _draft_invoice_number(root,issue),"contact_id":contact_id,"issue_date":issue.isoformat(),"service_date":service.isoformat(),"service_period":{"from":str(form.get("service_date_from", "") or "").strip(),"to":str(form.get("service_date_to", "") or "").strip()},"due_date":due.isoformat(),"currency":str(form.get("currency") or crm.get("currency") or settings.get("currency") or "EUR").upper()[:3],"payment_terms":str(form.get("payment_terms") or crm.get("payment_terms") or settings.get("payment_terms") or "").strip(),"buyer_reference":str(form.get("buyer_reference", "") or "").strip()[:100],"order_reference":str(form.get("order_reference", "") or "").strip()[:100],"contract_reference":str(form.get("contract_reference", "") or "").strip()[:100],"ledger_account":str(form.get("ledger_account", "") or "").strip()[:20],"seller":seller,"buyer":buyer,"lines":lines,"totals":totals,"status":"draft","payments":[],"history":list(existing.get("history",[])) if existing else [],"template_id":template_id,"zugferd":{"version":ZUGFERD_VERSION,"profile":ZUGFERD_PROFILE,"status":"not_created"},"created_at":existing.get("created_at",now) if existing else now,"created_by":existing.get("created_by",actor) if existing else actor,"updated_at":now,"updated_by":actor}
     reference_invoice_id, reference_invoice_number = validated_invoice_reference(
         root, contact_id, form.get("reference_invoice_id", ""),
     )
@@ -634,7 +599,7 @@ def contact_invoice(contact_id:str):
     task_id = (request.form.get("task_id", "").strip() if request.method == "POST" else
                str((draft or {}).get("task_id") or request.args.get("task_id", "")).strip())
     linked_task = _invoice_task(root, task_id, actor, contact_id, required=not bool(draft))
-    crm=ContactCRMStore(root).record(contact_id);selected=request.form.get("address","") if request.method=="POST" else (draft.get("buyer",{}).get("address_id","") if draft else request.args.get("address",""));address,addresses=address_labels(contact,crm,selected);settings=business_settings(root);invoice_templates=_business_template_choices(root,"invoice");seller_accounts=company_bank_accounts(settings);selected_template_id=preferred_template_id(crm,"invoice",invoice_templates,explicit_id=request.form.get("template_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("template_id",""));selected_bank_account_id=preferred_bank_account_id(settings,crm,explicit_id=request.form.get("bank_account_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("seller",{}).get("bank_account_id",""))
+    crm=ContactCRMStore(root).record(contact_id);selected=request.form.get("address","") if request.method=="POST" else (draft.get("buyer",{}).get("address_id","") if draft else request.args.get("address",""));address,addresses,selected_address=invoice_address_choices(contact,crm,selected,draft);settings=business_settings(root);invoice_templates=_business_template_choices(root,"invoice");seller_accounts=company_bank_accounts(settings);selected_template_id=preferred_template_id(crm,"invoice",invoice_templates,explicit_id=request.form.get("template_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("template_id",""));selected_bank_account_id=preferred_bank_account_id(settings,crm,explicit_id=request.form.get("bank_account_id","") if request.method=="POST" else "",existing_id=(draft or {}).get("seller",{}).get("bank_account_id",""))
     if request.method=="POST" and template_lines is None:
         try:
             if draft and task_id != str(draft.get("task_id", "")):
@@ -674,7 +639,7 @@ def contact_invoice(contact_id:str):
     )
     return render_template(
         "documents/contact_invoice.html", contact=contact, crm=crm, address=address,
-        addresses=addresses, templates=invoice_templates, business=settings, company_bank_accounts=seller_accounts, selected_template_id=selected_template_id, selected_bank_account_id=selected_bank_account_id, selected_bank_account=next((row for row in seller_accounts if row.get("account_id")==selected_bank_account_id),None),
+        addresses=addresses, selected_address=selected_address, templates=invoice_templates, business=settings, company_bank_accounts=seller_accounts, selected_template_id=selected_template_id, selected_bank_account_id=selected_bank_account_id, selected_bank_account=next((row for row in seller_accounts if row.get("account_id")==selected_bank_account_id),None),
         payment_days=payment_days, template_lines=template_lines,
         issue_date=draft.get("issue_date", date.today().isoformat()) if draft else date.today().isoformat(),
         service_date=draft.get("service_date", date.today().isoformat()) if draft else date.today().isoformat(),
