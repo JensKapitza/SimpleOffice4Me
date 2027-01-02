@@ -62,7 +62,7 @@ if (androidWheelDirectory) {
     }
     def cffiWheels = fileTree(dir: wheelDirectory).matching { include 'cffi-2.0.0-*.whl' }.files
     def argon2BindingsWheels = fileTree(dir: wheelDirectory).matching { include 'argon2_cffi_bindings-21.2.0-*.whl' }.files
-    def pillowWheels = fileTree(dir: wheelDirectory).matching { include 'pillow-13.0.0-*.whl' }.files
+    def pillowWheels = fileTree(dir: wheelDirectory).matching { include 'pillow-13.1.0-*.whl' }.files
     def cryptographyWheels = fileTree(dir: wheelDirectory).matching { include 'cryptography-50.0.2-*.whl' }.files
     def reportlabWheels = fileTree(dir: wheelDirectory).matching { include 'reportlab-4.2.5-py3-none-any.whl' }.files
     if (cffiWheels.size() != 1 || argon2BindingsWheels.size() != 1 || pillowWheels.size() != 1 || cryptographyWheels.size() != 1 || reportlabWheels.size() != 1) {
@@ -72,7 +72,7 @@ if (androidWheelDirectory) {
             .sort()
         throw new GradleException(
             'Android wheel directory must contain exactly one verified cffi 2.0.0, '
-            + 'argon2-cffi-bindings 21.2.0, Pillow 13.0.0, cryptography 50.0.2, and ReportLab 4.2.5 wheel. '
+            + 'argon2-cffi-bindings 21.2.0, Pillow 13.1.0, cryptography 50.0.2, and ReportLab 4.2.5 wheel. '
             + "Match counts: cffi=${cffiWheels.size()}, argon2=${argon2BindingsWheels.size()}, "
             + "Pillow=${pillowWheels.size()}, cryptography=${cryptographyWheels.size()}, "
             + "ReportLab=${reportlabWheels.size()}; wheel files: ${wheelNames}"
@@ -332,7 +332,7 @@ chaquopy {
             if (localPillowWheel) {
                 install localPillowWheel.absolutePath
             } else {
-                install 'Pillow==13.0.0'
+                install 'Pillow==13.1.0'
             }
             if (localReportlabWheel) {
                 install localReportlabWheel.absolutePath

@@ -17,7 +17,7 @@ jobs:
       matrix:
         include:
           - package: Pillow
-            version: '13.0.0'
+            version: '13.1.0'
           - package: cffi
             version: '2.0.0'
             sdist_sha256: 44d1b5909021139fe36001ae048dbdde8214afa20200eda0f64c068cac5d5529
@@ -70,17 +70,17 @@ jobs:
           PACKAGE_NAME: ${{ matrix.package }}
           SOURCE_SHA256: ${{ matrix.sdist_sha256 }}
           LIBFFI_SOURCE_COMMIT: 3d0ce1e6fcf19f853894862abcbac0ae78a7be60
-          JPEG_SOURCE_COMMIT: 4e151a4ad91001b3aa8c2ece2205c15f487ce320
-          FREETYPE_SOURCE_COMMIT: 42608f77f20749dd6ddc9e0536788eaad70ea4b5
-          PILLOW_SOURCE_COMMIT: 293218ad059d994baf1777d882911bed6a49704a
-          PILLOW_DEPENDENCIES_COMMIT: 93950a8f9ada1165a4ab8c719326d5017e3f6c72
+          JPEG_SOURCE_COMMIT: 1c00544ba99ec151c3f4aa3c93c099f9079950cc
+          FREETYPE_SOURCE_COMMIT: 37515cf56ba3349656049edbed89ffc6f6466f2d
+          PILLOW_SOURCE_COMMIT: 2cbaece06721faea24b4991d1f18c64d9f37fb6a
+          PILLOW_DEPENDENCIES_COMMIT: 9dbd72611f3db375c1a8d7b8fb7e39c8363383c4
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p wheelhouse sources
           if [[ "$PACKAGE_SPEC" == Pillow==* ]]; then
             source_dir="$PWD/sources/Pillow"
-            git clone --depth 1 --branch 13.0.0 --recurse-submodules \
+            git clone --depth 1 --branch 13.1.0 --recurse-submodules \
               https://github.com/python-pillow/Pillow.git "$source_dir"
             actual_commit="$(git -C "$source_dir" rev-parse HEAD)"
             if [[ "$actual_commit" != "$PILLOW_SOURCE_COMMIT" ]]; then
@@ -199,7 +199,7 @@ jobs:
               # Build JPEG for the target ABI; host libjpeg cannot be linked
               # into an Android wheel. Keep the install under the workspace.
               jpeg_source="$GITHUB_WORKSPACE/sources/libjpeg-turbo"
-              git clone --depth 1 --branch 3.1.2 \
+              git clone --depth 1 --branch 3.2.2 \
                 https://github.com/libjpeg-turbo/libjpeg-turbo.git "$jpeg_source"
               actual_jpeg_commit="$(git -C "$jpeg_source" rev-parse HEAD)"
               if [[ "$actual_jpeg_commit" != "$JPEG_SOURCE_COMMIT" ]]; then
@@ -220,7 +220,7 @@ jobs:
               # Pillow requires FreeType for ImageFont; cross-compile it
               # rather than disabling text rendering or linking host libs.
               freetype_source="$GITHUB_WORKSPACE/sources/freetype"
-              git clone --depth 1 --branch VER-2-13-3 \
+              git clone --depth 1 --branch VER-2-15-0 \
                 https://github.com/freetype/freetype.git "$freetype_source"
               actual_freetype_commit="$(git -C "$freetype_source" rev-parse HEAD)"
               if [[ "$actual_freetype_commit" != "$FREETYPE_SOURCE_COMMIT" ]]; then

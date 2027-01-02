@@ -25,7 +25,7 @@ class TermuxDependencyPolicyTests(unittest.TestCase):
         sftp_install = script[sftp_start:sftp_end]
         self.assertIn('[ "$IS_TERMUX" -eq 0 ]', sftp_install)
         self.assertIn("paramiko>=3.5,<6", sftp_install)
-        self.assertIn('"Pillow": (">=13.0.0,<14", "PIL")', script)
+        self.assertIn('"Pillow": (">=13.1.0,<14", "PIL")', script)
         self.assertIn("pip check", script)
 
     def test_optional_sftp_starter_uses_termux_pkg_for_native_crypto_and_is_standalone(self):
@@ -109,8 +109,8 @@ class TermuxDependencyPolicyTests(unittest.TestCase):
 
     def test_android_apk_runtime_keeps_pillow_for_image_features(self):
         gradle = (ROOT / "android" / "apk" / "app" / "build.gradle").read_text(encoding="utf-8")
-        self.assertIn("install 'Pillow==13.0.0'", gradle)
-        self.assertEqual(gradle.count("install 'Pillow==13.0.0'"), 1)
+        self.assertIn("install 'Pillow==13.1.0'", gradle)
+        self.assertEqual(gradle.count("install 'Pillow==13.1.0'"), 1)
 
     def test_project_declares_python_tzdata_fallback(self):
         pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")

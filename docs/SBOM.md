@@ -51,9 +51,9 @@ invented when the advisory supplies only a CVSS vector.
 
 The installable APK profile targets ARM64/Python 3.14. ARM32 is not offered
 because the patched Pillow 13 baseline has no verified wheel for that ABI. CI
-builds hash-verified ARM64 wheels for Pillow 13.0.0, cryptography 50.0.2, cffi
+builds hash-verified ARM64 wheels for Pillow 13.1.0, cryptography 50.0.2, cffi
 2.0.0, and argon2-cffi-bindings 21.2.0, installs them into the APK, then checks
 that the APK metadata matches every direct Gradle pin and validates its
-CycloneDX JSON/XML inventories. The Pillow 13.0.0 baseline is enforced against
+CycloneDX JSON/XML inventories. The Pillow 13.1.0 baseline is enforced against
 the actual APK. This is a CI build/inventory acceptance; it does not claim
 physical-device SAF or runtime acceptance.

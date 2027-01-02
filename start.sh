@@ -558,7 +558,7 @@ requirements = {
     "Flask": ">=3.0,<4",
     "argon2-cffi": ">=23.1,<26",
     "defusedxml": ">=0.7,<1",
-    "Pillow": ">=13.0.0,<14",
+    "Pillow": ">=13.1.0,<14",
     "reportlab": ">=4.0,<6",
     "pypdf": ">=7.4.2,<8",
     "waitress": ">=3.0,<4",
@@ -606,7 +606,7 @@ except ImportError:
 
 requirements = {
     "cryptography": (">=50.0.2,<52", "cryptography"),
-    "Pillow": (">=13.0.0,<14", "PIL"),
+    "Pillow": (">=13.1.0,<14", "PIL"),
 }
 problems = []
 for distribution, (specifier, module) in requirements.items():

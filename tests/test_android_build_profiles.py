@@ -23,7 +23,7 @@ class AndroidBuildProfilesTests(unittest.TestCase):
         self.assertIn("'arm64-v8a': '3.14'", gradle)
         self.assertIn("pythonRuntimeVersion != expectedPythonVersion", gradle)
         self.assertIn("cffi-2.0.0-*.whl", gradle)
-        self.assertIn("pillow-13.0.0-*.whl", gradle)
+        self.assertIn("pillow-13.1.0-*.whl", gradle)
         self.assertIn("cryptography-50.0.2-*.whl", gradle)
         self.assertIn("argon2_cffi_bindings-21.2.0-*.whl", gradle)
         self.assertIn("localArgon2BindingsWheel.absolutePath", gradle)

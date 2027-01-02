@@ -28,7 +28,9 @@ Die CI-SBOM-Helfer `packaging` und `defusedxml` werden aus
 `requirements-ci-tools.txt` mit SHA-256-Hashes installiert. Android-Workflows
 verwenden zusätzlich `requirements-ci-android-wheels.txt` für pip, cibuildwheel
 und wheel sowie `requirements-ci-android-apk.txt` für Pillow. Die `.in`-Dateien
-sind die lesbaren Eingaben zur Hash-Lock-Erzeugung. Das pip-Bootstrap-Upgrade
+sind die lesbaren Eingaben zur Hash-Lock-Erzeugung. Der APK-Host-Pillow-Lock
+ist auf Ubuntu x86_64 / CPython 3.14 begrenzt; der Launcher-Prüfschritt
+installiert ausschließlich das geprüfte PyPI-Wheel mit SHA-256. Das pip-Bootstrap-Upgrade
 in CI wird aus `requirements-ci-pip.txt` mit vollständigen PyPI-Hashes installiert;
 damit ist auch der Installer selbst reproduzierbar gepinnt. Ruff in den
 Qualitätsprüfungen wird aus `requirements-ci-ruff.txt` mit SHA-256-Hashes

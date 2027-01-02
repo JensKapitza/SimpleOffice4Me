@@ -389,7 +389,7 @@ class WorkflowActionPinTests(unittest.TestCase):
                         break
                     hashes.extend(re.findall(r"sha256:([0-9a-f]{64})", line))
                 self.assertTrue(hashes, package)
-        self.assertIn("pillow==13.0.0", apk_lock)
+        self.assertIn("pillow==13.1.0", apk_lock)
         self.assertRegex(apk_lock, r"--hash=sha256:[0-9a-f]{64}")
 
         native_workflow = (root / ".github/workflows/android-native-wheels.yml").read_text(
@@ -403,7 +403,7 @@ class WorkflowActionPinTests(unittest.TestCase):
         self.assertNotIn("pip install --upgrade pip", native_workflow)
         self.assertNotRegex(native_workflow, r"""pip install\s+['"]?cibuildwheel==""")
         self.assertIn("requirements-ci-android-apk.txt", apk_workflow)
-        self.assertNotIn("pip install 'Pillow==13.0.0'", apk_workflow)
+        self.assertNotIn("pip install 'Pillow==13.1.0'", apk_workflow)
         self.assertNotIn("pip install 'wheel==0.48.0'", native_workflow)
 
         path_filtered_workflows = (
