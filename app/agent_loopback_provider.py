@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import hashlib
 import os
+import stat
 
 from . import vision_config
 from .contextflow.openai_provider import require_openai_model
@@ -78,11 +79,22 @@ def configured_loopback(profile, app_config):
         return None
     try:
         path = vision_config.settings_path()
-        with path.open("rb") as handle:
-            signature = _signature(os.fstat(handle.fileno()))
-            raw = handle.read(vision_config.MAX_CONFIG_BYTES + 1)
-            if signature != _signature(os.fstat(handle.fileno())) or len(raw) > vision_config.MAX_CONFIG_BYTES:
+        # A damaged configuration must not block a request on a FIFO or device.
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        fd = os.open(path, flags)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
                 return None
+            signature = _signature(info)
+            with os.fdopen(fd, "rb", closefd=False) as handle:
+                raw = handle.read(vision_config.MAX_CONFIG_BYTES + 1)
+            if signature != _signature(os.fstat(fd)) or len(raw) > vision_config.MAX_CONFIG_BYTES:
+                return None
+        finally:
+            os.close(fd)
         if signature != _signature(path.stat()):
             return None
         # Do not let permissive decoding or truthiness enable a malformed configuration.
