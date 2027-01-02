@@ -393,14 +393,14 @@ def managed_python(root: str | Path | None = None) -> Path | None:
     document_root = _document_root(root)
     if document_root is None:
         return None
-    components = document_root / CONTROL_DIR / "components"
     try:
+        components = _components(document_root, create=False)
         if components.is_symlink() or not components.is_dir():
             return None
         state, _ = _read_manifest(components)
         record = state["components"].get("rapidocr-runtime")
         return _verified_python(components, record)
-    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+    except (OSError, RuntimeError, ValueError, TypeError, json.JSONDecodeError):
         return None
 
 

@@ -119,6 +119,34 @@ class OptionalOcrRuntimeTests(unittest.TestCase):
             marker.write_text(runtime.VERSION, encoding="ascii")
             self.assertIsNone(runtime._verified_python(components, record))
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Managed OCR is Linux-only")
+    def test_managed_python_rejects_symlinked_control_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "documents"
+            components = runtime._components(root)
+            executable = components / runtime._RUNTIME / "bin" / "python"
+            executable.parent.mkdir(parents=True)
+            executable.write_bytes(b"fixture python")
+            executable.chmod(0o700)
+            record = {"version": runtime.VERSION, "runtime": runtime._RUNTIME,
+                      "python_sha256": hashlib.sha256(executable.read_bytes()).hexdigest(),
+                      "wheels": runtime._wheel_receipt()}
+            runtime._write_manifest(components, {"schema": 1, "components": {"rapidocr-runtime": record}})
+            self.assertEqual(executable, runtime.managed_python(root))
+
+            control = components.parent
+            external = Path(temporary) / "external"
+            control.rename(external)
+            control.symlink_to(external, target_is_directory=True)
+            self.assertIsNone(runtime.managed_python(root))
+            self.assertFalse(runtime.ready(root))
+            self.assertEqual(b"fixture python", executable.read_bytes())
+
+            control.unlink()
+            control.mkdir()
+            components.symlink_to(external / "components", target_is_directory=True)
+            self.assertIsNone(runtime.managed_python(root))
+
     def test_manifest_rejects_stale_wheel_receipt(self):
         with tempfile.TemporaryDirectory() as temporary:
             components = Path(temporary)
