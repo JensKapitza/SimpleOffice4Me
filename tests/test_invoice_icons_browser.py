@@ -323,6 +323,12 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
 
     def test_invoice_address_modes_hide_and_disable_inactive_inputs(self):
         from playwright.sync_api import sync_playwright
+        from app.contact_extensions import ContactCRMStore
+
+        ContactCRMStore(self.root).save(self.contact_id, {
+            "addresses": [{"type": "billing", "street": "TEST Street 1",
+                           "postal": "00000", "city": "TEST City", "country": "DE"}],
+        }, "invoice-icon-browser")
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -537,9 +543,7 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                 form.locator('[name="invoice_description"]').fill(description)
                 form.locator('[name="net_price"]').fill("60")
                 form.locator('[name="vat_rate"]').fill("19")
-                # Keyboard submit avoids the existing floating scroll-to-top button
-                # overlapping the bottom of the narrow object form.
-                form.locator('button[type="submit"]').press("Enter")
+                form.locator('button[type="submit"]').click()
                 expect(page.locator("#object-edit-form")).to_be_visible()
                 object_url = page.url
                 expect(page.locator('[name="invoice_unit"]')).to_have_value("HUR")
@@ -568,9 +572,14 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                                  tuple(draft["totals"][key] for key in ("net", "tax", "gross")))
                 page.goto(object_url)
                 page.locator('[name="status"]').select_option("inactive")
-                page.locator("#object-edit-form button[type=submit]").press("Enter")
+                page.locator("#object-edit-form button[type=submit]").click()
                 expect(page.get_by_text("Nicht für neue Rechnungspositionen verfügbar.", exact=False)).to_be_visible()
+                crm = ContactCRMStore(self.root).record(self.contact_id)
+                crm["addresses"][0]["street"] = "TEST Current Street 2"
+                ContactCRMStore(self.root).save(self.contact_id, crm, actor)
                 page.goto(f"{self.base_url}/documents/business/contacts/{self.contact_id}/invoice?invoice_id={draft['invoice_id']}")
+                expect(page.locator("#invoice-address-mode")).to_have_value("snapshot")
+                expect(page.locator("#invoice-snapshot-address")).to_contain_text("TEST Street 1")
                 expect(row.locator(".object-name")).to_contain_text("Artikel nicht verfügbar")
                 expect(row.locator('[name="line_unit"]')).to_have_value("HUR")
                 expect(row.locator(".line-description")).to_have_value(description)
@@ -579,6 +588,16 @@ class InvoiceIconsBrowserTests(unittest.TestCase):
                 expect(page.get_by_text("Bearbeitbarer Entwurf – keine Rechnung")).to_be_visible()
                 retained, = [item for item in invoices(self.root) if item["status"] == "draft"]
                 self.assertEqual(draft["lines"], retained["lines"])
+                self.assertEqual(draft["buyer"], retained["buyer"])
+                page.goto(f"{self.base_url}/documents/business/contacts/{self.contact_id}/invoice?invoice_id={draft['invoice_id']}")
+                page.locator("#invoice-address-mode").select_option("existing")
+                current = page.locator("#invoice-address-select option").filter(has_text="TEST Current Street 2")
+                page.locator("#invoice-address-select").select_option(current.get_attribute("value"))
+                page.locator('button[value="save_draft"]').click()
+                expect(page.get_by_text("Bearbeitbarer Entwurf – keine Rechnung")).to_be_visible()
+                updated, = [item for item in invoices(self.root) if item["status"] == "draft"]
+                self.assertEqual("TEST Current Street 2", updated["buyer"]["street"])
+
             finally:
                 context.close()
                 browser.close()

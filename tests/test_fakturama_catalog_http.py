@@ -143,6 +143,82 @@ class FakturamaCatalogHttpTests(PublicHttpTestCase):
         self.assertEqual("HUR", again["lines"][1]["unit"])
         self.assertEqual(2, again["lines"][1]["line_id"])
 
+    def test_saved_buyer_address_survives_reorder_removal_and_explicit_replacement(self):
+        from app.invoice_draft_exchange import exchange_form, export_draft
+        lines = [{"description": "TEST 15 min", "unit": "HUR", "quantity": "0.25",
+                  "net_price": "40", "vat_rate": "19"}]
+        original = self.crm["addresses"]
+        replacement = "shipping|TEST Other Street 99|11111|TEST Other City||AT"
+        self.assertEqual(302, self.post(self.crm_url, dict(self.crm, addresses=original + "\n" + replacement)).status_code)
+        self.assertEqual(302, self.post(self.path, self.form(lines)).status_code)
+        draft, = invoices(self.root)
+        buyer = draft["buyer"]
+        self.assert_totals(draft, ("10.00", "1.90", "11.90"))
+        self.assertEqual(302, self.post(self.crm_url, dict(self.crm, addresses=replacement + "\n" + original)).status_code)
+        path = self.path + "?invoice_id=" + draft["invoice_id"]
+        soup = BeautifulSoup(self.client.get(path).data, "html.parser")
+        self.assertEqual("snapshot", soup.select_one("#invoice-address-mode option[selected]")["value"])
+        self.assertIn("TEST Street 1", soup.select_one("#invoice-snapshot-address").text)
+        token = soup.select_one('#invoice-address-select option[value^="current:crm-0:"]')["value"]
+        # The old raw ID is also safe for older clients saving an existing draft.
+        self.assertEqual(302, self.post(self.path, self.form(lines, draft)).status_code)
+        draft = invoice(self.root, draft["invoice_id"])
+        self.assertEqual(buyer, draft["buyer"])
+        rejected = self.form(lines, draft)
+        rejected["address"] = token
+        # The same positional ID now refers to a different address, not just a missing one.
+        self.assertEqual(302, self.post(self.crm_url, dict(self.crm, addresses=original + "\n" + replacement)).status_code)
+        self.assertEqual(200, self.post(self.path, rejected).status_code)
+        self.assertEqual(draft, invoice(self.root, draft["invoice_id"]))
+        self.assertEqual(302, self.post(self.crm_url, dict(self.crm, addresses="")).status_code)
+        self.assertEqual(200, self.post(self.path, rejected).status_code)
+        self.assertEqual(draft, invoice(self.root, draft["invoice_id"]))
+        payload = export_draft(draft)
+        payload["positions"][0]["quantity"] = "0.5"
+        exchange = exchange_form(draft, payload)
+        exchange.update({"invoice_id": draft["invoice_id"], "action": "save_draft"})
+        self.assertEqual(302, self.post(self.path, exchange).status_code)
+        draft = invoice(self.root, draft["invoice_id"])
+        self.assertEqual(buyer, draft["buyer"])
+        self.assert_totals(draft, ("20.00", "3.80", "23.80"))
+        # Explicit current selection uses a freshly rendered content-bound token.
+        self.assertEqual(302, self.post(self.crm_url, dict(self.crm, addresses=replacement)).status_code)
+        soup = BeautifulSoup(self.client.get(path).data, "html.parser")
+        revised = self.form(lines, draft)
+        revised["address"] = soup.select_one('#invoice-address-select option[value^="current:"]')["value"]
+        self.assertEqual(302, self.post(self.path, revised).status_code)
+        updated = invoice(self.root, draft["invoice_id"])
+        self.assertEqual(("TEST Other Street 99", "AT"), (updated["buyer"]["street"], updated["buyer"]["country"]))
+        self.assertEqual("existing", updated["buyer"]["address_mode"])
+
+    def test_saved_manual_and_free_text_snapshot_and_recipient_edit(self):
+        lines = [{"description": "TEST", "quantity": "1", "net_price": "40", "vat_rate": "19"}]
+        for mode in ("manual", "free_text"):
+            with self.subTest(mode=mode):
+                form = self.form(lines)
+                form["address_mode"] = mode
+                form.update({"billing_street": "TEST Street 42", "billing_postal": "00000",
+                             "billing_city": "TEST City", "billing_country": "DE",
+                             "billing_free_text": "TEST Street 42\nTEST City"})
+                result = self.post(self.path, form)
+                self.assertEqual(302, result.status_code)
+                draft = invoice(self.root, result.location.rsplit("/", 1)[1])
+                self.assertEqual(302, self.post(self.crm_url, dict(self.crm, addresses="billing|TEST US|00000|TEST City||US")).status_code)
+                revised = self.form(lines, draft)
+                revised["address_mode"] = "snapshot"
+                revised["recipient_company"] = "TEST Renamed"
+                revised["billing_country"] = "FR"  # ignored in snapshot mode
+                self.assertEqual(302, self.post(self.path, revised).status_code)
+                saved = invoice(self.root, draft["invoice_id"])
+                for key in ("street", "postal", "city", "country", "free_text", "address_mode", "address_id"):
+                    self.assertEqual(draft["buyer"][key], saved["buyer"][key])
+                self.assertEqual(draft["buyer"]["label"].replace("TEST GmbH", "TEST Renamed", 1), saved["buyer"]["label"])
+                self.assertEqual(302, self.post(self.crm_url, self.crm).status_code)
+        forged = self.form(lines)
+        forged["address_mode"] = "snapshot"
+        self.assertEqual(200, self.post(self.path, forged).status_code)
+        self.assertEqual(2, len(invoices(self.root)))
+
     def test_zero_rate_and_discount_round_trip(self):
         for line, totals in (
             ({"description": "TEST zero VAT", "unit": "C62", "net_price": "25", "vat_rate": "0"},
