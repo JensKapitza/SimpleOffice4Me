@@ -113,6 +113,27 @@ class CommercialCRMIntegrationTests(unittest.TestCase):
             self.assertEqual(corrupted, self.crm.path.read_bytes())
 
 
+    def test_duplicate_keys_block_crm_write_and_contact_merge(self):
+        raw = ('{"records":{"%s":{"gln":"001"},"%s":{}}}'
+               % (self.second_id, self.second_id)).encode("utf-8")
+        self.crm.path.parent.mkdir(parents=True, exist_ok=True)
+        self.crm.path.write_bytes(raw)
+        contacts_before = self.contacts.contacts_path.read_bytes()
+        management = ContactManagement(self.root)
+        actions = (
+            lambda: self.crm.save(self.first_id, {"gln": "002"}, "owner"),
+            lambda: self.crm.add_activity(self.first_id, {"kind": "note", "note": "new"}, "owner"),
+            lambda: management.merge(self.first_id, self.second_id, "owner"),
+            lambda: management.merge_many([self.first_id, self.second_id], "owner", self.first_id),
+            lambda: management.bulk_merge([(self.first_id, self.second_id)], "owner"),
+        )
+        for action in actions:
+            with self.subTest(action=action), self.assertRaisesRegex(ValueError, "readable"):
+                action()
+            self.assertEqual(raw, self.crm.path.read_bytes())
+            self.assertEqual(contacts_before, self.contacts.contacts_path.read_bytes())
+
+
 class CommercialCRMRouteTests(unittest.TestCase):
     def setUp(self):
         from app import app, db

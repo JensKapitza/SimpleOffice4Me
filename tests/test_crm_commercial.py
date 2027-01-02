@@ -66,3 +66,16 @@ class CommercialMergePolicyTests(unittest.TestCase):
         (self.control / CRM_FILE).write_text("{broken")
         with self.assertRaisesRegex(ValueError, "readable"):
             guard_commercial_merge(self.control, self.target, [self.source])
+
+    def test_duplicate_json_keys_cannot_hide_source_data(self):
+        path = self.control / CRM_FILE
+        for raw in (
+            '{"records":{"s":{"gln":"001"}},"records":{}}',
+            '{"records":{"s":{"gln":"001"},"s":{}}}',
+            '{"records":{"s":{"gln":"001","gln":""}}}',
+        ):
+            with self.subTest(raw=raw):
+                path.write_text(raw, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "readable"):
+                    guard_commercial_merge(self.control, self.target, [self.source])
+                self.assertEqual(raw, path.read_text(encoding="utf-8"))

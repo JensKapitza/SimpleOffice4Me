@@ -55,13 +55,26 @@ def _has_commercial_values(record: Mapping[str, Any]) -> bool:
     return any(record.get(key) not in ("", None) for key in COMMERCIAL_FIELDS)
 
 
+def decode_crm_json(raw: str) -> Any:
+    """Reject ambiguous JSON rather than silently discarding earlier values."""
+    def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate CRM JSON field")
+            result[key] = value
+        return result
+
+    return json.loads(raw, object_pairs_hook=unique_keys)
+
+
 def _records(control: Path) -> dict[str, Any]:
     """Called under the CRM lock; fail closed if the sidecar is unreadable."""
     try:
-        data = json.loads((control / CRM_FILE).read_text(encoding="utf-8"))
+        data = decode_crm_json((control / CRM_FILE).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise ValueError("CRM data must be readable before merging contacts") from exc
     if not isinstance(data, dict) or not isinstance(data.get("records"), dict):
         raise ValueError("CRM data must be readable before merging contacts")

@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import secrets
 import sqlite3
 import uuid
@@ -23,7 +22,7 @@ from .contact_store import ContactStore
 from .contact_management import ContactManagement
 from .crm_commercial import (
     COMMERCIAL_FIELDS, CRM_FILE, CRM_LOCK_FILE, commercial_fields,
-    commercial_form_values, without_commercial_values,
+    commercial_form_values, decode_crm_json, without_commercial_values,
 )
 from .business_document_preferences import (
     company_bank_accounts,
@@ -187,7 +186,7 @@ class ContactCRMStore:
 
     def _read(self, *, strict: bool = False) -> dict[str, Any]:
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
+            value = decode_crm_json(self.path.read_text(encoding="utf-8"))
             if isinstance(value, dict):
                 value.setdefault("records", {})
                 value.setdefault("proposals", [])
@@ -198,7 +197,7 @@ class ContactCRMStore:
                 raise ValueError("CRM data is not readable; no changes were saved")
         except FileNotFoundError:
             pass
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             if strict:
                 raise ValueError("CRM data is not readable; no changes were saved") from exc
         return {"records": {}, "proposals": [], "tokens": []}

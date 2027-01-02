@@ -72,7 +72,9 @@ Angaben an der stabilen Kontakt-ID, nicht an Name oder Firma.
   Konfliktauflösung und Übertragung der CRM-Datensätze bleiben offen.
   Vor einem Merge müssen die Werte bewusst abgeglichen werden; sie werden
   nicht anhand des Namens kopiert. Beschädigte CRM-Dateien werden bei
-  Änderungen nicht überschrieben.
+  Änderungen nicht überschrieben. Doppelte JSON-Schlüssel (auch in
+  einzelnen Datensätzen) gelten als beschädigte Daten; CRM-Schreibvorgänge
+  und Kontaktzusammenführungen werden vor Änderungen abgebrochen.
 
 ### Feldmatrix für #1969
 
