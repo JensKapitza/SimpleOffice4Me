@@ -119,6 +119,48 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(["future_data"], result.unknown_sections)
         self.assertIn("totals:EUR", result.controls)
 
+    def test_default_settings_require_unambiguous_recognized_target(self):
+        for key, target in (("default_vat_id", "taxes"), ("default_payment_id", "payments"),
+                            ("default_shipping_id", "shipping")):
+            for variant in ("valid", "missing", "wrong_section", "duplicate", "invalid_target", "malformed"):
+                with self.subTest(key=key, variant=variant):
+                    data = json.loads(example_manifest())
+                    value = " 001 " if variant == "malformed" else "001"
+                    data["sections"]["settings"] = [{"source_id": "s1", "key": key, "value": value}]
+                    candidate = {"source_id": "001"}
+                    if variant == "wrong_section":
+                        data["sections"]["contacts"] = [candidate]
+                    elif variant not in ("missing", "malformed"):
+                        data["sections"][target] = [candidate]
+                    if variant == "duplicate":
+                        data["sections"][target].append({"source_id": "001"})
+                    if variant == "invalid_target":
+                        candidate["unknown_field"] = "unmapped"
+                    data["source_counts"] = {name: len(rows) for name, rows in data["sections"].items()}
+                    result = preview_manifest(payload(data))
+                    row = result.sections["settings"][0]
+                    self.assertEqual(value, row.values["value"])
+                    self.assertEqual(variant != "valid", result.blocked)
+                    self.assertEqual("recognized" if variant == "valid" else "rejected", row.status)
+                    self.assertEqual([] if variant == "valid" else ["value"], row.conflicts)
+
+    def test_optional_defaults_and_unrelated_settings_stay_distinct(self):
+        data = json.loads(example_manifest())
+        data["sections"]["settings"] = [
+            {"source_id": "s1", "key": "default_vat_id"},
+            {"source_id": "s2", "key": "default_payment_id", "value": None},
+            {"source_id": "s3", "key": "default_shipping_id", "value": ""},
+            {"source_id": "s4", "key": "currency", "value": "EUR"},
+        ]
+        data["source_counts"]["settings"] = 4
+        result = preview_manifest(payload(data))
+        self.assertFalse(result.blocked)
+        rows = result.sections["settings"]
+        self.assertNotIn("value", rows[0].values)
+        self.assertIsNone(rows[1].values["value"])
+        self.assertEqual("", rows[2].values["value"])
+        self.assertEqual("EUR", rows[3].values["value"])
+
     def test_existing_csv_fixture_still_supported(self):
         csv = FIXTURE.with_name("invoices-v1.csv").read_bytes()
         self.assertEqual({"recognized": 1, "unmapped": 1, "rejected": 1}, preview_invoice_csv(csv).counts)

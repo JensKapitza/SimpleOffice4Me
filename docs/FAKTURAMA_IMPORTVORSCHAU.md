@@ -99,6 +99,11 @@ Ein vollständiges synthetisches Beispiel ist
   aufgelöst, z. B. Ursprungsbeleg und Rechnungsreferenz, Kontakt-/Adressstamm
   und historischer Empfänger. Für Geschäftsdokumente außer Briefen ist ein
   expliziter Empfänger-Snapshot mit Rolle `billing` vorgesehen.
+  Nichtleere Standard-IDs in Einstellungen (`default_vat_id`,
+  `default_payment_id`, `default_shipping_id`) müssen auf genau einen
+  eindeutig erkannten Steuer-, Zahlungs- bzw. Versanddatensatz verweisen.
+  Fehlende, mehrdeutige oder nicht erkannte Ziele blockieren die Vorschau;
+  nicht gesetzte Standardwerte bleiben fehlend, leer oder null.
 - Belegtypen: `offer`, `order`, `order_confirmation`, `delivery_note`,
   `invoice`, `correction`, `reminder`, `proforma`, `letter`.
   Statusprojektion: draft, open, processing, sent, finalized, unpaid,

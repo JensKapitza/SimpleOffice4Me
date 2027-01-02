@@ -46,6 +46,11 @@ SCHEMAS = {
     "text_blocks": ("source_id", "category description text"),
 }
 
+SETTING_REFERENCES = {
+    "default_vat_id": "taxes",
+    "default_payment_id": "payments",
+    "default_shipping_id": "shipping",
+}
 REFERENCES = {
     "addresses": {"contact_id": "contacts"},
     "contacts": {"payment_id": "payments"},
@@ -233,7 +238,10 @@ def _check_links(sections: dict[str, list[ManifestRow]]) -> None:
                 row.conflicts.append("duplicate_source_id")
     reverse: dict[int, list[tuple[ManifestRow, str]]] = {}
     for row in all_rows:
-        for field, target in REFERENCES.get(row.section, {}).items():
+        refs = REFERENCES.get(row.section, {})
+        if row.section == "settings" and row.values.get("key") in SETTING_REFERENCES:
+            refs = {"value": SETTING_REFERENCES[row.values["key"]]}
+        for field, target in refs.items():
             value = row.values.get(field)
             if value:
                 matches = by_id.get((target, value), [])
