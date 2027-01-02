@@ -149,3 +149,41 @@ class FakturamaPreviewRouteTests(unittest.TestCase):
             environ_overrides={"CONTENT_LENGTH": "100", "wsgi.input_terminated": True},
         )
         self.assertEqual(413, response.status_code)
+
+    def test_inventory_preview_uses_same_read_only_admin_boundary(self):
+        import json
+        from app.fakturama_manifest import example_manifest
+
+        profile = self.admin.get(BASE + "/profile.json")
+        self.assertEqual(200, profile.status_code)
+        self.assertEqual(example_manifest().encode(), profile.data)
+        self.assertEqual("private, no-store", profile.headers["Cache-Control"])
+        self.assertEqual(403, self.regular.get(BASE + "/profile.json").status_code)
+        manifest = json.loads(FIXTURE.with_name("inventory-v1.json").read_bytes())
+        manifest["sections"]["contacts"][0]["source_id"] = "<script>alert(1)</script>"
+        manifest["sections"]["contacts"][0]["unknown_secret"] = "not-for-output"
+        payload = json.dumps(manifest).encode()
+
+        def submit(client, token=TOKEN, content=payload):
+            return client.post(BASE, data={"_csrf_token": token,
+                "manifest_json": (io.BytesIO(content), "private-inventory.json")})
+
+        before = {path.relative_to(self.root) for path in self.root.rglob("*")}
+        response = submit(self.admin)
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("private, no-store", response.headers["Cache-Control"])
+        self.assertIn(b"&lt;script&gt;", response.data)
+        self.assertNotIn(b"<script>alert(1)</script>", response.data)
+        self.assertNotIn(b"not-for-output", response.data)
+        self.assertNotIn(b"private-inventory.json", response.data)
+        self.assertIn(b"unknown_secret", response.data)
+        self.assertEqual(before, {path.relative_to(self.root) for path in self.root.rglob("*")})
+        self.assertEqual(403, submit(self.regular).status_code)
+        self.assertEqual(403, submit(self.admin, token="").status_code)
+        self.assertEqual(413, submit(self.admin, content=b"x" * (MAX_FILE_BYTES + 1)).status_code)
+        self.assertEqual(400, submit(self.admin, content=b'{"profile":"x","profile":"y"}').status_code)
+        with app.app_context():
+            audit = get_db().execute("SELECT detail FROM security_event WHERE target_id=?",
+                                     ("fakturama_admin.preview",)).fetchall()
+            self.assertTrue(audit)
+            self.assertNotIn("not-for-output", "".join(row["detail"] for row in audit))

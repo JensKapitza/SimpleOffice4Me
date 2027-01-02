@@ -1,0 +1,56 @@
+<section aria-labelledby="manifest-result">
+  <h2 class="h4" id="manifest-result">{{ 'Inventory check' if en else 'Bestandsprüfung' }}</h2>
+  <p class="alert {{ 'alert-warning' if manifest.blocked else 'alert-info' }}" role="status">
+    {{ ('Mapping or reconciliation issues remain.' if en else 'Zuordnung oder Abgleich noch offen.') if manifest.blocked else ('Projection checks passed.' if en else 'Projektionsprüfung ohne Befund.') }}
+    {{ 'This does not prove complete source coverage or import readiness. Original files and their hashes are declared, not verified.' if en else 'Das beweist weder einen vollständigen Quellbestand noch Importbereitschaft. Originaldateien und Prüfsummen sind nur deklariert, nicht verifiziert.' }}
+  </p>
+  <ul class="list-inline">
+    {% for key, label in statuses.items() %}<li class="list-inline-item me-3"><strong>{{ manifest.counts.get(key, 0) }}</strong> {{ label }}</li>{% endfor %}
+  </ul>
+  {% if manifest.missing_sections %}<p class="text-break">{{ 'Missing sections' if en else 'Fehlende Bereiche' }}: {{ manifest.missing_sections|join(', ') }}</p>{% endif %}
+  {% if manifest.unknown_sections %}<p class="text-break">{{ 'Unknown sections' if en else 'Unbekannte Bereiche' }}: {{ manifest.unknown_sections|join(', ') }}</p>{% endif %}
+  {% if manifest.controls %}<p class="text-break">{{ 'Reconciliation discrepancies' if en else 'Abweichungen beim Abgleich' }}: {{ manifest.controls|join(', ') }}</p>{% endif %}
+  <h3 class="h5">{{ 'Record inventory' if en else 'Datensatzinventar' }}</h3>
+  {% for name, rows in manifest.sections.items() %}
+  <details class="border rounded p-2 mb-2">
+    <summary class="text-break">{{ name }} · {{ rows|length }} {{ 'records' if en else 'Datensätze' }}
+      {% if not rows %}({{ 'explicitly empty' if en else 'explizit leer' }}){% endif %}
+    </summary>
+    {% if rows %}<div class="table-responsive">
+      <table class="table table-sm">
+        <thead><tr><th scope="col">#</th><th scope="col">{{ 'Source ID' if en else 'Quell-ID' }}</th><th scope="col">{{ 'Check' if en else 'Prüfung' }}</th></tr></thead>
+        <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>{{ row.index }}</td><td class="text-break">{{ row.values.get('source_id') or '—' }}</td>
+          <td class="text-break"><strong>{{ statuses[row.status] }}</strong>
+            {% if row.missing %}<br>{{ 'Missing or empty' if en else 'Fehlend oder leer' }}: {{ row.missing|join(', ') }}{% endif %}
+            {% if row.unknown %}<br>{{ 'Unmapped' if en else 'Ohne Zuordnung' }}: {{ row.unknown|join(', ') }}{% endif %}
+            {% if row.invalid %}<br>{{ 'Invalid' if en else 'Ungültig' }}: {{ row.invalid|join(', ') }}{% endif %}
+            {% if row.conflicts %}<br>{{ 'Conflicts' if en else 'Konflikte' }}: {{ row.conflicts|join(', ') }}{% endif %}
+            {% if row.values %}<details><summary>{{ 'Projected fields' if en else 'Projektionsfelder' }}</summary>
+              <ul class="mb-1">
+                {% for key, value in row.values.items() %}
+                <li>{{ key }}: {{ ('null' if value is none else ('empty' if en else 'leer') if value == '' else ('provided' if en else 'vorhanden')) }}</li>
+                {% endfor %}
+              </ul>
+            </details>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>{% endif %}
+  </details>
+  {% endfor %}
+  <h3 class="h5 mt-3">{{ 'Document inventory by type, year, status and currency' if en else 'Beleginventar nach Typ, Jahr, Status und Währung' }}</h3>
+  <p>{{ 'Excluded documents (incomplete or invalid): ' if en else 'Ausgeschlossene Belege (unvollständig oder ungültig): ' }}{{ manifest.excluded_documents }}.
+    {{ 'Inventory sums, not revenue. Paid amounts include only explicitly provided amounts.' if en else 'Bestandssummen, kein Umsatz. Zahlbetrag umfasst nur ausdrücklich vorhandene Werte.' }}</p>
+  <div class="table-responsive"><table class="table table-sm">
+    <thead><tr><th scope="col">{{ 'Group' if en else 'Gruppe' }}</th><th scope="col">{{ 'Count' if en else 'Anzahl' }}</th><th scope="col">{{ 'Total' if en else 'Summe' }}</th><th scope="col">{{ 'Paid (known count)' if en else 'Bezahlt (Anzahl bekannt)' }}</th></tr></thead>
+    <tbody>
+    {% for item in manifest.groups %}<tr><td class="text-break">{{ item.kind }} · {{ item.year }} · {{ item.status }} · {{ item.currency }}</td><td>{{ item.count }}</td><td>{{ item.total_value }}</td><td>{{ item.paid_value }} ({{ item.paid_count }})</td></tr>{% endfor %}
+    {% for item in manifest.totals %}<tr class="fw-semibold"><td>{{ item.currency }}</td><td>{{ item.count }}</td><td>{{ item.total_value }}</td><td>{{ item.paid_value }} ({{ item.paid_count }})</td></tr>{% endfor %}
+    </tbody>
+  </table></div>
+</section>

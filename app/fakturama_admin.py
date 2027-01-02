@@ -5,6 +5,7 @@ from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.wsgi import LimitedStream
 
 from .admin import admin_required
+from .fakturama_manifest import example_manifest, preview_manifest
 from .fakturama_preview import MAX_FILE_BYTES, PreviewError, example_csv, preview_invoice_csv
 
 
@@ -50,11 +51,18 @@ def _too_large(_error):
 def preview():
     if request.method == "GET":
         return render_template("admin/fakturama_preview.html")
-    upload = request.files.get("invoice_csv")
-    if upload is None or not upload.filename:
+    uploads = list(request.files.items(multi=True))
+    if len(uploads) != 1 or uploads[0][0] not in {"invoice_csv", "manifest_json"}:
+        return render_template("admin/fakturama_preview.html", error="file_missing"), 400
+    field, upload = uploads[0]
+    if not upload.filename:
         return render_template("admin/fakturama_preview.html", error="file_missing"), 400
     try:
-        result = preview_invoice_csv(upload.stream.read(MAX_FILE_BYTES + 1))
+        payload = upload.stream.read(MAX_FILE_BYTES + 1)
+        if field == "manifest_json":
+            manifest = preview_manifest(payload)
+            return render_template("admin/fakturama_preview.html", manifest=manifest)
+        result = preview_invoice_csv(payload)
     except PreviewError as exc:
         return render_template("admin/fakturama_preview.html", error=str(exc)), 413 if str(exc) == "file_size" else 400
     return render_template("admin/fakturama_preview.html", result=result)
@@ -65,4 +73,11 @@ def preview():
 def download_profile():
     return Response(example_csv(), content_type="text/csv; charset=utf-8", headers={
         "Content-Disposition": 'attachment; filename="fakturama-invoice-projection-v1.csv"',
+    })
+
+@bp.get("/profile.json")
+@admin_required
+def download_manifest():
+    return Response(example_manifest(), content_type="application/json; charset=utf-8", headers={
+        "Content-Disposition": 'attachment; filename="fakturama-inventory-projection-v1.json"',
     })
