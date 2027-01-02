@@ -141,6 +141,45 @@ class AgentScheduleDraftHttpTests(PublicHttpTestCase):
             self.assertEqual(2, conn.execute(
                 "SELECT revision FROM private_agent_schedule_draft").fetchone()[0])
 
+    def test_store_rejects_malformed_content_without_changing_draft(self):
+        from app.agent_schedule_drafts import create_schedule, update_schedule
+
+        values = make_values(self.profile, "Synthetic", "Request", "daily",
+                             "10", "08:00", "UTC")
+        invalid = (
+            ("   ", "Request"), ("bad\x01title", "Request"), (42, "Request"),
+            ("bad\ud800", "Request"), ("Synthetic", " \n\t "), ("Synthetic", "a\x00b"),
+            ("Synthetic", 42), ("Synthetic", "\ud800"), ("Synthetic", "é" * 2049),
+        )
+        with app.app_context():
+            conn = db.get_db()
+            owner = conn.execute("SELECT id,auth_version FROM user WHERE username='owner'").fetchone()
+            args = (owner["id"], owner["auth_version"])
+            for index, (title, prompt) in enumerate(invalid):
+                with self.subTest(create=index):
+                    with self.assertRaises(ValueError):
+                        create_schedule(conn, *args, (self.profile, title, prompt, values[3]))
+                    self.assertFalse(conn.in_transaction)
+                    self.assertEqual(0, conn.execute(
+                        "SELECT count(*) FROM private_agent_schedule_draft").fetchone()[0])
+            draft_id = create_schedule(conn, *args, values)
+            before = dict(conn.execute("SELECT * FROM private_agent_schedule_draft").fetchone())
+            for index, (title, prompt) in enumerate(invalid):
+                with self.subTest(update=index):
+                    with self.assertRaises(ValueError):
+                        update_schedule(conn, *args, draft_id, 1, (self.profile, title, prompt, values[3]))
+                    self.assertFalse(conn.in_transaction)
+                    self.assertEqual(before, dict(conn.execute(
+                        "SELECT * FROM private_agent_schedule_draft").fetchone()))
+            prompt = "  Text\nwith indentation\t  "
+            update_schedule(conn, *args, draft_id, 1, (self.profile, "  New  ", prompt, values[3]))
+            self.assertEqual(("New", prompt, 2), tuple(conn.execute(
+                "SELECT title,prompt,revision FROM private_agent_schedule_draft").fetchone()))
+            second = create_schedule(conn, *args, (self.profile, "  Second  ", prompt, values[3]))
+            self.assertEqual(("Second", prompt, 1), tuple(conn.execute(
+                "SELECT title,prompt,revision FROM private_agent_schedule_draft WHERE draft_id=?",
+                (second,)).fetchone()))
+
     def test_schedule_draft_lifecycle_and_revision_no_execution(self):
         self.assertEqual(PATH, urlsplit(self.page(path=PROFILES).select_one(
             "[data-agent-schedules-link]")["href"]).path)

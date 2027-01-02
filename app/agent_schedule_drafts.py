@@ -61,13 +61,30 @@ def ensure_agent_schedule_drafts(db):
               WHERE draft_id=NEW.draft_id; END""")
 
 
-def make_values(profile, title, prompt, recurrence, every_minutes, local_time, zone, weekday="", run_at="", *, now=None):
-    _uuid(profile)
+def _validate_content(title, prompt):
+    if not isinstance(title, str):
+        raise ValueError("invalid title")
     title = title.strip()
     if not 1 <= len(title) <= 120 or any(ord(char) < 32 or ord(char) == 127 for char in title):
         raise ValueError("invalid title")
-    if not prompt.strip() or "\x00" in prompt or len(prompt.encode("utf-8")) > 4096:
+    try:
+        title.encode("utf-8")
+    except UnicodeError as exc:
+        raise ValueError("invalid title") from exc
+    if not isinstance(prompt, str) or not prompt.strip() or "\x00" in prompt:
         raise ValueError("invalid prompt")
+    try:
+        size = len(prompt.encode("utf-8"))
+    except UnicodeError as exc:
+        raise ValueError("invalid prompt") from exc
+    if size > 4096:
+        raise ValueError("invalid prompt")
+    return title, prompt
+
+
+def make_values(profile, title, prompt, recurrence, every_minutes, local_time, zone, weekday="", run_at="", *, now=None):
+    _uuid(profile)
+    title, prompt = _validate_content(title, prompt)
     now = now or datetime.now(timezone.utc)
     common = {"type": "schedule", "name": JOB_KIND, "recurrence": recurrence}
     if recurrence == "once":
@@ -168,6 +185,7 @@ def create_schedule(db, owner, version, values, *, repeat=None):
             raise ValueError("schedule limit")
         # The owner write lock may have waited beyond a one-time deadline.
         _validate_schedule_for_write(trigger, datetime.now(timezone.utc))
+        title, prompt = _validate_content(title, prompt)
         db.execute("""INSERT INTO private_agent_schedule_draft
                       (draft_id,owner_id,profile_id,title,prompt,trigger_json,state) VALUES(?,?,?,?,?,?,'draft')""",
                    (draft_id, owner, profile, title, prompt, json.dumps(trigger, sort_keys=True)))
@@ -183,6 +201,7 @@ def update_schedule(db, owner, version, draft_id, revision, values):
         if get_draft(db, owner, profile) is None:
             raise LookupError("profile unavailable")
         _validate_schedule_for_write(trigger, datetime.now(timezone.utc))
+        title, prompt = _validate_content(title, prompt)
         db.execute("""UPDATE private_agent_schedule_draft SET profile_id=?,title=?,prompt=?,trigger_json=?,revision=revision+1
                       WHERE draft_id=? AND owner_id=?""",
                    (profile, title, prompt, json.dumps(trigger, sort_keys=True), draft_id, owner))
