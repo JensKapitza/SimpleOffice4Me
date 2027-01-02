@@ -99,8 +99,11 @@ def configured_loopback(profile, app_config):
             return None
         # Do not let permissive decoding or truthiness enable a malformed configuration.
         decoded = decode_provider_json(raw.decode("utf-8"))
-        if not isinstance(decoded, dict) or type(decoded.get("enabled", True)) is not bool:
+        if not isinstance(decoded, dict):
             return None
+        for flag in ("enabled", "meta_consent", "openai_consent"):
+            if type(decoded.get(flag, vision_config.DEFAULTS[flag])) is not bool:
+                return None
         # Only the supported persisted schema and integer timeouts can authorize this path.
         version = decoded.get("version", 1)
         if type(version) is not int or version != 1:

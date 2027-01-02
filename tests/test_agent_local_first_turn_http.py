@@ -213,6 +213,9 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
                 json.dumps({**self.config, "ollama_timeout": "overflow"}).replace('"overflow"', "1e309"),
                 "null", "[]",
             )
+            cases += tuple(json.dumps({**self.config, flag: value})
+                           for flag in ("meta_consent", "openai_consent")
+                           for value in ("false", 1, 0, None, [], {}, 1.0))
             cases += tuple(json.dumps({**self.config, "version": version})
                            for version in (2, 0, -1, None, "1", 1.0, True))
             cases += tuple(json.dumps({**self.config, "ollama_timeout": timeout})
@@ -230,7 +233,7 @@ class AgentLocalFirstTurnTests(PublicHttpTestCase):
             self.path.write_text(valid, encoding="utf-8")
             self.form(target)  # A corrected configuration remains usable.
             legacy = {key: value for key, value in self.config.items()
-                      if key not in {"version", "ollama_timeout"}}
+                      if key not in {"version", "ollama_timeout", "meta_consent", "openai_consent"}}
             self.path.write_text(json.dumps(legacy), encoding="utf-8")
             self.form(target)  # Omitted fields still use their documented defaults.
             self.path.write_text(valid, encoding="utf-8")
