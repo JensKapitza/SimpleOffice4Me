@@ -375,10 +375,11 @@
     try { id = decodeURIComponent(window.location.hash.slice(1)); } catch (_error) { return; }
     const target = document.getElementById(id);
     if (!(target instanceof HTMLElement)) return;
-    // The browser may already have moved focus to a control under this target.
-    // A delayed hashchange must not pull the keyboard back to the container.
+    // Fragment navigation may already have focused the target, and the user
+    // may have moved on before the asynchronous hashchange is dispatched.
     if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
-    if (target.contains(document.activeElement)) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement) return;
     target.focus({preventScroll: true});
   };
   window.addEventListener("hashchange", focusHashTarget);

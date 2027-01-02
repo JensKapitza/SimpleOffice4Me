@@ -6,6 +6,9 @@
   const WINDOW_MS = 32;
   const VOICE_HINT_MS = 1200;
   const LEVEL_HINT_MS = 5000;
+  // Slow WebView paints can still provide consecutive real observations.
+  // Never treat a larger gap as evidence of sustained sound or silence.
+  const LEVEL_SAMPLE_GAP_MS = 100;
   const LOUD_LEVEL = 70;
 
   // A relative display scale, not a calibrated sound pressure measurement.
@@ -41,6 +44,7 @@
       stopTracks(session.stream);
       try { session.source?.disconnect(); } catch { /* closed */ }
       try { session.analyser?.disconnect(); } catch { /* closed */ }
+      try { session.silence?.disconnect(); } catch { /* closed */ }
       try { Promise.resolve(session.context?.close()).catch(() => {}); } catch { /* closed */ }
       session.samples?.fill(0);
       clearVoiceHint(session);
@@ -95,8 +99,14 @@
         analyser.fftSize = 2 ** Math.round(Math.log2(context.sampleRate * WINDOW_MS / 1000));
         const source = session.source = context.createMediaStreamSource(stream);
         const samples = session.samples = new Float32Array(analyser.fftSize);
-        // Deliberately no connection to context.destination or an audio element.
+        // Keep the graph pulled even in WebViews which do not process an
+        // unconnected analyser reliably. Set silence before any output route:
+        // no microphone audio is played, stored or sent.
+        const silence = session.silence = context.createGain();
+        silence.gain.value = 0;
         source.connect(analyser);
+        analyser.connect(silence);
+        silence.connect(context.destination);
         const filter = detector(mode, context.sampleRate);
         let lastHit = clock(), lastRead = null, level = 0;
         let firstSound = null, lastSound = null, audibleMs = 0;
@@ -136,7 +146,7 @@
                 if (next !== level) { level = next; onLevel(level); }
                 if (outcome.state === 'listening' && fresh()) {
                   const condition = outcome.hit ? null : heard === 0 ? 'quiet' : heard >= LOUD_LEVEL ? 'loud' : null;
-                  if (condition === null || condition !== levelCondition || levelRead === null || now - levelRead > 48) {
+                  if (condition === null || condition !== levelCondition || levelRead === null || now - levelRead > LEVEL_SAMPLE_GAP_MS) {
                     levelCondition = condition;
                     levelSince = condition ? now : null;
                     session.levelHint = null;
@@ -184,8 +194,8 @@
     const hints = {
       voice: text('Ton kommt an. Sprich das Wort langsam mit kurzen Pausen oder tippe auf die Hände.',
         'Sound is coming through. Try saying the word slowly, with short pauses, or tap the hands.'),
-      quiet: text('Noch ganz leise hier. Sprich oder klatsche etwas lauter – dann bewegt sich der Balken.',
-        'Still very quiet here. Speak or clap a little louder – then the bar will move.'),
+      quiet: text('Noch kein nutzbares Mikrofonsignal. Sprich oder klatsche etwas lauter. Bleibt der Balken bei 0, prüfe das Mikrofon.',
+        'No usable microphone signal yet. Speak or clap a little louder. If the bar stays at 0, check the microphone.'),
       loud: text('Hier ist es gerade sehr laut. Versuch es in einem ruhigeren Moment – oder tippe einfach auf die Hände.',
         'It is very loud here right now. Try again in a quieter moment – or just tap the hands.'),
     };
