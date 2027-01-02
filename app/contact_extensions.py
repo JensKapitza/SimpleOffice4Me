@@ -5,10 +5,10 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import json
 import secrets
 import sqlite3
 import uuid
+from contextlib import nullcontext
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -20,6 +20,10 @@ from .auth import login_required
 from .access_control import has_feature
 from .contact_store import ContactStore
 from .contact_management import ContactManagement
+from .crm_commercial import (
+    COMMERCIAL_FIELDS, CRM_FILE, CRM_LOCK_FILE, commercial_fields,
+    commercial_form_values, decode_crm_json, without_commercial_values,
+)
 from .business_document_preferences import (
     company_bank_accounts,
     document_preferences,
@@ -46,7 +50,6 @@ def _crm_csv_safe(value: Any) -> str:
     return text
 
 
-CRM_FILE = "contact-crm.json"
 EXTERNAL_SCALAR_FIELDS = (
     "first_name", "last_name", "display_name", "nickname", "company",
     "department", "title", "role", "email", "phone", "birthday", "website", "note",
@@ -179,18 +182,24 @@ class ContactCRMStore:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
         self.path = self.root / CONTROL_DIR / CRM_FILE
-        self.lock_path = self.root / CONTROL_DIR / ".contact-crm-write.lock"
+        self.lock_path = self.root / CONTROL_DIR / CRM_LOCK_FILE
 
-    def _read(self) -> dict[str, Any]:
+    def _read(self, *, strict: bool = False) -> dict[str, Any]:
         try:
-            value = json.loads(self.path.read_text(encoding="utf-8"))
+            value = decode_crm_json(self.path.read_text(encoding="utf-8"))
             if isinstance(value, dict):
                 value.setdefault("records", {})
                 value.setdefault("proposals", [])
                 value.setdefault("tokens", [])
-                return value
-        except (OSError, json.JSONDecodeError):
+                if isinstance(value["records"], dict) and isinstance(value["proposals"], list) and isinstance(value["tokens"], list):
+                    return value
+            if strict:
+                raise ValueError("CRM data is not readable; no changes were saved")
+        except FileNotFoundError:
             pass
+        except (OSError, ValueError, RecursionError) as exc:
+            if strict:
+                raise ValueError("CRM data is not readable; no changes were saved") from exc
         return {"records": {}, "proposals": [], "tokens": []}
 
     def _write(self, value: dict[str, Any]) -> None:
@@ -200,9 +209,20 @@ class ContactCRMStore:
         return dict(self._read()["records"].get(contact_id, {}))
 
     def save(self, contact_id: str, values: dict[str, Any], actor: str) -> dict[str, Any]:
-        with exclusive_file_lock(self.lock_path):
-            data = self._read()
+        private_change = any(key in values for key in COMMERCIAL_FIELDS)
+        contacts = ContactStore(self.root) if private_change else None
+        contact_lock = exclusive_file_lock(contacts.control / ".contacts-write.lock") if contacts else nullcontext()
+        # The public-update path and merge paths also take CRM before contacts.
+        with exclusive_file_lock(self.lock_path), contact_lock:
+            data = self._read(strict=True)
             old = dict(data["records"].get(contact_id, {}))
+            if contacts is not None:
+                # Check the locked current ACL, without re-entering ContactStore.get().
+                payload = contacts._read(contacts.contacts_path, {"contacts": []})
+                row = next((item for item in payload.get("contacts", []) if item.get("contact_id") == contact_id), None)
+                if row is None or not contacts._can_manage(row, contacts._principal(actor)):
+                    raise PermissionError("contact is not editable")
+            extra = commercial_fields(values, old)
             record = {
                 "roles": sorted(set(values.get("roles", []))),
                 "status": str(values.get("status", "active")),
@@ -223,6 +243,7 @@ class ContactCRMStore:
                 "communications": values.get("communications", []),
                 "relations": values.get("relations", []),
                 "notes": str(values.get("notes", "")).strip(),
+                **extra,
                 "activities": list(old.get("activities", []))[-500:],
                 "history": list(old.get("history", []))[-200:],
                 "updated_at": utc_now(), "updated_by": actor,
@@ -233,7 +254,10 @@ class ContactCRMStore:
                 record["history"].append({"type": "crm_change", "at": record["updated_at"], "actor": actor, "fields": changed})
             data["records"][contact_id] = record
             self._write(data)
-        DocumentStore(self.root).history.record("contact_crm_updated", actor, "contact-crm", contact_id, {"before": old, "after": record})
+        DocumentStore(self.root).history.record(
+            "contact_crm_updated", actor, "contact-crm", contact_id,
+            {"before": without_commercial_values(old), "after": without_commercial_values(record)},
+        )
         return record
 
     def add_activity(self, contact_id: str, values: dict[str, Any], actor: str) -> dict[str, Any]:
@@ -246,7 +270,7 @@ class ContactCRMStore:
         if not subject and not note: raise ValueError("subject or note is required")
         activity = {"activity_id": uuid.uuid4().hex, "type": "communication", "kind": kind, "direction": direction, "subject": subject, "note": note, "at": str(values.get("at", "")).strip()[:40] or utc_now(), "actor": actor}
         with exclusive_file_lock(self.lock_path):
-            data = self._read(); record = dict(data["records"].get(contact_id, {})); activities = list(record.get("activities", [])); activities.append(activity)
+            data = self._read(strict=True); record = dict(data["records"].get(contact_id, {})); activities = list(record.get("activities", [])); activities.append(activity)
             record["activities"] = activities[-500:]; record["updated_at"] = utc_now(); record["updated_by"] = actor
             data["records"][contact_id] = record; self._write(data)
         DocumentStore(self.root).history.record("contact_crm_activity_added", actor, "contact-crm", contact_id, activity)
@@ -279,7 +303,7 @@ class ContactCRMStore:
 
     def create_update_token(self, contact_id: str, actor: str) -> str:
         with exclusive_file_lock(self.lock_path):
-            data = self._read(); token = secrets.token_urlsafe(32)
+            data = self._read(strict=True); token = secrets.token_urlsafe(32)
             data["tokens"].append({"token": token, "contact_id": contact_id, "created_at": utc_now(), "created_by": actor, "used": False})
             self._write(data)
         return token
@@ -289,7 +313,7 @@ class ContactCRMStore:
 
     def submit_proposal(self, token: str, values: dict[str, str], remote: str) -> str:
         with exclusive_file_lock(self.lock_path):
-            data = self._read(); token_row = next((item for item in data["tokens"] if item.get("token") == token and not item.get("used")), None)
+            data = self._read(strict=True); token_row = next((item for item in data["tokens"] if item.get("token") == token and not item.get("used")), None)
             if token_row is None: raise ValueError("update link is invalid or already used")
             proposal_id = uuid.uuid4().hex
             clean_values = {key: str(value).strip() for key, value in values.items() if key in EXTERNAL_UPDATE_FIELDS}
@@ -303,7 +327,7 @@ class ContactCRMStore:
 
     def resolve_proposal(self, proposal_id: str, action: str, accepted_fields: list[str], actor: str) -> dict[str, Any]:
         with exclusive_file_lock(self.lock_path):
-            data = self._read(); proposal = next((item for item in data["proposals"] if item.get("proposal_id") == proposal_id), None)
+            data = self._read(strict=True); proposal = next((item for item in data["proposals"] if item.get("proposal_id") == proposal_id), None)
             if proposal is None or proposal.get("status") != "pending": raise ValueError("proposal is unavailable")
             contact_store = ContactStore(self.root)
             if not contact_store.can_manage(proposal["contact_id"], actor): raise ValueError("contact is not shared with this user")
@@ -465,7 +489,16 @@ def register(bp) -> None:
                 flash(str(exc))
                 return redirect(url_for("contact_audit.crm_contact", contact_id=contact_id))
             values = {"roles": request.form.getlist("roles"), "status": request.form.get("status", "active"), "customer_number": request.form.get("customer_number", ""), "supplier_number": request.form.get("supplier_number", ""), "discount": request.form.get("discount", ""), "payment_terms": request.form.get("payment_terms", ""), "payment_days": request.form.get("payment_days", ""), "currency": request.form.get("currency", "EUR"), "tax_number": request.form.get("tax_number", ""), "vat_id": request.form.get("vat_id", ""), "notes": request.form.get("notes", ""), "addresses": _parse_address_rows(request.form.get("addresses", "")), "communications": [dict(zip(("type", "value", "preferred"), row)) for row in _parse_rows(request.form.get("communications", ""), 3)], "bank_accounts": [dict(zip(("holder", "iban", "bic", "bank"), row)) for row in _parse_rows(request.form.get("bank_accounts", ""), 4)], "relations": [dict(zip(("type", "contact_id"), row)) for row in _parse_rows(request.form.get("relations", ""), 2)], "document_preferences": preferences}
-            store.save(contact_id, values, actor); flash("CRM-Daten gespeichert. CardDAV-Änderungen können diese Daten nicht löschen."); return redirect(url_for("contact_audit.crm_contact", contact_id=contact_id))
+            values.update(commercial_form_values(request.form))
+            try:
+                store.save(contact_id, values, actor)
+            except PermissionError:
+                abort(403)
+            except ValueError as exc:
+                flash(str(exc))
+                return redirect(url_for("contact_audit.crm_contact", contact_id=contact_id))
+            flash("CRM-Daten gespeichert. CardDAV-Änderungen können diese Daten nicht löschen.")
+            return redirect(url_for("contact_audit.crm_contact", contact_id=contact_id))
         index = LocalAddressIndex(current_app.config["DOCUMENT_ROOT"])
         crm = store.record(contact_id)
         return render_template(
@@ -496,7 +529,13 @@ def register(bp) -> None:
     def crm_update_link(contact_id: str):
         actor = str(g.user["username"]); contacts = ContactStore(current_app.config["DOCUMENT_ROOT"])
         if not contacts.can_manage(contact_id, actor): abort(403)
-        token = ContactCRMStore(current_app.config["DOCUMENT_ROOT"]).create_update_token(contact_id, actor); flash(translate(g.language, "contact_update.link").format(url=url_for("contact_audit.crm_public_update", token=token, _external=True))); return redirect(url_for("contact_audit.crm_contact", contact_id=contact_id))
+        try:
+            token = ContactCRMStore(current_app.config["DOCUMENT_ROOT"]).create_update_token(contact_id, actor)
+        except ValueError as exc:
+            flash(str(exc))
+            return redirect(url_for("contact_audit.crm_contact", contact_id=contact_id))
+        flash(translate(g.language, "contact_update.link").format(url=url_for("contact_audit.crm_public_update", token=token, _external=True)))
+        return redirect(url_for("contact_audit.crm_contact", contact_id=contact_id))
 
     @bp.route("/contact-update/<token>", methods=("GET", "POST"), endpoint="crm_public_update")
     def crm_public_update(token: str):

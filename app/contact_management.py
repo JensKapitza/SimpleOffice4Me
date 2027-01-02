@@ -21,6 +21,7 @@ from .contact_property_values import property_values, raw_property_value
 from .contact_store import ContactStore
 from .document_store import atomic_json_write, utc_now
 from .file_lock import exclusive_file_lock
+from .crm_commercial import CRM_LOCK_FILE, guard_commercial_merge
 
 
 @dataclass(frozen=True)
@@ -465,7 +466,10 @@ class ContactManagement:
         if not target_id or not source_id or target_id == source_id:
             raise ValueError("two different contacts are required")
         principal = self.store._principal(actor)
-        with exclusive_file_lock(self.store.control / ".contacts-write.lock"):
+        with (
+            exclusive_file_lock(self.store.control / CRM_LOCK_FILE),
+            exclusive_file_lock(self.store.control / ".contacts-write.lock"),
+        ):
             payload = self.store._read(self.store.contacts_path, {"contacts": []})
             target = next((item for item in payload.get("contacts", []) if item.get("contact_id") == target_id), None)
             source = next((item for item in payload.get("contacts", []) if item.get("contact_id") == source_id), None)
@@ -477,6 +481,7 @@ class ContactManagement:
             source_owner = source.get("owner") or self.store._principal(str(source.get("created_by", "")))
             if target_owner != source_owner:
                 raise ValueError("contacts with different owners cannot be merged")
+            guard_commercial_merge(self.store.control, target, [source])
             from .v3_crm import finalize_contact_merge, prepare_contact_merge
             prepare_contact_merge(self.store.root, target_id, [source_id], actor)
             merged = self._merge_pair_locked(target, source, actor)
@@ -495,7 +500,10 @@ class ContactManagement:
         if len(unique_ids) > self.MANUAL_MERGE_LIMIT:
             raise ValueError(f"at most {self.MANUAL_MERGE_LIMIT} contacts can be merged at once")
         principal = self.store._principal(actor)
-        with exclusive_file_lock(self.store.control / ".contacts-write.lock"):
+        with (
+            exclusive_file_lock(self.store.control / CRM_LOCK_FILE),
+            exclusive_file_lock(self.store.control / ".contacts-write.lock"),
+        ):
             payload = self.store._read(self.store.contacts_path, {"contacts": []})
             by_id = {str(item.get("contact_id", "")): item for item in payload.get("contacts", [])}
             contacts = [by_id.get(contact_id) for contact_id in unique_ids]
@@ -512,6 +520,7 @@ class ContactManagement:
                 raise ValueError("contacts with different owners cannot be merged")
             target = by_id.get(target_id) if target_id in unique_ids else max(selected, key=self._contact_completeness)
             sources = [contact for contact in selected if contact is not target]
+            guard_commercial_merge(self.store.control, target, sources)
             from .v3_crm import finalize_contact_merge, prepare_contact_merge
             source_ids = [str(contact.get("contact_id", "")) for contact in sources]
             prepare_contact_merge(
@@ -563,7 +572,10 @@ class ContactManagement:
         principal = self.store._principal(actor)
         merged_rows: list[dict[str, Any]] = []
         audit_rows: list[dict[str, Any]] = []
-        with exclusive_file_lock(self.store.control / ".contacts-write.lock"):
+        with (
+            exclusive_file_lock(self.store.control / CRM_LOCK_FILE),
+            exclusive_file_lock(self.store.control / ".contacts-write.lock"),
+        ):
             payload = self.store._read(self.store.contacts_path, {"contacts": []})
             by_id = {str(item.get("contact_id", "")): item for item in payload.get("contacts", [])}
 
@@ -579,6 +591,7 @@ class ContactManagement:
                 source_owner = source.get("owner") or self.store._principal(str(source.get("created_by", "")))
                 if target_owner != source_owner:
                     raise ValueError("contacts with different owners cannot be merged")
+                guard_commercial_merge(self.store.control, target, [source])
                 score, _, trivial = self._duplicate_score(target, source)
                 preview = self.merge_preview(target, source)
                 if score < 70 or not trivial or any(self._is_blocking_bulk_conflict(row) for row in preview):
