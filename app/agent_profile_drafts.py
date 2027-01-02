@@ -50,6 +50,8 @@ def profile_id_valid(value: str) -> bool:
 
 
 def profile_values(name: str, role: str, provider: str, model: str) -> tuple[str, str, str, str]:
+    if not all(isinstance(value, str) for value in (name, role, provider, model)):
+        raise ValueError("invalid profile draft")
     name = name.strip()
     model = model.strip()
     if (not 1 <= len(name) <= 80 or any(unicodedata.category(char).startswith("C") for char in name)
@@ -89,9 +91,9 @@ def _current_owner_write(db, owner_id: int, auth_version: int):
 
 
 def create_draft(db, owner_id: int, auth_version: int, values: tuple[str, str, str, str]) -> str:
-    name, role, provider, model = profile_values(*values)
     profile_id = str(uuid4())
     with _current_owner_write(db, owner_id, auth_version):
+        name, role, provider, model = profile_values(*values)
         count = db.execute("SELECT count(*) FROM agent_profile_draft WHERE owner_id=?", (owner_id,)).fetchone()[0]
         if count >= MAX_PROFILES:
             raise ValueError("profile draft limit")
