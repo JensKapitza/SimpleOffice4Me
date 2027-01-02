@@ -14,7 +14,7 @@ Each built APK is checked for native ABI, signing, alignment and embedded
 Python dependencies. CycloneDX 1.6 JSON/XML inventories are published
 separately for the resolved Gradle runtime and APK-bundled Chaquopy packages.
 
-The APK-bundled Pillow version must be at least 13.0.0. An unsupported or
+The APK-bundled Pillow version must be at least 13.1.0. An unsupported or
 unavailable Android wheel must fail the build; **do not** bypass this gate or
 substitute a host-Python package inventory. The ARM64 APK remains blocked until
 the Pillow 13 and cryptography 50 native wheels, plus the hash-verified

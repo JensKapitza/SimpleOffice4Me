@@ -47,14 +47,22 @@ class AndroidApkPythonSbomTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             apk = Path(tmp) / "app.apk"
             make_apk(apk, b"Metadata-Version: 2.1\nName: Pillow\nVersion: 11.0.0\n")
-            with self.assertRaisesRegex(ValueError, "below the 13.0.0 security baseline"):
+            with self.assertRaisesRegex(ValueError, "below the 13.1.0 security baseline"):
                 enforce_android_pillow_policy(packaged_distributions(apk))
 
     def test_security_gate_accepts_updated_pillow(self):
         with TemporaryDirectory() as tmp:
             apk = Path(tmp) / "app.apk"
-            make_apk(apk, b"Metadata-Version: 2.1\nName: Pillow\nVersion: 13.0.0\n")
+            make_apk(apk, b"Metadata-Version: 2.1\nName: Pillow\nVersion: 13.1.0\n")
             enforce_android_pillow_policy(packaged_distributions(apk))
+
+    def test_security_gate_rejects_previous_release_and_prerelease(self):
+        for version in ("13.0.0", "13.1.0rc1"):
+            with self.subTest(version=version), TemporaryDirectory() as tmp:
+                apk = Path(tmp) / "app.apk"
+                make_apk(apk, f"Metadata-Version: 2.1\nName: Pillow\nVersion: {version}\n".encode())
+                with self.assertRaisesRegex(ValueError, "below the 13.1.0"):
+                    enforce_android_pillow_policy(packaged_distributions(apk))
 
     def test_security_gate_rejects_missing_pillow(self):
         from types import SimpleNamespace
@@ -65,7 +73,7 @@ class AndroidApkPythonSbomTests(unittest.TestCase):
     def test_security_gate_rejects_old_pillow_even_with_new_chaquopy(self):
         from types import SimpleNamespace
         package = SimpleNamespace(metadata={"Name": "Pillow"}, version="11.0.0")
-        with self.assertRaisesRegex(ValueError, "below the 13.0.0"):
+        with self.assertRaisesRegex(ValueError, "below the 13.1.0"):
             enforce_android_pillow_policy([package])
 
     def test_extracts_actual_bundled_version(self):

@@ -138,10 +138,12 @@ def _managed_rapidocr(path: Path) -> dict[str, Any] | None:
     from .optional_ocr_runtime import _WORKER, managed_python
 
     python = managed_python()
-    if python is None:
-        return None
     with _OCR_WORKER_LOCK:
-        if _OCR_WORKER is not None and _OCR_WORKER.poll() is not None:
+        if python is None:
+            _stop_ocr_worker()
+            return None
+        if _OCR_WORKER is not None and (_OCR_WORKER.poll() is not None
+                                       or _OCR_WORKER.args[0] != str(python)):
             _stop_ocr_worker()
         if _OCR_WORKER is None:
             environment = {

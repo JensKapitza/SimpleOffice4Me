@@ -46,7 +46,7 @@ Migrationspfad und keine Unterstützung für alte Python-Umgebungen.
 Die Android-App wird als installierbare APK über GitHub Actions
 `Android APK build` bereitgestellt. Die Python-Runtime wird in der APK
 gebündelt; Nutzer installieren **kein** separates Python auf Android.
-Der geprüfte ARM64-Build verwendet Pillow 13.0.0 und hash-verifizierte native
+Der ARM64-Build ist auf Pillow 13.1.0 festgelegt und hash-verifizierte native
 Wheels für Pillow, cryptography, cffi und argon2-cffi-bindings. CI baut die APK,
 vergleicht die tatsächlich enthaltenen Python-Pakete mit den Gradle-Pins und
 validiert die Android-SBOMs. ARM32 wird mangels verifizierter Pillow-13-Wheels
@@ -125,3 +125,15 @@ Unter Windows muss die Git-Bash-Installation eine aufrufbare Python-Laufzeit
 aktuell die Python-Anwendung; optionale native Komponenten und Browser-
 Export-Abhängigkeiten können separat eingerichtet werden. Der
 `--standalone`-Installer bleibt auf Linux beschränkt.
+
+### Verwaltete Linux-OCR-Laufzeit / Managed Linux OCR runtime
+
+Die isolierte CPython-3.12-OCR-Laufzeit nutzt Pillow 13.1.0 mit exakter
+Wheel-Größe (7 672 414 Bytes) und SHA-256-Pin. Eine alte Installation wird
+nicht mehr ausgeführt. Erneut installieren: Die neue Laufzeit wird separat
+vorbereitet und erst nach erfolgreichem Smoke-Test aktiviert. Alte Dateien
+bleiben erhalten und benötigen zusätzlichen Speicherplatz.
+
+The isolated CPython 3.12 OCR runtime pins Pillow 13.1.0 by exact byte size
+and SHA-256. Reinstall to activate the verified new runtime; old files are
+retained and not executed. Additional disk space is required.
